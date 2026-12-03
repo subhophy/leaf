@@ -31,7 +31,7 @@ struct WindowHooks: NSViewRepresentable {
 
     /// Each project's window comes back where and at the size it was last left.
     @MainActor private static func rememberFrame(of w: NSWindow, for root: URL) {
-        guard !Projects.scripted else { return }           // test runs leave the saved frames alone
+        guard Projects.remembersLast else { return }      // test runs leave the saved frames alone
         let name = "Project " + Projects.key(root)
         guard w.frameAutosaveName != name else { return }
         w.setFrameUsingName(name)

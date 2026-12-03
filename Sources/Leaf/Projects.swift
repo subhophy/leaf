@@ -26,7 +26,8 @@ enum Projects {
     /// settings, so a test can check reopening without touching the real list.
     private static let windowsFile = UserDefaults.standard.string(forKey: "LeafWindowsFile")
         .map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
-    private static var remembersLast: Bool { !scripted && windowsFile == nil }
+    /// Whether this run may change what is remembered for next time (the last project, window frames).
+    static var remembersLast: Bool { !scripted && windowsFile == nil }
 
     private static func savedWindows() -> [String] {
         guard let windowsFile else { return UserDefaults.standard.stringArray(forKey: "openProjects") ?? [] }
