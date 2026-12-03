@@ -71,6 +71,10 @@ final class ProjectStore: ObservableObject {
 
     func open(_ url: URL, remember: Bool = true) {
         saveNow()
+        selection = nil                                   // nothing of the previous project stays open
+        load("")
+        savedText = ""
+        dirty = false
         root = url
         if remember { UserDefaults.standard.set(url, forKey: "lastProject") }
         config = ProjectConfig.load(root: url)
@@ -252,9 +256,11 @@ final class ProjectStore: ObservableObject {
         a.runModal()
     }
 
+    /// Rescan the folder (the watcher calls this on every write in it, builds included). The
+    /// tree is published only when it really changed, so saves and typesets don't redraw the window.
     func refreshTree() {
-        guard let root else { tree = []; return }
-        tree = FileNode.scan(root).children ?? []
+        let t = root.map { FileNode.scan($0).children ?? [] } ?? []
+        if t != tree { tree = t }
     }
 
     func select(_ url: URL) {
@@ -265,6 +271,9 @@ final class ProjectStore: ObservableObject {
             else { NSWorkspace.shared.open(url) }
             return
         }
+        // Selecting the open file again (the sidebar re-asserts its selection when it redraws)
+        // must not reload it: that used to reset the caret and scroll position while you typed.
+        if url == selection { return }
         saveNow()
         selection = url
         let s = (try? String(contentsOf: url, encoding: .utf8))
@@ -281,8 +290,9 @@ final class ProjectStore: ObservableObject {
         scheduleAutosave()
     }
 
-    /// Replace the open file's text from outside the editor.
+    /// Replace the open file's text from outside the editor. The same text again is no change.
     private func load(_ s: String) {
+        guard s != text else { return }
         text = s
         textRevision += 1
     }

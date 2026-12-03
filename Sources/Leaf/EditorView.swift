@@ -104,6 +104,8 @@ struct EditorView: NSViewRepresentable {
     /// The text to show when `revision` changes; edits go back through `onEdit`.
     var text: String
     var revision: Int
+    /// Which file the text belongs to: new text for the same file keeps your place in it.
+    var document: URL?
     var onEdit: (String) -> Void
     /// 1-based line to scroll to and select; reset to nil once handled.
     @Binding var jumpToLine: Int?
@@ -156,6 +158,7 @@ struct EditorView: NSViewRepresentable {
         tv.textStorage?.delegate = context.coordinator
         tv.string = text
         context.coordinator.revision = revision
+        context.coordinator.document = document
         context.coordinator.applyAppearance(to: tv, scroll: scroll)
         return scroll
     }
@@ -164,13 +167,24 @@ struct EditorView: NSViewRepresentable {
         context.coordinator.parent = self
         guard let tv = scroll.documentView as? LeafTextView else { return }
         tv.onCommandClick = onCommandClick
-        if revision != context.coordinator.revision {  // Leaf replaced the text (another file, a pull…)
+        let c = context.coordinator
+        if revision != c.revision {                    // Leaf replaced the text (another file, a pull…)
+            let sameFile = document == c.document
+            let place = sameFile ? c.place(in: tv, scroll) : nil
+            let caret = tv.selectedRange()
             tv.string = text
-            context.coordinator.revision = revision
+            c.revision = revision
+            c.document = document
             tv.undoManager?.removeAllActions()
-            context.coordinator.rehighlight(tv)
-            tv.scroll(.zero)
-            scroll.flashScrollers()                    // show where you are in the new file
+            c.rehighlight(tv)
+            if let place {                             // the same file, changed: stay where you were
+                let n = (text as NSString).length
+                tv.setSelectedRange(NSRange(location: min(caret.location, n), length: 0))
+                c.restore(place, in: tv, scroll)
+            } else {
+                tv.scroll(.zero)
+                scroll.flashScrollers()                // show where you are in the new file
+            }
         }
         context.coordinator.applyAppearance(to: tv, scroll: scroll)
         if let line = jumpToLine {
@@ -183,8 +197,9 @@ struct EditorView: NSViewRepresentable {
         var parent: EditorView
         let highlighter = LaTeXHighlighter()
         private var appliedKey = ""
-        /// The store's text revision the view shows.
+        /// The store's text revision the view shows, and the file it belongs to.
         var revision = -1
+        var document: URL?
         /// Characters edited since the last highlight, in current coordinates.
         private var pending: NSRange?
 
@@ -214,10 +229,41 @@ struct EditorView: NSViewRepresentable {
             parent.onEdit(tv.string)
         }
 
-        /// Re-theme only when theme, font or size actually changed.
+        /// Where you are in the text: the character at the top of the visible area, and how far
+        /// above the top its line starts. Survives reflowing, unlike a scroll offset in points.
+        struct Place { let index: Int; let offset: CGFloat }
+
+        func place(in tv: NSTextView, _ scroll: NSScrollView) -> Place? {
+            guard let lm = tv.layoutManager, let tc = tv.textContainer, !tv.string.isEmpty else { return nil }
+            let top = scroll.contentView.bounds.minY + scroll.contentInsets.top
+            let origin = tv.textContainerOrigin
+            let glyph = lm.glyphIndex(for: NSPoint(x: 0, y: max(0, top - origin.y)), in: tc)
+            let line = lm.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+            return Place(index: lm.characterIndexForGlyph(at: glyph), offset: top - (line.minY + origin.y))
+        }
+
+        func restore(_ p: Place, in tv: NSTextView, _ scroll: NSScrollView) {
+            guard let lm = tv.layoutManager else { return }
+            let n = (tv.string as NSString).length
+            guard n > 0 else { return }
+            let i = min(p.index, n - 1)
+            lm.ensureLayout(forCharacterRange: NSRange(location: 0, length: i + 1))
+            let line = lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: i), effectiveRange: nil)
+            let clip = scroll.contentView
+            let minY = -scroll.contentInsets.top
+            let maxY = max(minY, tv.frame.height - clip.bounds.height + scroll.contentInsets.bottom)
+            let y = line.minY + tv.textContainerOrigin.y + min(max(p.offset, 0), line.height) - scroll.contentInsets.top
+            clip.scroll(to: NSPoint(x: clip.bounds.minX, y: min(max(y, minY), maxY)))
+            scroll.reflectScrolledClipView(clip)
+        }
+
+        /// Re-theme only when theme, font or size actually changed, keeping your place: a new
+        /// font size reflows every line, and the same offset would show other text.
         func applyAppearance(to tv: NSTextView, scroll: NSScrollView) {
             let key = "\(parent.palette.name)|\(parent.font.rawValue)|\(parent.fontSize)|\(parent.translucent)"
             guard key != appliedKey else { return }
+            let place = appliedKey.isEmpty ? nil : self.place(in: tv, scroll)
+            defer { if let place { restore(place, in: tv, scroll) } }
             appliedKey = key
             let p = parent.palette
             highlighter.theme = .init(palette: p, font: parent.font, size: parent.fontSize)
