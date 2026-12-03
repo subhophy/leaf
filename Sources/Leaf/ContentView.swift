@@ -3,6 +3,9 @@ import SwiftUI
 struct ContentView: View {
     @EnvironmentObject var store: ProjectStore
     @State private var showSyncSettings = false
+    /// Each window shows or hides its sidebar on its own; a new window starts as the last one was left.
+    @State private var columns: NavigationSplitViewVisibility =
+        UserDefaults.standard.object(forKey: "sidebarShown") as? Bool == false ? .detailOnly : .all
     @AppStorage(EditorDefaults.font) private var fontRaw = EditorFontChoice.ibmPlexMono.rawValue
     @AppStorage(EditorDefaults.fontSize) private var fontSize = 14.0
     private var settings = LookSettings()
@@ -24,7 +27,7 @@ struct ContentView: View {
 
     private var workspace: some View {
         let look = settings.look
-        return NavigationSplitView {
+        return NavigationSplitView(columnVisibility: $columns) {
             FileSidebar()
                 .navigationSplitViewColumnWidth(min: 180, ideal: 220, max: 320)
         } detail: {
@@ -82,6 +85,7 @@ struct ContentView: View {
         .navigationTitle(store.selection?.lastPathComponent ?? store.root?.lastPathComponent ?? "Leaf")
         .navigationSubtitle(store.dirty ? "Edited" : "")
         .toolbar { toolbar }
+        .onChange(of: columns) { _, c in UserDefaults.standard.set(c != .detailOnly, forKey: "sidebarShown") }
         .sheet(isPresented: $store.showLog) { LogView(log: store.log) }
         .sheet(isPresented: $store.showConflicts) { ConflictSheet(sync: store.sync).environmentObject(store) }
     }

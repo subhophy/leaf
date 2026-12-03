@@ -30,6 +30,7 @@ struct LeafApp: App {
         WindowGroup(for: URL.self) { $url in
             ProjectWindow(url: $url)
         }
+        .defaultSize(width: 1280, height: 800)
         .windowToolbarStyle(.unifiedCompact)
         .commands { LeafCommands() }
 

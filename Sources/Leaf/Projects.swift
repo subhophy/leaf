@@ -22,9 +22,24 @@ enum Projects {
     /// `-LeafOpenProject <folder>` (scripted runs, screenshots) opens just that folder and leaves
     /// the remembered windows alone.
     static let scripted = UserDefaults.standard.string(forKey: "LeafOpenProject") != nil
-    /// Where the open windows are remembered; `-LeafWindowsKey <key>` lets a test use its own.
-    private static let windowsKey = UserDefaults.standard.string(forKey: "LeafWindowsKey") ?? "openProjects"
-    private static var remembersLast: Bool { !scripted && UserDefaults.standard.string(forKey: "LeafWindowsKey") == nil }
+    /// `-LeafWindowsFile <file.plist>` keeps the list of open windows in that file instead of the
+    /// settings, so a test can check reopening without touching the real list.
+    private static let windowsFile = UserDefaults.standard.string(forKey: "LeafWindowsFile")
+        .map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
+    private static var remembersLast: Bool { !scripted && windowsFile == nil }
+
+    private static func savedWindows() -> [String] {
+        guard let windowsFile else { return UserDefaults.standard.stringArray(forKey: "openProjects") ?? [] }
+        guard let d = try? Data(contentsOf: windowsFile) else { return [] }
+        return (try? PropertyListSerialization.propertyList(from: d, format: nil)) as? [String] ?? []
+    }
+
+    private static func saveWindows(_ paths: [String]) {
+        guard let windowsFile else { return UserDefaults.standard.set(paths, forKey: "openProjects") }
+        if let d = try? PropertyListSerialization.data(fromPropertyList: paths, format: .xml, options: 0) {
+            try? d.write(to: windowsFile, options: .atomic)
+        }
+    }
 
     static func key(_ url: URL) -> String { url.standardizedFileURL.resolvingSymlinksInPath().path }
 
@@ -92,7 +107,7 @@ enum Projects {
             var dir: ObjCBool = false
             return fm.fileExists(atPath: u.path, isDirectory: &dir) && dir.boolValue
         }
-        let saved = (d.stringArray(forKey: windowsKey) ?? []).map { URL(fileURLWithPath: $0) }.filter(isFolder)
+        let saved = savedWindows().map { URL(fileURLWithPath: $0) }.filter(isFolder)
         if !saved.isEmpty { return saved }
         if remembersLast, let last = d.url(forKey: "lastProject"), isFolder(last) { return [last] }
         return []
@@ -114,6 +129,6 @@ enum Projects {
 
     private static func persist() {
         guard !scripted, !quitting else { return }
-        UserDefaults.standard.set(entries.map(\.key), forKey: windowsKey)
+        saveWindows(entries.map(\.key))
     }
 }

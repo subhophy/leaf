@@ -2,7 +2,8 @@ import AppKit
 import SwiftUI
 
 /// The AppKit side of a project window: ties the window to its store (so it can be brought to
-/// the front, and the project closes with it) and gives the title the usual document behaviour.
+/// the front, and the project closes with it), keeps each project's window size and place, and
+/// gives the title the usual document behaviour.
 /// ⌘-click on the title shows the path menu (from the window's represented file), and a
 /// right-click or two-finger tap on the title shows Show in Finder, Copy Path and Open Project
 /// Folder. Double-clicks are left to the title bar.
@@ -25,6 +26,16 @@ struct WindowHooks: NSViewRepresentable {
         c.document = document
         c.attach(v.window)
         if let w = v.window, w.representedURL != document { w.representedURL = document }
+        if let w = v.window, let root = store.root { Self.rememberFrame(of: w, for: root) }
+    }
+
+    /// Each project's window comes back where and at the size it was last left.
+    @MainActor private static func rememberFrame(of w: NSWindow, for root: URL) {
+        guard !Projects.scripted else { return }           // test runs leave the saved frames alone
+        let name = "Project " + Projects.key(root)
+        guard w.frameAutosaveName != name else { return }
+        w.setFrameUsingName(name)
+        w.setFrameAutosaveName(name)
     }
 
     static func dismantleNSView(_ v: HookView, coordinator: Coordinator) { coordinator.detach() }
