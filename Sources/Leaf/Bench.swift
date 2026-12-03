@@ -262,20 +262,21 @@ final class Bench: NSObject {
             samples.append([CACurrentMediaTime() - t0, Self.footprintMB()])
         }
         // Least-squares slope of memory over time, in MB per minute.
-        let n = Double(samples.count)
-        let mx = samples.reduce(0) { $0 + $1[0] } / n, my = samples.reduce(0) { $0 + $1[1] } / n
-        let sxy = samples.reduce(0) { $0 + ($1[0] - mx) * ($1[1] - my) }
-        let sxx = samples.reduce(0) { $0 + ($1[0] - mx) * ($1[0] - mx) }
-        results["soak"] = [
-            "rounds": samples.count,
-            "seconds": CACurrentMediaTime() - t0,
-            "memory_mb_first": samples.first?[1] ?? 0,
-            "memory_mb_last": samples.last?[1] ?? 0,
-            "memory_mb_min": samples.map { $0[1] }.min() ?? 0,
-            "memory_mb_max": samples.map { $0[1] }.max() ?? 0,
-            "slope_mb_per_min": sxx > 0 ? 60 * sxy / sxx : 0,
-            "samples": samples.map { [($0[0] * 10).rounded() / 10, ($0[1] * 10).rounded() / 10] },
-        ]
+        let ts: [Double] = samples.map { $0[0] }, ms: [Double] = samples.map { $0[1] }
+        let n = Double(max(1, samples.count))
+        let mx: Double = ts.reduce(0, +) / n, my: Double = ms.reduce(0, +) / n
+        var sxy = 0.0, sxx = 0.0
+        for (t, m) in zip(ts, ms) { sxy += (t - mx) * (m - my); sxx += (t - mx) * (t - mx) }
+        var soak: [String: Any] = [:]
+        soak["rounds"] = samples.count
+        soak["seconds"] = CACurrentMediaTime() - t0
+        soak["memory_mb_first"] = ms.first ?? 0
+        soak["memory_mb_last"] = ms.last ?? 0
+        soak["memory_mb_min"] = ms.min() ?? 0
+        soak["memory_mb_max"] = ms.max() ?? 0
+        soak["slope_mb_per_min"] = sxx > 0 ? 60 * sxy / sxx : 0
+        soak["samples"] = zip(ts, ms).map { [($0 * 10).rounded() / 10, ($1 * 10).rounded() / 10] }
+        results["soak"] = soak
         restore()
         state("post"); try? await Task.sleep(for: .seconds(60))
         state("done")
