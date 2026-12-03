@@ -155,6 +155,14 @@ struct EditorView: NSViewRepresentable {
         tv.isAutomaticTextReplacementEnabled = false
         tv.isAutomaticSpellingCorrectionEnabled = false
         tv.isContinuousSpellCheckingEnabled = false
+        // No text checking at all (grammar, links, data detection, completion, inline predictions):
+        // it suits prose, not LaTeX, and its per-keystroke work grows with the paragraph.
+        tv.isGrammarCheckingEnabled = false
+        tv.isAutomaticLinkDetectionEnabled = false
+        tv.isAutomaticDataDetectionEnabled = false
+        tv.isAutomaticTextCompletionEnabled = false
+        tv.enabledTextCheckingTypes = 0
+        if #available(macOS 14.0, *) { tv.inlinePredictionType = .no }
         tv.textContainerInset = NSSize(width: 28, height: 12)     // the title bar's inset is on top of this
         // Search: the standard macOS find bar (Edit ▸ Find: ⌘F find, ⌥⌘F find & replace, ⌘G / ⇧⌘G
         // next / previous, ⌘E use selection), with matches highlighted as you type.
