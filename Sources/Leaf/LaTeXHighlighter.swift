@@ -37,7 +37,8 @@ final class LaTeXHighlighter {
         let attributes: (Theme) -> [NSAttributedString.Key: Any]
     }
 
-    private lazy var rules: [Rule] = {
+    /// Compiled once and shared by every window's editor.
+    private static let rules: [Rule] = {
         func re(_ p: String, _ o: NSRegularExpression.Options = []) -> NSRegularExpression {
             // Patterns are compile-time constants; a failure here is a programming error.
             try! NSRegularExpression(pattern: p, options: o)
@@ -111,7 +112,7 @@ final class LaTeXHighlighter {
         storage.beginEditing()
         storage.setAttributes([.font: theme.font, .foregroundColor: theme.text, .paragraphStyle: paragraphStyle],
                               range: range)
-        for rule in rules {
+        for rule in Self.rules {
             let attrs = rule.attributes(theme)
             rule.regex.enumerateMatches(in: string, range: range) { match, _, _ in
                 guard let m = match else { return }
