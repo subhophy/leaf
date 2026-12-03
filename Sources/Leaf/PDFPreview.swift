@@ -30,6 +30,7 @@ final class LeafPDFView: PDFView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        needsLayout = true                              // measure the title bar in the new window
         if let w = gestureWatcher { NSEvent.removeMonitor(w); gestureWatcher = nil }
         guard window != nil else { return }
         gestureWatcher = NSEvent.addLocalMonitorForEvents(matching: [.magnify, .smartMagnify]) { [weak self] e in
@@ -44,6 +45,64 @@ final class LeafPDFView: PDFView {
     }
 
     deinit { if let gestureWatcher { NSEvent.removeMonitor(gestureWatcher) } }
+
+    // MARK: Title bar
+
+    // Pages scroll up under the title bar, as text does in the editor, but at rest the first page
+    // starts below it, with its top edge in view: scrolling up settles there instead of snapping
+    // the edge back under the bar. PDFKit's scroll view doesn't make room for the title bar on its
+    // own, so it gets a top inset of exactly the part of this view the bar covers, measured again
+    // on every layout (window resizing, full screen, any page size or zoom).
+
+    var scrollView: NSScrollView? { documentView?.enclosingScrollView }
+
+    override func layout() {
+        super.layout()
+        fitUnderTitlebar()
+    }
+
+    func fitUnderTitlebar() {
+        guard let w = window, let sv = scrollView else { return }
+        let covered = max(0, convert(bounds, to: nil).maxY - w.contentLayoutRect.maxY)
+        guard sv.automaticallyAdjustsContentInsets || abs(sv.contentInsets.top - covered) > 0.5 else { return }
+        let clip = sv.contentView
+        let wasAtTop = abs(clip.bounds.origin.y - Self.topRest(of: clip).y) < 1
+        sv.automaticallyAdjustsContentInsets = false
+        var insets = sv.contentInsets
+        insets.top = covered
+        sv.contentInsets = insets
+        if wasAtTop { scrollToTop() }
+    }
+
+    /// Where the clip view settles at the very top, after the elastic edge lets go.
+    private static func topRest(of clip: NSClipView) -> NSPoint {
+        var b = clip.bounds
+        b.origin.y = clip.isFlipped ? -1e7 : 1e7
+        return clip.constrainBoundsRect(b).origin
+    }
+
+    func scrollToTop() {
+        guard let sv = scrollView else { return }
+        sv.contentView.scroll(to: Self.topRest(of: sv.contentView))
+        sv.reflectScrolledClipView(sv.contentView)
+    }
+
+    /// Scroll so that point `p` on `page` sits `fromTop` points below this view's top edge, as far
+    /// as the document's ends allow. Unlike `go(to:)`, this means the same thing however PDFKit
+    /// treats the title-bar inset.
+    func place(_ p: NSPoint, on page: PDFPage, fromTop: CGFloat) {
+        guard let sv = scrollView else { return }
+        let clip = sv.contentView
+        let target = NSPoint(x: bounds.midX, y: isFlipped ? bounds.minY + fromTop : bounds.maxY - fromTop)
+        let now = clip.convert(convert(p, from: page), from: self).y
+        let want = clip.convert(target, from: self).y
+        var b = clip.bounds
+        b.origin.y += now - want
+        let o = clip.constrainBoundsRect(b).origin
+        guard abs(o.y - clip.bounds.origin.y) > 0.25 else { return }
+        clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: o.y))
+        sv.reflectScrolledClipView(clip)
+    }
 }
 
 /// PDFKit view that reloads when `revision` changes, keeping the reader's page and zoom,
@@ -80,7 +139,7 @@ struct PDFPreview: NSViewRepresentable {
         }
     }
 
-    private func reloadIfNeeded(_ v: PDFView, _ c: Coordinator) {
+    private func reloadIfNeeded(_ v: LeafPDFView, _ c: Coordinator) {
         guard c.loadedRevision != revision || c.loadedURL != url else { return }
         c.loadedRevision = revision
         c.loadedURL = url
@@ -100,22 +159,36 @@ struct PDFPreview: NSViewRepresentable {
 
         v.document = doc
         if !wasAutoScaling { v.scaleFactor = scale }
-        guard let pageIndex, let page = doc.page(at: min(pageIndex, max(doc.pageCount - 1, 0))) else { return }
+        v.fitUnderTitlebar()
+        guard let pageIndex, let page = doc.page(at: min(pageIndex, max(doc.pageCount - 1, 0))) else {
+            // A first PDF opens at its top, with the first page's top edge below the title bar.
+            v.layoutDocumentView()
+            v.scrollToTop()
+            DispatchQueue.main.async { v.scrollToTop() }
+            return
+        }
         let destination = pointOnPage.map { PDFDestination(page: page, at: $0) }
-        func restore() { if let destination { v.go(to: destination) } else { v.go(to: page) } }
+        func restore() {
+            if let destination { v.go(to: destination) } else { v.go(to: page) }
+            // go(to:) puts the point at the top of the area it thinks is visible; put it back at
+            // the very spot it was (the view's top edge), so a reader at the top stays at the top.
+            if let pointOnPage { v.place(pointOnPage, on: page, fromTop: 1) }
+        }
         v.layoutDocumentView()
         restore()
         DispatchQueue.main.async(execute: restore)
     }
 
-    private func flash(_ target: SyncTeXTarget, in v: PDFView, coordinator: Coordinator) {
+    private func flash(_ target: SyncTeXTarget, in v: LeafPDFView, coordinator: Coordinator) {
         guard let page = v.document?.page(at: target.pageIndex) else { return }
         guard let first = target.rects.first else { v.go(to: page); return }   // e.g. a whole beamer slide
         let all = target.rects.reduce(first) { $0.union($1) }
-        // Centre the spot vertically: a destination's point is the top-left of the visible area.
+        // Centre the spot vertically in the part of the view below the title bar.
         let visibleHeight = v.bounds.height / max(v.scaleFactor, 0.01)
         v.go(to: PDFDestination(page: page, at: CGPoint(x: page.bounds(for: .mediaBox).minX,
                                                         y: all.midY + visibleHeight / 2)))
+        let inset = v.scrollView?.contentInsets.top ?? 0
+        v.place(CGPoint(x: all.midX, y: all.midY), on: page, fromTop: inset + (v.bounds.height - inset) / 2)
         // One highlight at a time: clear the previous jump's marks before showing this one.
         coordinator.marks.forEach { $0.page?.removeAnnotation($0) }
         let marks = target.rects.map { r -> PDFAnnotation in
