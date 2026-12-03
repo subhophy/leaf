@@ -1,8 +1,13 @@
-# Leaf
+<p align="center">
+  <img src="Resources/AppIcon.png" width="128" height="128" alt="Leaf app icon">
+</p>
 
-A quiet, native macOS editor for LaTeX that works fully offline and keeps your Overleaf projects in sync.
+<h1 align="center">Leaf</h1>
 
-*Vibe coded with [Claude](https://claude.ai) by Anthropic.*
+<p align="center">
+  A quiet, native macOS editor for LaTeX that works fully offline and keeps your Overleaf projects in sync.<br>
+  <em>Vibe coded with <a href="https://claude.ai">Claude</a> by Anthropic.</em>
+</p>
 
 <p align="center">
   <img src="docs/screenshots/leaf-light.png" width="49%" alt="Leaf, light theme: LaTeX source on the left, typeset PDF on the right">
@@ -96,10 +101,25 @@ NOTES     - make-app.sh prints "Built build/Leaf.app"; warnings about Swift 6 co
           - The app keeps per-project state in <project>/.leaf/ (build output, sync state, logs).
 ```
 
+## Three ways to work on a project
+
+1. **A local project, no Overleaf.** Choose *File ▸ New Project…* (⌘N) and give it a name: Leaf makes a folder
+   with a starter `main.tex` and opens it. Or open any folder you already have with ⌘O. Nothing leaves your Mac.
+2. **An existing Overleaf project.** Choose *File ▸ Open from Overleaf…* (⇧⌘O), sign in, then pick the project
+   and where to keep it. Leaf downloads it into a new folder and keeps the two in sync from then on.
+3. **A local project, new on Overleaf.** With the folder open, choose *File ▸ Put on Overleaf…*. Leaf creates
+   an Overleaf project with the same files and links the folder to it; it then syncs just like 2.
+
+**What syncs.** All of the project's files, text and images alike, in both directions: after you save, when
+the network returns, and on *Sync Now* (⇧⌘S). Leaf's own `.leaf/` folder (build output, sync state, logs),
+hidden files and LaTeX build debris (`.aux`, `.log`, …) stay on your Mac. A folder can also be linked to an
+existing Overleaf project in *Sync Settings…*; Leaf then asks about every file that differs between the two.
+
 ## Using Leaf
 
 | | |
 |---|---|
+| ⌘N / ⌥⌘N | New project / new file in the open project |
 | ⌘O / ⇧⌘O | Open a local folder / open a project from Overleaf |
 | ⌘B · ⇧⌘L | Typeset · show the LaTeX log |
 | ⌘‑click | Jump between source and PDF (either direction) |
@@ -122,8 +142,9 @@ Let $B$ be the file hashes (path → SHA‑256) at the last sync, $L$ the local 
 | otherwise | edited on both sides | hold $p$ and ask (diff, keep / take / merge) |
 
 The offline queue is implicit, $Q=\{p : L(p)\neq B(p)\}$, so it survives quitting or crashing with no journal.
-Merges use `diff3 -m` against the last synced text, kept in `.leaf/base/`; undecided conflicts wait in
-`.leaf/conflicts.json`. Failures back off exponentially (30 s … 30 min); an expired session or HTTP 429 pauses
+$B$ belongs to the project the folder is linked to: linking another one starts afresh with $B=\varnothing$,
+so that first sync can pull, upload or ask, but never delete. Merges use `diff3 -m` against the last synced
+text, kept in `.leaf/base/`; undecided conflicts wait in `.leaf/conflicts.json`. Failures back off exponentially (30 s … 30 min); an expired session or HTTP 429 pauses
 sync until you act. Every sync writes one line to `.leaf/sync.log`.
 
 **About the Overleaf connection.** Overleaf's Git bridge needs a paid plan, so Leaf talks to Overleaf the way its
