@@ -125,7 +125,7 @@ existing Overleaf project in *Sync Settings…*; Leaf then asks about every file
 | ⌘‑click | Jump between source and PDF (either direction) |
 | ⌘F · ⌘/ | Find & replace · comment or uncomment lines |
 | ⇧⌘S | Sync now |
-| ⌘+ ⌘− ⌘0 · ⌥⌘T · ⌘, | Text size · light/dark · settings (theme, font, transparency) |
+| ⌘+ ⌘− ⌘0 · ⌥⌘T · ⌘, | Text size · light/dark · settings (theme, background, font) |
 
 Right‑click a `.tex` file in the sidebar to make it the main file. Sync is set up in the toolbar's sync menu
 (*Sync Settings…*); without it Leaf is a purely local editor.

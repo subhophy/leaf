@@ -3,68 +3,37 @@ import SwiftUI
 struct ContentView: View {
     @EnvironmentObject var store: ProjectStore
     @State private var showSyncSettings = false
-    @AppStorage(EditorDefaults.theme) private var themeRaw = EditorThemeChoice.system.rawValue
     @AppStorage(EditorDefaults.font) private var fontRaw = EditorFontChoice.ibmPlexMono.rawValue
     @AppStorage(EditorDefaults.fontSize) private var fontSize = 14.0
-    @AppStorage(EditorDefaults.translucent) private var translucent = true
-    @AppStorage(EditorDefaults.transparency) private var transparency = 0.5
-    @Environment(\.colorScheme) private var scheme
-
-    /// The editor theme's colour: part see-through over the blurred desktop when translucent.
-    @ViewBuilder private var paneBackground: some View {
-        if translucent && WindowBlur.available {
-            // The theme colour, part see-through, over the desktop blurred by
-            // the window server: more transparent means a stronger blur, so
-            // text stays legible (radius 24 … 64 pt).
-            Color(nsColor: palette.background).opacity(1 - 0.75 * transparency)
-                .ignoresSafeArea()
-        } else if translucent {
-            // the theme's colour, part see-through, over a standard material
-            ZStack {
-                // fading the material lets the plain desktop through: at 1 only
-                // 15% of the frosting is left
-                MaterialBackground(dark: palette.isDark, opacity: 1 - 0.85 * transparency)
-                // The theme colour grows as the frosting fades, so faint colours
-                // (comments, braces) keep some contrast over a busy wallpaper.
-                Color(nsColor: palette.background).opacity(0.08 + 0.3 * transparency)
-            }
-            .ignoresSafeArea()
-        } else {
-            Color(nsColor: palette.background)
-        }
-    }
-
-    private var palette: EditorPalette {
-        (EditorThemeChoice(rawValue: themeRaw) ?? .system).palette(for: scheme)
-    }
+    private var settings = LookSettings()
 
     var body: some View {
         Group {
             if store.root == nil { EmptyStateView() } else { workspace }
         }
         .frame(minWidth: 900, minHeight: 560)
-        .background(WindowClearBackground(clear: translucent, blur: Int(24 + 40 * transparency)))
+        .background(WindowClearBackground(look: settings.look))
         // With the toolbar see-through, the title, toolbar items and sidebar sit over the editor,
         // so the window takes the editor theme's light or dark appearance and the system colours
         // (title text, glass, vibrancy) adapt to it. "Match System" leaves it to macOS.
-        .preferredColorScheme(EditorThemeChoice(rawValue: themeRaw) == .system ? nil
-                              : (palette.isDark ? .dark : .light))
+        .preferredColorScheme(settings.look.colorScheme)
         .sheet(isPresented: $showSyncSettings) { SyncSettingsView().environmentObject(store) }
         .sheet(isPresented: $store.showOverleafPicker) { OverleafProjectsView().environmentObject(store) }
     }
 
     private var workspace: some View {
-        NavigationSplitView {
+        let look = settings.look
+        return NavigationSplitView {
             FileSidebar()
                 .navigationSplitViewColumnWidth(min: 180, ideal: 220, max: 320)
         } detail: {
             SplitPane {
                 VStack(spacing: 0) {
                     EditorView(text: $store.text, jumpToLine: $store.jumpToLine,
-                               palette: translucent ? palette.forGlass() : palette,
+                               palette: look.palette,
                                font: EditorFontChoice(rawValue: fontRaw) ?? .ibmPlexMono,
                                fontSize: CGFloat(fontSize),
-                               translucent: translucent,
+                               translucent: look.isClear,
                                onCommandClick: { store.forwardSearch(line: $0) })
                     if !store.issues.isEmpty { IssuesBar() }
                 }
@@ -100,9 +69,9 @@ struct ContentView: View {
             // One surface behind both panes (the PDF's surround is see-through), so the window's
             // edge and corners are drawn over the same backing everywhere and the divider is just
             // a hairline on it.
-            .background { paneBackground.ignoresSafeArea() }
+            .background { PaneBackground(look: look).ignoresSafeArea() }
             // Text and pages scroll under the title bar; frost it so the controls stay clear.
-            .overlay { TitlebarScrim(tint: palette.background, dark: palette.isDark).ignoresSafeArea() }
+            .overlay { TitlebarScrim(tint: look.palette.background, dark: look.palette.isDark).ignoresSafeArea() }
             .overlay { TitlebarDragArea().ignoresSafeArea(.container, edges: .top) }
         }
         .transparentToolbar()
@@ -124,19 +93,12 @@ struct ContentView: View {
                     ForEach(TeXEngine.allCases) { Text($0.rawValue).tag($0) }
                 }
                 Divider()
-                Picker("Theme", selection: $themeRaw) {
-                    ForEach(EditorThemeChoice.allCases) { Text($0.label).tag($0.rawValue) }
+                Picker("Theme", selection: settings.theme) {
+                    ForEach(EditorThemeChoice.allCases) { Text($0.label).tag($0) }
                 }
+                LookControls.backgroundPicker(settings)
                 Picker("Font", selection: $fontRaw) {
                     ForEach(EditorFontChoice.allCases.filter(\.isAvailable)) { Text($0.family).tag($0.rawValue) }
-                }
-                Toggle("Translucent Background", isOn: $translucent)
-                if translucent {
-                    Picker("Transparency", selection: $transparency) {
-                        Text("Frosted").tag(0.0)
-                        Text("Light").tag(0.5)
-                        Text("Clear").tag(0.9)
-                    }
                 }
                 Divider()
                 Button("Show Log") { store.showLog = true }

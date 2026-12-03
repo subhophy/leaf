@@ -49,13 +49,93 @@ struct EditorPalette: Equatable {
         comment: hex(0x6B6F76), heading: hex(0xF2F2EE),
         selection: hex(0x34445E), cursor: hex(0xE8E8E3))
 
-    /// Over a see-through background the faint colours (comments, braces) lose contrast:
-    /// pull them 40% of the way toward the text colour.
-    func forGlass() -> EditorPalette {
-        func mix(_ c: NSColor) -> NSColor { c.blended(withFraction: 0.4, of: text) ?? c }
-        return EditorPalette(name: name + "-glass", isDark: isDark, background: background, text: text,
+    /// The faint colours (comments, braces) pulled `fraction` of the way toward the text colour:
+    /// for a see-through background, where they lose contrast, and for Increase Contrast.
+    func emphasized(_ fraction: CGFloat) -> EditorPalette {
+        guard fraction > 0 else { return self }
+        func mix(_ c: NSColor) -> NSColor { c.blended(withFraction: fraction, of: text) ?? c }
+        return EditorPalette(name: "\(name)+\(fraction)", isDark: isDark, background: background, text: text,
                              command: command, environment: environment, math: math, brace: mix(brace),
                              comment: mix(comment), heading: heading, selection: selection, cursor: cursor)
+    }
+}
+
+// MARK: - Background and the resolved look
+
+/// How much of the desktop shows through the editor and PDF panes.
+enum EditorBackground: String, CaseIterable, Identifiable {
+    case opaque, frosted, light, clear
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .opaque: return "Opaque"
+        case .frosted: return "Frosted"
+        case .light: return "Light"
+        case .clear: return "Clear"
+        }
+    }
+    /// 0 … 1: how see-through the panes are; nil when opaque.
+    var transparency: Double? {
+        switch self {
+        case .opaque: return nil
+        case .frosted: return 0.2
+        case .light: return 0.5
+        case .clear: return 0.9
+        }
+    }
+}
+
+/// Everything the window's look depends on, worked out in one place from the two settings and
+/// the system: light or dark, Reduce Transparency, Increase Contrast. Every surface (editor,
+/// PDF side, title bar band, window) draws from this, so no combination can disagree.
+struct Look: Equatable {
+    let palette: EditorPalette
+    /// How see-through the panes are, 0 … 1; nil when they are opaque.
+    let transparency: Double?
+    /// What the window asks of the system's appearance; nil follows macOS.
+    let colorScheme: ColorScheme?
+    /// The background setting is overridden by Reduce Transparency or Increase Contrast.
+    let overridden: Bool
+
+    var isClear: Bool { transparency != nil }
+
+    /// The window server's blur of the desktop behind the window: stronger as more shows through,
+    /// so text stays legible (24 … 64 pt).
+    var blurRadius: Int { transparency.map { Int(24 + 40 * $0) } ?? 0 }
+
+    init(theme: EditorThemeChoice, background: EditorBackground, scheme: ColorScheme,
+         reduceTransparency: Bool, increaseContrast: Bool) {
+        let base = theme.palette(for: scheme)
+        overridden = background != .opaque && (reduceTransparency || increaseContrast)
+        transparency = overridden ? nil : background.transparency
+        palette = base.emphasized(increaseContrast ? 0.6 : transparency == nil ? 0 : 0.4)
+        colorScheme = theme == .system ? nil : (base.isDark ? .dark : .light)
+    }
+}
+
+/// The look settings and the system state they combine with, for any view that needs them.
+/// The settings live in UserDefaults under `EditorDefaults` keys; this is the only reader.
+struct LookSettings: DynamicProperty {
+    @AppStorage(EditorDefaults.theme) private var themeRaw = EditorThemeChoice.system.rawValue
+    @AppStorage(EditorDefaults.background) private var backgroundRaw = EditorBackground.light.rawValue
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var theme: Binding<EditorThemeChoice> {
+        Binding(get: { EditorThemeChoice(rawValue: themeRaw) ?? .system }, set: { themeRaw = $0.rawValue })
+    }
+    var background: Binding<EditorBackground> {
+        Binding(get: { EditorBackground(rawValue: backgroundRaw) ?? .light }, set: { backgroundRaw = $0.rawValue })
+    }
+    var look: Look {
+        Look(theme: theme.wrappedValue, background: background.wrappedValue, scheme: scheme,
+             reduceTransparency: reduceTransparency, increaseContrast: contrast == .increased)
+    }
+    /// Why the background setting isn't in effect, if it isn't.
+    var overrideNote: String? {
+        guard look.overridden else { return nil }
+        return reduceTransparency ? "Opaque while Reduce Transparency is on" : "Opaque while Increase Contrast is on"
     }
 }
 
@@ -118,10 +198,20 @@ enum EditorDefaults {
     static let theme = "editorTheme"
     static let font = "editorFont"
     static let fontSize = "editorFontSize"
-    /// Editor background: the theme's colour over a standard macOS material (true) or opaque.
-    static let translucent = "editorTranslucent"
-    /// 0 = frosted material only … 1 = almost clear: how much of the desktop shows unblurred.
-    static let transparency = "editorTransparency"
+    /// An `EditorBackground`: opaque, frosted, light or clear.
+    static let background = "editorBackground"
+
+    /// Earlier builds kept an on/off switch and a 0…1 amount; fold them into `background` once.
+    static func migrate(_ d: UserDefaults = .standard) {
+        defer { d.removeObject(forKey: "editorTranslucent"); d.removeObject(forKey: "editorTransparency") }
+        guard d.object(forKey: background) == nil,
+              d.object(forKey: "editorTranslucent") != nil || d.object(forKey: "editorTransparency") != nil
+        else { return }
+        let on = d.object(forKey: "editorTranslucent") as? Bool ?? true
+        let t = d.object(forKey: "editorTransparency") as? Double ?? 0.5
+        let level: EditorBackground = !on ? .opaque : t < 0.35 ? .frosted : t < 0.7 ? .light : .clear
+        d.set(level.rawValue, forKey: background)
+    }
 }
 
 /// Title bar with no backing of its own and no system scroll-edge treatment, so the area under
@@ -244,18 +334,43 @@ enum WindowBlur {
     }
 }
 
-/// Makes the hosting window non-opaque while `clear` is on, so views that draw nothing (or are
-/// partly transparent) show the desktop behind the window, blurred by `blur` points.
+/// Makes the hosting window non-opaque while the look is see-through, so views that draw nothing
+/// (or are partly transparent) show the desktop behind the window, blurred by the look's radius.
 struct WindowClearBackground: NSViewRepresentable {
-    var clear: Bool
-    var blur: Int = 0
+    var look: Look
     func makeNSView(context: Context) -> NSView { NSView() }
     func updateNSView(_ v: NSView, context: Context) {
+        let clear = look.isClear, radius = WindowBlur.available ? look.blurRadius : 0
         DispatchQueue.main.async {                       // the window is attached after creation
             guard let w = v.window else { return }
             w.isOpaque = !clear
             w.backgroundColor = clear ? .clear : .windowBackgroundColor
-            WindowBlur.set(w, radius: clear ? blur : 0)
+            WindowBlur.set(w, radius: radius)
+        }
+    }
+}
+
+/// The one surface behind both panes: the theme's colour, part see-through over the blurred
+/// desktop when the look is clear. Without the window server's blur, a standard material
+/// stands in for it.
+struct PaneBackground: View {
+    var look: Look
+
+    var body: some View {
+        let colour = Color(nsColor: look.palette.background)
+        if let t = look.transparency {
+            if WindowBlur.available {
+                colour.opacity(1 - 0.75 * t)
+            } else {
+                ZStack {
+                    // Fading the material lets the plain desktop through; the theme colour grows as
+                    // the frosting fades, so faint colours keep some contrast over a busy wallpaper.
+                    MaterialBackground(dark: look.palette.isDark, opacity: 1 - 0.85 * t)
+                    colour.opacity(0.08 + 0.3 * t)
+                }
+            }
+        } else {
+            colour
         }
     }
 }
@@ -273,7 +388,7 @@ struct MaterialBackground: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSVisualEffectView {
         let v = NSVisualEffectView()
-        v.state = .followsWindowActiveState
+        v.state = .active                // the same in background windows as in the key window
         return v
     }
 
@@ -308,21 +423,16 @@ extension View {
 
 /// Settings window (⌘,).
 struct SettingsView: View {
-    @AppStorage(EditorDefaults.theme) private var theme = EditorThemeChoice.system.rawValue
+    private var settings = LookSettings()
     @AppStorage(EditorDefaults.font) private var font = EditorFontChoice.ibmPlexMono.rawValue
     @AppStorage(EditorDefaults.fontSize) private var fontSize = 14.0
-    @AppStorage(EditorDefaults.translucent) private var translucent = true
-    @AppStorage(EditorDefaults.transparency) private var transparency = 0.5
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         Form {
-            Toggle("Translucent background", isOn: $translucent)
-            Slider(value: $transparency, in: 0...1) { Text("Transparency") }
-                .disabled(!translucent)
-            Picker("Theme", selection: $theme) {
-                ForEach(EditorThemeChoice.allCases) { Text($0.label).tag($0.rawValue) }
+            Picker("Theme", selection: settings.theme) {
+                ForEach(EditorThemeChoice.allCases) { Text($0.label).tag($0) }
             }
+            LookControls.backgroundPicker(settings)
             Picker("Font", selection: $font) {
                 ForEach(EditorFontChoice.allCases.filter(\.isAvailable)) { f in
                     Text(f.family).font(Font(f.font(size: 13) as CTFont)).tag(f.rawValue)
@@ -340,12 +450,23 @@ struct SettingsView: View {
 
     private var preview: some View {
         let choice = EditorFontChoice(rawValue: font) ?? .ibmPlexMono
-        let palette = (EditorThemeChoice(rawValue: theme) ?? .system).palette(for: scheme)
+        let palette = settings.look.palette
         return Text(#"\begin{equation} \hat H\,\psi = E\,\psi \end{equation} % preview"#)
             .font(Font(choice.font(size: fontSize) as CTFont))
             .foregroundStyle(Color(nsColor: palette.text))
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(nsColor: palette.background), in: RoundedRectangle(cornerRadius: 6))
+    }
+}
+
+/// The background control, the same in the toolbar menu and in Settings.
+enum LookControls {
+    @ViewBuilder static func backgroundPicker(_ settings: LookSettings) -> some View {
+        Picker("Background", selection: settings.background) {
+            ForEach(EditorBackground.allCases) { Text($0.label).tag($0) }
+        }
+        .disabled(settings.look.overridden)
+        if let note = settings.overrideNote { Text(note).font(.caption).foregroundStyle(.secondary) }
     }
 }
