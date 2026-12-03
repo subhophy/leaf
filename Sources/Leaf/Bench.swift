@@ -35,16 +35,31 @@ final class Bench: NSObject {
         try? await Task.sleep(for: .seconds(4))                  // let the first typeset settle
         let window = tv.window!
 
-        results["idle"] = await idle(seconds: 10)
+        results["idle"] = await phase("idle") { await self.idle(seconds: 10) }
         results["memory_mb_after_launch"] = Self.footprintMB()
 
         // Scroll each pane at a steady 15 pt per frame, bouncing between its ends.
-        results["scroll_editor"] = await scroll(tv.enclosingScrollView, in: window, seconds: 6)
-        results["scroll_pdf"] = await scroll(pdf.documentView?.enclosingScrollView, in: window, seconds: 6)
-        results["typing"] = await type(into: tv, keystrokes: 300)
-        results["idle_after"] = await idle(seconds: 5)
+        results["scroll_editor"] = await phase("scroll_editor") {
+            await self.scroll(tv.enclosingScrollView, in: window, seconds: 6)
+        }
+        results["scroll_pdf"] = await phase("scroll_pdf") {
+            await self.scroll(pdf.documentView?.enclosingScrollView, in: window, seconds: 6)
+        }
+        results["typing"] = await phase("typing") { await self.type(into: tv, keystrokes: 300) }
+        results["idle_after"] = await phase("idle_after") { await self.idle(seconds: 5) }
         results["memory_mb_end"] = Self.footprintMB()
+        results["phases_unix_s"] = phases
         finish(nil)
+    }
+
+    /// Wall-clock start and end of each phase, so outside samplers (WindowServer CPU, GPU) can be
+    /// lined up with them.
+    private var phases: [String: [Double]] = [:]
+    private func phase<T>(_ name: String, _ body: () async -> T) async -> T {
+        let t0 = Date().timeIntervalSince1970
+        let r = await body()
+        phases[name] = [t0, Date().timeIntervalSince1970]
+        return r
     }
 
     private func finish(_ error: String?) {
