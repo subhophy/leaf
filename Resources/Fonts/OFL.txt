@@ -1,4 +1,9 @@
-Copyright © 2017 IBM Corp. with Reserved Font Name "Plex"
+IBM Plex Mono: Copyright © 2017 IBM Corp. with Reserved Font Name "Plex"
+JetBrains Mono: Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
+Fira Code: Copyright 2014-2020 The Fira Code Project Authors (https://github.com/tonsky/FiraCode)
+Source Code Pro: Copyright 2010-2023 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'
+
+All four fonts are included unmodified.
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 
