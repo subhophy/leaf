@@ -164,8 +164,8 @@ Deleting files on Overleaf isn't supported yet.
 
 ## Colors
 
-Six color schemes, each light and dark: Leaf's own, Solarized, Nord, Catppuccin (Latte and Mocha), GitHub
-and Gruvbox. Every color is then checked against the background it sits on, as the pane looks over the
+Seven color schemes, each light and dark: Leaf's own, Postcard (soft pastels: dusty pink, mint, salmon,
+mustard and powder blue), Solarized, Nord, Catppuccin (Latte and Mocha), GitHub and Gruvbox. Every color is then checked against the background it sits on, as the pane looks over the
 desktop: body text needs a contrast of at least 7:1 and everything else, comments included, 4.5:1 (WCAG 2).
 A color that falls short is made darker or lighter in OKLCH, keeping its hue. On *Opaque* and *Frosted* this
 holds over any desktop. *Light* and *Clear* show so much of the desktop that no color can be legible over
@@ -173,7 +173,7 @@ every one, so there it holds from a mid-to-dark grey desktop up (light themes) o
 There is a ceiling too: in dark themes no color is brighter than about #E6E6E6 or very saturated, and light
 text is drawn without font smoothing, so letters don't seem to glow on a dark or see‑through pane.
 
-The schemes' colors come from their published palettes, all under the MIT license:
+Leaf and Postcard are Leaf's own. The other schemes' colors come from their published palettes, all under the MIT license:
 [Solarized](https://github.com/altercation/solarized) by Ethan Schoonover,
 [Nord](https://github.com/nordtheme/nord) by Arctic Ice Studio and Sven Greb,
 [Catppuccin](https://github.com/catppuccin/catppuccin) by the Catppuccin organisation,

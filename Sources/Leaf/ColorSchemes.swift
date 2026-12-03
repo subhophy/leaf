@@ -1,17 +1,18 @@
 import AppKit
 
-/// The editor's colour schemes, each in a light and a dark variant. Apart from Leaf's own, the
-/// colours come from each scheme's published palette (all under the MIT licence; credited in
-/// the README) and are mapped to LaTeX: commands, environment names, maths, braces, comments
-/// and section headings. Every scheme then goes through the same contrast check (`Contrast`), so
+/// The editor's colour schemes, each in a light and a dark variant. Apart from Leaf's own two
+/// (Leaf and Postcard), the colours come from each scheme's published palette (all under the MIT
+/// licence; credited in the README) and are mapped to LaTeX: commands, environment names, maths,
+/// braces, comments and section headings. Every scheme then goes through the same contrast check (`Contrast`), so
 /// colours a scheme draws faintly (Nord's comments, say) are made legible on every background.
 enum EditorColors: String, CaseIterable, Identifiable {
-    case leaf, solarized, nord, catppuccin, github, gruvbox
+    case leaf, postcard, solarized, nord, catppuccin, github, gruvbox
     var id: String { rawValue }
 
     var label: String {
         switch self {
         case .leaf: return "Leaf"
+        case .postcard: return "Postcard"
         case .solarized: return "Solarized"
         case .nord: return "Nord"
         case .catppuccin: return "Catppuccin"
@@ -24,6 +25,8 @@ enum EditorColors: String, CaseIterable, Identifiable {
         switch (self, dark) {
         case (.leaf, false): return .paper
         case (.leaf, true): return .graphite
+        case (.postcard, false): return Self.postcardLight
+        case (.postcard, true): return Self.postcardDark
         case (.solarized, false): return Self.solarizedLight
         case (.solarized, true): return Self.solarizedDark
         case (.nord, false): return Self.nordLight
@@ -38,6 +41,22 @@ enum EditorColors: String, CaseIterable, Identifiable {
     }
 
     private static let hex = EditorPalette.hex
+
+    // Postcard, Leaf's own soft pastels: dusty pink, mint, salmon, mustard and powder blue. The dark
+    // variant shows them as they are on dusk plum; the light one puts the same pastels on blush
+    // paper, where the contrast check deepens them into dusty mid-tones of the same hues.
+    private static let postcardLight = EditorPalette(
+        name: "postcard-light", isDark: false,
+        background: hex(0xF8E8E3, 1), text: hex(0x4A3A40, 1), command: hex(0xF2A7B5, 1),
+        environment: hex(0xA8D8C0, 1), math: hex(0xF6B49A, 1), brace: hex(0xE6C27A, 1),
+        comment: hex(0x9DB8D6, 1), heading: hex(0x3A2B31, 1),
+        selection: hex(0xD6E4F0, 1), cursor: hex(0xC46A7A, 1))
+    private static let postcardDark = EditorPalette(
+        name: "postcard-dark", isDark: true,
+        background: hex(0x2A2630, 1), text: hex(0xEDE3DA, 1), command: hex(0xF2A7B5, 1),
+        environment: hex(0xA8D8C0, 1), math: hex(0xF6B49A, 1), brace: hex(0xE6C27A, 1),
+        comment: hex(0x9DB8D6, 1), heading: hex(0xF6D8DC, 1),
+        selection: hex(0x4A4058, 1), cursor: hex(0xF2A7B5, 1))
 
     // Solarized (Ethan Schoonover). base03…base3 and the eight accents.
     private static let solarizedLight = EditorPalette(

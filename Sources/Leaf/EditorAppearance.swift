@@ -206,7 +206,7 @@ enum BundledFonts {
 
 enum EditorDefaults {
     static let theme = "editorTheme"
-    /// An `EditorColors` scheme: leaf, solarized, nord, catppuccin, github or gruvbox.
+    /// An `EditorColors` scheme: leaf, postcard, solarized, nord, catppuccin, github or gruvbox.
     static let colors = "editorColors"
     static let font = "editorFont"
     static let fontSize = "editorFontSize"
