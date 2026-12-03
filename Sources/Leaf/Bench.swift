@@ -2,6 +2,7 @@ import AppKit
 import Darwin
 import PDFKit
 import QuartzCore
+import SwiftUI
 
 /// `open Leaf.app --args -LeafOpenProject <copy> -LeafTypesetOnOpen YES -LeafBench <out.json>`
 ///
@@ -30,6 +31,7 @@ final class Bench: NSObject {
         // Launch: from process start until the window shows the editor with its file.
         guard let tv = await poll(timeout: 30, { self.textView() }) else { return finish("no editor") }
         results["launch_to_editor_ms"] = Self.processAge() * 1000
+        results["contrast"] = Self.contrastTable()
         guard let pdf = await poll(timeout: 120, { self.pdfView().flatMap { $0.document == nil ? nil : $0 } })
         else { return finish("no PDF (typesetting failed?)") }
         try? await Task.sleep(for: .seconds(4))                  // let the first typeset settle
@@ -201,7 +203,7 @@ final class Bench: NSObject {
             state("idle-\(n)")
             m["idle"] = await idle(seconds: 8)
             state("typing-\(n)")
-            m["typing"] = await type(into: tv, keystrokes: 400)
+            m["typing"] = await type(into: tv, keystrokes: 400, freshParagraph: true)
             state("scrolling-\(n)")
             m["scroll_editor"] = await scroll(tv.enclosingScrollView, in: w, seconds: 4)
             m["scroll_pdf"] = await scroll(pdf.documentView?.enclosingScrollView, in: w, seconds: 4)
@@ -266,10 +268,34 @@ final class Bench: NSObject {
         try? await Task.sleep(for: .seconds(10))
         r["closed_windows_released"] = "\(released)/\(opened.count)"
         r["closed_windows_released_after_10s"] = "\(closed.filter { $0() == nil }.count)/\(opened.count)"
+        r["closed_windows_kept"] = closed.indices.filter { closed[$0]() != nil }.map { $0 + 1 }   // 1 = first closed
         r["windows_after_close"] = visibleWindows()
         r["stores_after_close"] = Projects.stores.count
         r["memory_mb_after_close"] = Self.footprintMB()
         return r
+    }
+
+    /// Contrast of every syntax colour, for each theme and background, over a white, mid-grey and
+    /// black desktop: "comment": [white, grey, black].
+    private static func contrastTable() -> [String: Any] {
+        var table: [String: Any] = [:]
+        for (theme, scheme) in [(EditorThemeChoice.light, ColorScheme.light), (.dark, .dark)] {
+            for bg in EditorBackground.allCases {
+                let look = Look(theme: theme, background: bg, scheme: scheme, reduceTransparency: false, increaseContrast: false)
+                let p = look.palette
+                var row: [String: [Double]] = [:]
+                let colours: [(String, NSColor)] = [("text", p.text), ("heading", p.heading), ("command", p.command),
+                    ("environment", p.environment), ("math", p.math), ("brace", p.brace), ("comment", p.comment)]
+                for (name, c) in colours {
+                    let y = Contrast.luminance(c)
+                    row[name] = [1.0, 0.5, 0.0].map { d in
+                        (Contrast.ratio(y, Contrast.backdropLuminance(p.background, alpha: look.paneOpacity, desktop: d)) * 10).rounded() / 10
+                    }
+                }
+                table["\(theme.rawValue)-\(bg.rawValue)"] = row
+            }
+        }
+        return table
     }
 
     /// CPU use of this process while nothing happens.
@@ -292,13 +318,16 @@ final class Bench: NSObject {
         }
     }
 
-    private func type(into tv: NSTextView, keystrokes: Int) async -> [String: Any] {
+    private func type(into tv: NSTextView, keystrokes: Int, freshParagraph: Bool = false) async -> [String: Any] {
         // Type at the end of the middle line: commands, braces and maths, as LaTeX is written.
         let ns = tv.string as NSString
         var lines = 0, loc = 0
         while lines < 30, loc < ns.length { loc = NSMaxRange(ns.lineRange(for: NSRange(location: loc, length: 0))); lines += 1 }
         tv.window?.makeFirstResponder(tv)
         tv.setSelectedRange(NSRange(location: max(0, loc - 1), length: 0))
+        // A new paragraph each time, so that repeated runs measure the same work (the highlighter
+        // repaints the edited paragraph, which would otherwise grow from run to run).
+        if freshParagraph { tv.insertText("\n\n", replacementRange: tv.selectedRange()) }
         tv.scrollRangeToVisible(tv.selectedRange())
         let sample = Array(#" \alpha_{n} + \frac{1}{2}\hbar\omega % note"#)
         var i = 0
