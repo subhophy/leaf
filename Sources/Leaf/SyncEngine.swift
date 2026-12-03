@@ -11,12 +11,14 @@ enum Snapshot {
         guard let e = FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys,
                                                      options: [.skipsHiddenFiles]) else { return [] }
         var out: [String] = []
-        let prefix = root.standardizedFileURL.path + "/"
+        let prefix = root.standardizedFileURL.path + "/"           // the usual spelling: no syscalls
         for case let url as URL in e {
             let values = try? url.resourceValues(forKeys: Set(keys))
             if FileNode.isHidden(url) { if values?.isDirectory == true { e.skipDescendants() }; continue }
             guard values?.isRegularFile == true else { continue }
-            let rel = url.standardizedFileURL.path.replacingOccurrences(of: prefix, with: "")
+            let p = url.standardizedFileURL.path
+            guard let rel = p.hasPrefix(prefix) ? String(p.dropFirst(prefix.count)) : url.path(inside: root)
+            else { continue }
             if rel.contains(SyncEngine.conflictMarker) { continue }   // copies made by older Leaf builds
             out.append(rel)
         }

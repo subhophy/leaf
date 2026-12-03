@@ -53,3 +53,17 @@ struct FileNode: Identifiable, Hashable {
         return FileNode(url: url, children: kids)
     }
 }
+
+extension URL {
+    /// This file's "/"-separated path inside `root`, or nil if it lies outside. Both sides are
+    /// compared with symlinks resolved, so a project opened as /tmp/p and a file listed as
+    /// /private/tmp/p/main.tex still match. A file that doesn't exist yet is placed by its folder.
+    func path(inside root: URL) -> String? {
+        func real(_ u: URL) -> [String] { u.standardizedFileURL.resolvingSymlinksInPath().pathComponents }
+        let base = real(root)
+        let me = FileManager.default.fileExists(atPath: path) ? real(self)
+            : real(deletingLastPathComponent()) + [lastPathComponent]
+        guard me.count > base.count, Array(me.prefix(base.count)) == base else { return nil }
+        return me.dropFirst(base.count).joined(separator: "/")
+    }
+}

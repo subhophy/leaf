@@ -23,7 +23,7 @@ enum SyncTeX {
     /// Source line → PDF location. Needs the `.synctex.gz` next to the PDF (we compile with -synctex=1).
     static func forward(file: URL, line: Int, column: Int = 0, pdf: URL, root: URL,
                         pageHeight: (Int) -> CGFloat?) async -> SyncTeXTarget? {
-        let rel = file.path.replacingOccurrences(of: root.path + "/", with: "")
+        let rel = file.path(inside: root) ?? file.lastPathComponent
         // synctex matches the input name as TeX recorded it; try the absolute path, then relative forms.
         for name in [file.path, rel, "./" + rel] {
             let r = await Shell.run("synctex", ["view", "-i", "\(line):\(column):\(name)", "-o", pdf.path], cwd: root)
@@ -57,10 +57,7 @@ enum SyncTeX {
             .standardizedFileURL.resolvingSymlinksInPath()
         // Map back under `root` as the app spells it (e.g. /tmp vs /private/tmp), so the same
         // file isn't opened twice under two names.
-        let realRoot = root.standardizedFileURL.resolvingSymlinksInPath().path + "/"
-        if url.path.hasPrefix(realRoot) {
-            url = root.appendingPathComponent(String(url.path.dropFirst(realRoot.count)))
-        }
+        if let rel = url.path(inside: root) { url = root.appendingPathComponent(rel) }
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         return (url, line)
     }

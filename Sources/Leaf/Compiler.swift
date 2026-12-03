@@ -50,7 +50,7 @@ enum Compiler {
         let outDir = root.appendingPathComponent(buildDirName)
         try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
 
-        let relMain = main.path.replacingOccurrences(of: root.path + "/", with: "")
+        let relMain = main.path(inside: root) ?? main.path
         let result = await Shell.run("latexmk", [
             engine.latexmkFlag,
             "-interaction=nonstopmode",
@@ -75,7 +75,7 @@ enum Compiler {
         // next to the .tex silently replaces the bibliography Leaf just built.
         let strayBbl = main.deletingPathExtension().appendingPathExtension("bbl")
         if FileManager.default.fileExists(atPath: strayBbl.path) {
-            issues.insert(CompileIssue(file: strayBbl.path.replacingOccurrences(of: root.path + "/", with: ""), line: 0,
+            issues.insert(CompileIssue(file: strayBbl.path(inside: root) ?? strayBbl.lastPathComponent, line: 0,
                                        message: "An old \(strayBbl.lastPathComponent) next to your .tex overrides "
                                               + "the bibliography Leaf builds. Rename or delete it to see your references."),
                           at: 0)
