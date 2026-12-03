@@ -202,15 +202,19 @@ enum EditorDefaults {
     static let background = "editorBackground"
 
     /// Earlier builds kept an on/off switch and a 0…1 amount; fold them into `background` once.
+    /// Only the saved settings are read and written, never values passed as launch arguments.
     static func migrate(_ d: UserDefaults = .standard) {
-        defer { d.removeObject(forKey: "editorTranslucent"); d.removeObject(forKey: "editorTransparency") }
-        guard d.object(forKey: background) == nil,
-              d.object(forKey: "editorTranslucent") != nil || d.object(forKey: "editorTransparency") != nil
-        else { return }
-        let on = d.object(forKey: "editorTranslucent") as? Bool ?? true
-        let t = d.object(forKey: "editorTransparency") as? Double ?? 0.5
-        let level: EditorBackground = !on ? .opaque : t < 0.35 ? .frosted : t < 0.7 ? .light : .clear
-        d.set(level.rawValue, forKey: background)
+        let old = ["editorTranslucent", "editorTransparency"]
+        guard let id = Bundle.main.bundleIdentifier, var saved = d.persistentDomain(forName: id),
+              old.contains(where: { saved[$0] != nil }) else { return }
+        if saved[background] == nil {
+            let on = saved[old[0]] as? Bool ?? true
+            let t = saved[old[1]] as? Double ?? 0.5
+            let level: EditorBackground = !on ? .opaque : t < 0.35 ? .frosted : t < 0.7 ? .light : .clear
+            saved[background] = level.rawValue
+        }
+        old.forEach { saved[$0] = nil }
+        d.setPersistentDomain(saved, forName: id)
     }
 }
 
@@ -227,88 +231,66 @@ struct TitlebarClear: NSViewRepresentable {
     }
 }
 
-/// Frosting under the title bar's controls (traffic lights, toolbar buttons, title) where the
-/// panes run beneath it: the content behind is blurred and washed with the editor's own colour,
-/// then fades out just below the bar, like macOS 26's scroll edge effect. It sizes itself to
-/// the window's title bar, so it follows the toolbar style and full screen. It takes no clicks,
-/// so the title bar still drags the window.
-struct TitlebarScrim: NSViewRepresentable {
-    /// The editor theme's background colour.
-    var tint: NSColor
-    var dark: Bool
+/// Fades the panes' content out under the title bar, so text and pages scrolled up there never
+/// collide with the traffic lights, toolbar buttons or title. Only the content fades: the pane
+/// background (the theme colour, part see-through) and the blurred desktop behind it stay as
+/// they are, so the title bar matches every theme and transparency with no band or edge of its
+/// own. The fade ends exactly at the bar's bottom, where the scroll views start their content.
+struct TitlebarFade: ViewModifier {
+    @State private var bar: CGFloat = 0
 
-    func makeNSView(context: Context) -> ScrimView { ScrimView() }
+    func body(content: Content) -> some View {
+        content
+            .mask {
+                VStack(spacing: 0) {
+                    LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .clear, location: 0.5),
+                                           .init(color: .black, location: 1)],
+                                   startPoint: .top, endPoint: .bottom)
+                        .frame(height: bar)
+                    Color.black
+                }
+                .ignoresSafeArea()
+            }
+            .background(TitlebarHeight(height: $bar))
+    }
+}
 
-    func updateNSView(_ v: ScrimView, context: Context) {
-        v.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        v.tint = tint
+/// Reports the height of the window's title bar (with its toolbar), and keeps it current as
+/// the window resizes or enters and leaves full screen.
+private struct TitlebarHeight: NSViewRepresentable {
+    @Binding var height: CGFloat
+
+    func makeNSView(context: Context) -> Probe { Probe() }
+    func updateNSView(_ v: Probe, context: Context) {
+        v.report = { h in if abs(h - height) > 0.5 { height = h } }
+        v.measure()
     }
 
-    final class ScrimView: NSView {
-        private let blur = NSVisualEffectView()
-        private let wash = Wash()
-        private var maskHeight: CGFloat = -1
-        /// How far the fade reaches below the title bar.
-        private let feather: CGFloat = 18
+    final class Probe: NSView {
+        var report: ((CGFloat) -> Void)?
+        private var tokens: [NSObjectProtocol] = []
 
-        var tint: NSColor = .clear { didSet { if tint != oldValue { needsLayout = true; wash.needsDisplay = true } } }
-
-        override init(frame: NSRect) {
-            super.init(frame: frame)
-            wantsLayer = true
-            blur.blendingMode = .withinWindow     // blurs the panes' own content, not the desktop
-            blur.material = .headerView
-            blur.state = .active                  // the same in key and background windows
-            addSubview(blur)
-            addSubview(wash)
-        }
-
-        required init?(coder: NSCoder) { fatalError() }
-
-        override var isFlipped: Bool { true }
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-        override func viewDidMoveToWindow() { needsLayout = true }
-        override func resize(withOldSuperviewSize oldSize: NSSize) {
-            super.resize(withOldSuperviewSize: oldSize); needsLayout = true
-        }
-
-        override func layout() {
-            super.layout()
+        override func viewDidMoveToWindow() {
+            tokens.forEach(NotificationCenter.default.removeObserver)
+            tokens = []
             guard let w = window else { return }
-            // The title bar is the part of the window above its content layout rect.
-            let bar = max(0, convert(NSPoint(x: 0, y: w.contentLayoutRect.maxY), from: nil).y)
-            let h = bar == 0 ? 0 : bar + feather
-            let band = CGRect(x: 0, y: 0, width: bounds.width, height: h)
-            // Solid under the controls, then fading to nothing over `feather` points.
-            let solid = h == 0 ? 1 : max(0, bar - 6) / h
-            blur.frame = band
-            wash.frame = band
-            wash.gradient = NSGradient(colorsAndLocations: (tint.withAlphaComponent(0.55), 0),
-                                       (tint.withAlphaComponent(0.45), solid), (tint.withAlphaComponent(0), 1))
-            if h != maskHeight {
-                maskHeight = h
-                blur.maskImage = h == 0 ? nil : Self.fadeMask(height: h, solidTo: solid)
+            for name in [NSWindow.didResizeNotification, NSWindow.didEnterFullScreenNotification,
+                         NSWindow.didExitFullScreenNotification] {
+                tokens.append(NotificationCenter.default.addObserver(forName: name, object: w, queue: .main) {
+                    [weak self] _ in self?.measure()
+                })
+            }
+            measure()
+        }
+
+        func measure() {
+            DispatchQueue.main.async { [weak self] in        // never change state during a view update
+                guard let self, let w = self.window else { return }
+                self.report?(max(0, w.frame.height - w.contentLayoutRect.height))
             }
         }
 
-        /// The theme-coloured wash over the blur, top to bottom.
-        final class Wash: NSView {
-            var gradient: NSGradient? { didSet { needsDisplay = true } }
-            override var isFlipped: Bool { true }
-            override func hitTest(_ point: NSPoint) -> NSView? { nil }
-            override func draw(_ dirtyRect: NSRect) { gradient?.draw(in: bounds, angle: 90) }
-        }
-
-        /// Opaque from the top to `solidTo` (a fraction of the height), then fading to clear.
-        private static func fadeMask(height: CGFloat, solidTo: CGFloat) -> NSImage {
-            let img = NSImage(size: NSSize(width: 1, height: height), flipped: true) { r in
-                NSGradient(colorsAndLocations: (.black, 0), (.black, solidTo), (.clear, 1))?
-                    .draw(in: r, angle: 90)
-                return true
-            }
-            img.resizingMode = .stretch
-            return img
-        }
+        deinit { tokens.forEach(NotificationCenter.default.removeObserver) }
     }
 }
 

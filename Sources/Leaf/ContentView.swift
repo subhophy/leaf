@@ -66,12 +66,12 @@ struct ContentView: View {
                     .ignoresSafeArea(.container, edges: .top)
             }
             .ignoresSafeArea(.container, edges: .top)
+            // Text and pages scroll under the title bar; fade them out there so the controls stay clear.
+            .modifier(TitlebarFade())
             // One surface behind both panes (the PDF's surround is see-through), so the window's
             // edge and corners are drawn over the same backing everywhere and the divider is just
             // a hairline on it.
             .background { PaneBackground(look: look).ignoresSafeArea() }
-            // Text and pages scroll under the title bar; frost it so the controls stay clear.
-            .overlay { TitlebarScrim(tint: look.palette.background, dark: look.palette.isDark).ignoresSafeArea() }
             .overlay { TitlebarDragArea().ignoresSafeArea(.container, edges: .top) }
         }
         .transparentToolbar()
