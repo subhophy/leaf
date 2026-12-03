@@ -2,7 +2,8 @@ import AppKit
 import Foundation
 import PDFKit
 
-/// All state for one open project: tree, open file, compile results, sync.
+/// All state for one open project: tree, open file, compile results, sync. Each window has its
+/// own (see `Projects`).
 @MainActor
 final class ProjectStore: ObservableObject {
     @Published var root: URL?
@@ -41,46 +42,57 @@ final class ProjectStore: ObservableObject {
         set { config.engine = newValue.rawValue; persistConfig() }
     }
 
-    /// The app's store, for scripted runs (`Bench`).
+    /// The first window's store, for scripted runs (`Bench`).
     static weak var current: ProjectStore?
+    /// The window showing this project.
+    weak var window: NSWindow?
 
     init() {
-        Self.current = self
+        if Self.current == nil { Self.current = self }
         sync.onRemoteChange = { [weak self] in self?.reloadAfterRemoteChange() }
         sync.willSync = { [weak self] in self?.saveNow() }
         sync.onConflict = { [weak self] in self?.showConflicts = true }
-        // `open Leaf.app --args -LeafOpenProject <folder> [-LeafTypesetOnOpen YES] [-LeafJumpToLine n]`
-        // opens a folder without making it the remembered project (for scripted runs and screenshots).
-        let defaults = UserDefaults.standard
-        if let path = defaults.string(forKey: "LeafOpenProject") {
-            open(URL(fileURLWithPath: (path as NSString).expandingTildeInPath), remember: false)
-            if defaults.bool(forKey: "LeafTypesetOnOpen") { compile() }
-            if defaults.integer(forKey: "LeafJumpToLine") > 0 { jumpToLine = defaults.integer(forKey: "LeafJumpToLine") }
-        } else if let last = defaults.url(forKey: "lastProject"),
-                  FileManager.default.fileExists(atPath: last.path) {
-            open(last)
-        }
+    }
+
+    func focus() {
+        window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    /// The window is closing: save, and stop watching and syncing the folder.
+    func close() {
+        saveNow()
+        autosaveTask?.cancel()
+        watcher = nil
+        sync.close()
+        Projects.didClose(self)
     }
 
     // MARK: Opening
 
-    func chooseFolder() {
+    func chooseFolder() { Self.chooseFolder(from: self) }
+
+    /// File ▸ Open Project…, from the front window (nil: none).
+    static func chooseFolder(from store: ProjectStore?) {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.prompt = "Open Project"
         panel.message = "Choose the folder that holds your LaTeX project"
-        if panel.runModal() == .OK, let url = panel.url { open(url) }
+        if panel.runModal() == .OK, let url = panel.url { Projects.open(url, from: store) }
     }
 
-    func open(_ url: URL, remember: Bool = true) {
+    /// Show the project in `url` in this store's window. To open one as the person asked, so it
+    /// gets its own window, use `Projects.open`.
+    func open(_ url: URL) {
         saveNow()
         selection = nil                                   // nothing of the previous project stays open
         load("")
         savedText = ""
         dirty = false
+        let old = root
         root = url
-        if remember { UserDefaults.standard.set(url, forKey: "lastProject") }
+        Projects.didOpen(self, url, replacing: old)
         config = ProjectConfig.load(root: url)
         refreshTree()
         mainFile = config.mainFile.map { url.appendingPathComponent($0) }
@@ -119,11 +131,14 @@ final class ProjectStore: ObservableObject {
         cfg.overleafProjectId = project.id
         cfg.save(root: dest)
         SyncEngine.markInSync(root: dest, link: cfg.link!)
-        open(dest)
+        Projects.open(dest, from: self)
     }
 
-    /// File ▸ New Project…: a new folder holding a minimal `main.tex`, opened at once.
-    func newProject() {
+    func newProject() { Self.newProject(from: self) }
+
+    /// File ▸ New Project…: a new folder holding a minimal `main.tex`, opened at once (in the
+    /// front window if it has no project yet, else in a new one).
+    static func newProject(from store: ProjectStore?) {
         let panel = NSSavePanel()
         panel.title = "New Project"
         panel.prompt = "Create"
@@ -143,8 +158,7 @@ final class ProjectStore: ObservableObject {
             NSAlert(error: error).runModal()
             return
         }
-        open(url)
-        jumpToLine = 10
+        Projects.open(url, from: store) { $0.jumpToLine = 10 }
     }
 
     static let mainTemplate = """
@@ -253,7 +267,9 @@ final class ProjectStore: ObservableObject {
         }
     }
 
-    private func alert(_ message: String, _ info: String) {
+    private func alert(_ message: String, _ info: String) { Self.alert(message, info) }
+
+    private static func alert(_ message: String, _ info: String) {
         let a = NSAlert()
         a.messageText = message
         a.informativeText = info

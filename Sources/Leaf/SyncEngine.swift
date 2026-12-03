@@ -129,6 +129,16 @@ final class SyncEngine: ObservableObject {
         open(root: root)
     }
 
+    /// The window is closing: no more syncs, and a sync under way keeps its results to itself.
+    func close() {
+        epoch += 1
+        debounce?.cancel()
+        root = nil
+        backend = nil
+    }
+
+    deinit { monitor.cancel() }
+
     /// Called after every save. No background polling: we sync 10 s after the last save,
     /// when the network returns, on open, and when you press Sync Now.
     func noteSaved() {

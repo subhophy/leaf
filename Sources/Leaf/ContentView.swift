@@ -13,6 +13,7 @@ struct ContentView: View {
         }
         .frame(minWidth: 900, minHeight: 560)
         .background(WindowClearBackground(look: settings.look))
+        .background(WindowHooks(store: store, document: store.selection ?? store.root))
         // With the toolbar see-through, the title, toolbar items and sidebar sit over the editor,
         // so the window takes the editor theme's light or dark appearance and the system colours
         // (title text, glass, vibrancy) adapt to it. "Match System" leaves it to macOS.
@@ -40,7 +41,7 @@ struct ContentView: View {
                     if !store.issues.isEmpty { IssuesBar() }
                 }
                 // Run under the toolbar, as macOS 26 windows do: the text scrolls beneath the glass
-                // toolbar (the scroll view insets itself, so nothing starts hidden).
+                // toolbar (the scroll view makes room for it at the top, so nothing starts hidden).
                 .ignoresSafeArea(.container, edges: .top)
                 .environmentObject(store)       // each pane is its own hosting view
             } right: {

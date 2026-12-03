@@ -37,6 +37,8 @@
 - **Native and minimal.** AppKit text editing with LaTeX highlighting and no "smart" substitutions, the
   standard find bar (⌘F), ⌘/ to comment lines, PDFKit preview that keeps your page and zoom across
   rebuilds, and a frosted, see‑through window in light or dark themes.
+- **One window per project.** Each project opens in its own window, with its own editor, PDF, typesetting and
+  sync, so several papers stay open side by side without touching each other. Leaf reopens them next time.
 - **Private.** No account, no telemetry. For Overleaf, only the session cookie is kept, in your Keychain.
 
 ## Build and run
@@ -96,9 +98,10 @@ STEPS
 
 SUCCESS   step 3 passes; after step 5 the window shows main.tex beside its PDF.
 NOTES     - make-app.sh prints "Built build/Leaf.app"; warnings about Swift 6 concurrency are expected.
-          - -LeafOpenProject opens a folder without changing the remembered project.
+          - -LeafOpenProject opens a folder without changing the remembered windows.
           - -LeafBench out.json (with -LeafOpenProject on a throw-away copy; it types into the file)
             measures launch, idle CPU, memory, scroll frame pacing and typing, writes JSON and quits.
+            Add -LeafExtraProjects <folder of throw-away copies> to measure with 1, 3 and 5 windows.
           - Do not use the user's own projects for tests or screenshots; use Examples/sample-paper.
           - The app keeps per-project state in <project>/.leaf/ (build output, sync state, logs).
 ```
@@ -128,6 +131,10 @@ existing Overleaf project in *Sync Settings…*; Leaf then asks about every file
 | ⌘F · ⌘/ | Find & replace · comment or uncomment lines |
 | ⇧⌘S | Sync now |
 | ⌘+ ⌘− ⌘0 · ⌥⌘T · ⌘, | Text size · light/dark · settings (theme, background, font) |
+
+Opening or creating a project gives it a new window (an empty window takes it instead); opening one that's
+already open brings its window to the front. Right‑click (two‑finger tap) the file name in the title bar for
+*Show in Finder*, *Copy Path* and *Open Project Folder*; ⌘‑click it for the folder path.
 
 Right‑click a `.tex` file in the sidebar to make it the main file. Sync is set up in the toolbar's sync menu
 (*Sync Settings…*); without it Leaf is a purely local editor.
@@ -159,7 +166,7 @@ Deleting files on Overleaf isn't supported yet.
 
 | Area | Files |
 |---|---|
-| App, window, menus | `LeafApp.swift`, `ContentView.swift`, `SplitPane.swift`, `EditorAppearance.swift`, `Bench.swift` |
+| App, windows, menus | `LeafApp.swift`, `Projects.swift`, `WindowHooks.swift`, `ContentView.swift`, `SplitPane.swift`, `EditorAppearance.swift`, `Bench.swift` |
 | Editor | `EditorView.swift`, `LaTeXHighlighter.swift` |
 | Typesetting, PDF | `Compiler.swift`, `PDFPreview.swift`, `Shell.swift` |
 | Source ⇄ PDF | `SyncTeX.swift`, `LayoutAlign.swift`, `LayoutPage.swift`, `PDFStreamOrder.swift` (benchmark: `scripts/syncbench`) |

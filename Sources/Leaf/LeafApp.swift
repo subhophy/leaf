@@ -15,80 +15,113 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Bench.startIfRequested()
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        Projects.quitting = true             // the windows still open are the ones to reopen next time
+        return .terminateNow
+    }
 }
 
 @main
 struct LeafApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+
+    var body: some Scene {
+        // One window per project, each with its own store. Opening a project gives it a new window.
+        WindowGroup(for: URL.self) { $url in
+            ProjectWindow(url: $url)
+        }
+        .windowToolbarStyle(.unifiedCompact)
+        .commands { LeafCommands() }
+
+        Settings { SettingsView() }
+    }
+}
+
+/// A window and its project. The window's value is the project folder, so SwiftUI and `Projects`
+/// agree on which window shows which project.
+struct ProjectWindow: View {
+    @Binding var url: URL?
     @StateObject private var store = ProjectStore()
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        ContentView()
+            .environmentObject(store)
+            .focusedSceneObject(store)                      // the menus act on the front window
+            .onAppear {
+                Projects.openWindow = { openWindow(value: $0) }
+                Projects.windowAppeared(store, url: url)
+            }
+            .onChange(of: url) { _, new in if let new { Projects.show(new, in: store) } }
+            .onChange(of: store.root) { _, new in if let new, url != new { url = new } }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.willResignActiveNotification)) { _ in
+                store.saveNow()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+                store.saveNow()
+            }
+    }
+}
+
+/// The menu bar. Project commands act on the front window's project.
+struct LeafCommands: Commands {
+    @FocusedObject private var store: ProjectStore?
     @AppStorage(EditorDefaults.fontSize) private var fontSize = 14.0
     @AppStorage(EditorDefaults.theme) private var themeRaw = EditorThemeChoice.system.rawValue
 
-    var body: some Scene {
-        WindowGroup {
-            ContentView()
-                .environmentObject(store)
-                .onReceive(NotificationCenter.default.publisher(for: NSApplication.willResignActiveNotification)) { _ in
-                    store.saveNow()
-                }
-                .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
-                    store.saveNow()
-                }
+    var body: some Commands {
+        CommandGroup(replacing: .newItem) {
+            Button("New Project…") { ProjectStore.newProject(from: store) }.keyboardShortcut("n")
+            Button("New File…") { store?.newFile() }.keyboardShortcut("n", modifiers: [.command, .option])
+                .disabled(store?.root == nil)
+            Divider()
+            Button("Open Project…") { ProjectStore.chooseFolder(from: store) }.keyboardShortcut("o")
+            Button("Open from Overleaf…") { store?.showOverleafPicker = true }
+                .keyboardShortcut("o", modifiers: [.command, .shift])
+                .disabled(store == nil)
+            Button("Put on Overleaf…") { store?.putOnOverleaf() }
+                .disabled(!(store?.canPutOnOverleaf ?? false))
         }
-        .windowToolbarStyle(.unifiedCompact)
-        .commands {
-            CommandGroup(replacing: .newItem) {
-                Button("New Project…") { store.newProject() }.keyboardShortcut("n")
-                Button("New File…") { store.newFile() }.keyboardShortcut("n", modifiers: [.command, .option])
-                    .disabled(store.root == nil)
-                Divider()
-                Button("Open Project…") { store.chooseFolder() }.keyboardShortcut("o")
-                Button("Open from Overleaf…") { store.showOverleafPicker = true }
-                    .keyboardShortcut("o", modifiers: [.command, .shift])
-                Button("Put on Overleaf…") { store.putOnOverleaf() }
-                    .disabled(!store.canPutOnOverleaf)
-            }
-            CommandGroup(replacing: .saveItem) {
-                Button("Save") { store.saveNow() }.keyboardShortcut("s")
-            }
-            CommandGroup(after: .toolbar) {
-                Button("Bigger Text") { fontSize = min(fontSize + 1, 24) }.keyboardShortcut("+")
-                Button("Smaller Text") { fontSize = max(fontSize - 1, 10) }.keyboardShortcut("-")
-                Button("Actual Size") { fontSize = 14 }.keyboardShortcut("0")
-                Button("Toggle Light/Dark Editor") {
-                    themeRaw = (themeRaw == EditorThemeChoice.dark.rawValue ? EditorThemeChoice.light : .dark).rawValue
-                }
-                .keyboardShortcut("t", modifiers: [.command, .option])
-                Divider()
-            }
-            // Edit ▸ Find, wired explicitly to the text view's find bar (NSTextFinder). SwiftUI
-            // doesn't reliably add these items itself, and without a menu item ⌘F does nothing.
-            CommandGroup(replacing: .textEditing) {
-                Menu("Find") {
-                    findItem("Find…", .showFindInterface, "f")
-                    findItem("Find and Replace…", .showReplaceInterface, "f", [.command, .option])
-                    findItem("Find Next", .nextMatch, "g")
-                    findItem("Find Previous", .previousMatch, "g", [.command, .shift])
-                    findItem("Use Selection for Find", .setSearchString, "e")
-                    Divider()
-                    findItem("Hide Find Bar", .hideFindInterface, nil)
-                }
-                Divider()
-                Button("Toggle Comment") {
-                    NSApp.sendAction(#selector(LeafTextView.toggleComment(_:)), to: nil, from: nil)
-                }
-                .keyboardShortcut("/")
-            }
-            CommandMenu("Typeset") {
-                Button("Typeset") { store.compile() }.keyboardShortcut("b")
-                Button("Show Log") { store.showLog = true }.keyboardShortcut("l", modifiers: [.command, .shift])
-                Divider()
-                Button("Sync Now") { Task { await store.sync.sync() } }
-                    .keyboardShortcut("s", modifiers: [.command, .shift])
-            }
+        CommandGroup(replacing: .saveItem) {
+            Button("Save") { store?.saveNow() }.keyboardShortcut("s")
         }
-    
-        Settings { SettingsView() }
+        CommandGroup(after: .toolbar) {
+            Button("Bigger Text") { fontSize = min(fontSize + 1, 24) }.keyboardShortcut("+")
+            Button("Smaller Text") { fontSize = max(fontSize - 1, 10) }.keyboardShortcut("-")
+            Button("Actual Size") { fontSize = 14 }.keyboardShortcut("0")
+            Button("Toggle Light/Dark Editor") {
+                themeRaw = (themeRaw == EditorThemeChoice.dark.rawValue ? EditorThemeChoice.light : .dark).rawValue
+            }
+            .keyboardShortcut("t", modifiers: [.command, .option])
+            Divider()
+        }
+        // Edit ▸ Find, wired explicitly to the text view's find bar (NSTextFinder). SwiftUI
+        // doesn't reliably add these items itself, and without a menu item ⌘F does nothing.
+        CommandGroup(replacing: .textEditing) {
+            Menu("Find") {
+                findItem("Find…", .showFindInterface, "f")
+                findItem("Find and Replace…", .showReplaceInterface, "f", [.command, .option])
+                findItem("Find Next", .nextMatch, "g")
+                findItem("Find Previous", .previousMatch, "g", [.command, .shift])
+                findItem("Use Selection for Find", .setSearchString, "e")
+                Divider()
+                findItem("Hide Find Bar", .hideFindInterface, nil)
+            }
+            Divider()
+            Button("Toggle Comment") {
+                NSApp.sendAction(#selector(LeafTextView.toggleComment(_:)), to: nil, from: nil)
+            }
+            .keyboardShortcut("/")
+        }
+        CommandMenu("Typeset") {
+            Button("Typeset") { store?.compile() }.keyboardShortcut("b").disabled(store?.root == nil)
+            Button("Show Log") { store?.showLog = true }.keyboardShortcut("l", modifiers: [.command, .shift])
+                .disabled(store?.root == nil)
+            Divider()
+            Button("Sync Now") { if let store { Task { await store.sync.sync() } } }
+                .keyboardShortcut("s", modifiers: [.command, .shift])
+                .disabled(store?.root == nil)
+        }
     }
 
     /// A menu item that sends an NSTextFinder action to the focused text view.

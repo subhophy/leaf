@@ -1,0 +1,134 @@
+import AppKit
+import SwiftUI
+
+/// The AppKit side of a project window: ties the window to its store (so it can be brought to
+/// the front, and the project closes with it) and gives the title the usual document behaviour.
+/// ⌘-click on the title shows the path menu (from the window's represented file), and a
+/// right-click or two-finger tap on the title shows Show in Finder, Copy Path and Open Project
+/// Folder. Double-clicks are left to the title bar.
+struct WindowHooks: NSViewRepresentable {
+    let store: ProjectStore
+    /// The open file, else the project folder.
+    let document: URL?
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> HookView {
+        let v = HookView()
+        v.coordinator = context.coordinator
+        return v
+    }
+
+    func updateNSView(_ v: HookView, context: Context) {
+        let c = context.coordinator
+        c.store = store
+        c.document = document
+        c.attach(v.window)
+        if let w = v.window, w.representedURL != document { w.representedURL = document }
+    }
+
+    static func dismantleNSView(_ v: HookView, coordinator: Coordinator) { coordinator.detach() }
+
+    final class HookView: NSView {
+        weak var coordinator: Coordinator?
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            coordinator?.attach(window)
+            if let w = window, let doc = coordinator?.document, w.representedURL != doc { w.representedURL = doc }
+        }
+    }
+
+    @MainActor final class Coordinator {
+        weak var store: ProjectStore?
+        var document: URL?
+        private weak var window: NSWindow?
+        private var monitor: Any?
+        private var closeToken: NSObjectProtocol?
+
+        func attach(_ w: NSWindow?) {
+            guard let w, w !== window else { return }
+            detach()
+            window = w
+            w.isRestorable = false                 // Leaf reopens its windows itself, one per project
+            store?.window = w
+            closeToken = NotificationCenter.default.addObserver(
+                forName: NSWindow.willCloseNotification, object: w, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.store?.close()
+                    self?.detach()
+                }
+            }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown, .leftMouseDown]) { [weak self] e in
+                MainActor.assumeIsolated { self?.titleMenu(for: e) == true ? nil : e }
+            }
+        }
+
+        func detach() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            if let closeToken { NotificationCenter.default.removeObserver(closeToken) }
+            monitor = nil
+            closeToken = nil
+        }
+
+        /// Shows the title's menu for a right-click (or control-click) on the title; true if it did.
+        private func titleMenu(for e: NSEvent) -> Bool {
+            guard let w = window, e.window === w, let doc = document else { return false }
+            if e.type == .leftMouseDown, !e.modifierFlags.contains(.control) { return false }
+            guard let title = TitleMenu.hitTarget(in: w, at: e.locationInWindow) else { return false }
+            NSMenu.popUpContextMenu(TitleMenu.menu(for: doc, project: store?.root), with: e, for: title)
+            return true
+        }
+
+        deinit {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            if let closeToken { NotificationCenter.default.removeObserver(closeToken) }
+        }
+    }
+}
+
+enum TitleMenu {
+    /// The window's title text, wherever the title bar or toolbar puts it.
+    static func titleField(in w: NSWindow) -> NSTextField? {
+        guard let frame = w.contentView?.superview, !w.title.isEmpty else { return nil }
+        func find(_ v: NSView) -> NSTextField? {
+            if v === w.contentView { return nil }
+            if let t = v as? NSTextField, t.stringValue == w.title, !t.isHiddenOrHasHiddenAncestor,
+               t.bounds.width > 0 { return t }
+            for s in v.subviews { if let f = find(s) { return f } }
+            return nil
+        }
+        return find(frame)
+    }
+
+    /// The title text or the document icon beside it, if `p` (window coordinates) is on one.
+    static func hitTarget(in w: NSWindow, at p: NSPoint) -> NSView? {
+        let targets: [NSView] = [titleField(in: w), w.standardWindowButton(.documentIconButton)].compactMap { $0 }
+        return targets.first { !$0.isHiddenOrHasHiddenAncestor && $0.convert($0.bounds, to: nil).contains(p) }
+    }
+
+    static func menu(for doc: URL, project: URL?) -> NSMenu {
+        let m = NSMenu()
+        m.addItem(ActionItem("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([doc]) })
+        m.addItem(ActionItem("Copy Path") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(doc.path, forType: .string)
+        })
+        if let project {
+            m.addItem(.separator())
+            m.addItem(ActionItem("Open Project Folder") { NSWorkspace.shared.open(project) })
+        }
+        return m
+    }
+
+    /// A menu item that runs a closure.
+    final class ActionItem: NSMenuItem {
+        private let handler: () -> Void
+        init(_ title: String, _ handler: @escaping () -> Void) {
+            self.handler = handler
+            super.init(title: title, action: #selector(run), keyEquivalent: "")
+            target = self
+        }
+        required init(coder: NSCoder) { fatalError("not used") }
+        @objc private func run() { handler() }
+    }
+}
