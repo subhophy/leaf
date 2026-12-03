@@ -1,17 +1,73 @@
 import AppKit
 import SwiftUI
 
-/// NSSplitView with a 7 pt divider that draws as a hairline. Because the divider is a real
-/// strip that neither pane covers, the resize cursor appears reliably over it; with SwiftUI's
-/// HSplitView the 1 pt divider shares its edge with the text view's and PDF view's own cursors.
+/// NSSplitView whose divider draws as a hairline but is easy to grab: the divider is a real
+/// 10 pt strip that neither pane covers (so the resize cursor appears reliably over it; with
+/// SwiftUI's HSplitView the 1 pt divider shares its edge with the text view's and PDF view's own
+/// cursors), and it reaches 2 pt further into each pane. While the pointer is over it, and while
+/// it is dragged, the line turns into a soft bar in the accent colour, below the title bar.
 final class LeafSplitView: NSSplitView {
-    override var dividerThickness: CGFloat { 7 }
+    override var dividerThickness: CGFloat { 10 }
+
+    /// The pointer is over the divider, or the divider is being dragged.
+    private var hovering = false { didSet { if hovering != oldValue { setNeedsDisplay(dividerRect) } } }
+    private var dragging = false { didSet { if dragging != oldValue { setNeedsDisplay(dividerRect) } } }
+    private var tracking: NSTrackingArea?
+
+    /// Where the first divider is, with its grab margin.
+    var dividerRect: NSRect {
+        guard let first = arrangedSubviews.first else { return .zero }
+        return NSRect(x: first.frame.maxX, y: bounds.minY, width: dividerThickness, height: bounds.height)
+            .insetBy(dx: -2, dy: 0)
+    }
 
     override func drawDivider(in rect: NSRect) {
         // Nothing behind the strip: the panes share one background, drawn behind the split view.
-        NSColor.separatorColor.setFill()
         let scale = window?.backingScaleFactor ?? 2
-        NSRect(x: rect.midX - 0.5 / scale, y: rect.minY, width: 1 / scale, height: rect.height).fill()
+        guard hovering || dragging else {
+            NSColor.separatorColor.setFill()
+            NSRect(x: rect.midX - 0.5 / scale, y: rect.minY, width: 1 / scale, height: rect.height).fill()
+            return
+        }
+        // Below the title bar and clear of the window's bottom edge, so the bar never touches the
+        // window's border or its rounded corners.
+        var top = rect.maxY, bottom = rect.minY + 8
+        if let w = window {
+            let barBottom = convert(NSPoint(x: 0, y: w.contentLayoutRect.maxY), from: nil).y
+            if isFlipped { bottom = max(rect.minY, barBottom) + 8; top = rect.maxY - 8 }
+            else { top = min(rect.maxY, barBottom) - 8 }
+        }
+        let lo = min(bottom, top), hi = max(bottom, top)
+        let bar = NSRect(x: rect.midX - 1.5, y: lo, width: 3, height: max(0, hi - lo))
+        NSColor.controlAccentColor.withAlphaComponent(dragging ? 0.9 : 0.55).setFill()
+        NSBezierPath(roundedRect: bar, xRadius: 1.5, yRadius: 1.5).fill()
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let t = NSTrackingArea(rect: dividerRect, options: [.mouseEnteredAndExited, .cursorUpdate, .activeInActiveApp],
+                               owner: self, userInfo: nil)
+        addTrackingArea(t)
+        tracking = t
+    }
+
+    override func layout() {
+        super.layout()
+        updateTrackingAreas()                     // the divider may have moved
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseExited(with event: NSEvent) { hovering = false }
+    override func cursorUpdate(with event: NSEvent) { NSCursor.resizeLeftRight.set() }
+
+    override func mouseDown(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        guard dividerRect.contains(p) else { return super.mouseDown(with: event) }
+        dragging = true
+        super.mouseDown(with: event)              // NSSplitView tracks the drag until the mouse goes up
+        dragging = false
+        hovering = dividerRect.contains(convert(window?.mouseLocationOutsideOfEventStream ?? .zero, from: nil))
     }
 }
 
@@ -64,6 +120,12 @@ struct SplitPane<Left: View, Right: View>: NSViewRepresentable {
     final class Coordinator: NSObject, NSSplitViewDelegate {
         var minLeft: CGFloat = 360
         var minRight: CGFloat = 320
+
+        /// The divider can be grabbed a little to either side of its strip.
+        func splitView(_ s: NSSplitView, effectiveRect proposed: NSRect, forDrawnRect drawn: NSRect,
+                       ofDividerAt i: Int) -> NSRect {
+            proposed.insetBy(dx: -2, dy: 0)
+        }
 
         func splitView(_ s: NSSplitView, constrainMinCoordinate p: CGFloat, ofSubviewAt i: Int) -> CGFloat {
             max(p, minLeft)
