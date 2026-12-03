@@ -137,6 +137,91 @@ struct TitlebarClear: NSViewRepresentable {
     }
 }
 
+/// Frosting under the title bar's controls (traffic lights, toolbar buttons, title) where the
+/// panes run beneath it: the content behind is blurred and washed with the editor's own colour,
+/// then fades out just below the bar, like macOS 26's scroll edge effect. It sizes itself to
+/// the window's title bar, so it follows the toolbar style and full screen. It takes no clicks,
+/// so the title bar still drags the window.
+struct TitlebarScrim: NSViewRepresentable {
+    /// The editor theme's background colour.
+    var tint: NSColor
+    var dark: Bool
+
+    func makeNSView(context: Context) -> ScrimView { ScrimView() }
+
+    func updateNSView(_ v: ScrimView, context: Context) {
+        v.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        v.tint = tint
+    }
+
+    final class ScrimView: NSView {
+        private let blur = NSVisualEffectView()
+        private let wash = Wash()
+        private var maskHeight: CGFloat = -1
+        /// How far the fade reaches below the title bar.
+        private let feather: CGFloat = 18
+
+        var tint: NSColor = .clear { didSet { if tint != oldValue { needsLayout = true; wash.needsDisplay = true } } }
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+            blur.blendingMode = .withinWindow     // blurs the panes' own content, not the desktop
+            blur.material = .headerView
+            blur.state = .active                  // the same in key and background windows
+            addSubview(blur)
+            addSubview(wash)
+        }
+
+        required init?(coder: NSCoder) { fatalError() }
+
+        override var isFlipped: Bool { true }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func viewDidMoveToWindow() { needsLayout = true }
+        override func resize(withOldSuperviewSize oldSize: NSSize) {
+            super.resize(withOldSuperviewSize: oldSize); needsLayout = true
+        }
+
+        override func layout() {
+            super.layout()
+            guard let w = window else { return }
+            // The title bar is the part of the window above its content layout rect.
+            let bar = max(0, convert(NSPoint(x: 0, y: w.contentLayoutRect.maxY), from: nil).y)
+            let h = bar == 0 ? 0 : bar + feather
+            let band = CGRect(x: 0, y: 0, width: bounds.width, height: h)
+            // Solid under the controls, then fading to nothing over `feather` points.
+            let solid = h == 0 ? 1 : max(0, bar - 6) / h
+            blur.frame = band
+            wash.frame = band
+            wash.gradient = NSGradient(colorsAndLocations: (tint.withAlphaComponent(0.55), 0),
+                                       (tint.withAlphaComponent(0.45), solid), (tint.withAlphaComponent(0), 1))
+            if h != maskHeight {
+                maskHeight = h
+                blur.maskImage = h == 0 ? nil : Self.fadeMask(height: h, solidTo: solid)
+            }
+        }
+
+        /// The theme-coloured wash over the blur, top to bottom.
+        final class Wash: NSView {
+            var gradient: NSGradient? { didSet { needsDisplay = true } }
+            override var isFlipped: Bool { true }
+            override func hitTest(_ point: NSPoint) -> NSView? { nil }
+            override func draw(_ dirtyRect: NSRect) { gradient?.draw(in: bounds, angle: 90) }
+        }
+
+        /// Opaque from the top to `solidTo` (a fraction of the height), then fading to clear.
+        private static func fadeMask(height: CGFloat, solidTo: CGFloat) -> NSImage {
+            let img = NSImage(size: NSSize(width: 1, height: height), flipped: true) { r in
+                NSGradient(colorsAndLocations: (.black, 0), (.black, solidTo), (.clear, 1))?
+                    .draw(in: r, angle: 90)
+                return true
+            }
+            img.resizingMode = .stretch
+            return img
+        }
+    }
+}
+
 /// Blur of whatever lies behind a non-opaque window, at a chosen radius.
 ///
 /// AppKit's materials have a fixed blur, and fading them to show more of the desktop also fades

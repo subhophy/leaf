@@ -42,12 +42,13 @@ final class ProjectStore: ObservableObject {
         sync.onRemoteChange = { [weak self] in self?.reloadAfterRemoteChange() }
         sync.willSync = { [weak self] in self?.saveNow() }
         sync.onConflict = { [weak self] in self?.showConflicts = true }
-        // `open Leaf.app --args -LeafOpenProject <folder> [-LeafTypesetOnOpen YES]` opens a folder
-        // without making it the remembered project (used for scripted runs and screenshots).
+        // `open Leaf.app --args -LeafOpenProject <folder> [-LeafTypesetOnOpen YES] [-LeafJumpToLine n]`
+        // opens a folder without making it the remembered project (for scripted runs and screenshots).
         let defaults = UserDefaults.standard
         if let path = defaults.string(forKey: "LeafOpenProject") {
             open(URL(fileURLWithPath: (path as NSString).expandingTildeInPath), remember: false)
             if defaults.bool(forKey: "LeafTypesetOnOpen") { compile() }
+            if defaults.integer(forKey: "LeafJumpToLine") > 0 { jumpToLine = defaults.integer(forKey: "LeafJumpToLine") }
         } else if let last = defaults.url(forKey: "lastProject"),
                   FileManager.default.fileExists(atPath: last.path) {
             open(last)
