@@ -53,6 +53,11 @@ final class Bench: NSObject {
         results["stability"] = await phase("stability") { await self.stability(tv) }
         results["idle_after"] = await phase("idle_after") { await self.idle(seconds: 5) }
         results["memory_mb_end"] = Self.footprintMB()
+        if let dir = UserDefaults.standard.string(forKey: "LeafExtraProjects") {
+            results["windows"] = await phase("windows") {
+                await self.windows(tv, pdf, extras: URL(fileURLWithPath: (dir as NSString).expandingTildeInPath))
+            }
+        }
         results["phases_unix_s"] = phases
         finish(nil)
     }
@@ -172,6 +177,88 @@ final class Bench: NSObject {
             }
         }
         settle(psv, top: true); settle(esv, top: true)
+        return r
+    }
+
+    /// Several windows (`-LeafExtraProjects <folder>`: each subfolder is a project, typeset when
+    /// opened). With 1, 3 and 5 windows open: memory, the whole app's CPU while idle, and typing
+    /// and scrolling in the front window. Then: opening an open project again only brings its
+    /// window forward, typing in one window leaves the others alone, closing a window frees its
+    /// project, and the title's menu is found.
+    private func windows(_ tv: NSTextView, _ pdf: PDFView, extras dir: URL) async -> [String: Any] {
+        guard let a = ProjectStore.current, let aRoot = a.root, let w = tv.window else { return ["error": "no project"] }
+        let extras = ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey])) ?? [])
+            .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+            .sorted { $0.path < $1.path }
+        func visibleWindows() -> Int { NSApp.windows.filter { $0.isVisible && $0.representedURL != nil }.count }
+        func measure() async -> [String: Any] {
+            w.makeKeyAndOrderFront(nil)
+            try? await Task.sleep(for: .seconds(3))
+            var m: [String: Any] = ["windows": visibleWindows(), "memory_mb": Self.footprintMB()]
+            m["idle"] = await idle(seconds: 8)
+            m["typing"] = await type(into: tv, keystrokes: 150)
+            m["scroll_editor"] = await scroll(tv.enclosingScrollView, in: w, seconds: 4)
+            m["scroll_pdf"] = await scroll(pdf.documentView?.enclosingScrollView, in: w, seconds: 4)
+            return m
+        }
+        var r: [String: Any] = [:]
+        var stages: [[String: Any]] = [await measure()]
+        var opened: [URL] = []
+        for target in [3, 5] where extras.count >= target - 1 {
+            while opened.count < target - 1 {
+                let u = extras[opened.count]
+                Projects.open(u, from: a)
+                guard let s = await poll(timeout: 30, { Projects.store(for: u).flatMap { $0.selection == nil ? nil : $0 } })
+                else { r["error"] = "a window did not open"; r["stages"] = stages; return r }
+                let rev = s.pdfRevision
+                s.compile()                                                  // each window shows its PDF
+                _ = await poll(timeout: 120) { s.pdfRevision != rev ? true : nil }
+                opened.append(u)
+            }
+            stages.append(await measure())
+        }
+        r["stages"] = stages
+        if let m1 = stages.first?["memory_mb"] as? Double, let mn = stages.last?["memory_mb"] as? Double, opened.count > 0 {
+            r["memory_mb_per_extra_window"] = (mn - m1) / Double(opened.count)
+        }
+
+        if let first = opened.first {
+            let before = visibleWindows()
+            Projects.open(first, from: a)                  // already open: comes forward, no new window
+            Projects.open(aRoot, from: nil)
+            try? await Task.sleep(for: .seconds(1.5))
+            r["reopen_added_windows"] = visibleWindows() - before
+            r["reopen_brought_forward"] = NSApp.orderedWindows.first === w
+            r["stores_open"] = Projects.stores.count
+            let others = opened.compactMap { Projects.store(for: $0) }.map { "\($0.textRevision)|\($0.text.hashValue)" }
+            _ = await type(into: tv, keystrokes: 40)
+            try? await Task.sleep(for: .seconds(2.5))
+            let after = opened.compactMap { Projects.store(for: $0) }.map { "\($0.textRevision)|\($0.text.hashValue)" }
+            r["others_untouched"] = others == after
+        }
+
+        if let field = TitleMenu.titleField(in: w), let doc = w.representedURL {
+            let f = field.convert(field.bounds, to: nil)
+            r["title_field_found"] = true
+            r["title_field_in_title_bar"] = f.minY >= w.contentLayoutRect.maxY - 4
+            r["title_menu"] = TitleMenu.menu(for: doc, project: a.root).items.map(\.title)
+        } else {
+            r["title_field_found"] = false
+        }
+        r["represented_url_is_open_file"] = w.representedURL == a.selection
+
+        var released = 0
+        for u in opened {
+            weak var s = Projects.store(for: u)
+            s?.window?.performClose(nil)
+            try? await Task.sleep(for: .seconds(1.5))
+            if s == nil { released += 1 }
+        }
+        try? await Task.sleep(for: .seconds(3))
+        r["closed_windows_released"] = "\(released)/\(opened.count)"
+        r["windows_after_close"] = visibleWindows()
+        r["stores_after_close"] = Projects.stores.count
+        r["memory_mb_after_close"] = Self.footprintMB()
         return r
     }
 
