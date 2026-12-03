@@ -96,6 +96,8 @@ struct Look: Equatable {
     let colorScheme: ColorScheme?
     /// The background setting is overridden by Reduce Transparency or Increase Contrast.
     let overridden: Bool
+    /// How much of the theme colour covers the blurred desktop in the panes (1 = opaque).
+    let paneOpacity: Double
 
     var isClear: Bool { transparency != nil }
 
@@ -108,7 +110,11 @@ struct Look: Equatable {
         let base = theme.palette(for: scheme)
         overridden = background != .opaque && (reduceTransparency || increaseContrast)
         transparency = overridden ? nil : background.transparency
-        palette = base.emphasized(increaseContrast ? 0.6 : transparency == nil ? 0 : 0.4)
+        // Faint colours first pulled toward the text on a see-through pane (as before), then each
+        // colour brought up to its contrast target on this background (see `Contrast`).
+        paneOpacity = transparency.map { 1 - 0.75 * $0 } ?? 1
+        palette = Contrast.tuned(base.emphasized(increaseContrast ? 0.6 : transparency == nil ? 0 : 0.4),
+                                 paneOpacity: paneOpacity, raised: increaseContrast)
         colorScheme = theme == .system ? nil : (base.isDark ? .dark : .light)
     }
 }
@@ -380,7 +386,7 @@ struct PaneBackground: View {
         let colour = Color(nsColor: look.palette.background)
         if let t = look.transparency {
             if WindowBlur.available {
-                colour.opacity(1 - 0.75 * t)
+                colour.opacity(look.paneOpacity)
             } else {
                 ZStack {
                     // Fading the material lets the plain desktop through; the theme colour grows as
