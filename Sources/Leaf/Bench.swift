@@ -113,43 +113,99 @@ final class Bench: NSObject {
         }
     }
 
-    /// Your place must survive what happens around typing: the autosave (and the folder watcher
-    /// and redraw it sets off) and zooming the text in and out. Records the caret and the line at
-    /// the top of the view before and after each. Zooming changes the saved font size, so it is
-    /// put back exactly as it was.
+    /// Your place must survive what happens around typing: autosaves (and the folder watcher and
+    /// redraw they set off) and zooming in and out. This drives the window as you would: it makes
+    /// it the key window, puts the caret in the middle of the file and sends real key events
+    /// (letters, the space bar, ⌘+ and ⌘−) through the normal event path. After every step it
+    /// watches each frame for half a second and records where the caret and the top line went,
+    /// and whether the visible part of the editor was ever empty. Zooming changes the saved
+    /// font size, so that is put back exactly as it was.
     private func stability(_ tv: NSTextView) async -> [String: Any] {
-        guard let sv = tv.enclosingScrollView, let lm = tv.layoutManager, let tc = tv.textContainer
-        else { return ["error": "no editor"] }
-        func topLine() -> Int {
-            let y = max(0, sv.contentView.bounds.minY + sv.contentInsets.top - tv.textContainerOrigin.y)
-            let i = lm.characterIndexForGlyph(at: lm.glyphIndex(for: NSPoint(x: 0, y: y), in: tc))
-            return (tv.string as NSString).substring(to: i).reduce(1) { $1 == "\n" ? $0 + 1 : $0 }
-        }
-        var r: [String: Any] = [:]
-        // Autosave: type, then wait past the save, the watcher and the redraw.
-        tv.insertText(" stable", replacementRange: tv.selectedRange())
-        let caret = tv.selectedRange().location, line = topLine(), y = sv.contentView.bounds.minY
-        try? await Task.sleep(for: .seconds(4))
-        r["autosave_caret_moved"] = tv.selectedRange().location - caret
-        r["autosave_top_line_moved"] = topLine() - line
-        r["autosave_scroll_moved_pt"] = sv.contentView.bounds.minY - y
-        r["autosave_text_kept"] = tv.string.contains(" stable")
-
-        // Zoom in, then out, from the View menu.
+        guard let sv = tv.enclosingScrollView, let lm = tv.layoutManager, let tc = tv.textContainer,
+              let w = tv.window else { return ["error": "no editor"] }
         let key = EditorDefaults.fontSize, id = Bundle.main.bundleIdentifier ?? ""
-        let saved = UserDefaults.standard.persistentDomain(forName: id)?[key]
-        for (name, title) in [("zoom_in", "Bigger Text"), ("zoom_out", "Smaller Text")] {
-            let before = topLine(), c0 = tv.selectedRange().location
-            guard let item = Self.menuItem(title, in: NSApp.mainMenu) else { r[name] = "no menu item"; continue }
-            item.menu?.performActionForItem(at: item.menu!.index(of: item))
-            try? await Task.sleep(for: .milliseconds(800))
-            r[name + "_top_line_moved"] = topLine() - before
-            r[name + "_caret_moved"] = tv.selectedRange().location - c0
+        let savedSize = UserDefaults.standard.persistentDomain(forName: id)?[key]
+        defer {
+            var d = UserDefaults.standard.persistentDomain(forName: id) ?? [:]
+            d[key] = savedSize
+            UserDefaults.standard.setPersistentDomain(d, forName: id)
         }
-        var domain = UserDefaults.standard.persistentDomain(forName: id) ?? [:]
-        domain[key] = saved
-        UserDefaults.standard.setPersistentDomain(domain, forName: id)
-        return r
+
+        func line(of i: Int) -> Int {
+            (tv.string as NSString).substring(to: min(i, (tv.string as NSString).length)).reduce(1) { $1 == "\n" ? $0 + 1 : $0 }
+        }
+        func topIndex() -> Int {
+            let y = max(0, sv.contentView.bounds.minY + sv.contentInsets.top - tv.textContainerOrigin.y)
+            return lm.characterIndexForGlyph(at: lm.glyphIndex(for: NSPoint(x: 0, y: y), in: tc))
+        }
+        func visibleGlyphs() -> Int {
+            var r = sv.contentView.bounds
+            r.origin.y -= tv.textContainerOrigin.y
+            return lm.glyphRange(forBoundingRect: r, in: tc).length
+        }
+        func send(_ chars: String, _ code: UInt16, _ mods: NSEvent.ModifierFlags = []) {
+            for type in [NSEvent.EventType.keyDown, .keyUp] {
+                if let e = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: mods,
+                                            timestamp: ProcessInfo.processInfo.systemUptime,
+                                            windowNumber: w.windowNumber, context: nil, characters: chars,
+                                            charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code) {
+                    NSApp.sendEvent(e)
+                }
+            }
+        }
+
+        NSApp.activate(ignoringOtherApps: true)
+        w.makeKeyAndOrderFront(nil)
+        w.makeFirstResponder(tv)
+        // The caret at the end of the middle line, that line in the middle of the view.
+        let ns = tv.string as NSString
+        var loc = 0
+        for _ in 0..<(line(of: ns.length) / 2) { loc = NSMaxRange(ns.lineRange(for: NSRange(location: loc, length: 0))) }
+        tv.setSelectedRange(NSRange(location: max(0, loc - 1), length: 0))
+        tv.scrollRangeToVisible(tv.selectedRange())
+        try? await Task.sleep(for: .milliseconds(800))
+
+        var steps: [[String: Any]] = []
+        var problems = 0
+        var expectedCaret = tv.selectedRange().location
+        /// Watch every frame for `seconds` after a step: the caret must be where the typing put
+        /// it, the top line must not move by more than `allowed` lines, and text must stay visible.
+        func check(_ name: String, allowed: Int, seconds: Double = 0.5) async {
+            let top0 = line(of: topIndex())
+            var topMin = top0, topMax = top0, blank = 0, frames = 0
+            let t0 = CACurrentMediaTime()
+            while CACurrentMediaTime() - t0 < seconds {
+                try? await Task.sleep(for: .milliseconds(16))
+                let t = line(of: topIndex())
+                topMin = min(topMin, t); topMax = max(topMax, t)
+                if visibleGlyphs() == 0 { blank += 1 }
+                frames += 1
+            }
+            let caret = tv.selectedRange().location
+            let jump = max(abs(topMin - top0), abs(topMax - top0))
+            let bad = caret != expectedCaret || jump > allowed || blank > 0
+            if bad { problems += 1 }
+            steps.append(["step": name, "top_line": top0, "top_line_range": [topMin, topMax], "caret": caret,
+                          "caret_expected": expectedCaret, "blank_frames": blank, "frames": frames,
+                          "font_size": UserDefaults.standard.double(forKey: key), "ok": !bad])
+        }
+
+        for round in 1...6 {
+            send("x", 7); expectedCaret += 1
+            send(" ", 49); expectedCaret += 1
+            await check("type x and space \(round)", allowed: 1)
+            try? await Task.sleep(for: .seconds(2.2))                      // the autosave fires meanwhile
+            await check("after autosave \(round)", allowed: 0)
+        }
+        for (name, chars, code) in [("cmd+", "+", UInt16(24)), ("cmd-", "-", UInt16(27))] {
+            send(chars, code, .command)
+            await check(name, allowed: 1, seconds: 0.8)
+            send(" ", 49); expectedCaret += 1
+            await check("space after \(name)", allowed: 1)
+            try? await Task.sleep(for: .seconds(2.2))
+            await check("after autosave, \(name)", allowed: 0)
+        }
+        return ["problems": problems, "steps": steps]
     }
 
     // MARK: Soak
