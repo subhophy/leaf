@@ -231,20 +231,25 @@ struct TitlebarClear: NSViewRepresentable {
     }
 }
 
-/// Fades the panes' content out under the title bar, so text and pages scrolled up there never
-/// collide with the traffic lights, toolbar buttons or title. Only the content fades: the pane
-/// background (the theme colour, part see-through) and the blurred desktop behind it stay as
-/// they are, so the title bar matches every theme and transparency with no band or edge of its
-/// own. Content is gone under the controls (the top 80% of the bar) and back in full at the
-/// bar's bottom, where the scroll views start their content, so nothing at rest is faded.
+/// Dims the panes' content under the title bar, as macOS 26's soft scroll edge does: text and
+/// pages scrolled up there stay faintly visible (about 30%) but sit well back from the traffic
+/// lights, toolbar buttons and title. Only the content is dimmed, so it recedes into the pane
+/// background: darker in a dark theme, lighter in a light one, and see-through wherever the
+/// background is. The title bar thus matches every theme and transparency with no band or edge of
+/// its own. The dimming eases back to full strength at the bar's bottom, where the scroll views
+/// start their content, so nothing at rest is dimmed.
 struct TitlebarFade: ViewModifier {
+    /// How much of the content shows under the controls.
+    static let underBar = 0.3
     @State private var bar: CGFloat = 0
 
     func body(content: Content) -> some View {
         content
             .mask {
                 VStack(spacing: 0) {
-                    LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .clear, location: 0.8),
+                    LinearGradient(stops: [.init(color: .black.opacity(Self.underBar), location: 0),
+                                           .init(color: .black.opacity(Self.underBar + 0.02), location: 0.6),
+                                           .init(color: .black.opacity(0.62), location: 0.85),
                                            .init(color: .black, location: 1)],
                                    startPoint: .top, endPoint: .bottom)
                         .frame(height: bar)

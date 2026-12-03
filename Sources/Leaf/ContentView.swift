@@ -72,7 +72,7 @@ struct ContentView: View {
                     .ignoresSafeArea(.container, edges: .top)
             }
             .ignoresSafeArea(.container, edges: .top)
-            // Text and pages scroll under the title bar; fade them out there so the controls stay clear.
+            // Text and pages scroll under the title bar; dim them there so the controls stay clear.
             .modifier(TitlebarFade())
             // One surface behind both panes (the PDF's surround is see-through), so the window's
             // edge and corners are drawn over the same backing everywhere and the divider is just
