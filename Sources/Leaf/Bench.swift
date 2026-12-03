@@ -34,6 +34,8 @@ final class Bench: NSObject {
         else { return finish("no PDF (typesetting failed?)") }
         try? await Task.sleep(for: .seconds(4))                  // let the first typeset settle
         let window = tv.window!
+        let soak = UserDefaults.standard.double(forKey: "LeafSoak")
+        if soak > 0 { return await self.soak(tv, seconds: soak) }
 
         results["idle"] = await phase("idle") { await self.idle(seconds: 10) }
         results["memory_mb_after_launch"] = Self.footprintMB()
@@ -148,6 +150,80 @@ final class Bench: NSObject {
         domain[key] = saved
         UserDefaults.standard.setPersistentDomain(domain, forName: id)
         return r
+    }
+
+    // MARK: Soak
+
+    /// `-LeafSoak <seconds>` instead of the timed phases: repeat everything a writing session
+    /// does (typing, autosaves, zooming, theme and background changes, typesetting, switching
+    /// files) and sample memory after each round, to show whether it stays flat. Pauses of 30 s
+    /// before and 60 s after, announced in `<out>.state`, leave time for `heap` and `leaks`.
+    /// The saved theme, background and font size are put back exactly as they were.
+    private func soak(_ tv: NSTextView, seconds: Double) async {
+        let id = Bundle.main.bundleIdentifier ?? ""
+        let keys = [EditorDefaults.theme, EditorDefaults.background, EditorDefaults.fontSize]
+        let saved = UserDefaults.standard.persistentDomain(forName: id) ?? [:]
+        func restore() {                    // before quitting: terminating never returns here
+            var d = UserDefaults.standard.persistentDomain(forName: id) ?? [:]
+            for k in keys { d[k] = saved[k] }
+            UserDefaults.standard.setPersistentDomain(d, forName: id)
+        }
+        guard let store = ProjectStore.current, let root = store.root, let main = store.selection else {
+            return finish("no project")
+        }
+        let other = Snapshot.listFiles(root).map { root.appendingPathComponent($0) }
+            .first { $0 != main && ProjectStore.isTextFile($0) }
+        func state(_ s: String) { try? s.write(to: out.appendingPathExtension("state"), atomically: true, encoding: .utf8) }
+
+        var round = 0
+        func oneRound() async {
+            round += 1
+            guard let tv = textView() else { return }
+            _ = await type(into: tv, keystrokes: 120)
+            try? await Task.sleep(for: .seconds(2.5))                       // autosave, watcher, redraw
+            for title in ["Bigger Text", "Smaller Text", "Toggle Light/Dark Editor"] {
+                if let item = Self.menuItem(title, in: NSApp.mainMenu) {
+                    item.menu?.performActionForItem(at: item.menu!.index(of: item))
+                }
+                try? await Task.sleep(for: .milliseconds(400))
+            }
+            let bg = EditorBackground.allCases[round % EditorBackground.allCases.count]
+            UserDefaults.standard.set(bg.rawValue, forKey: EditorDefaults.background)
+            try? await Task.sleep(for: .milliseconds(400))
+            if round % 3 == 0 { store.compile() }
+            if let other { store.select(other); try? await Task.sleep(for: .milliseconds(300)) }
+            store.select(main)
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+
+        for _ in 0..<3 { await oneRound() }                                 // warm caches first
+        state("pre"); try? await Task.sleep(for: .seconds(30))
+        state("soak")
+        var samples: [[Double]] = []
+        let t0 = CACurrentMediaTime()
+        while CACurrentMediaTime() - t0 < seconds {
+            await oneRound()
+            samples.append([CACurrentMediaTime() - t0, Self.footprintMB()])
+        }
+        // Least-squares slope of memory over time, in MB per minute.
+        let n = Double(samples.count)
+        let mx = samples.reduce(0) { $0 + $1[0] } / n, my = samples.reduce(0) { $0 + $1[1] } / n
+        let sxy = samples.reduce(0) { $0 + ($1[0] - mx) * ($1[1] - my) }
+        let sxx = samples.reduce(0) { $0 + ($1[0] - mx) * ($1[0] - mx) }
+        results["soak"] = [
+            "rounds": samples.count,
+            "seconds": CACurrentMediaTime() - t0,
+            "memory_mb_first": samples.first?[1] ?? 0,
+            "memory_mb_last": samples.last?[1] ?? 0,
+            "memory_mb_min": samples.map { $0[1] }.min() ?? 0,
+            "memory_mb_max": samples.map { $0[1] }.max() ?? 0,
+            "slope_mb_per_min": sxx > 0 ? 60 * sxy / sxx : 0,
+            "samples": samples.map { [($0[0] * 10).rounded() / 10, ($0[1] * 10).rounded() / 10] },
+        ]
+        restore()
+        state("post"); try? await Task.sleep(for: .seconds(60))
+        state("done")
+        finish(nil)
     }
 
     private static func menuItem(_ title: String, in menu: NSMenu?) -> NSMenuItem? {

@@ -41,7 +41,11 @@ final class ProjectStore: ObservableObject {
         set { config.engine = newValue.rawValue; persistConfig() }
     }
 
+    /// The app's store, for scripted runs (`Bench`).
+    static weak var current: ProjectStore?
+
     init() {
+        Self.current = self
         sync.onRemoteChange = { [weak self] in self?.reloadAfterRemoteChange() }
         sync.willSync = { [weak self] in self?.saveNow() }
         sync.onConflict = { [weak self] in self?.showConflicts = true }
