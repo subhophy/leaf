@@ -176,6 +176,8 @@ struct FileSidebar: View {
                     if node.url.pathExtension == "tex" {
                         Button("Set as Main File") { store.setMainFile(node.url) }
                     }
+                    Button("New File…") { store.newFile(in: node.isDirectory ? node.url : node.url.deletingLastPathComponent()) }
+                    Divider()
                     Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([node.url]) }
                 }
             }

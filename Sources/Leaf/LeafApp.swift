@@ -35,9 +35,15 @@ struct LeafApp: App {
         .windowToolbarStyle(.unifiedCompact)
         .commands {
             CommandGroup(replacing: .newItem) {
+                Button("New Project…") { store.newProject() }.keyboardShortcut("n")
+                Button("New File…") { store.newFile() }.keyboardShortcut("n", modifiers: [.command, .option])
+                    .disabled(store.root == nil)
+                Divider()
                 Button("Open Project…") { store.chooseFolder() }.keyboardShortcut("o")
                 Button("Open from Overleaf…") { store.showOverleafPicker = true }
                     .keyboardShortcut("o", modifiers: [.command, .shift])
+                Button("Put on Overleaf…") { store.putOnOverleaf() }
+                    .disabled(!store.canPutOnOverleaf)
             }
             CommandGroup(replacing: .saveItem) {
                 Button("Save") { store.saveNow() }.keyboardShortcut("s")

@@ -7,7 +7,8 @@ struct SyncBadge: View {
 
     var body: some View {
         SyncBadgeContent(sync: store.sync, onOpenSettings: onOpenSettings,
-                         onResolve: { store.showConflicts = true })
+                         onResolve: { store.showConflicts = true },
+                         onPutOnOverleaf: store.canPutOnOverleaf ? { store.putOnOverleaf() } : nil)
     }
 }
 
@@ -15,6 +16,7 @@ private struct SyncBadgeContent: View {
     @ObservedObject var sync: SyncEngine
     var onOpenSettings: () -> Void
     var onResolve: () -> Void
+    var onPutOnOverleaf: (() -> Void)?
 
     var body: some View {
         Menu {
@@ -24,6 +26,7 @@ private struct SyncBadgeContent: View {
                 Button("Resolve Conflicts…", action: onResolve)
             }
             Divider()
+            if let onPutOnOverleaf { Button("Put on Overleaf…", action: onPutOnOverleaf) }
             Button("Sync Settings…", action: onOpenSettings)
             if let d = sync.lastSynced {
                 Divider()

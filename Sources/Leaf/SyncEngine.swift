@@ -89,6 +89,9 @@ final class SyncEngine: ObservableObject {
     private var busy = false
     /// A sync was asked for while one ran; run once more when it ends, so no request is lost.
     private var again = false
+    /// Bumped by `open`: a sync started before a relink or another project was opened must not
+    /// write its results into the new state.
+    private var epoch = 0
 
     init() {
         monitor.pathUpdateHandler = { [weak self] path in
@@ -107,8 +110,10 @@ final class SyncEngine: ObservableObject {
 
     func open(root: URL) {
         self.root = root
+        epoch += 1
         let config = ProjectConfig.load(root: root)
         backend = config.makeBackend()
+        if let link = config.link { Self.adoptLink(link, root: root) { self.log(root, $0) } }
         base = Self.loadBase(root)
         conflicts = Self.loadConflicts(root)
         backoff = 0
@@ -161,7 +166,7 @@ final class SyncEngine: ObservableObject {
             if case .syncing = state { refreshState() }     // finished in step: show idle / pending
             if again { again = false; Task { await sync() } }
         }
-        let started = Date()
+        let started = Date(), epoch = self.epoch
         guard isOnline else { log(root, "skipped: macOS reports no network"); refreshState(); return }
         willSync?()
         state = .syncing
@@ -185,6 +190,7 @@ final class SyncEngine: ObservableObject {
 
         let L = await Self.manifest(root)
         let R = await Self.manifest(remoteDir)
+        guard epoch == self.epoch else { return }
         let oldBase = base
         var newBase = base
         var found: [SyncConflict] = []
@@ -195,6 +201,7 @@ final class SyncEngine: ObservableObject {
         let held = Set(conflicts.map(\.path))
 
         paths: for p in Set(L.keys).union(R.keys).union(base.keys).sorted() {
+            guard epoch == self.epoch else { return }               // relinked meanwhile: drop the rest
             if held.contains(p) || conflicts.contains(where: { $0.path == p }) { continue }
             let b = base[p], l = L[p], r = R[p]
             if l == r { newBase[p] = l; continue }
@@ -220,6 +227,7 @@ final class SyncEngine: ObservableObject {
                     }
                     newBase[p] = l
                 } catch SyncError.offline {
+                    guard epoch == self.epoch else { return }
                     Self.saveBase(newBase, root); base = newBase
                     state = .offline(await Self.pendingCount(root, base)); return
                 } catch let e as SyncError {
@@ -238,6 +246,7 @@ final class SyncEngine: ObservableObject {
             }
         }
 
+        guard epoch == self.epoch else { return }
         // Held paths keep their base; one resolved while this sync ran has already set its own.
         for p in held.union(conflicts.map(\.path)) { newBase[p] = base[p] }
         let backfill = !fm.fileExists(atPath: Self.baseCopiesURL(root).path)
@@ -400,11 +409,43 @@ final class SyncEngine: ObservableObject {
         return m
     }
 
-    /// Record the folder's current contents as the last-synced state (after a fresh download).
-    static func markInSync(root: URL) {
-        let m = Snapshot.manifest(root)
+    /// Record `source` (by default the folder itself) as the last state both sides shared with
+    /// `link`: after a fresh download, or after creating the online copy from this folder.
+    /// `only` limits it to the paths the online copy really holds, so a file it didn't take
+    /// counts as new here (and is uploaded) rather than as deleted there (and removed here).
+    static func markInSync(root: URL, link: String, source: URL? = nil, only: Set<String>? = nil) {
+        let src = source ?? root
+        var m = Snapshot.manifest(src)
+        if let only { m = m.filter { only.contains($0.key) } }
+        try? FileManager.default.removeItem(at: baseCopiesURL(root))
         saveBase(m, root)
-        for p in m.keys { storeBaseCopy(try? Data(contentsOf: root.appendingPathComponent(p)), for: p, root: root) }
+        for p in m.keys { storeBaseCopy(try? Data(contentsOf: src.appendingPathComponent(p)), for: p, root: root) }
+        saveConflicts([], root)
+        try? link.write(to: linkURL(root), atomically: true, encoding: .utf8)
+    }
+
+    // The sync state (base, base copies, held conflicts) is only valid for the online copy it was
+    // made with. B taken against another project would read every file missing there as deleted
+    // there, and remove it here. So the state records its link, and a new link starts afresh:
+    // with B = ∅ a sync can only pull, upload or ask, never delete.
+
+    private static func linkURL(_ root: URL) -> URL { root.appendingPathComponent(".leaf/link") }
+
+    private static func adoptLink(_ link: String, root: URL, log: (String) -> Void) {
+        let fm = FileManager.default
+        let stored = (try? String(contentsOf: linkURL(root), encoding: .utf8))?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        // State from builds that didn't record the link belongs to the current one.
+        if let stored, stored != link {
+            try? fm.removeItem(at: baseURL(root))
+            try? fm.removeItem(at: baseCopiesURL(root))
+            saveConflicts([], root)
+            log("linked to a different online copy: starting afresh (nothing is deleted on a first sync)")
+        }
+        if stored != link {
+            try? fm.createDirectory(at: linkURL(root).deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? link.write(to: linkURL(root), atomically: true, encoding: .utf8)
+        }
     }
 
     private static func saveBase(_ m: Snapshot.Manifest, _ root: URL) {
@@ -438,6 +479,19 @@ struct ProjectConfig: Codable {
                                                  withIntermediateDirectories: true)
         let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         if let d = try? enc.encode(self) { try? d.write(to: Self.url(root), options: .atomic) }
+    }
+
+    /// Which online copy the folder is linked to, e.g. "overleaf:<id>"; nil when not linked.
+    var link: String? {
+        switch kind {
+        case .none: return nil
+        case .folder:
+            guard let f = mirrorFolder, !f.isEmpty else { return nil }
+            return "folder:" + URL(fileURLWithPath: (f as NSString).expandingTildeInPath).standardizedFileURL.path
+        case .overleaf:
+            guard let id = overleafProjectId, !id.isEmpty else { return nil }
+            return "overleaf:" + id
+        }
     }
 
     func makeBackend() -> SyncBackend? {

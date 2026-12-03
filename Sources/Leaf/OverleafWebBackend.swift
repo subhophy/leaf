@@ -127,12 +127,13 @@ struct OverleafWebBackend: SyncBackend {
 
     // MARK: Helpers
 
-    private func csrfToken() async throws -> String {
-        let html = String(decoding: try await send(request("/project/\(projectId)")), as: UTF8.self)
+    /// The token Overleaf's pages carry in <meta name="ol-csrfToken">, required on every POST.
+    private func csrfToken(page: String? = nil) async throws -> String {
+        let html = String(decoding: try await send(request(page ?? "/project/\(projectId)")), as: UTF8.self)
         let re = try! NSRegularExpression(pattern: #"name="ol-csrfToken"\s+content="([^"]+)""#)
         guard let m = re.firstMatch(in: html, range: NSRange(html.startIndex..., in: html)),
               let r = Range(m.range(at: 1), in: html) else {
-            throw SyncError.remote("Could not find Overleaf's CSRF token on the project page")
+            throw SyncError.remote("Could not find Overleaf's CSRF token")
         }
         return String(html[r])
     }
@@ -388,6 +389,37 @@ extension OverleafWebBackend {
             throw SyncError.remote("Overleaf's project list was in an unexpected format.")
         }
         return list
+    }
+
+    /// Create a project from a zip, as the dashboard's "Upload Project" does:
+    /// POST /project/new/upload, multipart "name" + "qqfile" → {"success":true,"project_id":…}.
+    /// Overleaf unpacks the zip into the root folder (descending into a lone top-level folder)
+    /// and picks the main document itself. Returns the new project's id.
+    static func createProject(name: String, zip: URL, cookie: String) async throws -> String {
+        let b = OverleafWebBackend(projectId: "", sessionCookie: cookie, rootFolderId: nil)
+        let csrf = try await b.csrfToken(page: "/project")
+        let boundary = "LeafBoundary-\(UUID().uuidString)"
+        let file = name.replacingOccurrences(of: "\"", with: "'") + ".zip"
+        var body = Data()
+        func append(_ s: String) { body.append(Data(s.utf8)) }
+        append("--\(boundary)\r\nContent-Disposition: form-data; name=\"name\"\r\n\r\n\(file)\r\n")
+        append("--\(boundary)\r\nContent-Disposition: form-data; name=\"qqfile\"; filename=\"\(file)\"\r\n")
+        append("Content-Type: application/zip\r\n\r\n")
+        body.append(try Data(contentsOf: zip))
+        append("\r\n--\(boundary)--\r\n")
+
+        var r = b.request("/project/new/upload", method: "POST")
+        r.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        r.setValue(csrf, forHTTPHeaderField: "X-Csrf-Token")
+        r.setValue("application/json", forHTTPHeaderField: "Accept")
+        r.httpBody = body
+        let resp = try await b.send(r)
+        guard let json = try? JSONSerialization.jsonObject(with: resp) as? [String: Any],
+              json["success"] as? Bool == true, let id = json["project_id"] as? String, !id.isEmpty else {
+            let text = String(decoding: resp.prefix(200), as: UTF8.self)
+            throw SyncError.remote("Overleaf did not create the project: \(text)")
+        }
+        return id
     }
 
     private static func parseProjects(_ data: Data) -> [OverleafProject]? {

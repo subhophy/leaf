@@ -106,8 +106,146 @@ final class ProjectStore: ObservableObject {
         cfg.kind = .overleaf
         cfg.overleafProjectId = project.id
         cfg.save(root: dest)
-        SyncEngine.markInSync(root: dest)
+        SyncEngine.markInSync(root: dest, link: cfg.link!)
         open(dest)
+    }
+
+    /// File ▸ New Project…: a new folder holding a minimal `main.tex`, opened at once.
+    func newProject() {
+        let panel = NSSavePanel()
+        panel.title = "New Project"
+        panel.prompt = "Create"
+        panel.nameFieldLabel = "Project:"
+        panel.nameFieldStringValue = "Untitled Paper"
+        panel.message = "Leaf makes a folder with this name, holding main.tex."
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let fm = FileManager.default
+        guard !fm.fileExists(atPath: url.path) else {      // the panel offers to replace; never do
+            return alert("“\(url.lastPathComponent)” already exists.", "Choose another name, or open it with Open Project….")
+        }
+        do {
+            try fm.createDirectory(at: url, withIntermediateDirectories: false)
+            try Self.mainTemplate.write(to: url.appendingPathComponent("main.tex"), atomically: true, encoding: .utf8)
+        } catch {
+            NSAlert(error: error).runModal()
+            return
+        }
+        open(url)
+        jumpToLine = 10
+    }
+
+    static let mainTemplate = """
+        \\documentclass{article}
+        \\usepackage{amsmath, amssymb}
+
+        \\title{Untitled}
+        \\author{}
+        \\date{}
+
+        \\begin{document}
+        \\maketitle
+
+        \\end{document}
+
+        """
+
+    /// File ▸ New File…: an empty file anywhere inside the project (the panel can make folders).
+    func newFile(in folder: URL? = nil) {
+        guard let root else { return }
+        let panel = NSSavePanel()
+        panel.title = "New File"
+        panel.prompt = "Create"
+        panel.directoryURL = folder ?? root
+        panel.nameFieldStringValue = "untitled.tex"
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard relativePath(url.resolvingSymlinksInPath()) != nil || relativePath(url) != nil else {
+            return alert("Choose a place inside the project folder.", "“\(root.lastPathComponent)” holds the project's files.")
+        }
+        if !FileManager.default.fileExists(atPath: url.path) {      // an existing file is opened, never emptied
+            guard FileManager.default.createFile(atPath: url.path, contents: Data()) else {
+                return alert("Couldn't create “\(url.lastPathComponent)”.", "Check that the folder is writable.")
+            }
+        }
+        refreshTree()
+        select(url)
+        sync.noteSaved()
+    }
+
+    /// Whether the open folder can be put on Overleaf as a new project (it isn't linked to one).
+    var canPutOnOverleaf: Bool {
+        root != nil && !(config.kind == .overleaf && !(config.overleafProjectId ?? "").isEmpty)
+    }
+
+    /// Create a new Overleaf project from this folder and link the folder to it. The files go up
+    /// in one zip, as Overleaf's own "Upload Project" sends them; Leaf's `.leaf/`, hidden files
+    /// and build debris stay here.
+    func putOnOverleaf() {
+        guard let root, canPutOnOverleaf else { return }
+        guard let cookie = Keychain.load(account: ProjectConfig.cookieAccount), !cookie.isEmpty else {
+            return alert("Sign in to Overleaf first.", "Open Sync Settings…, choose Overleaf and sign in; then try again.")
+        }
+        saveNow()
+        let files = Snapshot.listFiles(root), name = root.lastPathComponent
+        let ask = NSAlert()
+        ask.messageText = "Create “\(name)” on Overleaf?"
+        ask.informativeText = "Leaf uploads this folder's \(files.count) file\(files.count == 1 ? "" : "s") to a new "
+            + "project in your Overleaf account and links the folder to it, so later edits sync both ways."
+        ask.addButton(withTitle: "Create Project")
+        ask.addButton(withTitle: "Cancel")
+        guard ask.runModal() == .alertFirstButtonReturn else { return }
+
+        statusMessage = "Creating “\(name)” on Overleaf…"
+        let start = config
+        Task {
+            let fm = FileManager.default
+            let tmp = fm.temporaryDirectory.appendingPathComponent("leaf-new-\(UUID().uuidString)")
+            defer { try? fm.removeItem(at: tmp) }
+            do {
+                // A snapshot of the files, inside one top-level folder: Overleaf descends into a lone
+                // top-level folder, so the project gets exactly this folder's layout (even when that
+                // is itself a single folder).
+                let stage = tmp.appendingPathComponent("files").appendingPathComponent(name)
+                for p in files {
+                    let dst = stage.appendingPathComponent(p)
+                    try fm.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try fm.copyItem(at: root.appendingPathComponent(p), to: dst)
+                }
+                let zip = tmp.appendingPathComponent("project.zip")
+                let z = await Shell.run("zip", ["-q", "-r", "-X", zip.path, name], cwd: stage.deletingLastPathComponent())
+                guard z.ok else { throw SyncError.remote("Couldn't zip the project: \(z.stderr)") }
+                let id = try await OverleafWebBackend.createProject(name: name, zip: zip, cookie: cookie)
+
+                var cfg = start
+                cfg.kind = .overleaf
+                cfg.overleafProjectId = id
+                cfg.rootFolderId = nil
+                cfg.save(root: root)
+                // The last shared state is what was sent, limited to what Overleaf kept. If that
+                // can't be read now, nothing is shared yet: the first sync then only adds or asks.
+                let remote = tmp.appendingPathComponent("remote")
+                try fm.createDirectory(at: remote, withIntermediateDirectories: true)
+                let kept: Set<String> = (try? await cfg.makeBackend()?.downloadSnapshot(into: remote)) != nil
+                    ? Set(Snapshot.listFiles(remote)) : []
+                SyncEngine.markInSync(root: root, link: cfg.link!, source: stage, only: kept)
+                guard self.root == root else { return }           // another project was opened meanwhile
+                config = cfg
+                sync.reconfigure()                                // relinks the engine and syncs
+                sync.note("created the Overleaf project “\(name)” from this folder")
+                flash("“\(name)” is now on Overleaf")
+            } catch {
+                statusMessage = nil
+                alert("Couldn't create the project on Overleaf.", error.localizedDescription)
+            }
+        }
+    }
+
+    private func alert(_ message: String, _ info: String) {
+        let a = NSAlert()
+        a.messageText = message
+        a.informativeText = info
+        a.runModal()
     }
 
     func refreshTree() {
