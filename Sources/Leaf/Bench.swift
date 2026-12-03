@@ -275,24 +275,27 @@ final class Bench: NSObject {
         return r
     }
 
-    /// Contrast of every syntax colour, for each theme and background, over a white, mid-grey and
-    /// black desktop: "comment": [white, grey, black].
+    /// Contrast of the syntax colours for every scheme, theme and background, over a white,
+    /// mid-grey and black desktop: for each, the lowest of the non-text colours and the text's,
+    /// e.g. "nord-dark-clear": {"others": [w, g, b], "text": [w, g, b], "lowest": "comment"}.
     private static func contrastTable() -> [String: Any] {
         var table: [String: Any] = [:]
-        for (theme, scheme) in [(EditorThemeChoice.light, ColorScheme.light), (.dark, .dark)] {
-            for bg in EditorBackground.allCases {
-                let look = Look(theme: theme, background: bg, scheme: scheme, reduceTransparency: false, increaseContrast: false)
-                let p = look.palette
-                var row: [String: [Double]] = [:]
-                let colours: [(String, NSColor)] = [("text", p.text), ("heading", p.heading), ("command", p.command),
-                    ("environment", p.environment), ("math", p.math), ("brace", p.brace), ("comment", p.comment)]
-                for (name, c) in colours {
-                    let y = Contrast.luminance(c)
-                    row[name] = [1.0, 0.5, 0.0].map { d in
-                        (Contrast.ratio(y, Contrast.backdropLuminance(p.background, alpha: look.paneOpacity, desktop: d)) * 10).rounded() / 10
-                    }
+        func r(_ x: Double) -> Double { (x * 10).rounded() / 10 }
+        for colors in EditorColors.allCases {
+            for (theme, scheme) in [(EditorThemeChoice.light, ColorScheme.light), (.dark, .dark)] {
+                for bg in EditorBackground.allCases {
+                    let look = Look(theme: theme, colors: colors, background: bg, scheme: scheme,
+                                    reduceTransparency: false, increaseContrast: false)
+                    let p = look.palette
+                    let backs = [1.0, 0.5, 0.0].map { Contrast.backdropLuminance(p.background, alpha: look.paneOpacity, desktop: $0) }
+                    func contrasts(_ c: NSColor) -> [Double] { backs.map { Contrast.ratio(Contrast.luminance(c), $0) } }
+                    let others: [(String, NSColor)] = [("command", p.command), ("environment", p.environment),
+                        ("math", p.math), ("brace", p.brace), ("comment", p.comment)]
+                    let worst = others.min { contrasts($0.1)[1] < contrasts($1.1)[1] }!
+                    let low = (0..<3).map { i in others.map { contrasts($0.1)[i] }.min()! }
+                    table["\(colors.rawValue)-\(theme.rawValue)-\(bg.rawValue)"] = [
+                        "others": low.map(r), "text": contrasts(p.text).map(r), "lowest": worst.0]
                 }
-                table["\(theme.rawValue)-\(bg.rawValue)"] = row
             }
         }
         return table
