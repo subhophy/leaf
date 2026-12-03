@@ -103,6 +103,7 @@ struct ContentView: View {
                 Picker("Theme", selection: settings.theme) {
                     ForEach(EditorThemeChoice.allCases) { Text($0.label).tag($0) }
                 }
+                LookControls.colorsPicker(settings)
                 LookControls.backgroundPicker(settings)
                 Picker("Font", selection: $fontRaw) {
                     ForEach(EditorFontChoice.allCases.filter(\.isAvailable)) { Text($0.family).tag($0.rawValue) }

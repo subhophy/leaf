@@ -130,7 +130,7 @@ existing Overleaf project in *Sync Settings…*; Leaf then asks about every file
 | ⌘‑click | Jump between source and PDF (either direction) |
 | ⌘F · ⌘/ | Find & replace · comment or uncomment lines |
 | ⇧⌘S | Sync now |
-| ⌘+ ⌘− ⌘0 · ⌥⌘T · ⌘, | Text size · light/dark · settings (theme, background, font) |
+| ⌘+ ⌘− ⌘0 · ⌥⌘T · ⌘, | Text size · light/dark · settings (theme, colors, background, font) |
 
 Opening or creating a project gives it a new window (an empty window takes it instead); opening one that's
 already open brings its window to the front. Right‑click (two‑finger tap) the file name in the title bar for
@@ -162,11 +162,28 @@ and Leaf keeps only the session cookie. This is unofficial: Overleaf may change 
 not allow it. Leaf uploads only changed files, never polls in the background, and stops on rate limits.
 Deleting files on Overleaf isn't supported yet.
 
+## Colors
+
+Six color schemes, each light and dark: Leaf's own, Solarized, Nord, Catppuccin (Latte and Mocha), GitHub
+and Gruvbox. Every color is then checked against the background it sits on, as the pane looks over the
+desktop: body text needs a contrast of at least 7:1 and everything else, comments included, 4.5:1 (WCAG 2).
+A color that falls short is made darker or lighter in OKLCH, keeping its hue. On *Opaque* and *Frosted* this
+holds over any desktop. *Light* and *Clear* show so much of the desktop that no color can be legible over
+every one, so there it holds from a mid-to-dark grey desktop up (light themes) or down (dark themes).
+
+The schemes' colors come from their published palettes, all under the MIT license:
+[Solarized](https://github.com/altercation/solarized) by Ethan Schoonover,
+[Nord](https://github.com/nordtheme/nord) by Arctic Ice Studio and Sven Greb,
+[Catppuccin](https://github.com/catppuccin/catppuccin) by the Catppuccin organisation,
+GitHub's syntax colors from [Primer Primitives](https://github.com/primer/primitives) by GitHub, and
+[Gruvbox](https://github.com/morhetz/gruvbox) by Pavel Pertsev. Leaf is not affiliated with any of them.
+
 ## Code map
 
 | Area | Files |
 |---|---|
-| App, windows, menus | `LeafApp.swift`, `Projects.swift`, `WindowHooks.swift`, `ContentView.swift`, `SplitPane.swift`, `EditorAppearance.swift`, `Bench.swift` |
+| App, windows, menus | `LeafApp.swift`, `Projects.swift`, `WindowHooks.swift`, `ContentView.swift`, `SplitPane.swift`, `Bench.swift` |
+| Look and colors | `EditorAppearance.swift`, `ColorSchemes.swift`, `Contrast.swift` |
 | Editor | `EditorView.swift`, `LaTeXHighlighter.swift` |
 | Typesetting, PDF | `Compiler.swift`, `PDFPreview.swift`, `Shell.swift` |
 | Source ⇄ PDF | `SyncTeX.swift`, `LayoutAlign.swift`, `LayoutPage.swift`, `PDFStreamOrder.swift` (benchmark: `scripts/syncbench`) |

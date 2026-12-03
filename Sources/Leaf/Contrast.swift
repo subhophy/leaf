@@ -5,10 +5,12 @@ import AppKit
 /// darker or lighter in OKLCH, keeping its hue, by the least change that reaches the target.
 ///
 /// A see-through pane shows the theme colour P at opacity α over the blurred desktop D, blended
-/// per channel: α·P + (1 − α)·D. The desktop is unknown, so colours are tuned against a mid-grey
-/// one (D = 0.5), the typical case on the theme's harder side; over a white or black desktop the
-/// contrast at Light and Clear can be lower, since no colour can be legible on both extremes
-/// there (see `EditorBackground`).
+/// per channel: α·P + (1 − α)·D. The desktop is unknown, so colours are tuned against the
+/// hardest desktop the background allows: black for a light theme, white for a dark one, as long
+/// as the targets can still be met there; otherwise the hardest grey where they can, but never
+/// easier than mid-grey (D = 0.5). Opaque and Frosted thus hold over any desktop. Light and Clear
+/// show so much desktop that no colour reaches the targets over the darkest (light theme) or
+/// brightest (dark theme) ones; there they hold from that grey on.
 enum Contrast {
     /// Body text and headings; everything else (commands, maths, braces, comments).
     static let textTarget = 7.0, otherTarget = 4.5
@@ -19,13 +21,21 @@ enum Contrast {
         let key = "\(palette.name)|\(alpha)|\(raised)"
         lock.lock(); defer { lock.unlock() }
         if let p = cache[key] { return p }
-        let back = backdropLuminance(palette.background, alpha: alpha, desktop: 0.5)
-        // The best any colour can do on this backdrop; targets beyond it are scaled down together
-        // so that comments stay fainter than text.
-        let best = max(ratio(0, back), ratio(1, back))
+        // From the hardest desktop toward mid-grey, the first where the darkest (light theme) or
+        // lightest (dark theme) colour possible still has 7.5:1, room for the targets.
+        let dark = palette.isDark
+        func bestOn(_ d: Double) -> (back: Double, best: Double) {
+            let back = backdropLuminance(palette.background, alpha: alpha, desktop: d)
+            return (back, ratio(dark ? 1 : 0, back))
+        }
+        var (back, best) = bestOn(dark ? 1 : 0)
+        for k in 1...10 where best < 7.5 {
+            (back, best) = bestOn(dark ? 1 - Double(k) * 0.05 : Double(k) * 0.05)
+        }
+        // Targets beyond what's possible are scaled down together, so comments stay fainter than text.
         let text = min(raised ? 10 : textTarget, best)
         let other = min(raised ? textTarget : otherTarget, best * otherTarget / textTarget)
-        func fix(_ c: NSColor, _ target: Double) -> NSColor { ensure(c, target, against: back) }
+        func fix(_ c: NSColor, _ target: Double) -> NSColor { ensure(c, target, against: back, lighter: dark) }
         let p = EditorPalette(
             name: key, isDark: palette.isDark, background: palette.background,
             text: fix(palette.text, text), command: fix(palette.command, other),
@@ -59,9 +69,9 @@ enum Contrast {
         return luminance(mix(s.r), mix(s.g), mix(s.b))
     }
 
-    /// `c` with its OKLCH lightness moved as little as possible until its contrast against a
-    /// background of luminance `back` is at least `target`, or as far as it gets if unreachable.
-    static func ensure(_ c: NSColor, _ target: Double, against back: Double) -> NSColor {
+    /// `c` made lighter (or darker) in OKLCH as little as possible until its contrast against a
+    /// background of luminance `back` is at least `target`, or as far as it goes if unreachable.
+    static func ensure(_ c: NSColor, _ target: Double, against back: Double, lighter: Bool) -> NSColor {
         let s = srgb(c)
         let (L0, C, h) = oklch(s.r, s.g, s.b)
         func contrast(_ L: Double) -> Double {
@@ -69,13 +79,11 @@ enum Contrast {
             return ratio(luminance(v.r, v.g, v.b), back)
         }
         guard contrast(L0) < target else { return c }
+        var L = L0
         for i in 1...200 {
-            let d = Double(i) * 0.005
-            for L in [L0 - d, L0 + d] where L >= 0 && L <= 1 && contrast(L) >= target {
-                return color(fromOKLCH(L, C, h), alpha: c.alphaComponent)
-            }
+            L = min(1, max(0, L0 + (lighter ? 1 : -1) * Double(i) * 0.005))
+            if contrast(L) >= target || L == 0 || L == 1 { break }
         }
-        let L = stride(from: 0.0, through: 1.0, by: 0.005).max { contrast($0) < contrast($1) } ?? L0
         return color(fromOKLCH(L, C, h), alpha: c.alphaComponent)
     }
 

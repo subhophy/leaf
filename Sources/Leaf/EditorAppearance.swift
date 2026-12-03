@@ -10,16 +10,16 @@ enum EditorThemeChoice: String, CaseIterable, Identifiable {
     var label: String {
         switch self {
         case .system: return "Match System"
-        case .light:  return "Light (Paper)"
-        case .dark:   return "Dark (Graphite)"
+        case .light:  return "Light"
+        case .dark:   return "Dark"
         }
     }
 
-    func palette(for scheme: ColorScheme) -> EditorPalette {
+    func isDark(for scheme: ColorScheme) -> Bool {
         switch self {
-        case .light: return .paper
-        case .dark: return .graphite
-        case .system: return scheme == .dark ? .graphite : .paper
+        case .light: return false
+        case .dark: return true
+        case .system: return scheme == .dark
         }
     }
 }
@@ -105,9 +105,9 @@ struct Look: Equatable {
     /// so text stays legible (24 … 64 pt).
     var blurRadius: Int { transparency.map { Int(24 + 40 * $0) } ?? 0 }
 
-    init(theme: EditorThemeChoice, background: EditorBackground, scheme: ColorScheme,
+    init(theme: EditorThemeChoice, colors: EditorColors = .leaf, background: EditorBackground, scheme: ColorScheme,
          reduceTransparency: Bool, increaseContrast: Bool) {
-        let base = theme.palette(for: scheme)
+        let base = colors.palette(dark: theme.isDark(for: scheme))
         overridden = background != .opaque && (reduceTransparency || increaseContrast)
         transparency = overridden ? nil : background.transparency
         // Faint colours first pulled toward the text on a see-through pane (as before), then each
@@ -123,6 +123,7 @@ struct Look: Equatable {
 /// The settings live in UserDefaults under `EditorDefaults` keys; this is the only reader.
 struct LookSettings: DynamicProperty {
     @AppStorage(EditorDefaults.theme) private var themeRaw = EditorThemeChoice.system.rawValue
+    @AppStorage(EditorDefaults.colors) private var colorsRaw = EditorColors.leaf.rawValue
     @AppStorage(EditorDefaults.background) private var backgroundRaw = EditorBackground.light.rawValue
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -131,11 +132,14 @@ struct LookSettings: DynamicProperty {
     var theme: Binding<EditorThemeChoice> {
         Binding(get: { EditorThemeChoice(rawValue: themeRaw) ?? .system }, set: { themeRaw = $0.rawValue })
     }
+    var colors: Binding<EditorColors> {
+        Binding(get: { EditorColors(rawValue: colorsRaw) ?? .leaf }, set: { colorsRaw = $0.rawValue })
+    }
     var background: Binding<EditorBackground> {
         Binding(get: { EditorBackground(rawValue: backgroundRaw) ?? .light }, set: { backgroundRaw = $0.rawValue })
     }
     var look: Look {
-        Look(theme: theme.wrappedValue, background: background.wrappedValue, scheme: scheme,
+        Look(theme: theme.wrappedValue, colors: colors.wrappedValue, background: background.wrappedValue, scheme: scheme,
              reduceTransparency: reduceTransparency, increaseContrast: contrast == .increased)
     }
     /// Why the background setting isn't in effect, if it isn't.
@@ -202,6 +206,8 @@ enum BundledFonts {
 
 enum EditorDefaults {
     static let theme = "editorTheme"
+    /// An `EditorColors` scheme: leaf, solarized, nord, catppuccin, github or gruvbox.
+    static let colors = "editorColors"
     static let font = "editorFont"
     static let fontSize = "editorFontSize"
     /// An `EditorBackground`: opaque, frosted, light or clear.
@@ -458,6 +464,7 @@ struct SettingsView: View {
             Picker("Theme", selection: settings.theme) {
                 ForEach(EditorThemeChoice.allCases) { Text($0.label).tag($0) }
             }
+            LookControls.colorsPicker(settings)
             LookControls.backgroundPicker(settings)
             Picker("Font", selection: $font) {
                 ForEach(EditorFontChoice.allCases.filter(\.isAvailable)) { f in
@@ -488,6 +495,12 @@ struct SettingsView: View {
 
 /// The background control, the same in the toolbar menu and in Settings.
 enum LookControls {
+    @ViewBuilder static func colorsPicker(_ settings: LookSettings) -> some View {
+        Picker("Colors", selection: settings.colors) {
+            ForEach(EditorColors.allCases) { Text($0.label).tag($0) }
+        }
+    }
+
     @ViewBuilder static func backgroundPicker(_ settings: LookSettings) -> some View {
         Picker("Background", selection: settings.background) {
             ForEach(EditorBackground.allCases) { Text($0.label).tag($0) }
