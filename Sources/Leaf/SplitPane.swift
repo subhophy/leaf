@@ -13,6 +13,19 @@ final class LeafSplitView: NSSplitView {
     private var hovering = false { didSet { if hovering != oldValue { setNeedsDisplay(dividerRect) } } }
     private var dragging = false { didSet { if dragging != oldValue { setNeedsDisplay(dividerRect) } } }
     private var tracking: NSTrackingArea?
+    /// Draws the line on through the title bar, above the dimming there (`TitlebarDragArea`).
+    weak var titlebarLine: NSView?
+
+    /// The divider's centre line, in this view's coordinates.
+    var dividerMidX: CGFloat? {
+        guard let first = arrangedSubviews.first, arrangedSubviews.count > 1 else { return nil }
+        return first.frame.maxX + dividerThickness / 2
+    }
+
+    override func resizeSubviews(withOldSize oldSize: NSSize) {
+        super.resizeSubviews(withOldSize: oldSize)
+        titlebarLine?.needsDisplay = true
+    }
 
     /// Where the first divider is, with its grab margin.
     var dividerRect: NSRect {
@@ -55,6 +68,7 @@ final class LeafSplitView: NSSplitView {
     override func layout() {
         super.layout()
         updateTrackingAreas()                     // the divider may have moved
+        titlebarLine?.needsDisplay = true
     }
 
     override func mouseEntered(with event: NSEvent) { hovering = true }
@@ -122,6 +136,10 @@ struct SplitPane<Left: View, Right: View>: NSViewRepresentable {
         var minRight: CGFloat = 320
 
         /// The divider can be grabbed a little to either side of its strip.
+        func splitViewDidResizeSubviews(_ notification: Notification) {
+            (notification.object as? LeafSplitView)?.titlebarLine?.needsDisplay = true
+        }
+
         func splitView(_ s: NSSplitView, effectiveRect proposed: NSRect, forDrawnRect drawn: NSRect,
                        ofDividerAt i: Int) -> NSRect {
             proposed.insetBy(dx: -2, dy: 0)
@@ -140,13 +158,49 @@ struct SplitPane<Left: View, Right: View>: NSViewRepresentable {
 /// Those panes extend up under the title bar, and their scroll views would otherwise take
 /// drags there; this keeps the whole title bar moving the window, with the system's
 /// double-click action (zoom or minimise, from System Settings ▸ Desktop & Dock).
-/// Clicks below the title bar pass straight through.
+/// Clicks below the title bar pass straight through. It also carries the pane divider's line
+/// on up through the title bar to the window's top edge: drawn here, above the dimming of the
+/// panes' content there, it stays a full hairline. Dragging in the bar still moves the window.
 struct TitlebarDragArea: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView { DragView() }
     func updateNSView(_ v: NSView, context: Context) {}
 
     final class DragView: NSView {
         override var mouseDownCanMoveWindow: Bool { true }
+        private weak var split: LeafSplitView?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            split = nil
+            needsDisplay = true
+        }
+
+        override func setFrameSize(_ newSize: NSSize) {
+            super.setFrameSize(newSize)
+            needsDisplay = true
+        }
+
+        override func draw(_ dirtyRect: NSRect) {
+            guard let w = window else { return }
+            if split == nil {
+                split = Self.find(in: w.contentView)
+                split?.titlebarLine = self
+            }
+            guard let split, !split.isHiddenOrHasHiddenAncestor, let mid = split.dividerMidX else { return }
+            let x = convert(NSPoint(x: mid, y: split.bounds.midY), from: split).x
+            let barBottom = convert(NSPoint(x: 0, y: w.contentLayoutRect.maxY), from: nil).y
+            let top = isFlipped ? bounds.minY : bounds.maxY
+            let scale = w.backingScaleFactor
+            NSColor.separatorColor.setFill()
+            NSRect(x: x - 0.5 / scale, y: min(top, barBottom), width: 1 / scale, height: abs(top - barBottom)).fill()
+        }
+
+        private static func find(in v: NSView?) -> LeafSplitView? {
+            guard let v else { return nil }
+            if let s = v as? LeafSplitView { return s }
+            for c in v.subviews { if let s = find(in: c) { return s } }
+            return nil
+        }
 
         override func hitTest(_ point: NSPoint) -> NSView? {
             guard let w = window, let sv = superview else { return nil }
