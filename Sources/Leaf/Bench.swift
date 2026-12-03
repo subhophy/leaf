@@ -46,6 +46,7 @@ final class Bench: NSObject {
             await self.scroll(pdf.documentView?.enclosingScrollView, in: window, seconds: 6)
         }
         results["typing"] = await phase("typing") { await self.type(into: tv, keystrokes: 300) }
+        results["stability"] = await phase("stability") { await self.stability(tv) }
         results["idle_after"] = await phase("idle_after") { await self.idle(seconds: 5) }
         results["memory_mb_end"] = Self.footprintMB()
         results["phases_unix_s"] = phases
@@ -108,6 +109,53 @@ final class Bench: NSObject {
             tv.insertText(String(sample[i % sample.count]), replacementRange: tv.selectedRange())
             i += 1
         }
+    }
+
+    /// Your place must survive what happens around typing: the autosave (and the folder watcher
+    /// and redraw it sets off) and zooming the text in and out. Records the caret and the line at
+    /// the top of the view before and after each. Zooming changes the saved font size, so it is
+    /// put back exactly as it was.
+    private func stability(_ tv: NSTextView) async -> [String: Any] {
+        guard let sv = tv.enclosingScrollView, let lm = tv.layoutManager, let tc = tv.textContainer
+        else { return ["error": "no editor"] }
+        func topLine() -> Int {
+            let y = max(0, sv.contentView.bounds.minY + sv.contentInsets.top - tv.textContainerOrigin.y)
+            let i = lm.characterIndexForGlyph(at: lm.glyphIndex(for: NSPoint(x: 0, y: y), in: tc))
+            return (tv.string as NSString).substring(to: i).reduce(1) { $1 == "\n" ? $0 + 1 : $0 }
+        }
+        var r: [String: Any] = [:]
+        // Autosave: type, then wait past the save, the watcher and the redraw.
+        tv.insertText(" stable", replacementRange: tv.selectedRange())
+        let caret = tv.selectedRange().location, line = topLine(), y = sv.contentView.bounds.minY
+        try? await Task.sleep(for: .seconds(4))
+        r["autosave_caret_moved"] = tv.selectedRange().location - caret
+        r["autosave_top_line_moved"] = topLine() - line
+        r["autosave_scroll_moved_pt"] = sv.contentView.bounds.minY - y
+        r["autosave_text_kept"] = tv.string.contains(" stable")
+
+        // Zoom in, then out, from the View menu.
+        let key = EditorDefaults.fontSize, id = Bundle.main.bundleIdentifier ?? ""
+        let saved = UserDefaults.standard.persistentDomain(forName: id)?[key]
+        for (name, title) in [("zoom_in", "Bigger Text"), ("zoom_out", "Smaller Text")] {
+            let before = topLine(), c0 = tv.selectedRange().location
+            guard let item = Self.menuItem(title, in: NSApp.mainMenu) else { r[name] = "no menu item"; continue }
+            item.menu?.performActionForItem(at: item.menu!.index(of: item))
+            try? await Task.sleep(for: .milliseconds(800))
+            r[name + "_top_line_moved"] = topLine() - before
+            r[name + "_caret_moved"] = tv.selectedRange().location - c0
+        }
+        var domain = UserDefaults.standard.persistentDomain(forName: id) ?? [:]
+        domain[key] = saved
+        UserDefaults.standard.setPersistentDomain(domain, forName: id)
+        return r
+    }
+
+    private static func menuItem(_ title: String, in menu: NSMenu?) -> NSMenuItem? {
+        for item in menu?.items ?? [] {
+            if item.title == title { return item }
+            if let found = menuItem(title, in: item.submenu) { return found }
+        }
+        return nil
     }
 
     /// Runs `step` once per display frame, for `seconds` or `count` frames. Each frame records the
