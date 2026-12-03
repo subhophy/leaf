@@ -40,6 +40,7 @@ final class Bench: NSObject {
 
         results["idle"] = await phase("idle") { await self.idle(seconds: 10) }
         results["memory_mb_after_launch"] = Self.footprintMB()
+        results["top_edges"] = await phase("top_edges") { await self.topEdges(tv, pdf) }
 
         // Scroll each pane at a steady 15 pt per frame, bouncing between its ends.
         results["scroll_editor"] = await phase("scroll_editor") {
@@ -110,6 +111,69 @@ final class Bench: NSObject {
     }
 
     // MARK: Phases
+
+    /// Where the top edges rest. The first page of the PDF and the editor's first line should
+    /// settle just below the title bar (gap ≥ 0, in points) when scrolled right up, and stay there
+    /// after a new typeset. A typeset while reading further down should leave the view in place
+    /// (drift 0).
+    private func topEdges(_ tv: NSTextView, _ pdf: PDFView) async -> [String: Any] {
+        guard let w = pdf.window, let psv = pdf.documentView?.enclosingScrollView,
+              let esv = tv.enclosingScrollView, let store = ProjectStore.current else { return ["error": "no views"] }
+        var r: [String: Any] = [:]
+        let barBottom = w.contentLayoutRect.maxY                       // window coordinates, y up
+        r["bar_pt"] = w.frame.height - w.contentLayoutRect.height
+        r["pdf_inset_pt"] = psv.contentInsets.top
+        r["editor_inset_pt"] = esv.contentInsets.top
+        r["pdf_flipped"] = psv.contentView.isFlipped
+        r["pdf_magnification"] = psv.magnification
+        func pageTopGap() -> Double {
+            guard let page = pdf.document?.page(at: 0) else { return -999 }
+            let box = page.bounds(for: pdf.displayBox)
+            return Double(barBottom - pdf.convert(pdf.convert(NSPoint(x: box.midX, y: box.maxY), from: page), to: nil).y)
+        }
+        func lineTopGap() -> Double {
+            Double(barBottom - tv.convert(NSPoint(x: 0, y: tv.textContainerOrigin.y), to: nil).y)
+        }
+        func settle(_ sv: NSScrollView, top: Bool) {                   // as the elastic edge leaves it
+            let clip = sv.contentView
+            var b = clip.bounds
+            b.origin.y = (clip.isFlipped == top) ? -1e7 : 1e7
+            if !top { b.origin.y = (clip.documentView?.frame.height ?? 0) / 2 }
+            clip.scroll(to: clip.constrainBoundsRect(b).origin)
+            sv.reflectScrolledClipView(clip)
+        }
+        func typeset() async {
+            let rev = store.pdfRevision
+            store.compile()
+            _ = await poll(timeout: 90) { store.pdfRevision != rev ? true : nil }
+            try? await Task.sleep(for: .seconds(1.5))
+        }
+        r["pdf_gap_at_load"] = pageTopGap()
+        r["editor_gap_at_load"] = lineTopGap()
+        settle(psv, top: false); settle(esv, top: false)
+        try? await Task.sleep(for: .milliseconds(300))
+        settle(psv, top: true); settle(esv, top: true)
+        try? await Task.sleep(for: .milliseconds(300))
+        r["pdf_gap_at_top"] = pageTopGap()
+        r["editor_gap_at_top"] = lineTopGap()
+        await typeset()
+        r["pdf_gap_after_typeset_at_top"] = pageTopGap()
+
+        // Reading further down: the point just below the bar should stay put through a typeset.
+        settle(psv, top: false)
+        try? await Task.sleep(for: .milliseconds(300))
+        let inset = psv.contentInsets.top
+        let spot = NSPoint(x: pdf.bounds.midX, y: pdf.isFlipped ? pdf.bounds.minY + inset + 20 : pdf.bounds.maxY - inset - 20)
+        if let page = pdf.page(for: spot, nearest: true), let doc = pdf.document {
+            let index = doc.index(for: page), p = pdf.convert(spot, to: page)
+            await typeset()
+            if let page2 = pdf.document?.page(at: index) {
+                r["pdf_drift_after_typeset_pt"] = Double(pdf.convert(p, from: page2).y - spot.y)
+            }
+        }
+        settle(psv, top: true); settle(esv, top: true)
+        return r
+    }
 
     /// CPU use of this process while nothing happens.
     private func idle(seconds: Double) async -> [String: Double] {
