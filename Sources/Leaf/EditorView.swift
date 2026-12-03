@@ -21,6 +21,17 @@ final class OverlayScrollView: NSScrollView {
 
     deinit { if let styleObserver { NotificationCenter.default.removeObserver(styleObserver) } }
 
+    // The text scrolls up under the title bar, but at rest the first line sits below it.
+    override func layout() {
+        super.layout()
+        fitUnderTitlebar(self)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        needsLayout = true
+    }
+
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let tracking { removeTrackingArea(tracking) }
@@ -144,7 +155,7 @@ struct EditorView: NSViewRepresentable {
         tv.isAutomaticTextReplacementEnabled = false
         tv.isAutomaticSpellingCorrectionEnabled = false
         tv.isContinuousSpellCheckingEnabled = false
-        tv.textContainerInset = NSSize(width: 28, height: 24)
+        tv.textContainerInset = NSSize(width: 28, height: 12)     // the title bar's inset is on top of this
         // Search: the standard macOS find bar (Edit ▸ Find: ⌘F find, ⌥⌘F find & replace, ⌘G / ⇧⌘G
         // next / previous, ⌘E use selection), with matches highlighted as you type.
         tv.usesFindBar = true

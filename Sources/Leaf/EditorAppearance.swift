@@ -256,6 +256,38 @@ struct TitlebarFade: ViewModifier {
     }
 }
 
+extension NSScrollView {
+    /// Make room for the window's title bar: content still scrolls up under the bar, but at rest
+    /// the top of the document sits just below it instead of snapping back under it. The top
+    /// inset is exactly the part of `area` (the view this scroll view fills) that the bar covers,
+    /// so it holds for any window size, full screen, page size or zoom; call it on every layout.
+    /// A view resting at the top stays at the top. (AppKit's automatic insets don't apply here:
+    /// the panes run under a see-through title bar.)
+    func fitUnderTitlebar(_ area: NSView) {
+        guard let w = area.window else { return }
+        let covered = max(0, area.convert(area.bounds, to: nil).maxY - w.contentLayoutRect.maxY)
+        guard automaticallyAdjustsContentInsets || abs(contentInsets.top - covered) > 0.5 else { return }
+        let wasAtTop = abs(contentView.bounds.origin.y - topRest.y) < 1
+        automaticallyAdjustsContentInsets = false
+        var insets = contentInsets
+        insets.top = covered
+        contentInsets = insets
+        if wasAtTop { scrollToTop() }
+    }
+
+    /// Where the clip view settles at the very top, after the elastic edge lets go.
+    var topRest: NSPoint {
+        var b = contentView.bounds
+        b.origin.y = contentView.isFlipped ? -1e7 : 1e7
+        return contentView.constrainBoundsRect(b).origin
+    }
+
+    func scrollToTop() {
+        contentView.scroll(to: topRest)
+        reflectScrolledClipView(contentView)
+    }
+}
+
 /// Reports the height of the window's title bar (with its toolbar), and keeps it current as
 /// the window resizes or enters and leaves full screen.
 private struct TitlebarHeight: NSViewRepresentable {

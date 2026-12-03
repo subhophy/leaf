@@ -50,9 +50,7 @@ final class LeafPDFView: PDFView {
 
     // Pages scroll up under the title bar, as text does in the editor, but at rest the first page
     // starts below it, with its top edge in view: scrolling up settles there instead of snapping
-    // the edge back under the bar. PDFKit's scroll view doesn't make room for the title bar on its
-    // own, so it gets a top inset of exactly the part of this view the bar covers, measured again
-    // on every layout (window resizing, full screen, any page size or zoom).
+    // the edge back under the bar. See `NSScrollView.fitUnderTitlebar`.
 
     var scrollView: NSScrollView? { documentView?.enclosingScrollView }
 
@@ -61,31 +59,8 @@ final class LeafPDFView: PDFView {
         fitUnderTitlebar()
     }
 
-    func fitUnderTitlebar() {
-        guard let w = window, let sv = scrollView else { return }
-        let covered = max(0, convert(bounds, to: nil).maxY - w.contentLayoutRect.maxY)
-        guard sv.automaticallyAdjustsContentInsets || abs(sv.contentInsets.top - covered) > 0.5 else { return }
-        let clip = sv.contentView
-        let wasAtTop = abs(clip.bounds.origin.y - Self.topRest(of: clip).y) < 1
-        sv.automaticallyAdjustsContentInsets = false
-        var insets = sv.contentInsets
-        insets.top = covered
-        sv.contentInsets = insets
-        if wasAtTop { scrollToTop() }
-    }
-
-    /// Where the clip view settles at the very top, after the elastic edge lets go.
-    private static func topRest(of clip: NSClipView) -> NSPoint {
-        var b = clip.bounds
-        b.origin.y = clip.isFlipped ? -1e7 : 1e7
-        return clip.constrainBoundsRect(b).origin
-    }
-
-    func scrollToTop() {
-        guard let sv = scrollView else { return }
-        sv.contentView.scroll(to: Self.topRest(of: sv.contentView))
-        sv.reflectScrolledClipView(sv.contentView)
-    }
+    func fitUnderTitlebar() { scrollView?.fitUnderTitlebar(self) }
+    func scrollToTop() { scrollView?.scrollToTop() }
 
     /// Scroll so that point `p` on `page` sits `fromTop` points below this view's top edge, as far
     /// as the document's ends allow. Unlike `go(to:)`, this means the same thing however PDFKit
