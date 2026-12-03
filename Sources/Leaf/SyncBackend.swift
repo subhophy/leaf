@@ -42,9 +42,14 @@ enum SyncError: LocalizedError {
 /// offline queue without touching Overleaf (point two Leaf windows at it).
 struct FolderBackend: SyncBackend {
     let remoteRoot: URL
+    /// Seconds each call takes, to act like a network (`-LeafFolderLatency 2` for scripted runs).
+    var latency = UserDefaults.standard.double(forKey: "LeafFolderLatency")
     var displayName: String { "Folder: \(remoteRoot.lastPathComponent)" }
 
+    private func wait() async { if latency > 0 { try? await Task.sleep(for: .seconds(latency)) } }
+
     func downloadSnapshot(into dir: URL) async throws {
+        await wait()
         let fm = FileManager.default
         for rel in Snapshot.listFiles(remoteRoot) {
             let dst = dir.appendingPathComponent(rel)
@@ -54,6 +59,7 @@ struct FolderBackend: SyncBackend {
     }
 
     func upload(relativePath: String, data: Data) async throws {
+        await wait()
         let dst = remoteRoot.appendingPathComponent(relativePath)
         try FileManager.default.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
         try data.write(to: dst, options: .atomic)

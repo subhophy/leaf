@@ -231,12 +231,18 @@ final class Bench: NSObject {
             .first { $0 != main && ProjectStore.isTextFile($0) }
         func state(_ s: String) { try? s.write(to: out.appendingPathExtension("state"), atomically: true, encoding: .utf8) }
 
-        var round = 0
+        var round = 0, typed = 0, caretJumps = 0, scrollJumps = 0
         func oneRound() async {
             round += 1
-            guard let tv = textView() else { return }
+            guard let tv = textView(), let sv = tv.enclosingScrollView else { return }
+            // When the folder is linked, a sync runs while you type, as after a pause or on reconnect.
+            if store.sync.state != .notConfigured { Task { await store.sync.sync() } }
             _ = await type(into: tv, keystrokes: 120)
+            typed += 120
+            let caret = tv.selectedRange().location, y = sv.contentView.bounds.minY
             try? await Task.sleep(for: .seconds(2.5))                       // autosave, watcher, redraw
+            if tv.selectedRange().location != caret { caretJumps += 1 }
+            if abs(sv.contentView.bounds.minY - y) > 30 { scrollJumps += 1 }
             for title in ["Bigger Text", "Smaller Text", "Toggle Light/Dark Editor"] {
                 if let item = Self.menuItem(title, in: NSApp.mainMenu) {
                     item.menu?.performActionForItem(at: item.menu!.index(of: item))
@@ -255,6 +261,8 @@ final class Bench: NSObject {
         for _ in 0..<3 { await oneRound() }                                 // warm caches first
         state("pre"); try? await Task.sleep(for: .seconds(30))
         state("soak")
+        typed = 0; caretJumps = 0; scrollJumps = 0
+        let length0 = (textView()?.string as NSString?)?.length ?? 0
         var samples: [[Double]] = []
         let t0 = CACurrentMediaTime()
         while CACurrentMediaTime() - t0 < seconds {
@@ -276,6 +284,12 @@ final class Bench: NSObject {
         soak["memory_mb_max"] = ms.max() ?? 0
         soak["slope_mb_per_min"] = sxx > 0 ? 60 * sxy / sxx : 0
         soak["samples"] = zip(ts, ms).map { [($0 * 10).rounded() / 10, ($1 * 10).rounded() / 10] }
+        // Every keystroke must still be there: nothing typed may be lost to a sync or a reload.
+        soak["typed"] = typed
+        soak["grew"] = ((textView()?.string as NSString?)?.length ?? 0) - length0
+        soak["caret_jumps"] = caretJumps
+        soak["scroll_jumps"] = scrollJumps
+        soak["conflicts"] = store.sync.conflicts.count
         results["soak"] = soak
         restore()
         state("post"); try? await Task.sleep(for: .seconds(60))
