@@ -191,12 +191,18 @@ final class Bench: NSObject {
             .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
             .sorted { $0.path < $1.path }
         func visibleWindows() -> Int { NSApp.windows.filter { $0.isVisible && $0.representedURL != nil }.count }
+        // Announced in `<out>.state` ("idle-3", "typing-5", …), so a profiler can be lined up with them.
+        func state(_ s: String) { try? s.write(to: out.appendingPathExtension("state"), atomically: true, encoding: .utf8) }
         func measure() async -> [String: Any] {
             w.makeKeyAndOrderFront(nil)
             try? await Task.sleep(for: .seconds(3))
-            var m: [String: Any] = ["windows": visibleWindows(), "memory_mb": Self.footprintMB()]
+            let n = visibleWindows()
+            var m: [String: Any] = ["windows": n, "memory_mb": Self.footprintMB()]
+            state("idle-\(n)")
             m["idle"] = await idle(seconds: 8)
-            m["typing"] = await type(into: tv, keystrokes: 150)
+            state("typing-\(n)")
+            m["typing"] = await type(into: tv, keystrokes: 400)
+            state("scrolling-\(n)")
             m["scroll_editor"] = await scroll(tv.enclosingScrollView, in: w, seconds: 4)
             m["scroll_pdf"] = await scroll(pdf.documentView?.enclosingScrollView, in: w, seconds: 4)
             return m
@@ -248,14 +254,18 @@ final class Bench: NSObject {
         r["represented_url_is_open_file"] = w.representedURL == a.selection
 
         var released = 0
+        var closed: [() -> ProjectStore?] = []
         for u in opened {
             weak var s = Projects.store(for: u)
             s?.window?.performClose(nil)
+            closed.append { s }
             try? await Task.sleep(for: .seconds(1.5))
             if s == nil { released += 1 }
         }
-        try? await Task.sleep(for: .seconds(3))
+        state("closed")
+        try? await Task.sleep(for: .seconds(10))
         r["closed_windows_released"] = "\(released)/\(opened.count)"
+        r["closed_windows_released_after_10s"] = "\(closed.filter { $0() == nil }.count)/\(opened.count)"
         r["windows_after_close"] = visibleWindows()
         r["stores_after_close"] = Projects.stores.count
         r["memory_mb_after_close"] = Self.footprintMB()
