@@ -34,6 +34,7 @@ final class Bench: NSObject {
         else { return finish("no PDF (typesetting failed?)") }
         try? await Task.sleep(for: .seconds(4))                  // let the first typeset settle
         let window = tv.window!
+        Self.saveRestorePoint()
         let soak = UserDefaults.standard.double(forKey: "LeafSoak")
         if soak > 0 { return await self.soak(tv, seconds: soak) }
 
@@ -66,6 +67,7 @@ final class Bench: NSObject {
     }
 
     private func finish(_ error: String?) {
+        Self.restoreSettings()
         if let error { results["error"] = error }
         results["display_hz"] = NSScreen.main?.maximumFramesPerSecond
         results["os"] = ProcessInfo.processInfo.operatingSystemVersionString
@@ -73,6 +75,38 @@ final class Bench: NSObject {
             try? d.write(to: out)
         }
         NSApp.terminate(nil)
+    }
+
+    // MARK: Your settings
+
+    /// The settings a run changes as it zooms and switches themes and backgrounds.
+    private static let touched = [EditorDefaults.theme, EditorDefaults.background, EditorDefaults.fontSize]
+    private static var restorePoint: URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("leaf-bench-restore.plist")
+    }
+
+    /// Note the saved values of `touched` before the run changes any, in a file, so they come
+    /// back even if the run is cut short: `restoreSettings` runs at the end and on every launch.
+    private static func saveRestorePoint() {
+        guard !FileManager.default.fileExists(atPath: restorePoint.path),     // keep the first, true one
+              let id = Bundle.main.bundleIdentifier else { return }
+        let saved = UserDefaults.standard.persistentDomain(forName: id) ?? [:]
+        var point: [String: Any] = ["absent": touched.filter { saved[$0] == nil }]
+        for k in touched { if let v = saved[k] { point[k] = v } }
+        if let d = try? PropertyListSerialization.data(fromPropertyList: point, format: .binary, options: 0) {
+            try? d.write(to: restorePoint, options: .atomic)
+        }
+    }
+
+    /// Put back the settings a run (this one or an interrupted earlier one) changed.
+    static func restoreSettings() {
+        guard let id = Bundle.main.bundleIdentifier, let d = try? Data(contentsOf: restorePoint),
+              let point = try? PropertyListSerialization.propertyList(from: d, format: nil) as? [String: Any]
+        else { return }
+        var domain = UserDefaults.standard.persistentDomain(forName: id) ?? [:]
+        for k in touched { domain[k] = point[k] }                 // nil for the absent ones: removed
+        UserDefaults.standard.setPersistentDomain(domain, forName: id)
+        try? FileManager.default.removeItem(at: restorePoint)
     }
 
     // MARK: Phases
@@ -118,18 +152,12 @@ final class Bench: NSObject {
     /// it the key window, puts the caret in the middle of the file and sends real key events
     /// (letters, the space bar, ⌘+ and ⌘−) through the normal event path. After every step it
     /// watches each frame for half a second and records where the caret and the top line went,
-    /// and whether the visible part of the editor was ever empty. Zooming changes the saved
-    /// font size, so that is put back exactly as it was.
+    /// and whether the visible part of the editor was ever empty. (Zooming changes the saved font
+    /// size; see `saveRestorePoint`.)
     private func stability(_ tv: NSTextView) async -> [String: Any] {
         guard let sv = tv.enclosingScrollView, let lm = tv.layoutManager, let tc = tv.textContainer,
               let w = tv.window else { return ["error": "no editor"] }
-        let key = EditorDefaults.fontSize, id = Bundle.main.bundleIdentifier ?? ""
-        let savedSize = UserDefaults.standard.persistentDomain(forName: id)?[key]
-        defer {
-            var d = UserDefaults.standard.persistentDomain(forName: id) ?? [:]
-            d[key] = savedSize
-            UserDefaults.standard.setPersistentDomain(d, forName: id)
-        }
+        let key = EditorDefaults.fontSize
 
         func line(of i: Int) -> Int {
             (tv.string as NSString).substring(to: min(i, (tv.string as NSString).length)).reduce(1) { $1 == "\n" ? $0 + 1 : $0 }
@@ -214,16 +242,8 @@ final class Bench: NSObject {
     /// does (typing, autosaves, zooming, theme and background changes, typesetting, switching
     /// files) and sample memory after each round, to show whether it stays flat. Pauses of 30 s
     /// before and 60 s after, announced in `<out>.state`, leave time for `heap` and `leaks`.
-    /// The saved theme, background and font size are put back exactly as they were.
+    /// (It changes the saved theme, background and font size; see `saveRestorePoint`.)
     private func soak(_ tv: NSTextView, seconds: Double) async {
-        let id = Bundle.main.bundleIdentifier ?? ""
-        let keys = [EditorDefaults.theme, EditorDefaults.background, EditorDefaults.fontSize]
-        let saved = UserDefaults.standard.persistentDomain(forName: id) ?? [:]
-        func restore() {                    // before quitting: terminating never returns here
-            var d = UserDefaults.standard.persistentDomain(forName: id) ?? [:]
-            for k in keys { d[k] = saved[k] }
-            UserDefaults.standard.setPersistentDomain(d, forName: id)
-        }
         guard let store = ProjectStore.current, let root = store.root, let main = store.selection else {
             return finish("no project")
         }
@@ -291,7 +311,7 @@ final class Bench: NSObject {
         soak["scroll_jumps"] = scrollJumps
         soak["conflicts"] = store.sync.conflicts.count
         results["soak"] = soak
-        restore()
+        Self.restoreSettings()
         state("post"); try? await Task.sleep(for: .seconds(60))
         state("done")
         finish(nil)
