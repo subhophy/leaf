@@ -1,0 +1,57 @@
+\documentclass[11pt]{article}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{tikz}
+\usepackage[colorlinks]{hyperref}
+\newtheorem{theorem}{Theorem}
+\title{Notes on the Quantum Harmonic Oscillator}
+\author{A.~Sample}
+\date{}
+
+\begin{document}
+\maketitle
+
+\section{Ladder operators}
+On $L^2(\mathbb{R})$ the oscillator Hamiltonian is
+\begin{equation}
+  H = \frac{p^2}{2m} + \frac{1}{2} m\omega^2 x^2,
+  \qquad [x,p] = i\hbar .
+\end{equation}
+With $a = \sqrt{m\omega/2\hbar}\,\bigl(x + \tfrac{i}{m\omega}\,p\bigr)$ one finds
+\begin{align}
+  [a, a^\dagger] &= 1, \\
+  H &= \hbar\omega\left(a^\dagger a + \tfrac{1}{2}\right).
+\end{align}
+
+\begin{theorem}[Spectrum]
+The eigenvalues of $H$ are $E_n = \hbar\omega\,(n + \tfrac12)$, $n \in \mathbb{N}_0$,
+with eigenvectors $\lvert n\rangle = (n!)^{-1/2} (a^\dagger)^n \lvert 0\rangle$.
+\end{theorem}
+
+\begin{proof}
+Since $[H, a^\dagger] = \hbar\omega\, a^\dagger$, the operator $a^\dagger$ raises
+energy by $\hbar\omega$; positivity of $a^\dagger a$ forces $a\lvert 0\rangle = 0$.
+\end{proof}
+
+% Energy levels in the potential well
+\begin{figure}[!ht]
+  \centering
+  \begin{tikzpicture}[scale=0.6]
+    \draw[->] (-3,0) -- (3,0) node[right] {$x$};
+    \draw[->] (0,0) -- (0,4.4) node[above] {$E$};
+    \draw[thick, domain=-2.6:2.6, smooth] plot (\x, {0.6*\x*\x});
+    \foreach \n in {0,...,3}
+      \draw[blue] ({-sqrt((\n+0.5)/0.6)},\n+0.5) -- ({sqrt((\n+0.5)/0.6)},\n+0.5)
+        node[right, black] {\small $E_{\n}$};
+  \end{tikzpicture}
+  \caption{The first four levels $E_n$ in the potential $V(x)=\tfrac12 m\omega^2x^2$.}
+\end{figure}
+
+\section{Coherent states}
+For $\alpha \in \mathbb{C}$, the state
+$\lvert\alpha\rangle = e^{-\lvert\alpha\rvert^2/2} \sum_{n\ge 0} \frac{\alpha^n}{\sqrt{n!}}\lvert n\rangle$
+satisfies $a\lvert\alpha\rangle = \alpha\lvert\alpha\rangle$ and saturates the
+uncertainty relation $\Delta x\,\Delta p = \hbar/2$; see \cite{glauber1963,sakurai}.
+
+\bibliographystyle{plain}
+\bibliography{refs}
+\end{document}

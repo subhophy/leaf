@@ -1,0 +1,140 @@
+import PDFKit
+import SwiftUI
+
+/// PDFView that reports ⌘-click or double-click as "show the source for this spot".
+final class LeafPDFView: PDFView {
+    /// (page index, x, y) with x, y in SyncTeX convention:
+    /// points from the page's TOP-left corner.
+    var onCommandClick: ((Int, Double, Double) -> Void)?
+
+    override func mouseDown(with event: NSEvent) {
+        let wantsSync = event.modifierFlags.contains(.command) || event.clickCount == 2
+        guard wantsSync, let onCommandClick, let doc = document else {
+            super.mouseDown(with: event); return
+        }
+        let inView = convert(event.locationInWindow, from: nil)
+        guard let page = self.page(for: inView, nearest: true) else { return }
+        let p = convert(inView, to: page)                 // page space, origin bottom-left
+        let box = page.bounds(for: .mediaBox)
+        onCommandClick(doc.index(for: page), Double(p.x - box.minX), Double(box.maxY - p.y))
+    }
+
+    // Zooming is PDFKit's own: pinch, smart zoom (two-finger double tap) and the scroll view's
+    // elastic edges and centring all come from PDFView and its NSScrollView. The one thing we
+    // add: in fit-to-width mode (`autoScales`) PDFKit refits the page on its next layout, which
+    // snaps a pinch back. As in Preview, a zoom gesture over the PDF leaves fit mode. We watch
+    // the window's events without consuming them, so the switch happens before PDFKit sees the
+    // gesture, whatever view has focus and whenever PDFKit applies the new scale. (Reacting to
+    // the scale-change notification instead depended on that timing, and sometimes missed.)
+    private var gestureWatcher: Any?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let w = gestureWatcher { NSEvent.removeMonitor(w); gestureWatcher = nil }
+        guard window != nil else { return }
+        gestureWatcher = NSEvent.addLocalMonitorForEvents(matching: [.magnify, .smartMagnify]) { [weak self] e in
+            if let self, self.autoScales, e.window === self.window, !self.isHiddenOrHasHiddenAncestor,
+               self.visibleRect.contains(self.convert(e.locationInWindow, from: nil)) {
+                let s = self.scaleFactor
+                self.autoScales = false
+                self.scaleFactor = s
+            }
+            return e                                   // PDFKit still handles the gesture itself
+        }
+    }
+
+    deinit { if let gestureWatcher { NSEvent.removeMonitor(gestureWatcher) } }
+}
+
+/// PDFKit view that reloads when `revision` changes, keeping the reader's page and zoom,
+/// and flashes `highlight` after a forward SyncTeX search.
+struct PDFPreview: NSViewRepresentable {
+    let url: URL?
+    let revision: Int
+    var highlight: SyncTeXTarget?
+    var onCommandClick: (Int, Double, Double) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> LeafPDFView {
+        let v = LeafPDFView()
+        v.autoScales = true
+        v.displayMode = .singlePageContinuous
+        v.displaysPageBreaks = true
+        v.backgroundColor = .clear          // the window's pane background shows around the pages
+        return v
+    }
+
+    func updateNSView(_ v: LeafPDFView, context: Context) {
+        v.onCommandClick = onCommandClick
+        reloadIfNeeded(v, context.coordinator)
+        // PDFKit's own scroll view paints a grey backdrop even with a clear backgroundColor;
+        // turn it off so the window's pane background shows around the pages.
+        if let sv = v.documentView?.enclosingScrollView, sv.drawsBackground {
+            sv.drawsBackground = false
+            sv.contentView.drawsBackground = false
+        }
+        if let h = highlight, h.id != context.coordinator.shownHighlight {
+            context.coordinator.shownHighlight = h.id
+            flash(h, in: v, coordinator: context.coordinator)
+        }
+    }
+
+    private func reloadIfNeeded(_ v: PDFView, _ c: Coordinator) {
+        guard c.loadedRevision != revision || c.loadedURL != url else { return }
+        c.loadedRevision = revision
+        c.loadedURL = url
+
+        guard let url, let doc = PDFDocument(url: url) else { v.document = nil; return }
+
+        // Remember where the reader was: the page point at the view's top-left corner, taken from
+        // the page actually under that corner (`currentPage` and `currentDestination` can name
+        // different pages), and the zoom. Restore it after the new document is laid out, and once
+        // more on the next turn of the run loop, after PDFKit's own deferred layout.
+        let corner = NSPoint(x: v.bounds.minX + 1, y: v.isFlipped ? v.bounds.minY + 1 : v.bounds.maxY - 1)
+        let oldPage = v.document == nil ? nil : v.page(for: corner, nearest: true)
+        let pageIndex = oldPage.flatMap { v.document?.index(for: $0) }
+        let pointOnPage = oldPage.map { v.convert(corner, to: $0) }
+        let wasAutoScaling = v.autoScales
+        let scale = v.scaleFactor
+
+        v.document = doc
+        if !wasAutoScaling { v.scaleFactor = scale }
+        guard let pageIndex, let page = doc.page(at: min(pageIndex, max(doc.pageCount - 1, 0))) else { return }
+        let destination = pointOnPage.map { PDFDestination(page: page, at: $0) }
+        func restore() { if let destination { v.go(to: destination) } else { v.go(to: page) } }
+        v.layoutDocumentView()
+        restore()
+        DispatchQueue.main.async(execute: restore)
+    }
+
+    private func flash(_ target: SyncTeXTarget, in v: PDFView, coordinator: Coordinator) {
+        guard let page = v.document?.page(at: target.pageIndex) else { return }
+        guard let first = target.rects.first else { v.go(to: page); return }   // e.g. a whole beamer slide
+        let all = target.rects.reduce(first) { $0.union($1) }
+        // Centre the spot vertically: a destination's point is the top-left of the visible area.
+        let visibleHeight = v.bounds.height / max(v.scaleFactor, 0.01)
+        v.go(to: PDFDestination(page: page, at: CGPoint(x: page.bounds(for: .mediaBox).minX,
+                                                        y: all.midY + visibleHeight / 2)))
+        // One highlight at a time: clear the previous jump's marks before showing this one.
+        coordinator.marks.forEach { $0.page?.removeAnnotation($0) }
+        let marks = target.rects.map { r -> PDFAnnotation in
+            let a = PDFAnnotation(bounds: r, forType: .highlight, withProperties: nil)
+            a.color = NSColor.systemYellow.withAlphaComponent(0.45)
+            page.addAnnotation(a)
+            return a
+        }
+        coordinator.marks = marks
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak coordinator] in
+            marks.forEach { $0.page?.removeAnnotation($0) }
+            coordinator?.marks.removeAll { m in marks.contains { $0 === m } }
+        }
+    }
+
+    final class Coordinator {
+        var loadedRevision = -1
+        var loadedURL: URL?
+        var shownHighlight: UUID?
+        var marks: [PDFAnnotation] = []
+    }
+}

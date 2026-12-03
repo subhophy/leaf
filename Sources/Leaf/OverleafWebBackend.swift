@@ -1,0 +1,406 @@
+import Foundation
+
+/// UNOFFICIAL adapter for Overleaf's web app, for accounts without the Git bridge (free plan).
+///
+/// It calls the same HTTP endpoints the Overleaf editor uses, authenticated with the
+/// `overleaf_session2` cookie copied from your browser. Overleaf does not document these
+/// endpoints and may change them; using them may go against Overleaf's terms.
+///
+///   download : GET  /project/{id}/download/zip                    → whole project as .zip
+///              (stored copies; text docs are then replaced by their live text via joinDoc)
+///   csrf     : GET  /project/{id}  → <meta name="ol-csrfToken" content="…">
+///   upload   : POST /project/{id}/upload?folder_id={rootFolderId}  multipart field "qqfile",
+///              plus "relativePath" for files in sub-folders; same name overwrites
+///   tree     : the editor's real-time channel (socket.io 0.9 over xhr-polling) answers
+///              "joinProject" with the project, whose rootFolder[0]._id is the root folder id
+///   delete   : needs the file's entity id (also in that tree); not supported yet.
+///
+/// The root folder id can be set in Sync Settings; otherwise it is read from the real-time
+/// channel once per launch.
+struct OverleafWebBackend: SyncBackend {
+    let projectId: String
+    let sessionCookie: String
+    let rootFolderId: String?
+    var host = URL(string: "https://www.overleaf.com")!
+
+    var displayName: String { "Overleaf (web session, unofficial)" }
+
+    private static let session: URLSession = {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.httpCookieStorage = nil
+        cfg.httpShouldSetCookies = false
+        cfg.urlCache = nil                          // every download must be Overleaf's current state
+        cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+        cfg.timeoutIntervalForRequest = 45          // above socket.io's 20 s long poll
+        return URLSession(configuration: cfg)
+    }()
+
+    private func request(_ path: String, method: String = "GET") -> URLRequest {
+        var r = URLRequest(url: URL(string: path, relativeTo: host)!)
+        r.httpMethod = method
+        r.setValue("overleaf_session2=\(sessionCookie)", forHTTPHeaderField: "Cookie")
+        return r
+    }
+
+    private func send(_ r: URLRequest) async throws -> Data { try await sendFull(r).0 }
+
+    private func sendFull(_ r: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let data: Data, resp: URLResponse
+        do { (data, resp) = try await Self.session.data(for: r) }
+        catch let e as URLError where [.notConnectedToInternet, .networkConnectionLost, .cannotFindHost,
+                                       .timedOut, .cannotConnectToHost, .dnsLookupFailed].contains(e.code) {
+            throw SyncError.offline
+        }
+        guard let http = resp as? HTTPURLResponse else { throw SyncError.remote("Bad response from Overleaf") }
+        // An expired session is redirected to the login page rather than given a 401.
+        // A 403 on a POST is usually a CSRF or permission refusal, not a lapsed session.
+        if http.statusCode == 401 || (http.statusCode == 403 && r.httpMethod != "POST")
+            || http.url?.path.hasPrefix("/login") == true {
+            throw SyncError.authExpired
+        }
+        if http.statusCode == 429 { throw SyncError.rateLimited }
+        guard (200..<300).contains(http.statusCode) else {
+            let detail = String(decoding: data.prefix(200), as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let shown = detail.hasPrefix("<") || detail.isEmpty ? "" : ": \(detail)"
+            throw SyncError.remote("Overleaf returned HTTP \(http.statusCode) for \(r.httpMethod ?? "GET") \(r.url?.path ?? "?")\(shown)")
+        }
+        return (data, http)
+    }
+
+    // MARK: SyncBackend
+
+    func downloadSnapshot(into dir: URL) async throws {
+        let data = try await send(request("/project/\(projectId)/download/zip"))
+        guard data.starts(with: [0x50, 0x4B]) else {               // "PK" zip signature
+            throw SyncError.remote("Expected a zip from Overleaf but got something else (session expired?)")
+        }
+        let zip = dir.deletingLastPathComponent().appendingPathComponent("\(UUID().uuidString).zip")
+        try data.write(to: zip)
+        defer { try? FileManager.default.removeItem(at: zip) }
+        let r = await Shell.run("ditto", ["-x", "-k", zip.path, dir.path], cwd: dir)
+        guard r.ok else { throw SyncError.remote("Could not unzip Overleaf snapshot: \(r.stderr)") }
+        // Text docs: replace the zip's stored copies with the live ones (see liveDocs).
+        for (path, text) in try await liveDocs() {
+            let url = dir.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: url, options: .atomic)
+        }
+    }
+
+    func upload(relativePath: String, data: Data) async throws {
+        let folder = try await rootFolder()
+        let csrf = try await csrfToken()
+        let name = (relativePath as NSString).lastPathComponent
+        let boundary = "LeafBoundary-\(UUID().uuidString)"
+
+        var body = Data()
+        func append(_ s: String) { body.append(Data(s.utf8)) }
+        func field(_ k: String, _ v: String) {
+            append("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(k)\"\r\n\r\n\(v)\r\n")
+        }
+        field("name", name)
+        if relativePath.contains("/") { field("relativePath", relativePath) }
+        append("--\(boundary)\r\nContent-Disposition: form-data; name=\"qqfile\"; filename=\"\(name)\"\r\n")
+        append("Content-Type: application/octet-stream\r\n\r\n")
+        body.append(data)
+        append("\r\n--\(boundary)--\r\n")
+
+        var r = request("/project/\(projectId)/upload?folder_id=\(folder)", method: "POST")
+        r.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        r.setValue(csrf, forHTTPHeaderField: "X-Csrf-Token")
+        r.setValue("application/json", forHTTPHeaderField: "Accept")
+        r.httpBody = body
+
+        let resp = try await send(r)
+        // The editor's uploader answers {"success":true,"entity_id":…}; anything else is a failure.
+        guard let json = try? JSONSerialization.jsonObject(with: resp) as? [String: Any],
+              json["success"] as? Bool == true else {
+            let text = String(decoding: resp.prefix(200), as: UTF8.self)
+            throw SyncError.remote("Overleaf did not accept \(relativePath): \(text)")
+        }
+    }
+
+    func delete(relativePath: String) async throws {
+        throw SyncError.unsupported("deleting on Overleaf; delete \(relativePath) in the browser too")
+    }
+
+    // MARK: Helpers
+
+    private func csrfToken() async throws -> String {
+        let html = String(decoding: try await send(request("/project/\(projectId)")), as: UTF8.self)
+        let re = try! NSRegularExpression(pattern: #"name="ol-csrfToken"\s+content="([^"]+)""#)
+        guard let m = re.firstMatch(in: html, range: NSRange(html.startIndex..., in: html)),
+              let r = Range(m.range(at: 1), in: html) else {
+            throw SyncError.remote("Could not find Overleaf's CSRF token on the project page")
+        }
+        return String(html[r])
+    }
+
+    // MARK: Root folder (real-time channel)
+
+    private static let cacheLock = NSLock()
+    private static var rootFolderCache: [String: String] = [:]
+
+    /// The project's root folder id: from Sync Settings, else from the real-time channel.
+    func rootFolder() async throws -> String {
+        if let id = rootFolderId?.trimmingCharacters(in: .whitespaces), !id.isEmpty { return id }
+        if let id = Self.cacheLock.withLock({ Self.rootFolderCache[projectId] }) { return id }
+        let project = try await joinProject()
+        guard let folders = project["rootFolder"] as? [[String: Any]],
+              let id = folders.first?["_id"] as? String, !id.isEmpty else {
+            throw SyncError.remote("Overleaf's project data has no root folder")
+        }
+        Self.cacheLock.withLock { Self.rootFolderCache[projectId] = id }
+        return id
+    }
+
+    /// The project object (the whole file tree with entity ids), from the real-time channel.
+    func joinProject() async throws -> [String: Any] {
+        try await withRealtime { project, _ in project }
+    }
+
+    /// Every doc's current text, keyed by path, read the way the editor reads it ("joinDoc").
+    ///
+    /// The zip download comes from Overleaf's stored copy, which lags the live document while
+    /// someone has it open in the browser: edits stay in the real-time layer until it flushes,
+    /// minutes later or when the last editor leaves. Reading through joinDoc gets those edits
+    /// too, so Leaf neither misses them nor uploads over them.
+    func liveDocs() async throws -> [String: String] {
+        try await withRealtime { project, emit in
+            guard let root = (project["rootFolder"] as? [[String: Any]])?.first else {
+                throw SyncError.remote("Overleaf's project data has no root folder")
+            }
+            if let id = root["_id"] as? String, !id.isEmpty {
+                Self.cacheLock.withLock { Self.rootFolderCache[projectId] = id }
+            }
+            var docs: [(path: String, id: String)] = []
+            func walk(_ folder: [String: Any], _ prefix: String) {
+                for d in folder["docs"] as? [[String: Any]] ?? [] {
+                    if let id = d["_id"] as? String, let name = d["name"] as? String { docs.append((prefix + name, id)) }
+                }
+                for f in folder["folders"] as? [[String: Any]] ?? [] {
+                    if let name = f["name"] as? String { walk(f, prefix + name + "/") }
+                }
+            }
+            walk(root, "")
+            var out: [String: String] = [:]
+            for d in docs {
+                // ack: [err, lines, version, updates, ranges]
+                let r = try await emit("joinDoc", [d.id])
+                if let err = r.first, !(err is NSNull) {
+                    throw SyncError.remote("Overleaf would not open \(d.path) for reading: \(err)")
+                }
+                guard r.count > 1, let lines = r[1] as? [String] else {
+                    throw SyncError.remote("Overleaf sent \(d.path) in an unexpected form")
+                }
+                out[d.path] = lines.map(Self.decodeSocketLine).joined(separator: "\n")
+            }
+            return out
+        }
+    }
+
+    /// The real-time server sends each line as its UTF-8 bytes, one per character
+    /// (`unescape(encodeURIComponent(line))`); undo that.
+    static func decodeSocketLine(_ s: String) -> String {
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(s.unicodeScalars.count)
+        for u in s.unicodeScalars {
+            guard u.value < 256 else { return s }          // not encoded that way after all
+            bytes.append(UInt8(u.value))
+        }
+        return String(bytes: bytes, encoding: .utf8) ?? s
+    }
+
+    /// Join the project the way the editor does (socket.io 0.9, xhr-polling), run `body` with
+    /// the project object and a function that emits an event and waits for its ack, then
+    /// disconnect.
+    ///
+    /// handshake  GET  /socket.io/1/?projectId=…&t=…           → "sid:heartbeat:close:transports"
+    /// poll       GET  /socket.io/1/xhr-polling/{sid}?…        → packets "type:id:endpoint:data",
+    ///                 several framed as U+FFFD len U+FFFD packet …
+    /// emit       POST the same URL, body 5:N+::{"name":…,"args":[…]}  → ack packet 6:::N+[…]
+    /// The server says 5:::{"name":"connectionAccepted"} and, given projectId in the handshake,
+    /// 5:::{"name":"joinProjectResponse","args":[{"project":{…}}]}. Servers that do not join on
+    /// their own are sent "joinProject" and answer with the ack [err, project, …].
+    func withRealtime<T>(_ body: ([String: Any], (String, [Any]) async throws -> [Any]) async throws -> T)
+        async throws -> T {
+        var cookies = ["overleaf_session2": sessionCookie]   // plus load-balancer affinity cookies
+        func req(_ path: String, method: String = "GET", body: String? = nil) -> URLRequest {
+            var r = URLRequest(url: URL(string: path, relativeTo: host)!)
+            r.httpMethod = method
+            r.setValue(cookies.map { "\($0.key)=\($0.value)" }.joined(separator: "; "), forHTTPHeaderField: "Cookie")
+            r.setValue(host.appendingPathComponent("project/\(projectId)").absoluteString, forHTTPHeaderField: "Referer")
+            if let body {
+                r.httpBody = Data(body.utf8)
+                r.setValue("text/plain;charset=UTF-8", forHTTPHeaderField: "Content-Type")
+            }
+            return r
+        }
+        func call(_ r: URLRequest) async throws -> String {
+            let (data, http) = try await sendFull(r)
+            let fields = http.allHeaderFields.reduce(into: [String: String]()) { d, kv in
+                if let k = kv.key as? String, let v = kv.value as? String { d[k] = v }
+            }
+            for c in HTTPCookie.cookies(withResponseHeaderFields: fields, for: http.url ?? host)
+            where c.name != "overleaf_session2" { cookies[c.name] = c.value }
+            return String(decoding: data, as: UTF8.self)
+        }
+        func stamp() -> Int { Int(Date().timeIntervalSince1970 * 1000) }
+
+        let hello = try await call(req("/socket.io/1/?projectId=\(projectId)&t=\(stamp())"))
+        let sid = String(hello.prefix { $0 != ":" })
+        guard !sid.isEmpty, hello.contains("xhr-polling") else {
+            throw SyncError.remote("Unexpected answer from Overleaf's real-time server: \(hello.prefix(100))")
+        }
+        let channel = "/socket.io/1/xhr-polling/\(sid)?projectId=\(projectId)"
+
+        var accepted = false
+        var project: [String: Any]?
+        var acks: [Int: [Any]] = [:]
+        var nextId = 1
+
+        /// One long poll (≤ ~20 s); records what arrived.
+        func poll() async throws {
+            let batch = try await call(req(channel + "&t=\(stamp())"))
+            for packet in Self.packets(batch) {
+                let parts = packet.split(separator: ":", maxSplits: 3, omittingEmptySubsequences: false)
+                guard let type = parts.first else { continue }
+                let data = parts.count == 4 ? String(parts[3]) : ""
+                switch type {
+                case "5":
+                    guard let ev = try? JSONSerialization.jsonObject(with: Data(data.utf8)) as? [String: Any],
+                          let name = ev["name"] as? String else { continue }
+                    let args = ev["args"] as? [Any] ?? []
+                    switch name {
+                    case "connectionAccepted": accepted = true
+                    case "joinProjectResponse":
+                        if let p = (args.first as? [String: Any])?["project"] as? [String: Any] { project = p }
+                    case "connectionRejected", "otUpdateError":
+                        let why = ((args.first as? [String: Any])?["message"] as? String) ?? "\(args)"
+                        if why.lowercased().contains("auth") || why.lowercased().contains("login") { throw SyncError.authExpired }
+                        throw SyncError.remote("Overleaf's real-time server refused the connection: \(why)")
+                    default: continue                          // other people's edits etc.
+                    }
+                case "6":                                      // ack "N+[…]"
+                    let digits = data.prefix { $0.isNumber }
+                    guard let id = Int(digits), data.dropFirst(digits.count).hasPrefix("+"),
+                          let arr = try? JSONSerialization.jsonObject(with: Data(data.dropFirst(digits.count + 1).utf8)) as? [Any]
+                    else { continue }
+                    acks[id] = arr
+                case "2":                                      // heartbeat: answer it
+                    _ = try? await call(req(channel + "&t=\(stamp())", method: "POST", body: "2::"))
+                case "7":
+                    throw SyncError.remote("Overleaf's real-time server reported an error: \(data)")
+                case "0":
+                    throw SyncError.remote("Overleaf's real-time server closed the connection")
+                default: continue
+                }
+            }
+        }
+
+        func emit(_ name: String, _ args: [Any]) async throws -> [Any] {
+            let id = nextId
+            nextId += 1
+            let json = try JSONSerialization.data(withJSONObject: ["name": name, "args": args])
+            _ = try await call(req(channel + "&t=\(stamp())", method: "POST",
+                                   body: "5:\(id)+::" + String(decoding: json, as: UTF8.self)))
+            for _ in 0..<6 {
+                if let a = acks.removeValue(forKey: id) { return a }
+                try await poll()
+            }
+            if let a = acks.removeValue(forKey: id) { return a }
+            throw SyncError.remote("Overleaf's real-time server did not answer \(name)")
+        }
+
+        func join() async throws -> [String: Any] {
+            var pollsSinceAccepted = 0
+            for _ in 0..<8 {
+                try await poll()
+                if let project { return project }
+                if accepted { pollsSinceAccepted += 1 }
+                if accepted && pollsSinceAccepted >= 2 {       // it did not join on its own
+                    let r = try await emit("joinProject", [["project_id": projectId]])
+                    if r.count > 1, let p = r[1] as? [String: Any] { return p }
+                    throw SyncError.remote("Overleaf refused to open the project: \(r.first.map { "\($0)" } ?? "?")")
+                }
+            }
+            throw SyncError.remote("Overleaf's real-time server did not send the project's file tree")
+        }
+
+        do {
+            let result = try await body(try await join(), emit)
+            _ = try? await call(req(channel + "&t=\(stamp())", method: "POST", body: "0::"))   // disconnect
+            return result
+        } catch {
+            _ = try? await call(req(channel + "&t=\(stamp())", method: "POST", body: "0::"))
+            throw error
+        }
+    }
+
+    /// Split an xhr-polling body into socket.io packets. Several packets come framed as
+    /// U+FFFD length U+FFFD packet …, where length counts UTF-16 code units (JavaScript's).
+    static func packets(_ body: String) -> [String] {
+        let u = Array(body.utf16), mark: UInt16 = 0xFFFD
+        guard u.first == mark else { return body.isEmpty ? [] : [body] }
+        var out: [String] = [], i = 0
+        while i < u.count, u[i] == mark {
+            var j = i + 1, n = 0
+            while j < u.count, (48...57).contains(u[j]) { n = n * 10 + Int(u[j]) - 48; j += 1 }
+            guard j < u.count, u[j] == mark else { break }
+            let start = j + 1, end = min(start + n, u.count)
+            out.append(String(decoding: u[start..<end], as: UTF16.self))
+            i = end
+        }
+        return out
+    }
+}
+
+// MARK: - Project list and download (for "Open from Overleaf…")
+
+struct OverleafProject: Identifiable, Hashable {
+    let id: String
+    let name: String
+    let lastUpdated: Date?
+}
+
+extension OverleafWebBackend {
+    /// Your Overleaf projects. Tries the JSON endpoint the dashboard uses (GUESS: GET /user/projects
+    /// → {"projects":[{"_id","name",…}]}), then the JSON the dashboard page embeds in
+    /// <meta name="ol-prefetchedProjectsBlob" content="…"> (GUESS).
+    static func listProjects(cookie: String) async throws -> [OverleafProject] {
+        let b = OverleafWebBackend(projectId: "", sessionCookie: cookie, rootFolderId: nil)
+        if let data = try? await b.send(b.request("/user/projects")),
+           let list = parseProjects(data), !list.isEmpty {
+            return list
+        }
+        let html = String(decoding: try await b.send(b.request("/project")), as: UTF8.self)
+        let re = try! NSRegularExpression(pattern: #"name="ol-prefetchedProjectsBlob"[^>]*content="([^"]*)""#)
+        guard let m = re.firstMatch(in: html, range: NSRange(html.startIndex..., in: html)),
+              let r = Range(m.range(at: 1), in: html) else {
+            throw SyncError.remote("Couldn't read your project list from Overleaf.")
+        }
+        let json = String(html[r])
+            .replacingOccurrences(of: "&quot;", with: "\"").replacingOccurrences(of: "&#x27;", with: "'")
+            .replacingOccurrences(of: "&#39;", with: "'").replacingOccurrences(of: "&lt;", with: "<")
+            .replacingOccurrences(of: "&gt;", with: ">").replacingOccurrences(of: "&amp;", with: "&")
+        guard let list = parseProjects(Data(json.utf8)) else {
+            throw SyncError.remote("Overleaf's project list was in an unexpected format.")
+        }
+        return list
+    }
+
+    private static func parseProjects(_ data: Data) -> [OverleafProject]? {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let arr = obj["projects"] as? [[String: Any]] else { return nil }
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return arr.compactMap { p in
+            guard let id = (p["_id"] ?? p["id"]) as? String, let name = p["name"] as? String else { return nil }
+            if p["archived"] as? Bool == true || p["trashed"] as? Bool == true { return nil }
+            let date = (p["lastUpdated"] as? String).flatMap { iso.date(from: $0) }
+            return OverleafProject(id: id, name: name, lastUpdated: date)
+        }
+        .sorted { ($0.lastUpdated ?? .distantPast) > ($1.lastUpdated ?? .distantPast) }
+    }
+}

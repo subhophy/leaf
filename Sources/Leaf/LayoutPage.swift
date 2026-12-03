@@ -1,0 +1,108 @@
+import CoreGraphics
+import Foundation
+import PDFKit
+
+/// A PDF page's glyphs, each tagged with the source line that produced it (see `LayoutAlign`).
+struct LayoutPage {
+    let pageIndex: Int
+    let glyphs: [LayoutAlign.Glyph]
+    let lines: [Int?]
+    /// UTF-16 offset in `page.string` → glyph index, for PDFKit's own hit testing.
+    let glyphAtOffset: [Int: Int]
+
+    /// Glyphs in content-stream order. Characters and their boxes come from PDFKit (the box from
+    /// `selection(for:)`, since `characterBounds(at:)` drifts from the string's indices where
+    /// PDFKit inserts line breaks); PDFKit's own order is a reading order, so we re-sort by the
+    /// order in which the content stream draws them (`PDFStreamOrder`).
+    static func glyphs(on page: PDFPage) -> (glyphs: [LayoutAlign.Glyph], offsets: [Int: Int]) {
+        guard let s = page.string else { return ([], [:]) }
+        let ns = s as NSString
+        var out: [LayoutAlign.Glyph] = [], offsets: [Int: Int] = [:]
+        var i = 0
+        while i < ns.length {
+            let r = ns.rangeOfComposedCharacterSequence(at: i)
+            defer { i = r.location + r.length }
+            let ch = ns.substring(with: r)
+            if ch.allSatisfy({ $0.isWhitespace || $0.isNewline }) { continue }
+            guard let sel = page.selection(for: r) else { continue }
+            let rect = sel.bounds(for: page)
+            offsets[r.location] = out.count
+            out.append(LayoutAlign.Glyph(scalars: LayoutAlign.normalize(ch), rect: rect))
+        }
+        guard let cg = page.pageRef else { return (out, offsets) }
+        let stream = PDFStreamOrder.glyphs(page: cg)
+        guard !stream.isEmpty else { return (out, offsets) }
+        let rank = PDFStreamOrder.streamRank(of: out.map(\.rect), stream: stream)
+        let order = out.indices.sorted { (rank[$0], $0) < (rank[$1], $1) }
+        var newIndex = [Int](repeating: 0, count: out.count)
+        for (k, old) in order.enumerated() { newIndex[old] = k }
+        return (order.map { out[$0] }, offsets.mapValues { newIndex[$0] })
+    }
+
+    /// Align `page` against source lines `range` of `text`. Nil if the page is too large to align.
+    static func build(page: PDFPage, pageIndex: Int, text: String, range: ClosedRange<Int>) -> LayoutPage? {
+        let (g, offsets) = glyphs(on: page)
+        let ctx = LayoutAlign.context(for: text)
+        let src = LayoutAlign.sourceLines(text, range: range, ctx)
+        guard let lines = LayoutAlign.align(glyphs: g, lines: src) else { return nil }
+        return LayoutPage(pageIndex: pageIndex, glyphs: g, lines: lines, glyphAtOffset: offsets)
+    }
+
+    /// The source line under a point (PDFKit page space): the glyph PDFKit hit-tests there, else
+    /// (a click between glyphs) the nearest glyph within a few points that has a line.
+    func line(at p: CGPoint, on page: PDFPage) -> Int? {
+        // On a glyph: its line, or nil for text no source line prints (page numbers, \today),
+        // which leaves the answer to SyncTeX.
+        let idx = page.characterIndex(at: p)
+        if idx >= 0, let k = glyphAtOffset[idx], glyphs[k].rect.insetBy(dx: -1, dy: -1).contains(p) {
+            return lines[k]
+        }
+        var best: (Int, CGFloat)?
+        for (k, g) in glyphs.enumerated() where lines[k] != nil && g.rect.width > 0.5 && !g.scalars.isEmpty {
+            let r = g.rect
+            let dx = max(r.minX - p.x, 0, p.x - r.maxX), dy = max(r.minY - p.y, 0, p.y - r.maxY)
+            // vertical distance counts double: a click belongs to the text line it is on
+            let d = dx + 2 * dy
+            if d < (best?.1 ?? .infinity) { best = (k, d) }
+        }
+        guard let best, best.1 <= 8 else { return nil }
+        return lines[best.0]
+    }
+
+    /// Boxes to highlight for a source line: its glyphs, merged per text line.
+    func rects(for line: Int) -> [CGRect] {
+        var out: [CGRect] = []
+        for k in mainRun(of: line) {
+            let g = glyphs[k]
+            guard g.rect.width > 0, !g.scalars.isEmpty else { continue }
+            if let i = out.lastIndex(where: { abs($0.midY - g.rect.midY) < 0.5 * max($0.height, g.rect.height)
+                                              && g.rect.minX - $0.maxX < 2 * g.rect.height }) {
+                out[i] = out[i].union(g.rect)
+            } else {
+                out.append(g.rect)
+            }
+        }
+        return out.map { $0.insetBy(dx: -1.5, dy: -1.5) }
+    }
+
+    /// The glyphs of `line` that form its one printed passage. A source line prints as one
+    /// stretch of the content stream (TeX sets a paragraph in order), so glyphs of the line that
+    /// sit far from the rest in stream order, past many glyphs of other lines, are alignment
+    /// strays or text printed elsewhere (a footnote's text). Split where the glyphs of other
+    /// lines in between exceed max(8, n/2), n = the line's glyph count, and keep the largest
+    /// part (the earlier one on a tie).
+    func mainRun(of line: Int) -> [Int] {
+        let mine = lines.indices.filter { lines[$0] == line }
+        guard mine.count > 1 else { return mine }
+        let limit = max(8, mine.count / 2)
+        var parts: [[Int]] = [[mine[0]]]
+        for (a, b) in zip(mine, mine.dropFirst()) {
+            let others = lines[(a + 1)..<b].filter { $0 != nil }.count   // unaligned glyphs don't count
+            if others > limit { parts.append([b]) } else { parts[parts.count - 1].append(b) }
+        }
+        return parts.max { $0.count < $1.count || ($0.count == $1.count && $0[0] > $1[0]) } ?? mine
+    }
+
+    /// Source lines that print something on this page.
+    var shownLines: Set<Int> { Set(lines.compactMap { $0 }) }
+}

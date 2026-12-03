@@ -1,0 +1,150 @@
+# Leaf
+
+A quiet, native macOS editor for LaTeX that works fully offline and keeps your Overleaf projects in sync.
+
+*Vibe coded with [Claude](https://claude.ai) by Anthropic.*
+
+<p align="center">
+  <img src="docs/screenshots/leaf-light.png" width="49%" alt="Leaf, light theme: LaTeX source on the left, typeset PDF on the right">
+  <img src="docs/screenshots/leaf-dark.png" width="49%" alt="Leaf, dark theme">
+</p>
+
+> [!NOTE]
+> Leaf is an independent hobby project. It is **not affiliated with, endorsed by, or supported by Overleaf**;
+> "Overleaf" is a trademark of its owner and is used here only to say what Leaf works with. Overleaf sync relies
+> on Overleaf's unofficial web interface, which may change or break at any time; using it is your choice and
+> your responsibility, including following [Overleaf's Terms of Service](https://www.overleaf.com/legal).
+> Provided as is, without warranty: keep your own backups.
+
+## Why Leaf
+
+- **Offline first, Overleaf when online.** Edit a local folder; Leaf syncs it with your Overleaf project
+  (free plan included) on open, after you save, and when the network returns. Edits made offline simply wait.
+- **Never loses an edit.** If a file changed both here and on Overleaf, Leaf shows the line diff and asks:
+  keep yours, take Overleaf's, or merge both when the changes don't overlap (a real three‑way merge).
+- **Sees live Overleaf edits.** Text is read the way Overleaf's own editor reads it, so changes still open in a
+  collaborator's browser are pulled too, not just what Overleaf has saved.
+- **Precise source ⇄ PDF jumps.** ⌘‑click a line to highlight it in the PDF, or ⌘‑click the PDF to land on
+  the exact line, even inside `align` environments and beamer frames, where SyncTeX alone only knows the
+  `\end` line. Leaf aligns the page's glyphs with the source to find the right line.
+- **Typesets locally** with `latexmk` (pdfLaTeX, XeLaTeX or LuaLaTeX); errors are listed under the editor and
+  jump to their line. Build files stay in a hidden `.leaf/` folder.
+- **Native and minimal.** AppKit text editing with LaTeX highlighting and no "smart" substitutions, the
+  standard find bar (⌘F), ⌘/ to comment lines, PDFKit preview that keeps your page and zoom across
+  rebuilds, and a frosted, see‑through window in light or dark themes.
+- **Private.** No account, no telemetry. For Overleaf, only the session cookie is kept, in your Keychain.
+
+## Build and run
+
+### For people
+
+You need a Mac with **macOS 14 or later**, plus:
+
+1. **Apple's developer tools:** install Xcode from the App Store, or just run `xcode-select --install` in
+   Terminal.
+2. **A TeX distribution** with `latexmk`, e.g. [MacTeX](https://tug.org/mactex/).
+
+Then, in Terminal:
+
+```sh
+git clone https://github.com/subhophy/leaf.git
+cd leaf
+./scripts/make-app.sh
+open build/Leaf.app
+```
+
+Drag `build/Leaf.app` to Applications if you like. Try it on the bundled example with *File ▸ Open Project…*
+and the `Examples/sample-paper` folder, then press ⌘B to typeset.
+
+<details>
+<summary>If the build fails with errors about SwiftUI macros (Command Line Tools only, no Xcode)</summary>
+
+Build against the older SDK that ships with the tools:
+
+```sh
+SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk SWIFT_BUILD_FLAGS="--build-system native" ./scripts/make-app.sh
+```
+
+</details>
+
+Optional: run `./scripts/make-signing-identity.sh` once. Builds are then signed with a stable local
+certificate, so macOS remembers your Keychain "Always Allow" across rebuilds.
+
+### For AI agents
+
+```text
+GOAL      Build Leaf.app from source and confirm it runs.
+PLATFORM  macOS ≥ 14 on the machine that will run the app (it cannot be built on Linux).
+REQUIRES  swift ≥ 5.9 (`swift --version`); latexmk and synctex on PATH or in /Library/TeX/texbin
+          (only needed to typeset, not to build).
+
+STEPS
+  1  git clone https://github.com/subhophy/leaf.git && cd leaf
+  2  ./scripts/make-app.sh
+       on "external macro implementation type … could not be found" or similar SwiftUI macro errors,
+       or when only the Command Line Tools are installed, run instead:
+       SDKROOT="$(ls -d /Library/Developer/CommandLineTools/SDKs/MacOSX[0-9]*.sdk | grep -v MacOSX27 | tail -1)" \
+         SWIFT_BUILD_FLAGS="--build-system native" ./scripts/make-app.sh
+  3  test -x build/Leaf.app/Contents/MacOS/Leaf          # build succeeded
+  4  open build/Leaf.app --args -LeafOpenProject "$PWD/Examples/sample-paper" -LeafTypesetOnOpen YES
+  5  wait for Examples/sample-paper/.leaf/build/main.pdf  # typeset succeeded (needs latexmk)
+
+SUCCESS   step 3 passes; after step 5 the window shows main.tex beside its PDF.
+NOTES     - make-app.sh prints "Built build/Leaf.app"; warnings about Swift 6 concurrency are expected.
+          - -LeafOpenProject opens a folder without changing the remembered project.
+          - Do not use the user's own projects for tests or screenshots; use Examples/sample-paper.
+          - The app keeps per-project state in <project>/.leaf/ (build output, sync state, logs).
+```
+
+## Using Leaf
+
+| | |
+|---|---|
+| ⌘O / ⇧⌘O | Open a local folder / open a project from Overleaf |
+| ⌘B · ⇧⌘L | Typeset · show the LaTeX log |
+| ⌘‑click | Jump between source and PDF (either direction) |
+| ⌘F · ⌘/ | Find & replace · comment or uncomment lines |
+| ⇧⌘S | Sync now |
+| ⌘+ ⌘− ⌘0 · ⌥⌘T · ⌘, | Text size · light/dark · settings (theme, font, transparency) |
+
+Right‑click a `.tex` file in the sidebar to make it the main file. Sync is set up in the toolbar's sync menu
+(*Sync Settings…*); without it Leaf is a purely local editor.
+
+## How sync works
+
+Let $B$ be the file hashes (path → SHA‑256) at the last sync, $L$ the local ones and $R$ Overleaf's. For each path $p$:
+
+| Condition | Meaning | Action |
+|---|---|---|
+| $L(p)=R(p)$ | in sync | none |
+| $L(p)=B(p)\neq R(p)$ | edited on Overleaf | write $R(p)$ locally |
+| $R(p)=B(p)\neq L(p)$ | edited here | upload $L(p)$ |
+| otherwise | edited on both sides | hold $p$ and ask (diff, keep / take / merge) |
+
+The offline queue is implicit, $Q=\{p : L(p)\neq B(p)\}$, so it survives quitting or crashing with no journal.
+Merges use `diff3 -m` against the last synced text, kept in `.leaf/base/`; undecided conflicts wait in
+`.leaf/conflicts.json`. Failures back off exponentially (30 s … 30 min); an expired session or HTTP 429 pauses
+sync until you act. Every sync writes one line to `.leaf/sync.log`.
+
+**About the Overleaf connection.** Overleaf's Git bridge needs a paid plan, so Leaf talks to Overleaf the way its
+web editor does: you sign in on Overleaf's own page (Google sign‑in goes through a private browser window),
+and Leaf keeps only the session cookie. This is unofficial: Overleaf may change it at any time and its terms may
+not allow it. Leaf uploads only changed files, never polls in the background, and stops on rate limits.
+Deleting files on Overleaf isn't supported yet.
+
+## Code map
+
+| Area | Files |
+|---|---|
+| App, window, menus | `LeafApp.swift`, `ContentView.swift`, `SplitPane.swift`, `EditorAppearance.swift` |
+| Editor | `EditorView.swift`, `LaTeXHighlighter.swift` |
+| Typesetting, PDF | `Compiler.swift`, `PDFPreview.swift`, `Shell.swift` |
+| Source ⇄ PDF | `SyncTeX.swift`, `LayoutAlign.swift`, `LayoutPage.swift`, `PDFStreamOrder.swift` (benchmark: `scripts/syncbench`) |
+| Project state | `ProjectStore.swift`, `FileNode.swift` |
+| Sync | `SyncEngine.swift`, `Conflicts.swift`, `SyncBackend.swift`, `OverleafWebBackend.swift`, `SyncViews.swift` |
+| Overleaf sign‑in | `OverleafLogin.swift`, `BrowserLogin.swift`, `OverleafProjectsView.swift`, `Keychain.swift` |
+
+## License
+
+[MIT](LICENSE) for Leaf's code. The bundled fonts in `Resources/Fonts` (IBM Plex Mono, JetBrains Mono, Fira
+Code, Source Code Pro) keep their own SIL Open Font License.
