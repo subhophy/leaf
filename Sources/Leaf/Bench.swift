@@ -293,8 +293,18 @@ final class Bench: NSObject {
                         ("math", p.math), ("brace", p.brace), ("comment", p.comment)]
                     let worst = others.min { contrasts($0.1)[1] < contrasts($1.1)[1] }!
                     let low = (0..<3).map { i in others.map { contrasts($0.1)[i] }.min()! }
+                    // APCA Lc over a mid-grey desktop, and the tuned colours themselves.
+                    let s = Contrast.srgb(p.background), a = look.paneOpacity
+                    let grey = (r: a * s.r + (1 - a) * 0.5, g: a * s.g + (1 - a) * 0.5, b: a * s.b + (1 - a) * 0.5)
+                    func lc(_ c: NSColor) -> Double { abs(Contrast.apca(text: Contrast.srgb(c), background: grey)) }
+                    func hex(_ c: NSColor) -> String {
+                        let v = Contrast.srgb(c)
+                        return String(format: "#%02X%02X%02X", Int((v.r * 255).rounded()), Int((v.g * 255).rounded()), Int((v.b * 255).rounded()))
+                    }
                     table["\(colors.rawValue)-\(theme.rawValue)-\(bg.rawValue)"] = [
-                        "others": low.map(r), "text": contrasts(p.text).map(r), "lowest": worst.0]
+                        "others": low.map(r), "text": contrasts(p.text).map(r), "lowest": worst.0,
+                        "lc_grey": ["text": r(lc(p.text)), "others": r(others.map { lc($0.1) }.min()!)],
+                        "hex": (others + [("text", p.text), ("heading", p.heading)]).map { "\($0.0) \(hex($0.1))" }]
                 }
             }
         }

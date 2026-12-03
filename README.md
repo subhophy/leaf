@@ -164,14 +164,26 @@ Deleting files on Overleaf isn't supported yet.
 
 ## Colors
 
-Seven color schemes, each light and dark: Leaf's own, Postcard (soft pastels: dusty pink, mint, salmon,
-mustard and powder blue), Solarized, Nord, Catppuccin (Latte and Mocha), GitHub and Gruvbox. Every color is then checked against the background it sits on, as the pane looks over the
-desktop: body text needs a contrast of at least 7:1 and everything else, comments included, 4.5:1 (WCAG 2).
-A color that falls short is made darker or lighter in OKLCH, keeping its hue. On *Opaque* and *Frosted* this
-holds over any desktop. *Light* and *Clear* show so much of the desktop that no color can be legible over
-every one, so there it holds from a mid-to-dark grey desktop up (light themes) or down (dark themes).
-There is a ceiling too: in dark themes no color is brighter than about #E6E6E6 or very saturated, and light
-text is drawn without font smoothing, so letters don't seem to glow on a dark or see‑through pane.
+Seven color schemes, each light and dark: Leaf's own, Postcard (soft pastels), Solarized, Nord, Catppuccin
+(Latte and Mocha), GitHub and Gruvbox. They all map LaTeX the same way, as a split-complementary harmony:
+commands a cool blue or violet, environment names a green or teal beside it, maths the one warm accent,
+braces and comments muted greys, and red is left for errors.
+
+Every color is then tuned for the background it sits on, as the pane looks over the desktop:
+
+- **Contrast.** Body text needs at least 7:1 (WCAG 2) and APCA Lc 75; everything else, comments included,
+  4.5:1 and Lc 60. APCA (the WCAG 3 draft) follows perceived contrast better than the WCAG ratio, above all
+  for light text on dark backgrounds.
+- **Lightness steps.** Colors move only in lightness, in OKLab, keeping their hue. Comments and braces sit
+  lowest, then the three accents a step apart, then the text. Lightness is the cue every kind of color
+  blindness keeps, so the kinds stay apart for everyone (checked with Brettel–Viénot–Mollon simulations).
+- **Calm.** Accents are kept dusty and comments muted, so plain text leads and nothing shouts.
+- **No glow.** In dark themes no color is brighter than about #E6E6E6 or very saturated, and light text is
+  drawn without font smoothing, so letters don't seem to glow on a dark or see‑through pane.
+
+On *Opaque* and *Frosted* this holds over any desktop. *Light* and *Clear* show so much of the desktop that
+no color can be legible over every one, so there the targets hold from a mid-to-dark grey desktop up (light
+themes) or down (dark themes).
 
 Leaf and Postcard are Leaf's own. The other schemes' colors come from their published palettes, all under the MIT license:
 [Solarized](https://github.com/altercation/solarized) by Ethan Schoonover,

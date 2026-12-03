@@ -29,6 +29,12 @@ struct EditorPalette: Equatable {
     let name: String
     let isDark: Bool
     let background, text, command, environment, math, brace, comment, heading, selection, cursor: NSColor
+    /// The accents from faintest to strongest: each sits a lightness step above the one before
+    /// (see `Contrast`), in the order that keeps neighbours apart under colour-vision deficiencies.
+    /// Empty: ordered by their own lightness.
+    var ladder: [Accent] = []
+
+    enum Accent { case command, environment, math }
 
     static func hex(_ v: UInt32, _ a: CGFloat = 1) -> NSColor {
         NSColor(srgbRed: CGFloat((v >> 16) & 0xFF) / 255, green: CGFloat((v >> 8) & 0xFF) / 255,
@@ -37,26 +43,26 @@ struct EditorPalette: Equatable {
 
     static let paper = EditorPalette(
         name: "paper", isDark: false,
-        background: hex(0xFBFAF7), text: hex(0x2B2B2B), command: hex(0x3E5BA9),
-        environment: hex(0x1F7A6D), math: hex(0xB0571E), brace: hex(0x8C8C8C),
+        background: hex(0xFBFAF7), text: hex(0x2B2B2B), command: hex(0x2F6DB5),
+        environment: hex(0x2E7D4F), math: hex(0xB0571E), brace: hex(0x8C8C8C),
         comment: hex(0xA3A3A3), heading: hex(0x111111),
-        selection: hex(0xB9D3F5), cursor: hex(0x2B2B2B))
+        selection: hex(0xB9D3F5), cursor: hex(0x2B2B2B), ladder: [.environment, .math, .command])
 
     static let graphite = EditorPalette(
         name: "graphite", isDark: true,
-        background: hex(0x1E1F22), text: hex(0xD7D7D2), command: hex(0x8FA8F0),
-        environment: hex(0x6CC7B5), math: hex(0xE5A46A), brace: hex(0x7C7F86),
+        background: hex(0x1E1F22), text: hex(0xD7D7D2), command: hex(0x7FB0E8),
+        environment: hex(0x8CCB8C), math: hex(0xE5A46A), brace: hex(0x7C7F86),
         comment: hex(0x6B6F76), heading: hex(0xF2F2EE),
-        selection: hex(0x34445E), cursor: hex(0xE8E8E3))
+        selection: hex(0x34445E), cursor: hex(0xE8E8E3), ladder: [.command, .math, .environment])
 
-    /// The faint colours (comments, braces) pulled `fraction` of the way toward the text colour:
-    /// for a see-through background, where they lose contrast, and for Increase Contrast.
+    /// The faint colours (comments, braces) pulled `fraction` of the way toward the text colour,
+    /// for Increase Contrast.
     func emphasized(_ fraction: CGFloat) -> EditorPalette {
         guard fraction > 0 else { return self }
         func mix(_ c: NSColor) -> NSColor { c.blended(withFraction: fraction, of: text) ?? c }
         return EditorPalette(name: "\(name)+\(fraction)", isDark: isDark, background: background, text: text,
                              command: command, environment: environment, math: math, brace: mix(brace),
-                             comment: mix(comment), heading: heading, selection: selection, cursor: cursor)
+                             comment: mix(comment), heading: heading, selection: selection, cursor: cursor, ladder: ladder)
     }
 }
 
@@ -110,10 +116,10 @@ struct Look: Equatable {
         let base = colors.palette(dark: theme.isDark(for: scheme))
         overridden = background != .opaque && (reduceTransparency || increaseContrast)
         transparency = overridden ? nil : background.transparency
-        // Faint colours first pulled toward the text on a see-through pane (as before), then each
-        // colour brought up to its contrast target on this background (see `Contrast`).
+        // Each colour placed for legibility on this background (see `Contrast`); with Increase
+        // Contrast the faint colours are first pulled toward the text as well.
         paneOpacity = transparency.map { 1 - 0.75 * $0 } ?? 1
-        palette = Contrast.tuned(base.emphasized(increaseContrast ? 0.6 : transparency == nil ? 0 : 0.4),
+        palette = Contrast.tuned(base.emphasized(increaseContrast ? 0.6 : 0),
                                  paneOpacity: paneOpacity, raised: increaseContrast)
         colorScheme = theme == .system ? nil : (base.isDark ? .dark : .light)
     }
