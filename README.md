@@ -170,6 +170,8 @@ desktop: body text needs a contrast of at least 7:1 and everything else, comment
 A color that falls short is made darker or lighter in OKLCH, keeping its hue. On *Opaque* and *Frosted* this
 holds over any desktop. *Light* and *Clear* show so much of the desktop that no color can be legible over
 every one, so there it holds from a mid-to-dark grey desktop up (light themes) or down (dark themes).
+There is a ceiling too: in dark themes no color is brighter than about #E6E6E6 or very saturated, and light
+text is drawn without font smoothing, so letters don't seem to glow on a dark or see‑through pane.
 
 The schemes' colors come from their published palettes, all under the MIT license:
 [Solarized](https://github.com/altercation/solarized) by Ethan Schoonover,

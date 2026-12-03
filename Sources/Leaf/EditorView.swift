@@ -52,6 +52,15 @@ final class OverlayScrollView: NSScrollView {
 final class LeafTextView: NSTextView {
     var onCommandClick: ((Int) -> Void)?
 
+    /// Light text on a dark or see-through pane is drawn without macOS's font smoothing (which
+    /// thickens strokes), so it doesn't bloom into a soft glow; dark text on light keeps it.
+    var smoothsFonts = true { didSet { if smoothsFonts != oldValue { needsDisplay = true } } }
+
+    override func draw(_ dirtyRect: NSRect) {
+        if !smoothsFonts { NSGraphicsContext.current?.cgContext.setShouldSmoothFonts(false) }
+        super.draw(dirtyRect)
+    }
+
     /// Edit ▸ Toggle Comment (⌘/): comment out the lines the selection touches (the caret's line
     /// if nothing is selected), or uncomment them if every non-blank one is already a comment.
     /// As in Xcode and VS Code, "% " goes in at the block's smallest indentation, so indentation
@@ -295,6 +304,7 @@ struct EditorView: NSViewRepresentable {
             scroll.backgroundColor = p.background
             scroll.scrollerKnobStyle = p.isDark ? .light : .dark
             tv.insertionPointColor = p.cursor
+            (tv as? LeafTextView)?.smoothsFonts = !p.isDark
             tv.selectedTextAttributes = [.backgroundColor: p.selection]
             tv.font = highlighter.theme.font
             tv.typingAttributes = [

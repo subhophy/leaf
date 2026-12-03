@@ -35,7 +35,9 @@ enum Contrast {
         // Targets beyond what's possible are scaled down together, so comments stay fainter than text.
         let text = min(raised ? 10 : textTarget, best)
         let other = min(raised ? textTarget : otherTarget, best * otherTarget / textTarget)
-        func fix(_ c: NSColor, _ target: Double) -> NSColor { ensure(c, target, against: back, lighter: dark) }
+        func fix(_ c: NSColor, _ target: Double) -> NSColor {
+            capped(ensure(c, target, against: back, lighter: dark), dark: dark)
+        }
         let p = EditorPalette(
             name: key, isDark: palette.isDark, background: palette.background,
             text: fix(palette.text, text), command: fix(palette.command, other),
@@ -47,6 +49,21 @@ enum Contrast {
     }
     private static var cache: [String: EditorPalette] = [:]
     private static let lock = NSLock()
+
+    /// The ceiling: on a dark theme nothing is brighter than OKLCH lightness 0.92 (about #E6E6E6)
+    /// nor more colourful than chroma 0.14, since near-white or vivid text on a dark, frosted pane
+    /// seems to glow; on a light theme nothing is darker than 0.2 (about #1A1A1A). This wins over
+    /// the floor where both can't hold (on Light and Clear over the hardest desktops).
+    static let darkMaxLightness = 0.92, darkMaxChroma = 0.14, lightMinLightness = 0.2
+
+    static func capped(_ c: NSColor, dark: Bool) -> NSColor {
+        let s = srgb(c)
+        let (L, C, h) = oklch(s.r, s.g, s.b)
+        let L2 = dark ? min(L, darkMaxLightness) : max(L, lightMinLightness)
+        let C2 = dark ? min(C, darkMaxChroma) : C
+        guard abs(L2 - L) > 1e-4 || abs(C2 - C) > 1e-4 else { return c }
+        return color(fromOKLCH(L2, C2, h), alpha: c.alphaComponent)
+    }
 
     // MARK: Measures
 
