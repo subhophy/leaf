@@ -8,8 +8,11 @@ final class ProjectStore: ObservableObject {
     @Published var root: URL?
     @Published var tree: [FileNode] = []
     @Published var selection: URL?
-    /// Set on every keystroke, so no work here may scale with the document (no string compares).
-    @Published var text: String = "" { didSet { if !dirty { dirty = true }; scheduleAutosave() } }
+    /// The open file's text. Not published: the editor changes it on every keystroke, and that
+    /// must not re-render the window. When Leaf itself replaces it (another file, a pull, a
+    /// resolved conflict), `load` bumps `textRevision`, which tells the editor to show it.
+    private(set) var text = ""
+    @Published private(set) var textRevision = 0
     @Published private(set) var dirty = false
     @Published var jumpToLine: Int?
 
@@ -161,7 +164,7 @@ final class ProjectStore: ObservableObject {
         panel.nameFieldStringValue = "untitled.tex"
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        guard relativePath(url.resolvingSymlinksInPath()) != nil || relativePath(url) != nil else {
+        guard relativePath(url) != nil else {
             return alert("Choose a place inside the project folder.", "“\(root.lastPathComponent)” holds the project's files.")
         }
         if !FileManager.default.fileExists(atPath: url.path) {      // an existing file is opened, never emptied
@@ -266,9 +269,22 @@ final class ProjectStore: ObservableObject {
         selection = url
         let s = (try? String(contentsOf: url, encoding: .utf8))
             ?? (try? String(contentsOf: url, encoding: .isoLatin1)) ?? ""
-        text = s
+        load(s)
         savedText = s
         dirty = false
+    }
+
+    /// The editor reports each edit here, so no work may scale with the document (no string compares).
+    func edited(_ s: String) {
+        text = s
+        if !dirty { dirty = true }
+        scheduleAutosave()
+    }
+
+    /// Replace the open file's text from outside the editor.
+    private func load(_ s: String) {
+        text = s
+        textRevision += 1
     }
 
     static func isTextFile(_ url: URL) -> Bool {
@@ -279,7 +295,7 @@ final class ProjectStore: ObservableObject {
     func setMainFile(_ url: URL) {
         guard let root else { return }
         mainFile = url
-        config.mainFile = url.path.replacingOccurrences(of: root.path + "/", with: "")
+        config.mainFile = url.path(inside: root)
         persistConfig()
     }
 
@@ -331,7 +347,7 @@ final class ProjectStore: ObservableObject {
         let mine = text, base = savedText
         savedText = theirs                                  // what the file on disk now holds
         if !dirty || mine == base || mine == theirs {       // nothing of yours to lose
-            if text != theirs { text = theirs }
+            if text != theirs { load(theirs) }
             dirty = false
             autosaveTask?.cancel()
             sync.note("reloaded \(url.lastPathComponent) in the editor")
@@ -344,8 +360,7 @@ final class ProjectStore: ObservableObject {
 
     func relativePath(_ url: URL) -> String? {
         guard let root else { return nil }
-        let r = root.standardizedFileURL.path + "/", u = url.standardizedFileURL.path
-        return u.hasPrefix(r) ? String(u.dropFirst(r.count)) : nil
+        return url.path(inside: root)
     }
 
     private func isOpen(_ path: String) -> Bool { selection.flatMap { relativePath($0) } == path }
@@ -364,7 +379,7 @@ final class ProjectStore: ObservableObject {
         sync.resolve(c, with: content)
         if open {
             let s = content.flatMap { String(data: $0, encoding: .utf8) } ?? ""
-            if text != s { text = s }
+            if text != s { load(s) }
             savedText = s
             dirty = false
             autosaveTask?.cancel()

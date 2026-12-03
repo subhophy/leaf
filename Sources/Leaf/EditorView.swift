@@ -101,7 +101,10 @@ final class LeafTextView: NSTextView {
 
 /// Plain text editor for SwiftUI, with LaTeX highlighting and no "smart" substitutions.
 struct EditorView: NSViewRepresentable {
-    @Binding var text: String
+    /// The text to show when `revision` changes; edits go back through `onEdit`.
+    var text: String
+    var revision: Int
+    var onEdit: (String) -> Void
     /// 1-based line to scroll to and select; reset to nil once handled.
     @Binding var jumpToLine: Int?
     var palette: EditorPalette
@@ -152,7 +155,7 @@ struct EditorView: NSViewRepresentable {
         scroll.documentView = tv
         tv.textStorage?.delegate = context.coordinator
         tv.string = text
-        context.coordinator.shown = text
+        context.coordinator.revision = revision
         context.coordinator.applyAppearance(to: tv, scroll: scroll)
         return scroll
     }
@@ -161,11 +164,9 @@ struct EditorView: NSViewRepresentable {
         context.coordinator.parent = self
         guard let tv = scroll.documentView as? LeafTextView else { return }
         tv.onCommandClick = onCommandClick
-        // `shown` is the very String last put in the view or pushed to the store, so while you
-        // type this is an O(1) identity check, not a comparison of the whole document.
-        if text != context.coordinator.shown {         // a different file was opened
+        if revision != context.coordinator.revision {  // Leaf replaced the text (another file, a pull…)
             tv.string = text
-            context.coordinator.shown = text
+            context.coordinator.revision = revision
             tv.undoManager?.removeAllActions()
             context.coordinator.rehighlight(tv)
             tv.scroll(.zero)
@@ -182,8 +183,8 @@ struct EditorView: NSViewRepresentable {
         var parent: EditorView
         let highlighter = LaTeXHighlighter()
         private var appliedKey = ""
-        /// The text the view and the store last agreed on.
-        var shown = ""
+        /// The store's text revision the view shows.
+        var revision = -1
         /// Characters edited since the last highlight, in current coordinates.
         private var pending: NSRange?
 
@@ -210,9 +211,7 @@ struct EditorView: NSViewRepresentable {
                 pending = nil
                 highlighter.highlight(storage, around: r)
             }
-            let s = tv.string
-            shown = s
-            parent.text = s
+            parent.onEdit(tv.string)
         }
 
         /// Re-theme only when theme, font or size actually changed.

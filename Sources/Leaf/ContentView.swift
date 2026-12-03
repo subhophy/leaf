@@ -29,7 +29,8 @@ struct ContentView: View {
         } detail: {
             SplitPane {
                 VStack(spacing: 0) {
-                    EditorView(text: $store.text, jumpToLine: $store.jumpToLine,
+                    EditorView(text: store.text, revision: store.textRevision, onEdit: store.edited,
+                               jumpToLine: $store.jumpToLine,
                                palette: look.palette,
                                font: EditorFontChoice(rawValue: fontRaw) ?? .ibmPlexMono,
                                fontSize: CGFloat(fontSize),

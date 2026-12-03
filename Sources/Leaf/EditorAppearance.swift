@@ -235,7 +235,8 @@ struct TitlebarClear: NSViewRepresentable {
 /// collide with the traffic lights, toolbar buttons or title. Only the content fades: the pane
 /// background (the theme colour, part see-through) and the blurred desktop behind it stay as
 /// they are, so the title bar matches every theme and transparency with no band or edge of its
-/// own. The fade ends exactly at the bar's bottom, where the scroll views start their content.
+/// own. Content is gone under the controls (the top 80% of the bar) and back in full at the
+/// bar's bottom, where the scroll views start their content, so nothing at rest is faded.
 struct TitlebarFade: ViewModifier {
     @State private var bar: CGFloat = 0
 
@@ -243,7 +244,7 @@ struct TitlebarFade: ViewModifier {
         content
             .mask {
                 VStack(spacing: 0) {
-                    LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .clear, location: 0.5),
+                    LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .clear, location: 0.8),
                                            .init(color: .black, location: 1)],
                                    startPoint: .top, endPoint: .bottom)
                         .frame(height: bar)
