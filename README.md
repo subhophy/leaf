@@ -97,6 +97,8 @@ STEPS
 SUCCESS   step 3 passes; after step 5 the window shows main.tex beside its PDF.
 NOTES     - make-app.sh prints "Built build/Leaf.app"; warnings about Swift 6 concurrency are expected.
           - -LeafOpenProject opens a folder without changing the remembered project.
+          - -LeafBench out.json (with -LeafOpenProject on a throw-away copy; it types into the file)
+            measures launch, idle CPU, memory, scroll frame pacing and typing, writes JSON and quits.
           - Do not use the user's own projects for tests or screenshots; use Examples/sample-paper.
           - The app keeps per-project state in <project>/.leaf/ (build output, sync state, logs).
 ```
@@ -157,7 +159,7 @@ Deleting files on Overleaf isn't supported yet.
 
 | Area | Files |
 |---|---|
-| App, window, menus | `LeafApp.swift`, `ContentView.swift`, `SplitPane.swift`, `EditorAppearance.swift` |
+| App, window, menus | `LeafApp.swift`, `ContentView.swift`, `SplitPane.swift`, `EditorAppearance.swift`, `Bench.swift` |
 | Editor | `EditorView.swift`, `LaTeXHighlighter.swift` |
 | Typesetting, PDF | `Compiler.swift`, `PDFPreview.swift`, `Shell.swift` |
 | Source ⇄ PDF | `SyncTeX.swift`, `LayoutAlign.swift`, `LayoutPage.swift`, `PDFStreamOrder.swift` (benchmark: `scripts/syncbench`) |
