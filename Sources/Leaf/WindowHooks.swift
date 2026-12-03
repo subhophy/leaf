@@ -26,16 +26,7 @@ struct WindowHooks: NSViewRepresentable {
         c.document = document
         c.attach(v.window)
         if let w = v.window, w.representedURL != document { w.representedURL = document }
-        if let w = v.window, let root = store.root { Self.rememberFrame(of: w, for: root) }
-    }
-
-    /// Each project's window comes back where and at the size it was last left.
-    @MainActor private static func rememberFrame(of w: NSWindow, for root: URL) {
-        guard Projects.remembersLast else { return }      // test runs leave the saved frames alone
-        let name = "Project " + Projects.key(root)
-        guard w.frameAutosaveName != name else { return }
-        w.setFrameUsingName(name)
-        w.setFrameAutosaveName(name)
+        if let w = v.window, let root = store.root { c.place(w, for: root) }
     }
 
     static func dismantleNSView(_ v: HookView, coordinator: Coordinator) { coordinator.detach() }
@@ -72,6 +63,27 @@ struct WindowHooks: NSViewRepresentable {
             monitor = NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown, .leftMouseDown]) { [weak self] e in
                 MainActor.assumeIsolated { self?.titleMenu(for: e) == true ? nil : e }
             }
+        }
+
+        private var placedFor: String?
+
+        /// Each project's window comes back where and at the size it was last left; one with no
+        /// saved frame gets the default size (SwiftUI gives only the first window its default).
+        func place(_ w: NSWindow, for root: URL) {
+            let name = "Project " + Projects.key(root)
+            guard placedFor != name else { return }
+            placedFor = name
+            let remember = Projects.remembersLast             // test runs leave the saved frames alone
+            if !(remember && w.setFrameUsingName(name)) {
+                let area = (w.screen ?? NSScreen.main)?.visibleFrame ?? .infinite
+                let size = NSSize(width: min(1280, area.width), height: min(800, area.height))
+                if w.frame.width < size.width - 1 || w.frame.height < size.height - 1 {
+                    var f = w.frameRect(forContentRect: NSRect(origin: .zero, size: size))
+                    f.origin = NSPoint(x: w.frame.minX, y: w.frame.maxY - f.height)   // keep the top-left corner
+                    w.setFrame(f, display: true)
+                }
+            }
+            if remember { w.setFrameAutosaveName(name) }
         }
 
         func detach() {

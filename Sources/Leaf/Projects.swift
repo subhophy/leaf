@@ -7,8 +7,12 @@ import SwiftUI
 /// windows never sync the same folder. The open windows come back when Leaf starts again.
 @MainActor
 enum Projects {
-    /// Opens a new window for a project: SwiftUI's `openWindow`, handed over by the windows.
-    static var openWindow: ((URL) -> Void)?
+    /// Opens a new window for a project: SwiftUI's `openWindow`, handed over by the menu bar.
+    private(set) static var openWindow: ((URL) -> Void)?
+
+    static func useOpener(_ action: OpenWindowAction) {
+        openWindow = { action(value: $0) }
+    }
 
     private final class Entry { weak var store: ProjectStore?; init(_ s: ProjectStore) { store = s } }
     /// Open projects by folder, in the order they were opened.
@@ -91,7 +95,7 @@ enum Projects {
         var list = launchList()
         if let url { list.removeAll { key($0) == key(url) } }
         if url == nil, !list.isEmpty { show(list.removeFirst(), in: store) }
-        for u in list { openWindow?(u) }
+        DispatchQueue.main.async { for u in list { openWindow?(u) } }     // once the menu bar is up
     }
 
     private static func launchList() -> [URL] {

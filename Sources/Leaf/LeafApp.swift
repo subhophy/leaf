@@ -43,16 +43,12 @@ struct LeafApp: App {
 struct ProjectWindow: View {
     @Binding var url: URL?
     @StateObject private var store = ProjectStore()
-    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         ContentView()
             .environmentObject(store)
             .focusedSceneObject(store)                      // the menus act on the front window
-            .onAppear {
-                Projects.openWindow = { openWindow(value: $0) }
-                Projects.windowAppeared(store, url: url)
-            }
+            .onAppear { Projects.windowAppeared(store, url: url) }
             .onChange(of: url) { _, new in if let new { Projects.show(new, in: store) } }
             .onChange(of: store.root) { _, new in if let new, url != new { url = new } }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.willResignActiveNotification)) { _ in
@@ -67,10 +63,14 @@ struct ProjectWindow: View {
 /// The menu bar. Project commands act on the front window's project.
 struct LeafCommands: Commands {
     @FocusedObject private var store: ProjectStore?
+    @Environment(\.openWindow) private var openWindow
     @AppStorage(EditorDefaults.fontSize) private var fontSize = 14.0
     @AppStorage(EditorDefaults.theme) private var themeRaw = EditorThemeChoice.system.rawValue
 
     var body: some Commands {
+        // The app's own way to open windows. Taken from here, not from a window, so that holding
+        // on to it never keeps a closed window's project alive.
+        let _ = Projects.useOpener(openWindow)
         CommandGroup(replacing: .newItem) {
             Button("New Project…") { ProjectStore.newProject(from: store) }.keyboardShortcut("n")
             Button("New File…") { store?.newFile() }.keyboardShortcut("n", modifiers: [.command, .option])
