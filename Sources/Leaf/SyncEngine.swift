@@ -210,24 +210,33 @@ final class SyncEngine: ObservableObject {
 
             if l == b {                                   // only remote changed
                 let local = root.appendingPathComponent(p)
+                // Only if the file still holds what this sync read: you may have saved since (typing
+                // while the sync ran). Then it is left alone, and the next sync sees both changes.
+                guard Self.hashOfFile(local) == l else {
+                    log(root, "left \(p) for the next sync: it changed here while this one ran"); continue
+                }
                 if r == nil { try? fm.removeItem(at: local) }
                 else {
                     try? fm.createDirectory(at: local.deletingLastPathComponent(), withIntermediateDirectories: true)
-                    try? fm.removeItem(at: local)
-                    try? fm.copyItem(at: remoteDir.appendingPathComponent(p), to: local)
+                    // Replaced in one step, never missing in between.
+                    if let d = try? Data(contentsOf: remoteDir.appendingPathComponent(p)) { try? d.write(to: local, options: .atomic) }
                 }
                 newBase[p] = r; pulled = true; pulls += 1
                 log(root, "pulled \(p)")
             } else if r == b {                            // only local changed
                 do {
-                    if let _ = l {
-                        try await backend.upload(relativePath: p,
-                                                 data: try Data(contentsOf: root.appendingPathComponent(p)))
+                    if l != nil {
+                        // The file as it is now, which may be newer than when this sync read it.
+                        // What Overleaf then holds is exactly this, so that is what both sides share.
+                        let data = try Data(contentsOf: root.appendingPathComponent(p))
+                        try await backend.upload(relativePath: p, data: data)
+                        newBase[p] = Snapshot.hash(data)
+                        Self.storeBaseCopy(data, for: p, root: root)
                         log(root, "uploaded \(p)"); uploads += 1
                     } else {
                         try await backend.delete(relativePath: p)
+                        newBase[p] = nil
                     }
-                    newBase[p] = l
                 } catch SyncError.offline {
                     guard epoch == self.epoch else { return }
                     Self.saveBase(newBase, root); base = newBase
@@ -404,6 +413,8 @@ final class SyncEngine: ObservableObject {
     }
 
     private static func baseURL(_ root: URL) -> URL { root.appendingPathComponent(".leaf/base.json") }
+
+    private static func hashOfFile(_ url: URL) -> String? { (try? Data(contentsOf: url)).map(Snapshot.hash) }
 
     private static func loadBase(_ root: URL) -> Snapshot.Manifest {
         guard let d = try? Data(contentsOf: baseURL(root)),
