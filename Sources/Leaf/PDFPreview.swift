@@ -30,11 +30,16 @@ final class LeafPDFView: PDFView {
     // gesture, whatever view has focus and whenever PDFKit applies the new scale. (Reacting to
     // the scale-change notification instead depended on that timing, and sometimes missed.)
     private var gestureWatcher: Any?
+    /// The title bar can change height without this view resizing (a toolbar taken off or put back).
+    private var layoutRect: NSKeyValueObservation?
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         needsLayout = true                              // measure the title bar in the new window
         if let w = gestureWatcher { NSEvent.removeMonitor(w); gestureWatcher = nil }
+        layoutRect = window?.observe(\.contentLayoutRect) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.needsLayout = true }
+        }
         guard window != nil else { return }
         gestureWatcher = NSEvent.addLocalMonitorForEvents(matching: [.magnify, .smartMagnify]) { [weak self] e in
             if let self, self.autoScales, e.window === self.window, !self.isHiddenOrHasHiddenAncestor,

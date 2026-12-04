@@ -389,11 +389,10 @@ struct TitlebarClear: NSViewRepresentable {
     var toolbar = true
 
     func makeCoordinator() -> Stash { Stash() }
-    func makeNSView(context: Context) -> NSView { NSView() }
-    func updateNSView(_ v: NSView, context: Context) {
+    func makeNSView(context: Context) -> Hook { Hook() }
+    func updateNSView(_ v: Hook, context: Context) {
         let toolbar = self.toolbar, stash = context.coordinator
-        DispatchQueue.main.async {
-            guard let w = v.window else { return }
+        v.apply = { w in
             w.titlebarAppearsTransparent = true
             w.styleMask.insert(.fullSizeContentView)
             if toolbar, w.toolbar == nil, let t = stash.toolbar {
@@ -406,9 +405,21 @@ struct TitlebarClear: NSViewRepresentable {
             // A window that has (or had) a toolbar would draw a line or shadow under it.
             if w.toolbar != nil || stash.toolbar != nil { w.titlebarSeparatorStyle = .none }
         }
+        DispatchQueue.main.async { v.applyNow() }
     }
 
     final class Stash { var toolbar: NSToolbar? }
+
+    /// Applies the settings as soon as it is in a window, not only on SwiftUI's next update
+    /// (which a window that rarely changes, like the PDF's, may not get for a long while).
+    final class Hook: NSView {
+        var apply: ((NSWindow) -> Void)?
+        func applyNow() { if let window { apply?(window) } }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            DispatchQueue.main.async { [weak self] in self?.applyNow() }   // not mid-move
+        }
+    }
 }
 
 /// Dims the panes' content under the title bar, as macOS 26's soft scroll edge does: text and
