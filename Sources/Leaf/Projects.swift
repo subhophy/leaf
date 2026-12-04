@@ -10,9 +10,15 @@ enum Projects {
     /// Opens a new window for a project: SwiftUI's `openWindow`, handed over by the menu bar.
     private(set) static var openWindow: ((URL) -> Void)?
 
+    private static var pdfOpener: ((URL) -> Void)?
+
     static func useOpener(_ action: OpenWindowAction) {
         openWindow = { action(value: $0) }
+        pdfOpener = { action(id: PDFWindow.id, value: $0) }
     }
+
+    /// Opens the PDF window of the project in `url` (Separate Windows), or brings it forward.
+    static func openPDFWindow(for url: URL) { pdfOpener?(url) }
 
     private final class Entry { weak var store: ProjectStore?; init(_ s: ProjectStore) { store = s } }
     /// Open projects by folder, in the order they were opened.

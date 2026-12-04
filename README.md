@@ -138,6 +138,7 @@ existing Overleaf project in *Sync Settings…*; Leaf then asks about every file
 | ⌘F · ⌘/ | Find & replace · comment or uncomment lines |
 | ⇧⌘S | Sync now |
 | ⌘+ ⌘− ⌘0 · ⌥⌘T | Text size · light/dark, for the front window |
+| ⌥⌘1 – ⌥⌘4 | View: editor and PDF (default) · editor only · PDF only · editor and PDF in separate windows |
 | ⌘, | Settings: the look every window starts with (theme, colors, background, font) |
 
 Opening or creating a project gives it a new window (an empty window takes it instead); opening one that's

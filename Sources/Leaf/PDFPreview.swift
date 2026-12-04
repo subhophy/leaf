@@ -6,6 +6,9 @@ final class LeafPDFView: PDFView {
     /// (page index, x, y) with x, y in SyncTeX convention:
     /// points from the page's TOP-left corner.
     var onCommandClick: ((Int, Double, Double) -> Void)?
+    /// A title bar lies over this view (PDF only, or the PDF's own window); otherwise the pages
+    /// run to the window's top edge.
+    var underTitlebar = false { didSet { if underTitlebar != oldValue { needsLayout = true } } }
 
     override func mouseDown(with event: NSEvent) {
         let wantsSync = event.modifierFlags.contains(.command) || event.clickCount == 2
@@ -59,7 +62,7 @@ final class LeafPDFView: PDFView {
         fitUnderTitlebar()
     }
 
-    func fitUnderTitlebar() { scrollView?.fitUnderTitlebar(self, underBar: false) }
+    func fitUnderTitlebar() { scrollView?.fitUnderTitlebar(self, underBar: underTitlebar, edgeGap: 6) }
     func scrollToTop() { scrollView?.scrollToTop() }
 
     /// Scroll so that point `p` on `page` sits `fromTop` points below this view's top edge, as far
@@ -86,6 +89,8 @@ struct PDFPreview: NSViewRepresentable {
     let url: URL?
     let revision: Int
     var highlight: SyncTeXTarget?
+    /// See `LeafPDFView.underTitlebar`.
+    var underTitlebar = false
     var onCommandClick: (Int, Double, Double) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -101,6 +106,7 @@ struct PDFPreview: NSViewRepresentable {
 
     func updateNSView(_ v: LeafPDFView, context: Context) {
         v.onCommandClick = onCommandClick
+        v.underTitlebar = underTitlebar
         reloadIfNeeded(v, context.coordinator)
         // PDFKit's own scroll view paints a grey backdrop even with a clear backgroundColor;
         // turn it off so the window's pane background shows around the pages.

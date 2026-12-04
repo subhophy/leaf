@@ -1,0 +1,119 @@
+import AppKit
+import SwiftUI
+
+/// The PDF in a window of its own, for the Separate Windows layout: the project's PDF on the same
+/// background and look as its editor window, under a plain title bar. ⌘-click jumps to the source
+/// in the editor window, and the menus act on the project from here too. Closing this window puts
+/// the project window back to the editor alone; closing the project window closes this one.
+struct PDFWindow: View {
+    static let id = "pdf"
+    /// The project folder, as for project windows.
+    let url: URL?
+
+    var body: some View {
+        if let url, let store = Projects.store(for: url) {
+            PDFWindowContent(store: store)
+        } else {
+            // The project is no longer open (e.g. a window SwiftUI brought back on its own).
+            Color.clear.frame(width: 1, height: 1).background(CloseOnAppear())
+        }
+    }
+}
+
+private struct PDFWindowContent: View {
+    @ObservedObject var store: ProjectStore
+    private var settings: LookSettings
+    @State private var bar: CGFloat = 0
+
+    init(store: ProjectStore) {
+        _store = ObservedObject(wrappedValue: store)
+        settings = LookSettings(prefs: store.look)
+    }
+
+    var body: some View {
+        let look = settings.look
+        PDFPreview(url: store.pdfURL, revision: store.pdfRevision, highlight: store.pdfHighlight,
+                   underTitlebar: true,
+                   onCommandClick: { store.inverseSearch(pageIndex: $0, x: $1, y: $2); store.focus() })
+            .padding(.bottom, 6)
+            .overlay {
+                if store.pdfURL == nil { Text("Press ⌘B to typeset").foregroundStyle(.tertiary) }
+            }
+            .ignoresSafeArea(.container, edges: .top)
+            .modifier(TitlebarFade())
+            // The title bar moves the window, as the editor's does.
+            .overlay(alignment: .top) {
+                Color.clear
+                    .frame(height: max(bar, 28))
+                    .background(TitlebarDragArea())
+                    .ignoresSafeArea(.container, edges: .top)
+            }
+            .background { PaneBackground(look: look).ignoresSafeArea() }
+            .frame(minWidth: 360, minHeight: 400)
+            .background(WindowClearBackground(look: look, prefs: settings.prefs, measure: false))
+            .background(PDFWindowHooks(store: store))
+            .background(TitlebarClear())
+            .background(TitlebarHeight(height: $bar))
+            .preferredColorScheme(look.colorScheme)
+            .navigationTitle(store.pdfURL?.lastPathComponent ?? store.root?.lastPathComponent ?? "PDF")
+            .focusedSceneObject(store)                      // ⌘B and the other menus act on the project
+    }
+}
+
+/// Ties the window to its project: the store knows it (to close it with the project window or
+/// when the layout changes), it keeps its place per project, and closing it by hand puts the
+/// project window back to the editor alone.
+private struct PDFWindowHooks: NSViewRepresentable {
+    let store: ProjectStore
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeNSView(context: Context) -> NSView { NSView() }
+
+    func updateNSView(_ v: NSView, context: Context) {
+        let store = self.store, c = context.coordinator
+        DispatchQueue.main.async {
+            guard let w = v.window, c.window !== w else { return }
+            c.window = w
+            w.isRestorable = false                      // Leaf reopens it itself, from the layout
+            store.pdfWindow = w
+            if let root = store.root, Projects.remembersLast {
+                let name = "PDF " + Projects.key(root)
+                if !w.setFrameUsingName(name) {
+                    // Beside the project window, the height of it.
+                    if let main = store.window {
+                        let f = main.frame
+                        w.setFrame(NSRect(x: f.maxX + 8, y: f.minY, width: min(720, f.width * 0.6), height: f.height),
+                                   display: true)
+                    }
+                }
+                w.setFrameAutosaveName(name)
+            }
+            c.token = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification,
+                                                             object: w, queue: .main) { [weak store, weak w] _ in
+                MainActor.assumeIsolated {
+                    guard let store, let w else { return }
+                    if store.pdfWindow === w { store.pdfWindow = nil }
+                    if !store.closingPDFWindow, store.look.layout == .windows { store.look.layout = .editor }
+                }
+            }
+        }
+    }
+
+    static func dismantleNSView(_ v: NSView, coordinator: Coordinator) {
+        if let t = coordinator.token { NotificationCenter.default.removeObserver(t) }
+    }
+
+    final class Coordinator {
+        weak var window: NSWindow?
+        var token: NSObjectProtocol?
+        deinit { if let token { NotificationCenter.default.removeObserver(token) } }
+    }
+}
+
+/// Closes its window as soon as it appears.
+private struct CloseOnAppear: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { NSView() }
+    func updateNSView(_ v: NSView, context: Context) {
+        DispatchQueue.main.async { v.window?.close() }
+    }
+}

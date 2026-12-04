@@ -26,9 +26,9 @@ final class LeafSplitView: NSSplitView {
     private func highlightChanged() { setNeedsDisplay(dividerRect) }
     private var tracking: NSTrackingArea?
 
-    /// Where the first divider is, with its grab margin.
+    /// Where the first divider is, with its grab margin; empty while one pane is hidden.
     var dividerRect: NSRect {
-        guard let first = arrangedSubviews.first else { return .zero }
+        guard let first = arrangedSubviews.first, !arrangedSubviews.contains(where: \.isHidden) else { return .zero }
         return NSRect(x: first.frame.maxX, y: bounds.minY, width: dividerThickness, height: bounds.height)
             .insetBy(dx: -2, dy: 0)
     }
@@ -88,13 +88,22 @@ final class LeafSplitView: NSSplitView {
 }
 
 /// Two SwiftUI views side by side in a `LeafSplitView`. The divider position is remembered.
+/// Either pane can be hidden (`showLeft`, `showRight`); the other then fills the width, with no
+/// divider, and both panes' views live on, so the editor keeps its caret, scroll and undo, and
+/// the PDF its page and zoom. Showing both again puts the divider back where it was.
 struct SplitPane<Left: View, Right: View>: NSViewRepresentable {
     let left: Left
     let right: Right
+    var showLeft = true
+    var showRight = true
     var minLeft: CGFloat = 360
     var minRight: CGFloat = 320
+    private static var key: String { "LeafEditorPDFSplit" }
 
-    init(@ViewBuilder left: () -> Left, @ViewBuilder right: () -> Right) {
+    init(showLeft: Bool = true, showRight: Bool = true,
+         @ViewBuilder left: () -> Left, @ViewBuilder right: () -> Right) {
+        self.showLeft = showLeft
+        self.showRight = showRight
         self.left = left()
         self.right = right()
     }
@@ -117,7 +126,7 @@ struct SplitPane<Left: View, Right: View>: NSViewRepresentable {
         split.addArrangedSubview(r)
         split.setHoldingPriority(.defaultLow, forSubviewAt: 0)
         split.setHoldingPriority(.defaultLow, forSubviewAt: 1)
-        let key = "LeafEditorPDFSplit"
+        let key = Self.key
         let hasSaved = UserDefaults.standard.object(forKey: "NSSplitView Subview Frames \(key)") != nil
         split.autosaveName = key
         if !hasSaved {
@@ -131,11 +140,41 @@ struct SplitPane<Left: View, Right: View>: NSViewRepresentable {
         context.coordinator.minRight = minRight
         (split.arrangedSubviews.first as? NSHostingView<Left>)?.rootView = left
         (split.arrangedSubviews.last as? NSHostingView<Right>)?.rootView = right
+        show(left: showLeft, right: showRight, in: split, context.coordinator)
+    }
+
+    private func show(left: Bool, right: Bool, in split: LeafSplitView, _ c: Coordinator) {
+        guard split.arrangedSubviews.count == 2 else { return }
+        let l = split.arrangedSubviews[0], r = split.arrangedSubviews[1]
+        guard l.isHidden == left || r.isHidden == right else { return }      // no change
+        if !l.isHidden && !r.isHidden {
+            // Leaving the side-by-side layout: note the divider, and don't save the one-pane one.
+            if l.frame.width > 1 { c.position = l.frame.width }
+            split.autosaveName = nil
+        }
+        l.isHidden = !left
+        r.isHidden = !right
+        split.adjustSubviews()
+        split.updateTrackingAreas()
+        if left && right {
+            let position = c.position
+            DispatchQueue.main.async {
+                split.autosaveName = Self.key
+                split.setPosition(position ?? split.bounds.width / 2, ofDividerAt: 0)
+            }
+        }
     }
 
     final class Coordinator: NSObject, NSSplitViewDelegate {
         var minLeft: CGFloat = 360
         var minRight: CGFloat = 320
+        /// The divider's place before a pane was hidden.
+        var position: CGFloat?
+
+        /// No divider while a pane is hidden.
+        func splitView(_ s: NSSplitView, shouldHideDividerAt i: Int) -> Bool {
+            s.arrangedSubviews.contains(where: \.isHidden)
+        }
 
         /// The divider can be grabbed a little to either side of its strip.
         func splitView(_ s: NSSplitView, effectiveRect proposed: NSRect, forDrawnRect drawn: NSRect,

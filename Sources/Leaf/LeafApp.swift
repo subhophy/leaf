@@ -34,6 +34,12 @@ struct LeafApp: App {
         .windowToolbarStyle(.unifiedCompact)
         .commands { LeafCommands() }
 
+        // A project's PDF in its own window (View ▸ Separate Windows).
+        WindowGroup(id: PDFWindow.id, for: URL.self) { $url in
+            PDFWindow(url: url)
+        }
+        .defaultSize(width: 720, height: 800)
+
         Settings { SettingsView() }
     }
 }
@@ -94,6 +100,14 @@ struct LeafCommands: Commands {
                 look.theme = look.theme == .dark ? .light : .dark
             }
             .keyboardShortcut("t", modifiers: [.command, .option])
+            Divider()
+            ForEach(Array(PaneLayout.allCases.enumerated()), id: \.element) { i, layout in
+                // A checkmark on the front window's layout.
+                Toggle(layout.label, isOn: Binding(get: { store != nil && look.layout == layout },
+                                                   set: { if $0 { look.layout = layout } }))
+                    .keyboardShortcut(KeyEquivalent(Character(String(i + 1))), modifiers: [.command, .option])
+                    .disabled(store?.root == nil)
+            }
             Divider()
         }
         // Edit ▸ Find, wired explicitly to the text view's find bar (NSTextFinder). SwiftUI

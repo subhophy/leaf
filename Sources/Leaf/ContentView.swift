@@ -30,11 +30,14 @@ struct ContentView: View {
 
     private var workspace: some View {
         let look = settings.look
+        let layout = settings.prefs.layout
         return NavigationSplitView(columnVisibility: $columns) {
             FileSidebar()
                 .navigationSplitViewColumnWidth(min: 180, ideal: 220, max: 320)
         } detail: {
-            SplitPane {
+            // Both panes always exist; the layout only hides one (see `SplitPane`), so switching
+            // keeps the caret, scroll and undo in the editor and the page and zoom in the PDF.
+            SplitPane(showLeft: layout.showsEditor, showRight: layout.showsPDF) {
                 VStack(spacing: 0) {
                     EditorView(text: store.text, revision: store.textRevision, document: store.selection,
                                onEdit: store.edited,
@@ -53,17 +56,13 @@ struct ContentView: View {
                 .modifier(TitlebarFade())
                 // The editor's side of the title bar: it moves the window, and carries the sync
                 // status, the settings menu and Typeset, plain, with no glass behind them.
-                .overlay(alignment: .top) {
-                    TitlebarControls(settings: settings, showSyncSettings: $showSyncSettings)
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                        .frame(height: max(bar, 28))
-                        .background(TitlebarDragArea())
-                        .ignoresSafeArea(.container, edges: .top)
-                }
+                .overlay(alignment: .top) { if layout != .pdf { titlebar } }
                 .environmentObject(store)       // each pane is its own hosting view
             } right: {
-                // No title bar on this side: the pages run to the window's top edge.
+                // Beside the editor there is no title bar on this side: the pages run to the
+                // window's top edge. Shown alone, the PDF takes the title bar and its controls.
                 PDFPreview(url: store.pdfURL, revision: store.pdfRevision, highlight: store.pdfHighlight,
+                           underTitlebar: layout == .pdf,
                            onCommandClick: { store.inverseSearch(pageIndex: $0, x: $1, y: $2) })
                     // Keep pages off the window's bottom edge: there the system draws a light rim
                     // that shows on the frosted surface but not on white paper, which made the edge
@@ -85,6 +84,9 @@ struct ContentView: View {
                     }
                     .animation(.easeInOut(duration: 0.2), value: store.statusMessage)
                     .ignoresSafeArea(.container, edges: .top)
+                    .modifier(TitlebarFade(enabled: layout == .pdf))
+                    .overlay(alignment: .top) { if layout == .pdf { titlebar } }
+                    .environmentObject(store)
             }
             .ignoresSafeArea(.container, edges: .top)
             // One surface behind both panes (the PDF's surround is see-through), so the window's
@@ -98,9 +100,39 @@ struct ContentView: View {
         .navigationTitle(store.selection?.lastPathComponent ?? store.root?.lastPathComponent ?? "Leaf")
         .navigationSubtitle(store.dirty ? "Edited" : "")
         .onChange(of: columns) { _, c in UserDefaults.standard.set(c != .detailOnly, forKey: "sidebarShown") }
+        // Separate Windows: the PDF gets its own window, opened now and closed with the layout.
+        .onChange(of: layout, initial: true) { _, l in
+            if l == .windows { store.openPDFWindow() } else { store.closePDFWindow() }
+        }
         .sheet(isPresented: $store.showLog) { LogView(log: store.log) }
         .sheet(isPresented: $store.showConflicts) { ConflictSheet(sync: store.sync).environmentObject(store) }
     }
+
+    /// The title bar's controls, over whichever pane is under the title bar.
+    private var titlebar: some View {
+        TitlebarControls(settings: settings, showSyncSettings: $showSyncSettings)
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .frame(height: max(bar, 28))
+            .background(TitlebarDragArea())
+            .ignoresSafeArea(.container, edges: .top)
+    }
+}
+
+/// What a project window shows. Split is the default.
+enum PaneLayout: String, CaseIterable, Identifiable {
+    case split, editor, pdf, windows
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .split: return "Editor and PDF"
+        case .editor: return "Editor Only"
+        case .pdf: return "PDF Only"
+        case .windows: return "Separate Windows"
+        }
+    }
+    /// The project window shows the editor (in Separate Windows, the PDF has its own window).
+    var showsEditor: Bool { self != .pdf }
+    var showsPDF: Bool { self == .split || self == .pdf }
 }
 
 /// The controls on the editor's side of the title bar: sync status, the window's settings menu
@@ -116,6 +148,9 @@ struct TitlebarControls: View {
             SyncBadge(onOpenSettings: { showSyncSettings = true })
 
             Menu {
+                Picker("View", selection: settings.layout) {
+                    ForEach(PaneLayout.allCases) { Text($0.label).tag($0) }
+                }
                 Picker("Engine", selection: Binding(get: { store.engine }, set: { store.engine = $0 })) {
                     ForEach(TeXEngine.allCases) { Text($0.rawValue).tag($0) }
                 }

@@ -48,6 +48,10 @@ final class ProjectStore: ObservableObject {
     static weak var current: ProjectStore?
     /// The window showing this project.
     weak var window: NSWindow?
+    /// The PDF's own window, in the Separate Windows layout (see `PDFWindow`).
+    weak var pdfWindow: NSWindow?
+    /// Leaf itself is closing the PDF window, so its closing doesn't change the layout.
+    private(set) var closingPDFWindow = false
 
     init() {
         if Self.current == nil { Self.current = self }
@@ -61,8 +65,22 @@ final class ProjectStore: ObservableObject {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    func openPDFWindow() {
+        if let pdfWindow { pdfWindow.orderFront(nil); return }
+        if let root { Projects.openPDFWindow(for: root) }
+    }
+
+    func closePDFWindow() {
+        guard let w = pdfWindow else { return }
+        closingPDFWindow = true
+        w.close()
+        closingPDFWindow = false
+        pdfWindow = nil
+    }
+
     /// The window is closing: save, and stop watching and syncing the folder.
     func close() {
+        closePDFWindow()
         saveNow()
         autosaveTask?.cancel()
         watcher = nil

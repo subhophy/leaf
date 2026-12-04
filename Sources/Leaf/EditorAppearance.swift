@@ -126,10 +126,11 @@ struct Look: Equatable {
     }
 }
 
-/// One window's look: theme, colors, background, font and size. Each project window has its own,
-/// so two projects can look different side by side; a setting never changed in a window follows
-/// the defaults, which Settings (⌘,) edits through `LookPrefs.defaults`. A window's own choices
-/// are kept with its project for next time (except in scripted runs, which keep them in memory).
+/// One window's look: theme, colors, background, font and size, and which panes it shows
+/// (`layout`). Each project window has its own, so two projects can look different side by side;
+/// a setting never changed in a window follows the defaults, which Settings (⌘,) edits through
+/// `LookPrefs.defaults`. A window's own choices are kept with its project for next time (except
+/// in scripted runs, which keep them in memory).
 final class LookPrefs: ObservableObject {
     static let defaults = LookPrefs()
 
@@ -178,6 +179,11 @@ final class LookPrefs: ObservableObject {
         get { (value(EditorDefaults.fontSize) as? NSNumber)?.doubleValue ?? 14 }
         set { set(min(max(newValue, 10), 24), EditorDefaults.fontSize) }
     }
+    /// What the window shows: editor and PDF side by side, one of them, or each in its own window.
+    var layout: PaneLayout {
+        get { PaneLayout(rawValue: value(EditorDefaults.layout) as? String ?? "") ?? .split }
+        set { set(newValue.rawValue, EditorDefaults.layout) }
+    }
     /// Light or Clear is chosen, so what is behind the window needs measuring.
     var seeThroughChosen: Bool { background == .light || background == .clear }
 
@@ -206,7 +212,7 @@ final class LookPrefs: ObservableObject {
     }
 
     private func snapshot() -> [String] {
-        [theme.rawValue, colors.rawValue, background.rawValue, font.rawValue, String(fontSize)]
+        [theme.rawValue, colors.rawValue, background.rawValue, font.rawValue, String(fontSize), layout.rawValue]
     }
 
     private func publish() {
@@ -262,6 +268,9 @@ struct LookSettings: DynamicProperty {
     }
     var font: Binding<EditorFontChoice> {
         Binding(get: { prefs.font }, set: { prefs.font = $0 })
+    }
+    var layout: Binding<PaneLayout> {
+        Binding(get: { prefs.layout }, set: { prefs.layout = $0 })
     }
     var fontSize: Binding<Double> {
         Binding(get: { prefs.fontSize }, set: { prefs.fontSize = $0 })
@@ -351,6 +360,8 @@ enum EditorDefaults {
     static let fontSize = "editorFontSize"
     /// An `EditorBackground`: opaque, frosted, light or clear.
     static let background = "editorBackground"
+    /// A `PaneLayout`: split, editor, pdf or windows.
+    static let layout = "editorLayout"
 
     /// Earlier builds kept an on/off switch and a 0…1 amount; fold them into `background` once.
     /// Only the saved settings are read and written, never values passed as launch arguments.
@@ -392,7 +403,12 @@ struct TitlebarClear: NSViewRepresentable {
 struct TitlebarFade: ViewModifier {
     /// How much of the content shows under the controls.
     static let underBar = 0.22
+    /// Off where no title bar lies over the content (the PDF beside the editor); switching it
+    /// keeps the content's identity, so nothing is rebuilt.
+    var enabled = true
     @State private var bar: CGFloat = 0
+
+    init(enabled: Bool = true) { self.enabled = enabled }
 
     func body(content: Content) -> some View {
         content
@@ -402,7 +418,7 @@ struct TitlebarFade: ViewModifier {
                                            .init(color: .black.opacity(Self.underBar), location: 0.8),
                                            .init(color: .black, location: 1)],
                                    startPoint: .top, endPoint: .bottom)
-                        .frame(height: bar)
+                        .frame(height: enabled ? bar : 0)
                     Color.black
                 }
                 .ignoresSafeArea()
@@ -418,10 +434,12 @@ extension NSScrollView {
     /// so it holds for any window size, full screen, page size or zoom; call it on every layout.
     /// A view resting at the top stays at the top. (AppKit's automatic insets don't apply here:
     /// the panes run under a see-through title bar.)
-    /// With `underBar` false (the PDF side, which has no title bar) the content rests at the very top.
-    func fitUnderTitlebar(_ area: NSView, underBar: Bool = true) {
+    /// With `underBar` false (the PDF beside the editor, which has no title bar) the content rests
+    /// `edgeGap` below the window's top edge instead: the pages then sit as far from the top as
+    /// from the divider, and clear of the window's rounded corner.
+    func fitUnderTitlebar(_ area: NSView, underBar: Bool = true, edgeGap: CGFloat = 0) {
         guard let w = area.window else { return }
-        let covered = underBar ? max(0, area.convert(area.bounds, to: nil).maxY - w.contentLayoutRect.maxY) : 0
+        let covered = underBar ? max(0, area.convert(area.bounds, to: nil).maxY - w.contentLayoutRect.maxY) : edgeGap
         guard automaticallyAdjustsContentInsets || abs(contentInsets.top - covered) > 0.5 else { return }
         let wasAtTop = abs(contentView.bounds.origin.y - topRest.y) < 1
         automaticallyAdjustsContentInsets = false
@@ -512,6 +530,8 @@ enum WindowBlur {
 struct WindowClearBackground: NSViewRepresentable {
     var look: Look
     var prefs: LookPrefs
+    /// Measure behind this window for `prefs` (the project window; not the PDF's own window).
+    var measure = true
     func makeNSView(context: Context) -> NSView { NSView() }
     func updateNSView(_ v: NSView, context: Context) {
         let clear = look.isClear, radius = WindowBlur.available ? look.blurRadius : 0
@@ -521,7 +541,7 @@ struct WindowClearBackground: NSViewRepresentable {
             w.isOpaque = !clear
             w.backgroundColor = clear ? .clear : .windowBackgroundColor
             WindowBlur.set(w, radius: radius)
-            Backdrop.shared.track(w, prefs)
+            if measure { Backdrop.shared.track(w, prefs) }
         }
     }
 }
@@ -611,6 +631,9 @@ struct SettingsView: View {
             }
             LookControls.colorsPicker(settings)
             LookControls.backgroundPicker(settings)
+            Picker("View", selection: settings.layout) {
+                ForEach(PaneLayout.allCases) { Text($0.label).tag($0) }
+            }
             Picker("Font", selection: $font) {
                 ForEach(EditorFontChoice.allCases.filter(\.isAvailable)) { f in
                     Text(f.family).font(Font(f.font(size: 13) as CTFont)).tag(f.rawValue)
