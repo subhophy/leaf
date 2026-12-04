@@ -26,6 +26,8 @@ final class Backdrop: ObservableObject {
     }
 
     @Published private(set) var sample: Sample?
+    /// How the last attempt went, for the bench: "measured", or why not.
+    private(set) var status = "not tried"
     private var observers: [NSObjectProtocol] = []
     private var timer: Timer?
     private var busy = false
@@ -37,11 +39,14 @@ final class Backdrop: ObservableObject {
         let names: [Notification.Name] = [NSApplication.didBecomeActiveNotification,
                                           NSApplication.didChangeScreenParametersNotification,
                                           NSWindow.didMoveNotification, NSWindow.didEndLiveResizeNotification,
+                                          NSWindow.didBecomeMainNotification,
                                           UserDefaults.didChangeNotification]
         observers = names.map { nc.addObserver(forName: $0, object: nil, queue: .main) { [weak self] _ in self?.refresh() } }
         observers.append(ws.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.refresh() })
         timer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in self?.refresh() }
         refresh()
+        // Windows open after this object is made; measure as soon as the first one is up.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.refresh() }
     }
 
     /// A see-through background with room to measure: Light or Clear.
@@ -51,8 +56,10 @@ final class Backdrop: ObservableObject {
     }
 
     func refresh() {
-        guard wanted, !busy, Date().timeIntervalSince(last) > 1 else { return }
+        guard wanted else { status = "not see-through"; return }
+        guard !busy, Date().timeIntervalSince(last) > 1 else { return }
         guard CGPreflightScreenCaptureAccess() else {
+            status = "no Screen Recording permission"
             if !UserDefaults.standard.bool(forKey: Self.asked) {
                 UserDefaults.standard.set(true, forKey: Self.asked)
                 _ = CGRequestScreenCaptureAccess()      // the system prompt; takes effect after a relaunch
@@ -60,30 +67,43 @@ final class Backdrop: ObservableObject {
             if sample != nil { sample = nil }
             return
         }
-        guard let window = NSApp.windows.first(where: { $0.isVisible && !$0.isOpaque && $0.isMainWindow })
-                ?? NSApp.windows.first(where: { $0.isVisible && !$0.isOpaque }),
+        // Leaf's own windows are left out of the capture, so its transparency doesn't matter.
+        guard let window = NSApp.mainWindow ?? NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }),
               let screen = window.screen,
               let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
-        else { return }
+        else { status = "no window"; return }
         // The window in the display's own points, origin top left.
         let f = window.frame, s = screen.frame
         let rect = CGRect(x: f.minX - s.minX, y: s.maxY - f.maxY, width: f.width, height: f.height)
         busy = true
         last = Date()
-        Task { [weak self] in
-            let new = await Self.measure(display: id, rect: rect)
-            await MainActor.run {
-                guard let self else { return }
-                self.busy = false
-                if self.sample != new { self.sample = new }
-            }
+        Task { @MainActor [weak self] in
+            let (new, status) = await Self.measure(display: id, rect: rect)
+            guard let self else { return }
+            self.busy = false
+            self.status = status
+            if self.sample != new { self.sample = new }
         }
     }
 
-    private static func measure(display id: CGDirectDisplayID, rect: CGRect) async -> Sample? {
-        guard rect.width > 1, rect.height > 1,
-              let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true),
-              let display = content.displays.first(where: { $0.displayID == id }) else { return nil }
+    /// Waits (up to `timeout` seconds) for a measurement, starting one if none is under way.
+    @MainActor func measured(timeout: Double) async -> Sample? {
+        last = .distantPast
+        refresh()
+        let end = Date().addingTimeInterval(timeout)
+        while (busy || sample == nil) && Date() < end && status != "no Screen Recording permission" && status != "not see-through" {
+            try? await Task.sleep(for: .milliseconds(100))
+            if !busy && sample == nil { last = .distantPast; refresh() }
+        }
+        return sample
+    }
+
+    private static func measure(display id: CGDirectDisplayID, rect: CGRect) async -> (Sample?, String) {
+        guard rect.width > 1, rect.height > 1 else { return (nil, "empty window") }
+        let content: SCShareableContent
+        do { content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) }
+        catch { return (nil, "no shareable content: \(error.localizedDescription)") }
+        guard let display = content.displays.first(where: { $0.displayID == id }) else { return (nil, "display not found") }
         let me = content.applications.filter { $0.processID == ProcessInfo.processInfo.processIdentifier }
         let filter = SCContentFilter(display: display, excludingApplications: me, exceptingWindows: [])
         let config = SCStreamConfiguration()
@@ -92,10 +112,12 @@ final class Backdrop: ObservableObject {
         config.width = w
         config.height = h
         config.showsCursor = false
-        guard let image = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
-        else { return nil }
+        let image: CGImage
+        do { image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config) }
+        catch { return (nil, "capture failed: \(error.localizedDescription)") }
         // The pane's blur at Light, 44 pt, the smaller of the two: more of the detail survives.
-        return summarise(image, w: w, h: h, blurCells: max(1, Int((44 / rect.width * Double(w)).rounded())))
+        let s = summarise(image, w: w, h: h, blurCells: max(1, Int((44 / rect.width * Double(w)).rounded())))
+        return (s, s == nil ? "could not read the capture" : "measured")
     }
 
     static func summarise(_ image: CGImage, w: Int, h: Int, blurCells r: Int) -> Sample? {

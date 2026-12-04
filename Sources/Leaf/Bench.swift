@@ -31,6 +31,7 @@ final class Bench: NSObject {
         // Launch: from process start until the window shows the editor with its file.
         guard let tv = await poll(timeout: 30, { self.textView() }) else { return finish("no editor") }
         results["launch_to_editor_ms"] = Self.processAge() * 1000
+        _ = await Backdrop.shared.measured(timeout: 8)
         results["contrast"] = Self.contrastTable()
         guard let pdf = await poll(timeout: 120, { self.pdfView().flatMap { $0.document == nil ? nil : $0 } })
         else { return finish("no PDF (typesetting failed?)") }
@@ -287,7 +288,7 @@ final class Bench: NSObject {
         if let b = measured {
             table["backdrop"] = ["dark": b.dark.map(r2), "light": b.light.map(r2)]
         } else {
-            table["backdrop"] = CGPreflightScreenCaptureAccess() ? "not measured" : "no Screen Recording permission"
+            table["backdrop"] = "not measured: \(Backdrop.shared.status)"
         }
         for colors in EditorColors.allCases {
             for (theme, scheme) in [(EditorThemeChoice.light, ColorScheme.light), (.dark, .dark)] {
