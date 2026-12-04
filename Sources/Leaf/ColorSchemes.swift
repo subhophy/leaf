@@ -38,7 +38,7 @@ enum EditorColors: String, CaseIterable, Identifiable {
         }
     }
 
-    private static let hex = EditorPalette.hex
+    private static func hex(_ v: UInt32) -> NSColor { EditorPalette.hex(v) }
 
     // Seaside: cream, sage mint, dusty blue and orange: blue commands, sea-green
     // environments, burnt-orange maths; the dark variant sets them on deep harbour blue.
