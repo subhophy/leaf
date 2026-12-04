@@ -1,8 +1,14 @@
 import AppKit
 
-/// Regex-based LaTeX syntax highlighter that paints attributes directly on an NSTextStorage.
+/// The languages the editor highlights: BibTeX for `.bib` files, LaTeX for the rest.
+enum Syntax {
+    case latex, bibtex
+    init(_ file: URL?) { self = file?.pathExtension.lowercased() == "bib" ? .bibtex : .latex }
+}
+
+/// Regex-based syntax highlighter that paints attributes directly on an NSTextStorage.
 /// Rules are applied in order; later rules win (so comments override everything).
-final class LaTeXHighlighter {
+final class SyntaxHighlighter {
     struct Theme {
         var font = NSFont.monospacedSystemFont(ofSize: 14, weight: .regular)
         var bold = NSFont.monospacedSystemFont(ofSize: 14, weight: .semibold)
@@ -30,6 +36,7 @@ final class LaTeXHighlighter {
     }
 
     var theme = Theme()
+    var syntax = Syntax.latex
 
     private struct Rule {
         let regex: NSRegularExpression
@@ -37,35 +44,59 @@ final class LaTeXHighlighter {
         let attributes: (Theme) -> [NSAttributedString.Key: Any]
     }
 
+    private static func re(_ p: String, _ o: NSRegularExpression.Options = []) -> NSRegularExpression {
+        // Patterns are compile-time constants; a failure here is a programming error.
+        try! NSRegularExpression(pattern: p, options: o)
+    }
+
+    // Shared by both languages (a .bib file's titles hold LaTeX too).
+
+    /// Display and inline math: $$…$$, $…$, \[…\], \(…\). None of them may cross a blank line:
+    /// TeX ends a paragraph there and refuses math that spans it ("Missing $ inserted"), which is
+    /// also what lets `highlight(_:around:)` repaint one paragraph at a time.
+    private static let math = Rule(regex: re(#"\$\$(?:(?!\n[ \t\r]*\n)[\s\S])*?\$\$|(?<!\\)\$(?:\\.|(?!\n[ \t\r]*\n)[^$\\])+?\$|\\\[(?:(?!\n[ \t\r]*\n)[\s\S])*?\\\]|\\\((?:(?!\n[ \t\r]*\n)[\s\S])*?\\\)"#),
+                                   group: 0, attributes: { [.foregroundColor: $0.math] })
+    /// Control sequences: \foo, \foo*, and control symbols like \\ or \{
+    private static let command = Rule(regex: re(#"\\[A-Za-z@]+\*?|\\[^A-Za-z@\s]"#),
+                                      group: 0, attributes: { [.foregroundColor: $0.command] })
+
     /// Compiled once and shared by every window's editor.
-    private static let rules: [Rule] = {
-        func re(_ p: String, _ o: NSRegularExpression.Options = []) -> NSRegularExpression {
-            // Patterns are compile-time constants; a failure here is a programming error.
-            try! NSRegularExpression(pattern: p, options: o)
-        }
-        return [
-            // Display and inline math: $$…$$, $…$, \[…\], \(…\). None of them may cross a blank
-            // line: TeX ends a paragraph there and refuses math that spans it ("Missing $ inserted"),
-            // which is also what lets `highlight(_:around:)` repaint one paragraph at a time.
-            Rule(regex: re(#"\$\$(?:(?!\n[ \t\r]*\n)[\s\S])*?\$\$|(?<!\\)\$(?:\\.|(?!\n[ \t\r]*\n)[^$\\])+?\$|\\\[(?:(?!\n[ \t\r]*\n)[\s\S])*?\\\]|\\\((?:(?!\n[ \t\r]*\n)[\s\S])*?\\\)"#),
-                 group: 0, attributes: { [.foregroundColor: $0.math] }),
-            // Control sequences: \foo, \foo*, and control symbols like \\ or \{
-            Rule(regex: re(#"\\[A-Za-z@]+\*?|\\[^A-Za-z@\s]"#),
-                 group: 0, attributes: { [.foregroundColor: $0.command] }),
-            // Grouping characters
-            Rule(regex: re(#"[{}\[\]]"#),
-                 group: 0, attributes: { [.foregroundColor: $0.brace] }),
-            // Environment names inside \begin{…} / \end{…}
-            Rule(regex: re(#"\\(?:begin|end)\{([^}\n]*)\}"#),
-                 group: 1, attributes: { [.foregroundColor: $0.environment] }),
-            // Sectioning titles in semibold
-            Rule(regex: re(#"\\(?:part|chapter|section|subsection|subsubsection|paragraph)\*?\{([^}\n]*)\}"#),
-                 group: 1, attributes: { [.font: $0.bold, .foregroundColor: $0.heading] }),
-            // Comments: % to end of line, unless escaped as \%
-            Rule(regex: re(#"(?<!\\)%.*$"#, [.anchorsMatchLines]),
-                 group: 0, attributes: { [.foregroundColor: $0.comment] }),
-        ]
-    }()
+    private static let latex: [Rule] = [
+        math,
+        command,
+        // Grouping characters
+        Rule(regex: re(#"[{}\[\]]"#), group: 0, attributes: { [.foregroundColor: $0.brace] }),
+        // Environment names inside \begin{…} / \end{…}
+        Rule(regex: re(#"\\(?:begin|end)\{([^}\n]*)\}"#),
+             group: 1, attributes: { [.foregroundColor: $0.environment] }),
+        // Sectioning titles in semibold
+        Rule(regex: re(#"\\(?:part|chapter|section|subsection|subsubsection|paragraph)\*?\{([^}\n]*)\}"#),
+             group: 1, attributes: { [.font: $0.bold, .foregroundColor: $0.heading] }),
+        // Comments: % to end of line, unless escaped as \%
+        Rule(regex: re(#"(?<!\\)%.*$"#, [.anchorsMatchLines]),
+             group: 0, attributes: { [.foregroundColor: $0.comment] }),
+    ]
+
+    /// BibTeX, in the same roles: the entry type as a command, the citation key as a heading
+    /// (what the text cites), field names as environments, and the LaTeX in the values as LaTeX.
+    private static let bibtex: [Rule] = [
+        math,
+        // Delimiters: braces, quotes and the # that joins strings
+        Rule(regex: re(##"[{}"#]"##), group: 0, attributes: { [.foregroundColor: $0.brace] }),
+        command,
+        // Field names: author = …
+        Rule(regex: re(#"^[ \t]*([A-Za-z][\w:.+-]*)[ \t]*="#, [.anchorsMatchLines]),
+             group: 1, attributes: { [.foregroundColor: $0.environment] }),
+        // Entry types: @article, @book, @string, …
+        Rule(regex: re(#"^[ \t]*(@[A-Za-z]+)"#, [.anchorsMatchLines]),
+             group: 1, attributes: { [.font: $0.bold, .foregroundColor: $0.command] }),
+        // Citation keys: @article{key,
+        Rule(regex: re(#"^[ \t]*@[A-Za-z]+[ \t]*[{(][ \t]*([^,\s{}()]+)"#, [.anchorsMatchLines]),
+             group: 1, attributes: { [.font: $0.bold, .foregroundColor: $0.heading] }),
+        // Comments: % lines (biber's), and @comment
+        Rule(regex: re(#"^[ \t]*(?:%|@comment\b).*$"#, [.anchorsMatchLines, .caseInsensitive]),
+             group: 0, attributes: { [.foregroundColor: $0.comment] }),
+    ]
 
     /// Paragraph style applied to all text (line spacing).
     var paragraphStyle: NSParagraphStyle = .default
@@ -112,7 +143,7 @@ final class LaTeXHighlighter {
         storage.beginEditing()
         storage.setAttributes([.font: theme.font, .foregroundColor: theme.text, .paragraphStyle: paragraphStyle],
                               range: range)
-        for rule in Self.rules {
+        for rule in syntax == .bibtex ? Self.bibtex : Self.latex {
             let attrs = rule.attributes(theme)
             rule.regex.enumerateMatches(in: string, range: range) { match, _, _ in
                 guard let m = match else { return }

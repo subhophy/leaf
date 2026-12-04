@@ -38,6 +38,8 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         private var monitor: Any?
         /// The control last clicked (its area; see `Host.cell(at:)`), nil after a click elsewhere.
         private var pressed: CGRect?
+        /// Watches for a press while one of these controls' menus is open (see `menuOpened`).
+        private var watch: Timer?
 
         override init(frame: NSRect) {
             super.init(frame: frame)
@@ -73,6 +75,9 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
                     MainActor.assumeIsolated { self?.place() }
                 })
             }
+            tokens.append(nc.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) {
+                [weak self] n in MainActor.assumeIsolated { (n.object as? NSMenu).map { self?.menuOpened($0) } }
+            })
             // At once (no queue), while the click that closed the menu is still the current one.
             tokens.append(nc.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: nil) {
                 [weak self] _ in MainActor.assumeIsolated { self?.menuClosed() }
@@ -93,6 +98,8 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         override func layout() { super.layout(); place() }
 
         private func stopObserving() {
+            watch?.invalidate()
+            watch = nil
             tokens.forEach(NotificationCenter.default.removeObserver)
             tokens = []
             if let monitor { NSEvent.removeMonitor(monitor) }
@@ -118,7 +125,29 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         /// these controls, it goes on to that control, as in the menu bar: one menu straight after
         /// another, or Typeset straight after a menu. A click on the open menu's own control just
         /// closes it.
+        /// While a menu is open its tracking takes every event, and AppKit closes it only when the
+        /// outside click is released. As in the menu bar, a press on another of these controls
+        /// closes it at once instead, so the next one opens on the press (see `menuClosed`). The
+        /// press shows only in the button state, which is looked at for as long as the menu is open.
+        private func menuOpened(_ menu: NSMenu) {
+            guard let own = pressed, host.window != nil else { return }
+            watch?.invalidate()
+            let t = Timer(timeInterval: 1.0 / 120, repeats: true) { [weak self, weak menu] _ in
+                MainActor.assumeIsolated {
+                    guard let self, NSEvent.pressedMouseButtons & 1 != 0, let w = self.host.window else { return }
+                    let p = w.convertFromScreen(NSRect(origin: NSEvent.mouseLocation, size: .zero)).origin
+                    guard let cell = self.host.cell(at: p), cell != own else { return }
+                    self.watch?.invalidate()
+                    menu?.cancelTrackingWithoutAnimation()
+                }
+            }
+            RunLoop.main.add(t, forMode: .common)
+            watch = t
+        }
+
         private func menuClosed() {
+            watch?.invalidate()
+            watch = nil
             host.pointerMoved()
             // The menu ends on the closing click's release (or on the press itself).
             guard let e = NSApp.currentEvent, e.type == .leftMouseUp || e.type == .leftMouseDown,

@@ -41,7 +41,7 @@
   `\end` line. Leaf aligns the page's glyphs with the source to find the right line.
 - **Typesets locally** with `latexmk` (pdfLaTeX, XeLaTeX or LuaLaTeX); errors are listed under the editor and
   jump to their line. Build files stay in a hidden `.leaf/` folder.
-- **Native and minimal.** AppKit text editing with LaTeX highlighting and no "smart" substitutions, the
+- **Native and minimal.** AppKit text editing with LaTeX and BibTeX highlighting and no "smart" substitutions, the
   standard find bar (⌘F), ⌘/ to comment lines, PDFKit preview that keeps your page and zoom across
   rebuilds, and a frosted, see‑through window in light or dark themes.
 - **Themes and colors.** Light, dark or matching the system; four window backgrounds, from opaque through
@@ -219,7 +219,7 @@ wallpaper in the same tone as the theme (dark behind a dark theme, light behind 
 |---|---|
 | App, windows, menus | `LeafApp.swift`, `Projects.swift`, `WindowHooks.swift`, `ContentView.swift`, `SplitPane.swift`, `Bench.swift` |
 | Look and colors | `EditorAppearance.swift`, `ColorSchemes.swift`, `Contrast.swift` |
-| Editor | `EditorView.swift`, `LaTeXHighlighter.swift` |
+| Editor | `EditorView.swift`, `SyntaxHighlighter.swift` |
 | Typesetting, PDF | `Compiler.swift`, `PDFPreview.swift`, `Shell.swift` |
 | Source ⇄ PDF | `SyncTeX.swift`, `LayoutAlign.swift`, `LayoutPage.swift`, `PDFStreamOrder.swift` (benchmark: `scripts/syncbench`) |
 | Project state | `ProjectStore.swift`, `FileNode.swift` |
