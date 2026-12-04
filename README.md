@@ -164,40 +164,33 @@ Deleting files on Overleaf isn't supported yet.
 
 ## Colors
 
-Seven color schemes, each light and dark: Leaf's own, Postcard (soft pastels), Solarized, Nord, Catppuccin
-(Latte and Mocha), GitHub and Gruvbox. They all map LaTeX the same way, as a split-complementary harmony:
-commands a cool blue or violet, environment names a green or teal beside it, maths the one warm accent,
-braces and comments muted greys, and red is left for errors.
+Six color schemes, each light and dark, each built around a palette of four colors: Seaside (cream, sage
+mint, dusty blue, orange), Coral (dark teal, coral, peach, sage teal), Picnic (tomato red, peach, cream,
+lime), Fern (navy, slate, pale greens), Blossom (pinks, cream, apricot) and Sage (sage greens, mint white).
+The palette gives the background, text and selection, and the hues of the three accents: commands,
+environment names and maths, each kind its own hue, with braces and comments muted.
 
-Every color is then tuned for the background it sits on, as the pane looks over the desktop:
-
-- **Contrast.** Body text needs at least 7:1 (WCAG 2) and APCA Lc 75; everything else, comments included,
-  4.5:1 and Lc 60. APCA (the WCAG 3 draft) follows perceived contrast better than the WCAG ratio, above all
-  for light text on dark backgrounds.
-- **Lightness steps.** Colors move only in lightness, in OKLab, keeping their hue. Comments and braces sit
-  lowest, then the three accents a step apart, then the text. Lightness is the cue every kind of color
-  blindness keeps, so the kinds stay apart for everyone (checked with Brettel–Viénot–Mollon simulations).
-- **Calm.** Accents are kept dusty and comments muted, so plain text leads and nothing shouts.
-- **No glow.** In dark themes no color is brighter than about #E6E6E6 or very saturated, and light text is
+- **Vivid but legible.** Light themes set dark, saturated colors on a light page; dark themes light, pastel
+  ones on a dark page. Body text needs at least 7:1 (WCAG 2) and APCA Lc 75; everything else, comments
+  included, 4.5:1 and Lc 60. Within that, accents are near the most colorful sRGB allows at their lightness.
+- **Apart for everyone.** The accents are a lightness step apart, and every pair of kinds stays at least
+  ΔE_OK 0.035 apart in Brettel–Viénot–Mollon simulations of all three kinds of color blindness.
+- **No glow.** In dark themes no color is lighter than about #E6E6E6 or very saturated, and light text is
   drawn without font smoothing, so letters don't seem to glow on a dark or see‑through pane.
 
-On *Opaque* and *Frosted* this holds over any desktop. *Light* and *Clear* show so much of the desktop that
-no color can be legible over every one, so there the targets hold from a mid-to-dark grey desktop up (light
-themes) or down (dark themes).
-
-Leaf and Postcard are Leaf's own. The other schemes' colors come from their published palettes, all under the MIT license:
-[Solarized](https://github.com/altercation/solarized) by Ethan Schoonover,
-[Nord](https://github.com/nordtheme/nord) by Arctic Ice Studio and Sven Greb,
-[Catppuccin](https://github.com/catppuccin/catppuccin) by the Catppuccin organisation,
-GitHub's syntax colors from [Primer Primitives](https://github.com/primer/primitives) by GitHub, and
-[Gruvbox](https://github.com/morhetz/gruvbox) by Pavel Pertsev. Leaf is not affiliated with any of them.
+On a see‑through background the colors are checked against the desktop behind them: *Frosted* against any
+desktop, *Light* and *Clear* against the desktop picture itself, blurred as the pane blurs it. Where a color
+falls short, the accents darken or lighten together, keeping their hue. A scheme that would lose too much
+color or contrast there isn't offered: the Colors menu lists only the schemes that stay legible on the
+chosen background and wallpaper, and the one you picked comes back when it fits again. When the picture
+can't be read (dynamic wallpapers), Leaf assumes one as light as a light theme or as dark as a dark one.
 
 ## Code map
 
 | Area | Files |
 |---|---|
 | App, windows, menus | `LeafApp.swift`, `Projects.swift`, `WindowHooks.swift`, `ContentView.swift`, `SplitPane.swift`, `Bench.swift` |
-| Look and colors | `EditorAppearance.swift`, `ColorSchemes.swift`, `Contrast.swift` |
+| Look and colors | `EditorAppearance.swift`, `ColorSchemes.swift`, `Contrast.swift`, `Backdrop.swift` |
 | Editor | `EditorView.swift`, `LaTeXHighlighter.swift` |
 | Typesetting, PDF | `Compiler.swift`, `PDFPreview.swift`, `Shell.swift` |
 | Source ⇄ PDF | `SyncTeX.swift`, `LayoutAlign.swift`, `LayoutPage.swift`, `PDFStreamOrder.swift` (benchmark: `scripts/syncbench`) |

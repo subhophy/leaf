@@ -281,6 +281,15 @@ final class Bench: NSObject {
     private static func contrastTable() -> [String: Any] {
         var table: [String: Any] = [:]
         func r(_ x: Double) -> Double { (x * 10).rounded() / 10 }
+        // The wallpaper as Leaf reads it, and which schemes it would offer over it.
+        let screen = NSScreen.main
+        let wallpaper = screen.flatMap { s in NSWorkspace.shared.desktopImageURL(for: s).flatMap { Backdrop.read($0, screen: s.frame.size) } }
+        func r2(_ x: Double) -> Double { (x * 100).rounded() / 100 }
+        if let w = wallpaper {
+            table["backdrop"] = ["dark": w.dark.map(r2), "light": w.light.map(r2)]
+        } else {
+            table["backdrop"] = "unread"
+        }
         for colors in EditorColors.allCases {
             for (theme, scheme) in [(EditorThemeChoice.light, ColorScheme.light), (.dark, .dark)] {
                 for bg in EditorBackground.allCases {
@@ -304,6 +313,10 @@ final class Bench: NSObject {
                     table["\(colors.rawValue)-\(theme.rawValue)-\(bg.rawValue)"] = [
                         "others": low.map(r), "text": contrasts(p.text).map(r), "lowest": worst.0,
                         "lc_grey": ["text": r(lc(p.text)), "others": r(others.map { lc($0.1) }.min()!)],
+                        "legible": look.legible,
+                        "legible_on_wallpaper": Look(theme: theme, colors: colors, background: bg, scheme: scheme,
+                                                     reduceTransparency: false, increaseContrast: false,
+                                                     wallpaper: wallpaper).legible,
                         "hex": (others + [("text", p.text), ("heading", p.heading)]).map { "\($0.0) \(hex($0.1))" }]
                 }
             }

@@ -29,31 +29,11 @@ struct EditorPalette: Equatable {
     let name: String
     let isDark: Bool
     let background, text, command, environment, math, brace, comment, heading, selection, cursor: NSColor
-    /// The accents from faintest to strongest: each sits a lightness step above the one before
-    /// (see `Contrast`), in the order that keeps neighbours apart under colour-vision deficiencies.
-    /// Empty: ordered by their own lightness.
-    var ladder: [Accent] = []
-
-    enum Accent { case command, environment, math }
 
     static func hex(_ v: UInt32, _ a: CGFloat = 1) -> NSColor {
         NSColor(srgbRed: CGFloat((v >> 16) & 0xFF) / 255, green: CGFloat((v >> 8) & 0xFF) / 255,
                 blue: CGFloat(v & 0xFF) / 255, alpha: a)
     }
-
-    static let paper = EditorPalette(
-        name: "paper", isDark: false,
-        background: hex(0xFBFAF7), text: hex(0x2B2B2B), command: hex(0x2F6DB5),
-        environment: hex(0x2E7D4F), math: hex(0xB0571E), brace: hex(0x8C8C8C),
-        comment: hex(0xA3A3A3), heading: hex(0x111111),
-        selection: hex(0xB9D3F5), cursor: hex(0x2B2B2B), ladder: [.environment, .math, .command])
-
-    static let graphite = EditorPalette(
-        name: "graphite", isDark: true,
-        background: hex(0x1E1F22), text: hex(0xD7D7D2), command: hex(0x7FB0E8),
-        environment: hex(0x8CCB8C), math: hex(0xE5A46A), brace: hex(0x7C7F86),
-        comment: hex(0x6B6F76), heading: hex(0xF2F2EE),
-        selection: hex(0x34445E), cursor: hex(0xE8E8E3), ladder: [.command, .math, .environment])
 
     /// The faint colours (comments, braces) pulled `fraction` of the way toward the text colour,
     /// for Increase Contrast.
@@ -62,7 +42,7 @@ struct EditorPalette: Equatable {
         func mix(_ c: NSColor) -> NSColor { c.blended(withFraction: fraction, of: text) ?? c }
         return EditorPalette(name: "\(name)+\(fraction)", isDark: isDark, background: background, text: text,
                              command: command, environment: environment, math: math, brace: mix(brace),
-                             comment: mix(comment), heading: heading, selection: selection, cursor: cursor, ladder: ladder)
+                             comment: mix(comment), heading: heading, selection: selection, cursor: cursor)
     }
 }
 
@@ -89,6 +69,21 @@ enum EditorBackground: String, CaseIterable, Identifiable {
         case .clear: return 0.9
         }
     }
+
+    /// The blurred desktops (sRGB) the colours must stay legible over: none when opaque; black
+    /// and white when frosted; on Light and Clear the wallpaper's darkest (light theme) or
+    /// lightest (dark theme) part when it could be read, else a grey as light as a light theme
+    /// or as dark as a dark one.
+    func desktops(dark: Bool, wallpaper: Backdrop.Sample?) -> [Contrast.RGB] {
+        func grey(_ d: Double) -> Contrast.RGB { (d, d, d) }
+        switch self {
+        case .opaque: return []
+        case .frosted: return [grey(0), grey(1)]
+        case .light, .clear:
+            if let w = wallpaper { return [dark ? w.lightest : w.darkest] }
+            return [grey(self == .light ? (dark ? 0.4 : 0.7) : (dark ? 0.3 : 0.8))]
+        }
+    }
 }
 
 /// Everything the window's look depends on, worked out in one place from the two settings and
@@ -104,6 +99,9 @@ struct Look: Equatable {
     let overridden: Bool
     /// How much of the theme colour covers the blurred desktop in the panes (1 = opaque).
     let paneOpacity: Double
+    /// The scheme stays legible on this background (see `Contrast`); the Colors menu offers only
+    /// schemes that do.
+    let legible: Bool
 
     var isClear: Bool { transparency != nil }
 
@@ -111,16 +109,19 @@ struct Look: Equatable {
     /// so text stays legible (24 … 64 pt).
     var blurRadius: Int { transparency.map { Int(24 + 40 * $0) } ?? 0 }
 
-    init(theme: EditorThemeChoice, colors: EditorColors = .leaf, background: EditorBackground, scheme: ColorScheme,
-         reduceTransparency: Bool, increaseContrast: Bool) {
+    init(theme: EditorThemeChoice, colors: EditorColors = .seaside, background: EditorBackground, scheme: ColorScheme,
+         reduceTransparency: Bool, increaseContrast: Bool, wallpaper: Backdrop.Sample? = nil) {
         let base = colors.palette(dark: theme.isDark(for: scheme))
         overridden = background != .opaque && (reduceTransparency || increaseContrast)
-        transparency = overridden ? nil : background.transparency
+        let shown: EditorBackground = overridden ? .opaque : background
+        transparency = shown.transparency
         // Each colour placed for legibility on this background (see `Contrast`); with Increase
         // Contrast the faint colours are first pulled toward the text as well.
         paneOpacity = transparency.map { 1 - 0.75 * $0 } ?? 1
-        palette = Contrast.tuned(base.emphasized(increaseContrast ? 0.6 : 0),
-                                 paneOpacity: paneOpacity, raised: increaseContrast)
+        let desktops = shown.desktops(dark: base.isDark, wallpaper: wallpaper)
+        palette = Contrast.tuned(base.emphasized(increaseContrast ? 0.6 : 0), paneOpacity: paneOpacity,
+                                 desktops: desktops, raised: increaseContrast).palette
+        legible = Contrast.tuned(base, paneOpacity: paneOpacity, desktops: desktops, raised: false).legible
         colorScheme = theme == .system ? nil : (base.isDark ? .dark : .light)
     }
 }
@@ -129,24 +130,38 @@ struct Look: Equatable {
 /// The settings live in UserDefaults under `EditorDefaults` keys; this is the only reader.
 struct LookSettings: DynamicProperty {
     @AppStorage(EditorDefaults.theme) private var themeRaw = EditorThemeChoice.system.rawValue
-    @AppStorage(EditorDefaults.colors) private var colorsRaw = EditorColors.leaf.rawValue
+    @AppStorage(EditorDefaults.colors) private var colorsRaw = EditorColors.seaside.rawValue
     @AppStorage(EditorDefaults.background) private var backgroundRaw = EditorBackground.light.rawValue
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
+    @ObservedObject private var backdrop = Backdrop.shared
 
     var theme: Binding<EditorThemeChoice> {
         Binding(get: { EditorThemeChoice(rawValue: themeRaw) ?? .system }, set: { themeRaw = $0.rawValue })
     }
+    /// The schemes legible on the current background (all of them if none is).
+    var offeredColors: [EditorColors] {
+        let ok = EditorColors.allCases.filter { resolvedLook($0).legible }
+        return ok.isEmpty ? EditorColors.allCases : ok
+    }
+    /// The chosen scheme, or while it isn't legible on this background the first that is; the
+    /// choice itself is kept, so it returns with a background it suits.
     var colors: Binding<EditorColors> {
-        Binding(get: { EditorColors(rawValue: colorsRaw) ?? .leaf }, set: { colorsRaw = $0.rawValue })
+        Binding(get: {
+            let chosen = EditorColors(rawValue: colorsRaw) ?? .seaside
+            let offered = offeredColors
+            return offered.contains(chosen) ? chosen : offered[0]
+        }, set: { colorsRaw = $0.rawValue })
     }
     var background: Binding<EditorBackground> {
         Binding(get: { EditorBackground(rawValue: backgroundRaw) ?? .light }, set: { backgroundRaw = $0.rawValue })
     }
-    var look: Look {
-        Look(theme: theme.wrappedValue, colors: colors.wrappedValue, background: background.wrappedValue, scheme: scheme,
-             reduceTransparency: reduceTransparency, increaseContrast: contrast == .increased)
+    var look: Look { resolvedLook(colors.wrappedValue) }
+    private func resolvedLook(_ colors: EditorColors) -> Look {
+        Look(theme: theme.wrappedValue, colors: colors, background: background.wrappedValue, scheme: scheme,
+             reduceTransparency: reduceTransparency, increaseContrast: contrast == .increased,
+             wallpaper: backdrop.sample)
     }
     /// Why the background setting isn't in effect, if it isn't.
     var overrideNote: String? {
@@ -212,7 +227,7 @@ enum BundledFonts {
 
 enum EditorDefaults {
     static let theme = "editorTheme"
-    /// An `EditorColors` scheme: leaf, postcard, solarized, nord, catppuccin, github or gruvbox.
+    /// An `EditorColors` scheme: seaside, coral, picnic, fern, blossom or sage.
     static let colors = "editorColors"
     static let font = "editorFont"
     static let fontSize = "editorFontSize"
@@ -502,7 +517,7 @@ struct SettingsView: View {
 enum LookControls {
     @ViewBuilder static func colorsPicker(_ settings: LookSettings) -> some View {
         Picker("Colors", selection: settings.colors) {
-            ForEach(EditorColors.allCases) { Text($0.label).tag($0) }
+            ForEach(settings.offeredColors) { Text($0.label).tag($0) }
         }
     }
 

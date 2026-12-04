@@ -1,151 +1,133 @@
 import AppKit
 
-/// The editor's colour schemes, each in a light and a dark variant. Apart from Leaf's own two
-/// (Leaf and Postcard), the colours come from each scheme's published palette (all under the MIT
-/// licence; credited in the README).
-///
-/// Every scheme maps them to LaTeX the same way, as a split-complementary harmony: commands a cool
-/// blue or violet, environment names a green or teal beside it, maths the one warm accent, braces
-/// and comments muted greys; red is left for errors. `ladder` lists the accents from faintest to
-/// strongest, the order that keeps neighbours apart under colour-blindness simulations. Every
-/// scheme then goes through the same tuning (`Contrast`): APCA and WCAG floors, lightness steps
-/// between the kinds, dusty accents and a ceiling against glow.
+/// The editor's colour schemes, each in a light and a dark variant, built from six palettes of
+/// four colours each (the backgrounds, text, selections and the hues of the code colours come
+/// from them). The colours below are the Opaque look; `Contrast` adapts them to each background
+/// and decides which schemes stay legible there (`Look.legible`), so the Colors menu offers only
+/// those. Code colours are vivid (near the most colourful sRGB allows at their lightness) and a
+/// lightness step apart, so the kinds stay apart under every common colour-vision deficiency.
 enum EditorColors: String, CaseIterable, Identifiable {
-    case leaf, postcard, solarized, nord, catppuccin, github, gruvbox
+    case seaside, coral, picnic, fern, blossom, sage
     var id: String { rawValue }
 
     var label: String {
         switch self {
-        case .leaf: return "Leaf"
-        case .postcard: return "Postcard"
-        case .solarized: return "Solarized"
-        case .nord: return "Nord"
-        case .catppuccin: return "Catppuccin"
-        case .github: return "GitHub"
-        case .gruvbox: return "Gruvbox"
+        case .seaside: return "Seaside"
+        case .coral: return "Coral"
+        case .picnic: return "Picnic"
+        case .fern: return "Fern"
+        case .blossom: return "Blossom"
+        case .sage: return "Sage"
         }
     }
 
     func palette(dark: Bool) -> EditorPalette {
         switch (self, dark) {
-        case (.leaf, false): return .paper
-        case (.leaf, true): return .graphite
-        case (.postcard, false): return Self.postcardLight
-        case (.postcard, true): return Self.postcardDark
-        case (.solarized, false): return Self.solarizedLight
-        case (.solarized, true): return Self.solarizedDark
-        case (.nord, false): return Self.nordLight
-        case (.nord, true): return Self.nordDark
-        case (.catppuccin, false): return Self.catppuccinLatte
-        case (.catppuccin, true): return Self.catppuccinMocha
-        case (.github, false): return Self.githubLight
-        case (.github, true): return Self.githubDark
-        case (.gruvbox, false): return Self.gruvboxLight
-        case (.gruvbox, true): return Self.gruvboxDark
+        case (.seaside, false): return Self.seasideLight
+        case (.seaside, true): return Self.seasideDark
+        case (.coral, false): return Self.coralLight
+        case (.coral, true): return Self.coralDark
+        case (.picnic, false): return Self.picnicLight
+        case (.picnic, true): return Self.picnicDark
+        case (.fern, false): return Self.fernLight
+        case (.fern, true): return Self.fernDark
+        case (.blossom, false): return Self.blossomLight
+        case (.blossom, true): return Self.blossomDark
+        case (.sage, false): return Self.sageLight
+        case (.sage, true): return Self.sageDark
         }
     }
 
     private static let hex = EditorPalette.hex
 
-    // Postcard, Leaf's own soft pastels: powder-blue commands and mint environments against salmon
-    // maths, with sand braces and mauve-grey comments. The dark variant shows
-    // them as they are on dusk plum; the light one puts them on blush paper, where the tuning
-    // deepens them into dusty mid-tones of the same hues.
-    private static let postcardLight = EditorPalette(
-        name: "postcard-light", isDark: false,
-        background: hex(0xF8E8E3, 1), text: hex(0x4A3A40, 1), command: hex(0x9DB8D6, 1),
-        environment: hex(0xA8D8C0, 1), math: hex(0xF6B49A, 1), brace: hex(0xE6C27A, 1),
-        comment: hex(0xB8A8B8, 1), heading: hex(0x3A2B31, 1),
-        selection: hex(0xD6E4F0, 1), cursor: hex(0xC46A7A, 1),
-        ladder: [.command, .environment, .math])
-    private static let postcardDark = EditorPalette(
-        name: "postcard-dark", isDark: true,
-        background: hex(0x2A2630, 1), text: hex(0xEDE3DA, 1), command: hex(0x9DB8D6, 1),
-        environment: hex(0xA8D8C0, 1), math: hex(0xF6B49A, 1), brace: hex(0xE6C27A, 1),
-        comment: hex(0xB8A8B8, 1), heading: hex(0xF6D8DC, 1),
-        selection: hex(0x4A4058, 1), cursor: hex(0xF2A7B5, 1),
-        ladder: [.environment, .math, .command])
+    // Seaside: cream, sage mint, dusty blue and orange: blue commands, sea-green
+    // environments, burnt-orange maths; the dark variant sets them on deep harbour blue.
+    private static let seasideLight = EditorPalette(
+        name: "seaside-light", isDark: false,
+        background: hex(0xFDF5D3), text: hex(0x1D2F44), command: hex(0x1769BE),
+        environment: hex(0x166C48), math: hex(0xA23D14), brace: hex(0x607187),
+        comment: hex(0x5E756E), heading: hex(0x08203B),
+        selection: hex(0xC1DFD5), cursor: hex(0x8F3800))
+    private static let seasideDark = EditorPalette(
+        name: "seaside-dark", isDark: true,
+        background: hex(0x172433), text: hex(0xEDE5C4), command: hex(0xA6D3FB),
+        environment: hex(0x3AE1D1), math: hex(0xFAA867), brace: hex(0xA5B8CF),
+        comment: hex(0xA3BCB4), heading: hex(0xF2E5B0),
+        selection: hex(0x32445A), cursor: hex(0xFFC2A2))
 
-    // Solarized (Ethan Schoonover): blue commands, green environments, orange maths on the base tones.
-    private static let solarizedLight = EditorPalette(
-        name: "solarized-light", isDark: false,
-        background: hex(0xFDF6E3, 1), text: hex(0x657B83, 1), command: hex(0x268BD2, 1),
-        environment: hex(0x859900, 1), math: hex(0xCB4B16, 1), brace: hex(0x93A1A1, 1),
-        comment: hex(0x93A1A1, 1), heading: hex(0x586E75, 1),
-        selection: hex(0xEEE8D5, 1), cursor: hex(0x586E75, 1),
-        ladder: [.math, .environment, .command])
-    private static let solarizedDark = EditorPalette(
-        name: "solarized-dark", isDark: true,
-        background: hex(0x002B36, 1), text: hex(0x839496, 1), command: hex(0x268BD2, 1),
-        environment: hex(0x859900, 1), math: hex(0xCB4B16, 1), brace: hex(0x586E75, 1),
-        comment: hex(0x586E75, 1), heading: hex(0x93A1A1, 1),
-        selection: hex(0x073642, 1), cursor: hex(0x93A1A1, 1),
-        ladder: [.command, .environment, .math])
+    // Coral: dark teal, coral, peach and sage teal: teal commands, green environments,
+    // coral-red maths on blush paper; the dark variant sets sky blue, sea green and coral on
+    // deep teal.
+    private static let coralLight = EditorPalette(
+        name: "coral-light", isDark: false,
+        background: hex(0xFFF1ED), text: hex(0x1D3947), command: hex(0x196EA9),
+        environment: hex(0x166D34), math: hex(0xB31C25), brace: hex(0x577482),
+        comment: hex(0x5C7571), heading: hex(0x042B3A),
+        selection: hex(0xF4CDC6), cursor: hex(0x9A2929))
+    private static let coralDark = EditorPalette(
+        name: "coral-dark", isDark: true,
+        background: hex(0x0F2934), text: hex(0xF7DFD5), command: hex(0x46DBFB),
+        environment: hex(0x70EBAF), math: hex(0xFAA690), brace: hex(0xA9B9CA),
+        comment: hex(0xADB8C3), heading: hex(0xFFDCD1),
+        selection: hex(0x2E5263), cursor: hex(0xFFC1BB))
 
-    // Nord (Arctic Ice Studio): a Frost blue for commands, Aurora green and orange for environments
-    // and maths, Polar Night grey for comments; the light variant puts them on Snow Storm.
-    private static let nordLight = EditorPalette(
-        name: "nord-light", isDark: false,
-        background: hex(0xECEFF4, 1), text: hex(0x2E3440, 1), command: hex(0x5E81AC, 1),
-        environment: hex(0xA3BE8C, 1), math: hex(0xD08770, 1), brace: hex(0x4C566A, 1),
-        comment: hex(0x4C566A, 1), heading: hex(0x3B4252, 1),
-        selection: hex(0xD8DEE9, 1), cursor: hex(0x2E3440, 1),
-        ladder: [.environment, .command, .math])
-    private static let nordDark = EditorPalette(
-        name: "nord-dark", isDark: true,
-        background: hex(0x2E3440, 1), text: hex(0xD8DEE9, 1), command: hex(0x5E81AC, 1),
-        environment: hex(0xA3BE8C, 1), math: hex(0xD08770, 1), brace: hex(0x4C566A, 1),
-        comment: hex(0x4C566A, 1), heading: hex(0xECEFF4, 1),
-        selection: hex(0x434C5E, 1), cursor: hex(0xD8DEE9, 1),
-        ladder: [.environment, .command, .math])
+    // Picnic: tomato red, peach, cream and lime: red commands, leaf-green environments,
+    // amber maths on cream; the dark variant sets coral, lime and gold on dark cocoa.
+    private static let picnicLight = EditorPalette(
+        name: "picnic-light", isDark: false,
+        background: hex(0xFEF2D9), text: hex(0x402218), command: hex(0xBC1F28),
+        environment: hex(0x246711), math: hex(0x8D4B13), brace: hex(0x836A5B),
+        comment: hex(0x786F5C), heading: hex(0x3A0F09),
+        selection: hex(0xF9CDB4), cursor: hex(0xA80A00))
+    private static let picnicDark = EditorPalette(
+        name: "picnic-dark", isDark: true,
+        background: hex(0x251814), text: hex(0xF1E3C7), command: hex(0xFBA89A),
+        environment: hex(0xB6EE8C), math: hex(0xF7C555), brace: hex(0xA6B6C7),
+        comment: hex(0xAAB5C0), heading: hex(0xFFDDC9),
+        selection: hex(0x5A3930), cursor: hex(0xFFBEB2))
 
-    // Catppuccin, Latte (light) and Mocha (dark): mauve commands, green environments, peach maths.
-    private static let catppuccinLatte = EditorPalette(
-        name: "catppuccin-latte", isDark: false,
-        background: hex(0xEFF1F5, 1), text: hex(0x4C4F69, 1), command: hex(0x8839EF, 1),
-        environment: hex(0x40A02B, 1), math: hex(0xFE640B, 1), brace: hex(0x7C7F93, 1),
-        comment: hex(0x8C8FA1, 1), heading: hex(0x4C4F69, 1),
-        selection: hex(0xCCD0DA, 1), cursor: hex(0xDC8A78, 1),
-        ladder: [.environment, .command, .math])
-    private static let catppuccinMocha = EditorPalette(
-        name: "catppuccin-mocha", isDark: true,
-        background: hex(0x1E1E2E, 1), text: hex(0xCDD6F4, 1), command: hex(0xCBA6F7, 1),
-        environment: hex(0xA6E3A1, 1), math: hex(0xFAB387, 1), brace: hex(0x9399B2, 1),
-        comment: hex(0x7F849C, 1), heading: hex(0xB4BEFE, 1),
-        selection: hex(0x45475A, 1), cursor: hex(0xF5E0DC, 1),
-        ladder: [.math, .command, .environment])
+    // Fern: navy, slate and two pale greens: indigo commands, fern-green environments, ochre
+    // maths on pale green; the dark variant sets periwinkle, green and gold on navy.
+    private static let fernLight = EditorPalette(
+        name: "fern-light", isDark: false,
+        background: hex(0xF2FBE5), text: hex(0x212733), command: hex(0x263FB6),
+        environment: hex(0x166E23), math: hex(0x985215), brace: hex(0x65718D),
+        comment: hex(0x6D7562), heading: hex(0x1A233A),
+        selection: hex(0xD3E6BB), cursor: hex(0x425D00))
+    private static let fernDark = EditorPalette(
+        name: "fern-dark", isDark: true,
+        background: hex(0x212733), text: hex(0xDDEBC7), command: hex(0xCFCFFC),
+        environment: hex(0x97E087), math: hex(0xDDBF46), brace: hex(0xA9B7D5),
+        comment: hex(0xAEB7CB), heading: hex(0xD6EFB6),
+        selection: hex(0x36415A), cursor: hex(0xB8DC85))
 
-    // GitHub's syntax colours from Primer, light and dark: purple commands, green environments,
-    // orange maths.
-    private static let githubLight = EditorPalette(
-        name: "github-light", isDark: false,
-        background: hex(0xFFFFFF, 1), text: hex(0x1F2328, 1), command: hex(0x8250DF, 1),
-        environment: hex(0x116329, 1), math: hex(0x953800, 1), brace: hex(0x57606A, 1),
-        comment: hex(0x6E7781, 1), heading: hex(0x1F2328, 1),
-        selection: hex(0xB6E3FF, 1), cursor: hex(0x1F2328, 1),
-        ladder: [.math, .environment, .command])
-    private static let githubDark = EditorPalette(
-        name: "github-dark", isDark: true,
-        background: hex(0x0D1117, 1), text: hex(0xE6EDF3, 1), command: hex(0xD2A8FF, 1),
-        environment: hex(0x7EE787, 1), math: hex(0xFFA657, 1), brace: hex(0xB1BAC4, 1),
-        comment: hex(0x8B949E, 1), heading: hex(0xF0F6FC, 1),
-        selection: hex(0x264F78, 1), cursor: hex(0xE6EDF3, 1),
-        ladder: [.math, .command, .environment])
+    // Blossom: pinks, cream and apricot: rose commands, violet environments, apricot maths
+    // on cream; the dark variant sets them as pastels on deep plum.
+    private static let blossomLight = EditorPalette(
+        name: "blossom-light", isDark: false,
+        background: hex(0xFCF4DF), text: hex(0x45252D), command: hex(0xA01860),
+        environment: hex(0x753CBB), math: hex(0x9C5416), brace: hex(0x866767),
+        comment: hex(0x796F5D), heading: hex(0x3E121F),
+        selection: hex(0xF8D0D8), cursor: hex(0xA0194D))
+    private static let blossomDark = EditorPalette(
+        name: "blossom-dark", isDark: true,
+        background: hex(0x2F1D21), text: hex(0xECE4CF), command: hex(0xFCBED5),
+        environment: hex(0xCCBEFB), math: hex(0xF8AE4E), brace: hex(0xCCAEAD),
+        comment: hex(0xC0B5A2), heading: hex(0xFFDAD9),
+        selection: hex(0x57383F), cursor: hex(0xFFBECB))
 
-    // Gruvbox (Pavel Pertsev), light and dark: blue commands, aqua environments, yellow maths on
-    // cream or charcoal.
-    private static let gruvboxLight = EditorPalette(
-        name: "gruvbox-light", isDark: false,
-        background: hex(0xFBF1C7, 1), text: hex(0x3C3836, 1), command: hex(0x076678, 1),
-        environment: hex(0x427B58, 1), math: hex(0xB57614, 1), brace: hex(0x7C6F64, 1),
-        comment: hex(0x928374, 1), heading: hex(0x282828, 1),
-        selection: hex(0xD5C4A1, 1), cursor: hex(0x3C3836, 1),
-        ladder: [.command, .environment, .math])
-    private static let gruvboxDark = EditorPalette(
-        name: "gruvbox-dark", isDark: true,
-        background: hex(0x282828, 1), text: hex(0xEBDBB2, 1), command: hex(0x83A598, 1),
-        environment: hex(0x8EC07C, 1), math: hex(0xFABD2F, 1), brace: hex(0xA89984, 1),
-        comment: hex(0x928374, 1), heading: hex(0xFBF1C7, 1),
-        selection: hex(0x504945, 1), cursor: hex(0xEBDBB2, 1),
-        ladder: [.environment, .math, .command])
+    // Sage: greys of sage and a mint white: blue commands, green environments, terracotta
+    // maths on mint; the dark variant sets them on deep moss.
+    private static let sageLight = EditorPalette(
+        name: "sage-light", isDark: false,
+        background: hex(0xEBF8EA), text: hex(0x253221), command: hex(0x1561B4),
+        environment: hex(0x266C13), math: hex(0xBE2517), brace: hex(0x64755E),
+        comment: hex(0x677362), heading: hex(0x16270E),
+        selection: hex(0xC8DFC7), cursor: hex(0x345D21))
+    private static let sageDark = EditorPalette(
+        name: "sage-dark", isDark: true,
+        background: hex(0x1E251B), text: hex(0xD6ECD5), command: hex(0x7CD2FB),
+        environment: hex(0x9BE48B), math: hex(0xFAA86E), brace: hex(0xAABCA3),
+        comment: hex(0xADBBA8), heading: hex(0xD2EFC7),
+        selection: hex(0x3A4734), cursor: hex(0xB6DAA5))
 }

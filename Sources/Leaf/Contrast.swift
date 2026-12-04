@@ -1,158 +1,166 @@
 import AppKit
 
-/// Legible, calm syntax colours on every background.
+/// Legible syntax colours on every background, and which schemes stay legible on which.
 ///
 /// Contrast is measured two ways: as WCAG 2 defines it, (L₁ + 0.05) / (L₂ + 0.05) with L the
 /// relative luminance, and as APCA's lightness contrast Lc (Somers, APCA-W3 0.0.98G-4g, the
 /// WCAG 3 draft), which follows perceived contrast better, above all for light text on a dark
-/// background. Body text needs 7:1 and Lc 75, every other colour 4.5:1 and Lc 60.
-///
-/// Colours are moved only in lightness, in OKLab (Ottosson 2020), keeping hue and chroma. They
-/// also sit on a ladder: comments and braces lowest, then the three accents a lightness step
-/// (ΔL 0.04) apart in the palette's `ladder` order, then the text. Lightness is the one cue every
-/// form of colour blindness keeps (Brettel, Viénot and Mollon 1997), so the kinds stay apart
-/// for everyone, and the comments stay the faintest. Accents are kept dusty (chroma at most 0.13
-/// in light themes, 0.11 in dark), comments and braces muted (0.04).
+/// background. Body text, headings and the cursor need 7:1 and Lc 75, every other colour 4.5:1
+/// and Lc 60 (10:1 / Lc 90 and 7:1 / Lc 75 with Increase Contrast).
 ///
 /// A see-through pane shows the theme colour P at opacity α over the blurred desktop D, blended
-/// per channel: α·P + (1 − α)·D. The desktop is unknown, so colours are tuned against the
-/// hardest desktop the background allows: black for a light theme, white for a dark one, as long
-/// as the targets can still be met there; otherwise the hardest grey where they can, but never
-/// easier than mid-grey (D = 0.5). Opaque and Frosted thus hold over any desktop. Light and Clear
-/// show so much desktop that no colour reaches the targets over the darkest (light theme) or
-/// brightest (dark theme) ones; there the targets are scaled down together and hold from that
-/// grey on.
+/// per channel: α·P + (1 − α)·D. Frosted must hold over any desktop (black and white); Light and
+/// Clear over the desktop actually there, read from the wallpaper (`Backdrop`), or, when it
+/// can't be read, over a wallpaper as light as a light theme (a grey of 0.7 on Light, 0.8 on
+/// Clear) or as dark as a dark one (0.4, 0.3).
+///
+/// Where a colour falls short it moves only in lightness, in OKLab (Ottosson 2020), keeping hue
+/// and as much chroma as sRGB allows. The three accents move together, and so do comments and
+/// braces, so the lightness steps between the kinds survive. A scheme is legible on a background
+/// when every colour can reach its floor there, the accents keep at least 70 % of their chroma,
+/// and every pair of kinds stays apart: ΔE_OK ≥ 0.08 between accents and against the text,
+/// 0.06 for comments and braces, and 0.035 (about two JND) in simulations of protanopia,
+/// deuteranopia and tritanopia (Brettel, Viénot and Mollon 1997).
 enum Contrast {
-    /// WCAG 2 ratios: body text and headings; everything else (commands, maths, braces, comments).
+    typealias RGB = (r: Double, g: Double, b: Double)
+
     static let textTarget = 7.0, otherTarget = 4.5
-    /// APCA Lc for the same two groups.
     static let textLc = 75.0, otherLc = 60.0
-    /// OKLab lightness between neighbouring kinds on the ladder.
-    static let step = 0.04
-    /// Dusty accents, muted comments and braces (OKLCH chroma).
-    static let lightAccentChroma = 0.13, darkAccentChroma = 0.11, mutedChroma = 0.04
+    /// No glow: on a dark theme nothing is lighter than OKLCH lightness 0.92.
+    static let darkMaxLightness = 0.92
+    static let minChromaKept = 0.7, accentSeparation = 0.08, mutedSeparation = 0.06, cvdSeparation = 0.035
 
-    /// `palette` tuned for a pane of opacity `alpha` (1 = opaque). Results are cached: a look is
-    /// resolved on every redraw.
-    static func tuned(_ palette: EditorPalette, paneOpacity alpha: Double, raised: Bool) -> EditorPalette {
-        let key = "\(palette.name)|\(alpha)|\(raised)"
+    struct Tuned {
+        let palette: EditorPalette
+        /// Every colour meets its floor and the kinds stay apart (see above).
+        let legible: Bool
+    }
+
+    /// `palette` tuned for a pane of opacity `alpha` (1 = opaque) over each of `desktops` (sRGB).
+    /// Results are cached: a look is resolved on every redraw.
+    static func tuned(_ palette: EditorPalette, paneOpacity alpha: Double, desktops: [RGB], raised: Bool) -> Tuned {
+        let key = "\(palette.name)|\(alpha)|\(raised)|" + desktops.map {
+            String(format: "%.3f,%.3f,%.3f", $0.r, $0.g, $0.b) }.joined(separator: ";")
         lock.lock(); defer { lock.unlock() }
-        if let p = cache[key] { return p }
+        if let t = cache[key] { return t }
         let dark = palette.isDark
-        // From the hardest desktop toward mid-grey, the first where the darkest (light theme) or
-        // lightest (dark theme) colour possible still has 7.5:1, room for the targets.
         let bg = srgb(palette.background)
-        func pane(_ d: Double) -> (r: Double, g: Double, b: Double) {
-            (alpha * bg.r + (1 - alpha) * d, alpha * bg.g + (1 - alpha) * d, alpha * bg.b + (1 - alpha) * d)
+        let panes: [RGB] = alpha >= 1 || desktops.isEmpty ? [bg] : desktops.map { d -> RGB in
+            (alpha * bg.r + (1 - alpha) * d.r, alpha * bg.g + (1 - alpha) * d.g, alpha * bg.b + (1 - alpha) * d.b)
         }
-        func bestOn(_ d: Double) -> Double { ratio(dark ? 1 : 0, luminance(pane(d).r, pane(d).g, pane(d).b)) }
-        var d = dark ? 1.0 : 0.0, best = bestOn(d)
-        for k in 1...10 where best < 7.5 {
-            d = dark ? 1 - Double(k) * 0.05 : Double(k) * 0.05
-            best = bestOn(d)
-        }
-        let back = pane(d), backY = luminance(back.r, back.g, back.b)
-        // Contrast in the theme's own polarity: a colour on the wrong side of the pane has none.
-        func wcag(_ v: (r: Double, g: Double, b: Double)) -> Double {
+        let paneY = panes.map { luminance($0.r, $0.g, $0.b) }
+        let (wT, lT) = raised ? (10.0, 90.0) : (textTarget, textLc)
+        let (wO, lO) = raised ? (7.0, 75.0) : (otherTarget, otherLc)
+        /// On the theme's side of every pane, with both contrasts at least (w, l).
+        func ok(_ v: RGB, _ w: Double, _ l: Double) -> Bool {
             let y = luminance(v.r, v.g, v.b)
-            return (y > backY) == dark ? ratio(y, backY) : 1
+            for (p, py) in zip(panes, paneY) {
+                if (y > py) != dark || ratio(y, py) < w - 1e-9 || abs(apca(text: v, background: p)) < l - 1e-6 { return false }
+            }
+            return true
         }
-        func lc(_ v: (r: Double, g: Double, b: Double)) -> Double {
-            let c = apca(text: v, background: back)
-            return dark ? -c : c
-        }
-        // The ceiling bounds what's reachable; targets beyond it are scaled down together, so
-        // comments stay fainter than text.
-        let lExt = dark ? darkMaxLightness : lightMinLightness
-        let room = 0.97 * lc(fromOKLCH(lExt, 0, 0))
-        var (wT, wO) = raised ? (10.0, 7.0) : (textTarget, otherTarget)
-        var (lT, lO) = raised ? (90.0, 75.0) : (textLc, otherLc)
-        wO = min(wO, best * wO / wT); wT = min(wT, best)
-        lO *= min(lT, room) / lT; lT = min(lT, room)
-
-        // Work in u, which grows with contrast: lightness on a dark theme, 1 − lightness on a light one.
-        func u(_ L: Double) -> Double { dark ? L : 1 - L }
-        let uExt = u(lExt)
         struct Ink { var L, C, h: Double }
-        func ink(_ c: NSColor, maxChroma: Double = .infinity) -> Ink {
-            let s = srgb(c)
-            let (L, C, h) = oklch(s.r, s.g, s.b)
-            return dark ? Ink(L: min(L, darkMaxLightness), C: min(C, maxChroma, darkMaxChroma), h: h)
-                        : Ink(L: L, C: min(C, maxChroma), h: h)
-        }
-        func rgb(_ i: Ink, _ x: Double) -> (r: Double, g: Double, b: Double) { fromOKLCH(dark ? x : 1 - x, i.C, i.h) }
-        /// The least u at which `i` reaches both targets (uExt if it can't).
-        func floorU(_ i: Ink, _ w: Double, _ l: Double) -> Double {
-            func ok(_ x: Double) -> Bool { let v = rgb(i, x); return wcag(v) >= w - 1e-9 && lc(v) >= l - 1e-6 }
-            guard ok(uExt) else { return uExt }
-            if ok(0) { return 0 }
-            var a = 0.0, b = uExt
-            for _ in 0..<32 { let m = (a + b) / 2; if ok(m) { b = m } else { a = m } }
+        func ink(_ c: NSColor) -> Ink { let s = srgb(c); let (L, C, h) = oklch(s.r, s.g, s.b); return Ink(L: L, C: C, h: h) }
+        func rgb(_ i: Ink, _ L: Double) -> RGB { fromOKLCH(L, i.C, i.h) }
+        let extreme = dark ? darkMaxLightness : 0
+        /// The lightness `i` must move to (toward contrast) to pass; nil if it can't.
+        func need(_ i: Ink, _ w: Double, _ l: Double) -> Double? {
+            if ok(rgb(i, i.L), w, l) { return i.L }
+            guard ok(rgb(i, extreme), w, l) else { return nil }
+            var a = i.L, b = extreme
+            for _ in 0..<26 { let m = (a + b) / 2; if ok(rgb(i, m), w, l) { b = m } else { a = m } }
             return b
         }
-        func paint(_ i: Ink, _ x: Double, like c: NSColor) -> NSColor {
-            capped(color(rgb(i, x), alpha: c.alphaComponent), dark: dark)
-        }
-
-        // Text, headings and the cursor: at least their targets.
-        func strong(_ c: NSColor) -> (NSColor, Double) {
+        var legible = true
+        func single(_ c: NSColor, _ w: Double, _ l: Double) -> NSColor {
             let i = ink(c)
-            let x = min(uExt, max(u(i.L), floorU(i, wT, lT)))
-            return (paint(i, x, like: c), x)
+            guard let L = need(i, w, l) else { legible = false; return color(rgb(i, extreme), alpha: c.alphaComponent) }
+            return L == i.L ? c : color(rgb(i, L), alpha: c.alphaComponent)
         }
-        let (text, uText) = strong(palette.text)
-        let heading = strong(palette.heading).0, cursor = strong(palette.cursor).0
-
-        // The ladder below the text.
-        let accentChroma = dark ? darkAccentChroma : lightAccentChroma
-        let comment = ink(palette.comment, maxChroma: mutedChroma), brace = ink(palette.brace, maxChroma: mutedChroma)
-        let accents: [EditorPalette.Accent: (NSColor, Ink)] = [
-            .command: (palette.command, ink(palette.command, maxChroma: accentChroma)),
-            .environment: (palette.environment, ink(palette.environment, maxChroma: accentChroma)),
-            .math: (palette.math, ink(palette.math, maxChroma: accentChroma))]
-        let floorComment = floorU(comment, wO, lO), floorBrace = floorU(brace, wO, lO)
-        let s = max(0, min(step, (uText - max(floorComment, floorBrace)) / 4))
-        /// u kept within [lo, hi] (its floor winning over the step).
-        func place(_ i: Ink, floor f: Double, _ lo: Double, _ hi: Double) -> Double {
-            min(max(u(i.L), lo, f), max(hi, f))
+        /// Moves the colours together, by the largest step any of them needs.
+        func group(_ cs: [NSColor], _ w: Double, _ l: Double) -> [NSColor] {
+            let inks = cs.map(ink)
+            var shift = 0.0
+            for i in inks {
+                guard let L = need(i, w, l) else { legible = false; return cs.map { _ in color(rgb(i, extreme), alpha: 1) } }
+                shift = max(shift, abs(L - i.L))
+            }
+            return zip(cs, inks).map { c, i in
+                guard shift > 0 else { return c }
+                var L = dark ? i.L + shift : i.L - shift
+                if !ok(rgb(i, L), w, l) { L = need(Ink(L: L, C: i.C, h: i.h), w, l) ?? extreme }
+                return color(rgb(i, L), alpha: c.alphaComponent)
+            }
         }
-        let uComment = place(comment, floor: floorComment, 0, uText - 4 * s)
-        let uBrace = place(brace, floor: floorBrace, 0, uText - 4 * s)
-        var placed: [EditorPalette.Accent: NSColor] = [:]
-        var prev = max(uComment, uBrace)
-        let byLightness: [EditorPalette.Accent] = [.command, .environment, .math].sorted {
-            u(accents[$0]!.1.L) < u(accents[$1]!.1.L)
-        }
-        let order = palette.ladder.count == 3 ? palette.ladder : byLightness
-        for (n, a) in order.enumerated() {
-            let (c, i) = accents[a]!
-            let x = place(i, floor: floorU(i, wO, lO), prev + s, uText - Double(3 - n) * s)
-            placed[a] = paint(i, x, like: c)
-            prev = x
-        }
+        let text = single(palette.text, wT, lT), heading = single(palette.heading, wT, lT)
+        let cursor = single(palette.cursor, wT, lT)
+        let accents = group([palette.command, palette.environment, palette.math], wO, lO)
+        let muted = group([palette.comment, palette.brace], wO, lO)
         let p = EditorPalette(
             name: key, isDark: dark, background: palette.background, text: text,
-            command: placed[.command]!, environment: placed[.environment]!, math: placed[.math]!,
-            brace: paint(brace, uBrace, like: palette.brace), comment: paint(comment, uComment, like: palette.comment),
-            heading: heading, selection: palette.selection, cursor: cursor, ladder: palette.ladder)
-        cache[key] = p
-        return p
+            command: accents[0], environment: accents[1], math: accents[2], brace: muted[1], comment: muted[0],
+            heading: heading, selection: palette.selection, cursor: cursor)
+        if legible {
+            let kept = zip([palette.command, palette.environment, palette.math], accents).map { ink($1).C / max(ink($0).C, 1e-6) }
+            legible = kept.min()! >= minChromaKept && separated(p)
+        }
+        let t = Tuned(palette: p, legible: legible)
+        cache[key] = t
+        return t
     }
-    private static var cache: [String: EditorPalette] = [:]
+    private static var cache: [String: Tuned] = [:]
     private static let lock = NSLock()
 
-    /// The ceiling: on a dark theme nothing is brighter than OKLCH lightness 0.92 (about #E6E6E6)
-    /// nor more colourful than chroma 0.14, since near-white or vivid text on a dark, frosted pane
-    /// seems to glow; on a light theme nothing is darker than 0.2 (about #1A1A1A).
-    static let darkMaxLightness = 0.92, darkMaxChroma = 0.14, lightMinLightness = 0.2
+    /// Every pair of kinds apart, for normal vision and in the three dichromacy simulations
+    /// (comments and braces may look alike; text keeps the wider margin from both).
+    static func separated(_ p: EditorPalette) -> Bool {
+        let kinds: [(String, NSColor)] = [("text", p.text), ("command", p.command), ("environment", p.environment),
+                                          ("math", p.math), ("brace", p.brace), ("comment", p.comment)]
+        let muted: Set = ["brace", "comment"]
+        for a in 0..<kinds.count {
+            for b in (a + 1)..<kinds.count {
+                let (na, ca) = kinds[a], (nb, cb) = kinds[b]
+                if muted.contains(na) && muted.contains(nb) { continue }
+                let x = srgb(ca), y = srgb(cb)
+                let faint = na != "text" && (muted.contains(na) || muted.contains(nb))
+                let need = faint ? mutedSeparation : accentSeparation
+                if deltaE(x, y) < need { return false }
+                for d in Dichromacy.allCases where deltaE(d.simulate(x), d.simulate(y)) < cvdSeparation { return false }
+            }
+        }
+        return true
+    }
 
-    static func capped(_ c: NSColor, dark: Bool) -> NSColor {
-        let s = srgb(c)
-        let (L, C, h) = oklch(s.r, s.g, s.b)
-        let L2 = dark ? min(L, darkMaxLightness) : max(L, lightMinLightness)
-        let C2 = dark ? min(C, darkMaxChroma) : C
-        guard abs(L2 - L) > 1e-4 || abs(C2 - C) > 1e-4 else { return c }
-        return color(fromOKLCH(L2, C2, h), alpha: c.alphaComponent)
+    /// Euclidean distance in OKLab; 0.02 is about one just-noticeable difference.
+    static func deltaE(_ x: RGB, _ y: RGB) -> Double {
+        func lab(_ c: RGB) -> (Double, Double, Double) { let (L, C, h) = oklch(c.r, c.g, c.b); return (L, C * cos(h), C * sin(h)) }
+        let (a, b) = (lab(x), lab(y))
+        return ((a.0 - b.0) * (a.0 - b.0) + (a.1 - b.1) * (a.1 - b.1) + (a.2 - b.2) * (a.2 - b.2)).squareRoot()
+    }
+
+    /// Brettel, Viénot and Mollon (1997) dichromacy simulation, with the sRGB matrices and
+    /// separating planes precomputed in libDaltonLens (public domain).
+    enum Dichromacy: CaseIterable {
+        case protan, deutan, tritan
+        private var data: (m1: [Double], m2: [Double], n: [Double]) {
+            switch self {
+            case .protan: return ([0.14980, 1.19548, -0.34528, 0.10764, 0.84864, 0.04372, 0.00384, -0.00540, 1.00156],
+                                  [0.14570, 1.16172, -0.30742, 0.10816, 0.85291, 0.03892, 0.00386, -0.00524, 1.00139],
+                                  [0.00048, 0.00393, -0.00441])
+            case .deutan: return ([0.36477, 0.86381, -0.22858, 0.26294, 0.64245, 0.09462, -0.02006, 0.02728, 0.99278],
+                                  [0.37298, 0.88166, -0.25464, 0.25954, 0.63506, 0.10540, -0.01980, 0.02784, 0.99196],
+                                  [-0.00281, -0.00611, 0.00892])
+            case .tritan: return ([1.01277, 0.13548, -0.14826, -0.01243, 0.86812, 0.14431, 0.07589, 0.80500, 0.11911],
+                                  [0.93678, 0.18979, -0.12657, 0.06154, 0.81526, 0.12320, -0.37562, 1.12767, 0.24796],
+                                  [0.03901, -0.02788, -0.01113])
+            }
+        }
+        func simulate(_ c: RGB) -> RGB {
+            let v = [Contrast.linear(c.r), Contrast.linear(c.g), Contrast.linear(c.b)], d = data
+            let m = v[0] * d.n[0] + v[1] * d.n[1] + v[2] * d.n[2] >= 0 ? d.m1 : d.m2
+            func row(_ i: Int) -> Double { Contrast.encoded(m[3 * i] * v[0] + m[3 * i + 1] * v[1] + m[3 * i + 2] * v[2]) }
+            return (row(0), row(1), row(2))
+        }
     }
 
     // MARK: Measures
@@ -204,8 +212,8 @@ enum Contrast {
         NSColor(srgbRed: CGFloat(v.r), green: CGFloat(v.g), blue: CGFloat(v.b), alpha: alpha)
     }
 
-    private static func linear(_ c: Double) -> Double { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
-    private static func encoded(_ l: Double) -> Double {
+    static func linear(_ c: Double) -> Double { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+    static func encoded(_ l: Double) -> Double {
         let l = min(max(l, 0), 1)
         return l <= 0.0031308 ? 12.92 * l : 1.055 * pow(l, 1 / 2.4) - 0.055
     }
