@@ -22,49 +22,32 @@
 <p align="center"><sub>Color schemes in light and dark, on opaque, frosted and see-through windows, with a choice of fonts.</sub></p>
 
 > [!NOTE]
-> Leaf is an independent hobby project. It is **not affiliated with, endorsed by, or supported by Overleaf**;
-> "Overleaf" is a trademark of its owner and is used here only to say what Leaf works with. Overleaf sync relies
-> on Overleaf's unofficial web interface, which may change or break at any time; using it is your choice and
-> your responsibility, including following [Overleaf's Terms of Service](https://www.overleaf.com/legal).
+> Leaf is an independent hobby project, **not affiliated with, endorsed by, or supported by Overleaf**
+> ("Overleaf" is its owner's trademark). Sync uses Overleaf's unofficial web interface, which may change or
+> break at any time; using it is your choice, including following [Overleaf's Terms of Service](https://www.overleaf.com/legal).
 > Provided as is, without warranty: keep your own backups.
 
 ## Why Leaf
 
-- **Offline first, Overleaf when online.** Edit a local folder; Leaf syncs it with your Overleaf project
-  (free plan included) on open, after you save, and when the network returns. Edits made offline simply wait.
-- **Never loses an edit.** If a file changed both here and on Overleaf, Leaf shows the line diff and asks:
-  keep yours, take Overleaf's, or merge both when the changes don't overlap (a real three‑way merge).
-- **Sees live Overleaf edits.** Text is read the way Overleaf's own editor reads it, so changes still open in a
-  collaborator's browser are pulled too, not just what Overleaf has saved.
-- **Precise source ⇄ PDF jumps.** ⌘‑click a line to highlight it in the PDF, or ⌘‑click the PDF to land on
-  the exact line, even inside `align` environments and beamer frames, where SyncTeX alone only knows the
-  `\end` line. Leaf aligns the page's glyphs with the source to find the right line.
-- **Typesets locally** with `latexmk` (pdfLaTeX, XeLaTeX or LuaLaTeX); errors are listed under the editor and
-  jump to their line. Build files stay in a hidden `.leaf/` folder.
-- **Native and minimal.** AppKit text editing with LaTeX highlighting and no "smart" substitutions, the
-  standard find bar (⌘F), ⌘/ to comment lines, PDFKit preview that keeps your page and zoom across
-  rebuilds, and a frosted, see‑through window in light or dark themes.
-- **Themes and colors.** Light, dark or matching the system; four window backgrounds, from opaque through
-  frosted and light to clear; and seven color schemes, each in a light and a dark version (Classic, Seaside,
-  Coral, Picnic, Fern, Blossom, Sage), with vivid LaTeX highlighting: commands, environments and maths each in
-  their own hue. Every scheme and background can be combined freely (see [Colors](#colors)). Editor font
-  and size are yours to pick, and
-  each project window can have its own look.
-- **One window per project.** Each project opens in its own window, with its own editor, PDF, typesetting and
-  sync, so several papers stay open side by side without touching each other. Leaf reopens them next time.
+- **Offline first.** Edit a local folder; Leaf syncs it with Overleaf (free plan included) on open, after you
+  save, and when the network returns. Offline edits simply wait.
+- **Never loses an edit.** If a file changed on both sides, Leaf shows the diff and lets you keep yours, take
+  Overleaf's, or merge both when the changes don't overlap.
+- **Sees live edits.** Changes still open in a collaborator's browser are pulled too, not just saved ones.
+- **Precise source ⇄ PDF jumps.** ⌘‑click either side to land on the exact line, even inside `align`
+  environments and beamer frames, where SyncTeX alone only knows the `\end` line.
+- **Typesets locally** with `latexmk` (pdfLaTeX, XeLaTeX or LuaLaTeX); errors jump to their line.
+- **Native and minimal.** AppKit editing with LaTeX highlighting, the standard find bar, and a PDF preview
+  that keeps your page and zoom across rebuilds.
+- **Your look.** Light or dark; opaque, frosted or see‑through windows; seven color schemes and a choice of
+  fonts. Each project window can have its own look.
+- **One window per project**, each with its own editor, PDF and sync. Leaf reopens them next time.
 - **Private.** No account, no telemetry. For Overleaf, only the session cookie is kept, in your Keychain.
 
 ## Build and run
 
-### For people
-
-You need a Mac with **macOS 14 or later**, plus:
-
-1. **Apple's developer tools:** install Xcode from the App Store, or just run `xcode-select --install` in
-   Terminal.
-2. **A TeX distribution** with `latexmk`, e.g. [MacTeX](https://tug.org/mactex/).
-
-Then, in Terminal:
+You need **macOS 14 or later**, Apple's developer tools (Xcode, or `xcode-select --install`), and a TeX
+distribution with `latexmk`, such as [MacTeX](https://tug.org/mactex/). Then:
 
 ```sh
 git clone https://github.com/subhophy/leaf.git
@@ -73,11 +56,10 @@ cd leaf
 open build/Leaf.app
 ```
 
-Drag `build/Leaf.app` to Applications if you like. Try it on the bundled example with *File ▸ Open Project…*
-and the `Examples/sample-paper` folder, then press ⌘B to typeset.
+Drag `build/Leaf.app` to Applications if you like. To try it, open `Examples/sample-paper` (⌘O) and press ⌘B.
 
 <details>
-<summary>If the build fails with errors about SwiftUI macros (Command Line Tools only, no Xcode)</summary>
+<summary>Build fails with SwiftUI macro errors (Command Line Tools only, no Xcode)?</summary>
 
 Build against the older SDK that ships with the tools:
 
@@ -87,106 +69,87 @@ SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk SWIFT_BUILD_FLAG
 
 </details>
 
-Optional: run `./scripts/make-signing-identity.sh` once. Builds are then signed with a stable local
-certificate, so macOS remembers your Keychain "Always Allow" across rebuilds.
+Optional: run `./scripts/make-signing-identity.sh` once, so macOS remembers your Keychain "Always Allow"
+across rebuilds.
 
-### For AI agents
+<details>
+<summary>For AI agents</summary>
 
 ```text
 GOAL      Build Leaf.app from source and confirm it runs.
-PLATFORM  macOS ≥ 14 on the machine that will run the app (it cannot be built on Linux).
-REQUIRES  swift ≥ 5.9 (`swift --version`); latexmk and synctex on PATH or in /Library/TeX/texbin
-          (only needed to typeset, not to build).
+PLATFORM  macOS ≥ 14 (cannot be built on Linux). REQUIRES swift ≥ 5.9; latexmk and synctex only to typeset.
 
 STEPS
   1  git clone https://github.com/subhophy/leaf.git && cd leaf
   2  ./scripts/make-app.sh
-       on "external macro implementation type … could not be found" or similar SwiftUI macro errors,
-       or when only the Command Line Tools are installed, run instead:
+       on SwiftUI macro errors ("external macro implementation type … could not be found"),
+       or with only the Command Line Tools, run instead:
        SDKROOT="$(ls -d /Library/Developer/CommandLineTools/SDKs/MacOSX[0-9]*.sdk | grep -v MacOSX27 | tail -1)" \
          SWIFT_BUILD_FLAGS="--build-system native" ./scripts/make-app.sh
   3  test -x build/Leaf.app/Contents/MacOS/Leaf          # build succeeded
   4  open build/Leaf.app --args -LeafOpenProject "$PWD/Examples/sample-paper" -LeafTypesetOnOpen YES
-  5  wait for Examples/sample-paper/.leaf/build/main.pdf  # typeset succeeded (needs latexmk)
+  5  wait for Examples/sample-paper/.leaf/build/main.pdf  # typeset succeeded
 
-SUCCESS   step 3 passes; after step 5 the window shows main.tex beside its PDF.
-NOTES     - make-app.sh prints "Built build/Leaf.app"; warnings about Swift 6 concurrency are expected.
+NOTES     - Swift 6 concurrency warnings are expected.
           - -LeafOpenProject opens a folder without changing the remembered windows.
-          - -LeafBench out.json (with -LeafOpenProject on a throw-away copy; it types into the file)
-            measures launch, idle CPU, memory, scroll frame pacing and typing, writes JSON and quits.
-            Add -LeafExtraProjects <folder of throw-away copies> to measure with 1, 3 and 5 windows.
-          - Do not use the user's own projects for tests or screenshots; use Examples/sample-paper.
-          - The app keeps per-project state in <project>/.leaf/ (build output, sync state, logs).
+          - -LeafBench out.json (on a throw-away copy; it types into the file) measures launch, CPU,
+            memory, scrolling and typing, then quits. -LeafExtraProjects <folder> adds 3 and 5 windows.
+          - Test only on Examples/sample-paper. Per-project state lives in <project>/.leaf/.
 ```
 
-## Three ways to work on a project
+</details>
 
-1. **A local project, no Overleaf.** Choose *File ▸ New Project…* (⌘N) and give it a name: Leaf makes a folder
-   with a starter `main.tex` and opens it. Or open any folder you already have with ⌘O. Nothing leaves your Mac.
-2. **An existing Overleaf project.** Choose *File ▸ Open from Overleaf…* (⇧⌘O), sign in, then pick the project
-   and where to keep it. Leaf downloads it into a new folder and keeps the two in sync from then on.
-3. **A local project, new on Overleaf.** With the folder open, choose *File ▸ Put on Overleaf…*. Leaf creates
-   an Overleaf project with the same files and links the folder to it; it then syncs just like 2.
+## Working with Overleaf
 
-**What syncs.** All of the project's files, text and images alike, in both directions: after you save, when
-the network returns, and on *Sync Now* (⇧⌘S). Leaf's own `.leaf/` folder (build output, sync state, logs),
-hidden files and LaTeX build debris (`.aux`, `.log`, …) stay on your Mac. A folder can also be linked to an
-existing Overleaf project in *Sync Settings…*; Leaf then asks about every file that differs between the two.
+- **Local only:** *File ▸ New Project…* (⌘N) or open any folder (⌘O). Nothing leaves your Mac.
+- **From Overleaf:** *File ▸ Open from Overleaf…* (⇧⌘O), sign in, pick a project and a place to keep it.
+- **To Overleaf:** with a folder open, *File ▸ Put on Overleaf…* creates a matching Overleaf project.
 
-## Using Leaf
+Linked projects sync all files, text and images, in both directions: after you save, when the network
+returns, and on *Sync Now* (⇧⌘S). Leaf's `.leaf/` folder, hidden files and LaTeX build debris stay local.
+An existing folder can also be linked in *Sync Settings…*; Leaf then asks about every file that differs.
 
-| | |
-|---|---|
-| ⌘N / ⌥⌘N | New project / new file in the open project |
-| ⌘O / ⇧⌘O | Open a local folder / open a project from Overleaf |
-| ⌘B · ⇧⌘L | Typeset · show the LaTeX log |
-| ⌘‑click | Jump between source and PDF (either direction) |
-| ⌘F · ⌘/ | Find & replace · comment or uncomment lines |
-| ⇧⌘S | Sync now |
-| ⌘+ ⌘− ⌘0 · ⌥⌘T | Text size · light/dark, for the front window |
-| ⌥⌘1 – ⌥⌘4 | View: editor and PDF (default) · editor only · PDF only · editor and PDF in separate windows |
-| ⌘, | Settings: the look every window starts with (theme, colors, background, font) |
+**Sign‑in.** Overleaf's Git bridge needs a paid plan, so Leaf talks to Overleaf the way its web editor does.
+You sign in on Overleaf's own page (Google sign‑in opens a private browser window) and Leaf keeps only the
+session cookie. It uploads only changed files, never polls in the background, and stops on rate limits.
+Deleting files on Overleaf isn't supported yet.
 
-Opening or creating a project gives it a new window (an empty window takes it instead); opening one that's
-already open brings its window to the front. Right‑click (two‑finger tap) the file name in the title bar for
-*Show in Finder*, *Copy Path* and *Open Project Folder*; ⌘‑click it for the folder path. The title bar sits over
-the editor only, with the sync status, the window's settings (the sliders) and Typeset; the PDF runs to the
-window's top edge. *PDF only* looks just like the PDF's own window in *separate windows*: the PDF under a plain
-title bar, with the menus and shortcuts for everything else. Typesetting always shows the PDF: *editor only*
-switches to *editor and PDF*, and in *separate windows* the PDF window opens or comes to the front. A look chosen in a window's settings stays with that project; what it never changed
-follows Settings (⌘,). *Open from Overleaf* on a project already on your Mac opens that folder rather than
-downloading it again.
+### How sync decides
 
-Right‑click a `.tex` file in the sidebar to make it the main file. Sync is set up in the title bar's sync menu
-(*Sync Settings…*); without it Leaf is a purely local editor.
-
-## How sync works
-
-Let $B$ be the file hashes (path → SHA‑256) at the last sync, $L$ the local ones and $R$ Overleaf's. For each path $p$:
+Let $B$ be the file hashes at the last sync, $L$ the local ones and $R$ Overleaf's. For each path $p$:
 
 | Condition | Meaning | Action |
 |---|---|---|
 | $L(p)=R(p)$ | in sync | none |
-| $L(p)=B(p)\neq R(p)$ | edited on Overleaf | write $R(p)$ locally |
-| $R(p)=B(p)\neq L(p)$ | edited here | upload $L(p)$ |
-| otherwise | edited on both sides | hold $p$ and ask (diff, keep / take / merge) |
+| $L(p)=B(p)\neq R(p)$ | edited on Overleaf | download |
+| $R(p)=B(p)\neq L(p)$ | edited here | upload |
+| otherwise | edited on both sides | ask (keep / take / merge) |
 
-The offline queue is implicit, $Q=\{p : L(p)\neq B(p)\}$, so it survives quitting or crashing with no journal.
-$B$ belongs to the project the folder is linked to: linking another one starts afresh with $B=\varnothing$,
-so that first sync can pull, upload or ask, but never delete. Merges use `diff3 -m` against the last synced
-text, kept in `.leaf/base/`; undecided conflicts wait in `.leaf/conflicts.json`. Failures back off exponentially (30 s … 30 min); an expired session or HTTP 429 pauses
-sync until you act. Every sync writes one line to `.leaf/sync.log`.
+So the offline queue is just $\{p : L(p)\neq B(p)\}$, which survives quitting or crashing. Linking a new
+project starts from $B=\varnothing$, so the first sync never deletes. Merges are three‑way (`diff3`) against
+the last synced text; failures back off from 30 s to 30 min; each sync logs one line to `.leaf/sync.log`.
 
-**About the Overleaf connection.** Overleaf's Git bridge needs a paid plan, so Leaf talks to Overleaf the way its
-web editor does: you sign in on Overleaf's own page (Google sign‑in goes through a private browser window),
-and Leaf keeps only the session cookie. This is unofficial: Overleaf may change it at any time and its terms may
-not allow it. Leaf uploads only changed files, never polls in the background, and stops on rate limits.
-Deleting files on Overleaf isn't supported yet.
+## Shortcuts
+
+| | |
+|---|---|
+| ⌘N / ⌥⌘N | New project / new file |
+| ⌘O / ⇧⌘O | Open a folder / open from Overleaf |
+| ⌘B · ⇧⌘L | Typeset · show the LaTeX log |
+| ⌘‑click | Jump between source and PDF |
+| ⌘F · ⌘/ | Find & replace · comment lines |
+| ⇧⌘S | Sync now |
+| ⌘+ ⌘− ⌘0 · ⌥⌘T | Text size · light/dark for this window |
+| ⌥⌘1 – ⌥⌘4 | Editor and PDF · editor · PDF · separate windows |
+| ⌘, | Settings: the look new windows start with |
+
+Right‑click a `.tex` file in the sidebar to make it the main file, or the title bar's file name for *Show in
+Finder* and *Copy Path*. A look chosen in a window's own settings (the sliders) stays with that project.
 
 ## Colors
 
-**Classic** uses the plain colors most code editors start with, on white or charcoal paper. The other six
-schemes each grow out of a small palette, in a light and a dark version:
+**Classic** uses the plain colors most code editors start with. The other six schemes each grow out of a
+small palette, in a light and a dark version:
 
 - **Seaside:** cream, mint, dusty blue and orange
 - **Coral:** dark teal, coral, peach and sage
@@ -195,32 +158,19 @@ schemes each grow out of a small palette, in a light and a dark version:
 - **Blossom:** pinks, cream and apricot
 - **Sage:** sage greens and mint white
 
-The palette sets the page, the text and the selection, and the three colors that pick out commands,
-environment names and maths. Braces and comments are drawn in quieter tones, so the LaTeX reads at a glance
-without shouting.
-
-- **Bright, yet easy to read.** Light themes use rich, darker colors on a light page; dark themes use soft,
-  lighter ones on a dark page. On an opaque or frosted window every color stands well clear of the
-  background and meets the usual readability guidelines, the main text with extra margin, so a long
-  session stays easy on the eyes.
-- **Easy to tell apart.** Commands, environments and maths always look clearly different, and none of them
-  blends into the page. The palettes stay in harmony rather than chasing every extreme, so a few pairs may
-  be closer for some kinds of color blindness.
-- **No glare in the dark.** Dark themes avoid stark white and neon colors, so letters don't seem to glow.
-
-**See‑through windows.** Every scheme works with every background, so pick whatever you like. On
-*Frosted*, the colors are adjusted to read well over any desktop. *Light* and *Clear* let much more of the
-desktop through, so how well they read depends on what's behind the window: they look best over a calm
-wallpaper in the same tone as the theme (dark behind a dark theme, light behind a light one).
+Commands, environments and maths each get their own color; braces and comments stay quieter, so the LaTeX
+reads at a glance without shouting. Text is easy to read on opaque and frosted windows, and dark themes avoid
+stark white and neon so letters don't glow. Every scheme works with every background. *Light* and *Clear*
+let more of the desktop through, so they look best over a calm wallpaper in the same tone as the theme.
 
 ## Code map
 
 | Area | Files |
 |---|---|
-| App, windows, menus | `LeafApp.swift`, `Projects.swift`, `WindowHooks.swift`, `ContentView.swift`, `SplitPane.swift`, `Bench.swift` |
+| App, windows, menus | `LeafApp.swift`, `Projects.swift`, `WindowHooks.swift`, `ContentView.swift`, `TitlebarHost.swift`, `SplitPane.swift`, `Bench.swift` |
 | Look and colors | `EditorAppearance.swift`, `ColorSchemes.swift`, `Contrast.swift` |
 | Editor | `EditorView.swift`, `LaTeXHighlighter.swift` |
-| Typesetting, PDF | `Compiler.swift`, `PDFPreview.swift`, `Shell.swift` |
+| Typesetting, PDF | `Compiler.swift`, `PDFPreview.swift`, `PDFWindow.swift`, `Shell.swift` |
 | Source ⇄ PDF | `SyncTeX.swift`, `LayoutAlign.swift`, `LayoutPage.swift`, `PDFStreamOrder.swift` (benchmark: `scripts/syncbench`) |
 | Project state | `ProjectStore.swift`, `FileNode.swift` |
 | Sync | `SyncEngine.swift`, `Conflicts.swift`, `SyncBackend.swift`, `OverleafWebBackend.swift`, `SyncViews.swift` |
@@ -228,5 +178,4 @@ wallpaper in the same tone as the theme (dark behind a dark theme, light behind 
 
 ## License
 
-[MIT](LICENSE) for Leaf's code. The bundled fonts in `Resources/Fonts` (IBM Plex Mono, JetBrains Mono, Fira
-Code, Source Code Pro) keep their own SIL Open Font License.
+[MIT](LICENSE) for Leaf's code. The bundled fonts in `Resources/Fonts` keep their own SIL Open Font License.
