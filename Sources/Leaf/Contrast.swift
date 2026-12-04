@@ -5,8 +5,8 @@ import AppKit
 /// Contrast is measured two ways: as WCAG 2 defines it, (L₁ + 0.05) / (L₂ + 0.05) with L the
 /// relative luminance, and as APCA's lightness contrast Lc (Somers, APCA-W3 0.0.98G-4g, the
 /// WCAG 3 draft), which follows perceived contrast better, above all for light text on a dark
-/// background. Body text, headings and the cursor need 7:1 and Lc 75, every other colour 4.5:1
-/// and Lc 60 (10:1 / Lc 90 and 7:1 / Lc 75 with Increase Contrast).
+/// background. Body text and headings need 7:1 and Lc 75, every other colour (the cursor too)
+/// 4.5:1 and Lc 60 (10:1 / Lc 90 and 7:1 / Lc 75 with Increase Contrast).
 ///
 /// A see-through pane shows the theme colour P at opacity α over the blurred desktop D, blended
 /// per channel: α·P + (1 − α)·D. Frosted must hold over any desktop (black and white); Light and
@@ -93,7 +93,7 @@ enum Contrast {
             }
         }
         let text = single(palette.text, wT, lT), heading = single(palette.heading, wT, lT)
-        let cursor = single(palette.cursor, wT, lT)
+        let cursor = single(palette.cursor, wO, lO)
         let accents = group([palette.command, palette.environment, palette.math], wO, lO)
         let muted = group([palette.comment, palette.brace], wO, lO)
         let p = EditorPalette(

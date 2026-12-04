@@ -50,8 +50,8 @@ enum EditorColors: String, CaseIterable, Identifiable {
         selection: hex(0xC1DFD5), cursor: hex(0x8F3800))
     private static let seasideDark = EditorPalette(
         name: "seaside-dark", isDark: true,
-        background: hex(0x172433), text: hex(0xEDE5C4), command: hex(0xA6D3FB),
-        environment: hex(0x3AE1D1), math: hex(0xFAA867), brace: hex(0xA5B8CF),
+        background: hex(0x172433), text: hex(0xEDE5C4), command: hex(0x82C3FA),
+        environment: hex(0x3BE5D4), math: hex(0xFBAF75), brace: hex(0xA5B8CF),
         comment: hex(0xA3BCB4), heading: hex(0xF2E5B0),
         selection: hex(0x32445A), cursor: hex(0xFFC2A2))
 
@@ -66,23 +66,23 @@ enum EditorColors: String, CaseIterable, Identifiable {
         selection: hex(0xF4CDC6), cursor: hex(0x9A2929))
     private static let coralDark = EditorPalette(
         name: "coral-dark", isDark: true,
-        background: hex(0x0F2934), text: hex(0xF7DFD5), command: hex(0x46DBFB),
-        environment: hex(0x70EBAF), math: hex(0xFAA690), brace: hex(0xA9B9CA),
+        background: hex(0x0F2934), text: hex(0xF7DFD5), command: hex(0x39D9F9),
+        environment: hex(0x6BE6AA), math: hex(0xFAA38D), brace: hex(0xA9B9CA),
         comment: hex(0xADB8C3), heading: hex(0xFFDCD1),
         selection: hex(0x2E5263), cursor: hex(0xFFC1BB))
 
     // Picnic: tomato red, peach, cream and lime: red commands, leaf-green environments,
-    // amber maths on cream; the dark variant sets coral, lime and gold on dark cocoa.
+    // amber maths on cream; the dark variant sets salmon, lime and gold on dark cocoa.
     private static let picnicLight = EditorPalette(
         name: "picnic-light", isDark: false,
-        background: hex(0xFEF2D9), text: hex(0x402218), command: hex(0xBC1F28),
-        environment: hex(0x246711), math: hex(0x8D4B13), brace: hex(0x836A5B),
+        background: hex(0xFEF2D9), text: hex(0x402218), command: hex(0xA91922),
+        environment: hex(0x1F5A0E), math: hex(0x7D420F), brace: hex(0x836A5B),
         comment: hex(0x786F5C), heading: hex(0x3A0F09),
         selection: hex(0xF9CDB4), cursor: hex(0xA80A00))
     private static let picnicDark = EditorPalette(
         name: "picnic-dark", isDark: true,
-        background: hex(0x251814), text: hex(0xF1E3C7), command: hex(0xFBA89A),
-        environment: hex(0xB6EE8C), math: hex(0xF7C555), brace: hex(0xA6B6C7),
+        background: hex(0x251814), text: hex(0xE8E4DC), command: hex(0xFCC0B5),
+        environment: hex(0x94DD84), math: hex(0xE6B542), brace: hex(0xA6B6C7),
         comment: hex(0xAAB5C0), heading: hex(0xFFDDC9),
         selection: hex(0x5A3930), cursor: hex(0xFFBEB2))
 
@@ -96,24 +96,24 @@ enum EditorColors: String, CaseIterable, Identifiable {
         selection: hex(0xD3E6BB), cursor: hex(0x425D00))
     private static let fernDark = EditorPalette(
         name: "fern-dark", isDark: true,
-        background: hex(0x212733), text: hex(0xDDEBC7), command: hex(0xCFCFFC),
-        environment: hex(0x97E087), math: hex(0xDDBF46), brace: hex(0xA9B7D5),
-        comment: hex(0xAEB7CB), heading: hex(0xD6EFB6),
+        background: hex(0x212733), text: hex(0xDDEBC7), command: hex(0xCFDBFC),
+        environment: hex(0x99E289), math: hex(0xF0D25C), brace: hex(0xA9B9CA),
+        comment: hex(0xAEB8C3), heading: hex(0xD6EFB6),
         selection: hex(0x36415A), cursor: hex(0xB8DC85))
 
     // Blossom: pinks, cream and apricot: rose commands, violet environments, apricot maths
-    // on cream; the dark variant sets them as pastels on deep plum.
+    // on cream; the dark variant sets pale pink, orchid and gold on deep plum.
     private static let blossomLight = EditorPalette(
         name: "blossom-light", isDark: false,
-        background: hex(0xFCF4DF), text: hex(0x45252D), command: hex(0xA01860),
-        environment: hex(0x753CBB), math: hex(0x9C5416), brace: hex(0x866767),
-        comment: hex(0x796F5D), heading: hex(0x3E121F),
+        background: hex(0xFCF4DF), text: hex(0x45252D), command: hex(0xAE1B5A),
+        environment: hex(0x6E34B3), math: hex(0x9C5416), brace: hex(0x637281),
+        comment: hex(0x68717C), heading: hex(0x3E121F),
         selection: hex(0xF8D0D8), cursor: hex(0xA0194D))
     private static let blossomDark = EditorPalette(
         name: "blossom-dark", isDark: true,
-        background: hex(0x2F1D21), text: hex(0xECE4CF), command: hex(0xFCBED5),
-        environment: hex(0xCCBEFB), math: hex(0xF8AE4E), brace: hex(0xCCAEAD),
-        comment: hex(0xC0B5A2), heading: hex(0xFFDAD9),
+        background: hex(0x2F1D21), text: hex(0xEFE4C7), command: hex(0xFCCAE1),
+        environment: hex(0xE4B1FB), math: hex(0xF0B648), brace: hex(0xA7B7C8),
+        comment: hex(0xACB7C2), heading: hex(0xFFDAD9),
         selection: hex(0x57383F), cursor: hex(0xFFBECB))
 
     // Sage: greys of sage and a mint white: blue commands, green environments, terracotta
