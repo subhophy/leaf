@@ -57,8 +57,8 @@ enum EditorColors: String, CaseIterable, Identifiable {
         selection: hex(0x32445A), cursor: hex(0xFFC2A2))
 
     // Coral: dark teal, coral, peach and sage teal: teal commands, green environments,
-    // coral-red maths on blush paper; the dark variant sets sky blue, sea green and coral on
-    // deep teal.
+    // coral-red maths on blush paper; the dark variant sets aqua, sea green and coral on deep
+    // teal.
     private static let coralLight = EditorPalette(
         name: "coral-light", isDark: false,
         background: hex(0xFFF1ED), text: hex(0x1D3947), command: hex(0x0F70AF),
@@ -67,13 +67,13 @@ enum EditorColors: String, CaseIterable, Identifiable {
         selection: hex(0xF4CDC6), cursor: hex(0x9A2929))
     private static let coralDark = EditorPalette(
         name: "coral-dark", isDark: true,
-        background: hex(0x0F2934), text: hex(0xF7DFD5), command: hex(0x1FD2F2),
+        background: hex(0x0F2934), text: hex(0xF7DFD5), command: hex(0x23CAD2),
         environment: hex(0x6BE6AA), math: hex(0xFDA18A), brace: hex(0xA9B9CA),
         comment: hex(0xADB8C3), heading: hex(0xFFDCD1),
         selection: hex(0x2E5263), cursor: hex(0xFFC1BB))
 
     // Picnic: tomato red, peach, cream and lime: red commands, leaf-green environments,
-    // amber maths on cream; the dark variant sets salmon, lime and gold on dark cocoa.
+    // amber maths on cream; the dark variant sets rose, lime and gold on dark cocoa.
     private static let picnicLight = EditorPalette(
         name: "picnic-light", isDark: false,
         background: hex(0xFEF2D9), text: hex(0x402218), command: hex(0xBC1F28),
@@ -82,18 +82,18 @@ enum EditorColors: String, CaseIterable, Identifiable {
         selection: hex(0xF9CDB4), cursor: hex(0xA80A00))
     private static let picnicDark = EditorPalette(
         name: "picnic-dark", isDark: true,
-        background: hex(0x251814), text: hex(0xDDE6EE), command: hex(0xFDBAB6),
+        background: hex(0x251814), text: hex(0xDDE6EE), command: hex(0xFDB8C1),
         environment: hex(0x8CD97C), math: hex(0xEAB425), brace: hex(0xA6B6C7),
         comment: hex(0xAAB5C0), heading: hex(0xFFDDC9),
         selection: hex(0x5A3930), cursor: hex(0xFFBEB2))
 
-    // Fern: navy, slate and two pale greens: indigo commands, fern-green environments, ochre
-    // maths on pale green; the dark variant sets lilac, green and gold on navy (lilac, not a
+    // Fern: navy, slate and two pale greens: indigo commands, teal environments (a step off
+    // the green paper), ochre maths on pale green; the dark variant sets lilac, green and gold on navy (lilac, not a
     // periwinkle, which sat too close to the navy's own hue).
     private static let fernLight = EditorPalette(
         name: "fern-light", isDark: false,
         background: hex(0xF2FBE5), text: hex(0x212733), command: hex(0x314DC6),
-        environment: hex(0x147C26), math: hex(0xA55712), brace: hex(0x7A715F),
+        environment: hex(0x117D73), math: hex(0xA55712), brace: hex(0x7A715F),
         comment: hex(0x787265), heading: hex(0x1A233A),
         selection: hex(0xD3E6BB), cursor: hex(0x425D00))
     private static let fernDark = EditorPalette(
@@ -120,13 +120,13 @@ enum EditorColors: String, CaseIterable, Identifiable {
         comment: hex(0xA7BAAF), heading: hex(0xFFDAD9),
         selection: hex(0x57383F), cursor: hex(0xFD99D3))
 
-    // Sage: greys of sage and a mint white: blue commands, green environments, terracotta
-    // maths on mint; the dark variant sets sky blue, mint and terracotta on deep moss (mint,
+    // Sage: greys of sage and a mint white: blue commands, teal-green environments (a step
+    // off the mint paper), terracotta maths on mint; the dark variant sets sky blue, mint and terracotta on deep moss (mint,
     // a step off the moss's green).
     private static let sageLight = EditorPalette(
         name: "sage-light", isDark: false,
         background: hex(0xEBF8EA), text: hex(0x253221), command: hex(0x0E6BCB),
-        environment: hex(0x266C13), math: hex(0xCE2B1C), brace: hex(0x64755E),
+        environment: hex(0x0D6A58), math: hex(0xCE2B1C), brace: hex(0x64755E),
         comment: hex(0x677362), heading: hex(0x16270E),
         selection: hex(0xC8DFC7), cursor: hex(0x345D21))
     private static let sageDark = EditorPalette(

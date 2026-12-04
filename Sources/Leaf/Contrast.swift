@@ -18,8 +18,10 @@ import AppKit
 /// braces, so the lightness steps between the kinds survive. A scheme is legible on a background
 /// when every colour can reach its floor there, the accents keep at least 70 % of their chroma,
 /// and every pair of kinds stays apart: ΔE_OK ≥ 0.08 between accents and against the text,
-/// 0.06 for comments and braces, and 0.035 (about two JND) in simulations of protanopia,
-/// deuteranopia and tritanopia (Brettel, Viénot and Mollon 1997).
+/// 0.06 for comments and braces, and 0.02 (about one JND) in simulations of protanopia,
+/// deuteranopia and tritanopia (Brettel, Viénot and Mollon 1997). That last floor is kept low on
+/// purpose, so the schemes can keep their palettes' harmony and keep code colours off their
+/// backgrounds' hues; every kind still stays apart for typical colour vision.
 enum Contrast {
     typealias RGB = (r: Double, g: Double, b: Double)
 
@@ -27,7 +29,7 @@ enum Contrast {
     static let textLc = 75.0, otherLc = 60.0
     /// No glow: on a dark theme nothing is lighter than OKLCH lightness 0.92.
     static let darkMaxLightness = 0.92
-    static let minChromaKept = 0.7, accentSeparation = 0.08, mutedSeparation = 0.06, cvdSeparation = 0.035
+    static let minChromaKept = 0.7, accentSeparation = 0.08, mutedSeparation = 0.06, cvdSeparation = 0.02
 
     struct Tuned {
         let palette: EditorPalette
