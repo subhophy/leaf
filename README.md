@@ -42,7 +42,8 @@
   Picnic, Fern, Blossom, Sage), with vivid LaTeX highlighting: commands, environments and maths each in
   their own hue. Every scheme is checked for contrast (WCAG 2 and APCA) and for color blindness on every
   background, and on a see‑through window Leaf measures what is really behind it and offers only the
-  schemes that stay readable there (see [Colors](#colors)). Editor font and size are yours to pick.
+  schemes that stay readable there (see [Colors](#colors)). Editor font and size are yours to pick, and
+  each project window can have its own look.
 - **One window per project.** Each project opens in its own window, with its own editor, PDF, typesetting and
   sync, so several papers stay open side by side without touching each other. Leaf reopens them next time.
 - **Private.** No account, no telemetry. For Overleaf, only the session cookie is kept, in your Keychain.
@@ -136,13 +137,18 @@ existing Overleaf project in *Sync Settings…*; Leaf then asks about every file
 | ⌘‑click | Jump between source and PDF (either direction) |
 | ⌘F · ⌘/ | Find & replace · comment or uncomment lines |
 | ⇧⌘S | Sync now |
-| ⌘+ ⌘− ⌘0 · ⌥⌘T · ⌘, | Text size · light/dark · settings (theme, colors, background, font) |
+| ⌘+ ⌘− ⌘0 · ⌥⌘T | Text size · light/dark, for the front window |
+| ⌘, | Settings: the look every window starts with (theme, colors, background, font) |
 
 Opening or creating a project gives it a new window (an empty window takes it instead); opening one that's
 already open brings its window to the front. Right‑click (two‑finger tap) the file name in the title bar for
-*Show in Finder*, *Copy Path* and *Open Project Folder*; ⌘‑click it for the folder path.
+*Show in Finder*, *Copy Path* and *Open Project Folder*; ⌘‑click it for the folder path. The title bar sits over
+the editor only, with the sync status, the window's settings (the sliders) and Typeset; the PDF runs to the
+window's top edge. A look chosen in a window's settings stays with that project; what it never changed
+follows Settings (⌘,). *Open from Overleaf* on a project already on your Mac opens that folder rather than
+downloading it again.
 
-Right‑click a `.tex` file in the sidebar to make it the main file. Sync is set up in the toolbar's sync menu
+Right‑click a `.tex` file in the sidebar to make it the main file. Sync is set up in the title bar's sync menu
 (*Sync Settings…*); without it Leaf is a purely local editor.
 
 ## How sync works
