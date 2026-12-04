@@ -16,8 +16,8 @@
 </p>
 <p align="center">
   <img src="docs/screenshots/blossom-dark-frosted.png" width="32%" alt="Leaf with LaTeX source on the left and the typeset PDF on the right: Blossom colors, dark theme, frosted background, Source Code Pro">
-  <img src="docs/screenshots/picnic-light-clear.png" width="32%" alt="Leaf with LaTeX source on the left and the typeset PDF on the right: Picnic colors, light theme, clear see-through background, SF Mono">
-  <img src="docs/screenshots/sage-dark-light.png" width="32%" alt="Leaf with LaTeX source on the left and the typeset PDF on the right: Sage colors, dark theme, light see-through background, Menlo">
+  <img src="docs/screenshots/picnic-light-light.png" width="32%" alt="Leaf with LaTeX source on the left and the typeset PDF on the right: Picnic colors, light theme, light see-through background, SF Mono">
+  <img src="docs/screenshots/sage-dark-frosted.png" width="32%" alt="Leaf with LaTeX source on the left and the typeset PDF on the right: Sage colors, dark theme, frosted background, Menlo">
 </p>
 <p align="center"><sub>Color schemes in light and dark, on opaque, frosted and see-through windows, with a choice of fonts.</sub></p>
 
