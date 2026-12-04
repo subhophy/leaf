@@ -5,13 +5,21 @@ import SwiftUI
 /// 10 pt strip that neither pane covers (so the resize cursor appears reliably over it; with
 /// SwiftUI's HSplitView the 1 pt divider shares its edge with the text view's and PDF view's own
 /// cursors), and it reaches 2 pt further into each pane. While the pointer is over it, and while
-/// it is dragged, the line turns into a soft bar in the accent colour, below the title bar.
+/// it is dragged, the line turns into a soft bar in the accent colour, the window's full height.
 final class LeafSplitView: NSSplitView {
     override var dividerThickness: CGFloat { 10 }
 
     /// The pointer is over the divider, or the divider is being dragged.
-    private var hovering = false { didSet { if hovering != oldValue { setNeedsDisplay(dividerRect) } } }
-    private var dragging = false { didSet { if dragging != oldValue { setNeedsDisplay(dividerRect) } } }
+    private var hovering = false { didSet { if hovering != oldValue { highlightChanged() } } }
+    private var dragging = false { didSet { if dragging != oldValue { highlightChanged() } } }
+
+    /// The opacity of the accent bar, or nil while the divider shows as a hairline.
+    var highlight: CGFloat? { dragging ? 0.9 : hovering ? 0.55 : nil }
+
+    private func highlightChanged() {
+        setNeedsDisplay(dividerRect)
+        titlebarLine?.needsDisplay = true
+    }
     private var tracking: NSTrackingArea?
     /// Draws the line on through the title bar, above the dimming there (`TitlebarDragArea`).
     weak var titlebarLine: NSView?
@@ -37,23 +45,21 @@ final class LeafSplitView: NSSplitView {
     override func drawDivider(in rect: NSRect) {
         // Nothing behind the strip: the panes share one background, drawn behind the split view.
         let scale = window?.backingScaleFactor ?? 2
-        guard hovering || dragging else {
+        guard let alpha = highlight else {
             NSColor.separatorColor.setFill()
             NSRect(x: rect.midX - 0.5 / scale, y: rect.minY, width: 1 / scale, height: rect.height).fill()
             return
         }
-        // Below the title bar and clear of the window's bottom edge, so the bar never touches the
-        // window's border or its rounded corners.
-        var top = rect.maxY, bottom = rect.minY + 8
+        // From the window's bottom edge up to the title bar. Through the title bar the bar is
+        // drawn by `TitlebarDragArea`, above the dimming there, so it runs on to the top edge
+        // at the same strength.
+        var lo = rect.minY, hi = rect.maxY
         if let w = window {
             let barBottom = convert(NSPoint(x: 0, y: w.contentLayoutRect.maxY), from: nil).y
-            if isFlipped { bottom = max(rect.minY, barBottom) + 8; top = rect.maxY - 8 }
-            else { top = min(rect.maxY, barBottom) - 8 }
+            if isFlipped { lo = max(lo, barBottom) } else { hi = min(hi, barBottom) }
         }
-        let lo = min(bottom, top), hi = max(bottom, top)
-        let bar = NSRect(x: rect.midX - 1.5, y: lo, width: 3, height: max(0, hi - lo))
-        NSColor.controlAccentColor.withAlphaComponent(dragging ? 0.9 : 0.55).setFill()
-        NSBezierPath(roundedRect: bar, xRadius: 1.5, yRadius: 1.5).fill()
+        NSColor.controlAccentColor.withAlphaComponent(alpha).setFill()
+        NSRect(x: rect.midX - 1.5, y: lo, width: 3, height: max(0, hi - lo)).fill()
     }
 
     override func updateTrackingAreas() {
@@ -160,7 +166,8 @@ struct SplitPane<Left: View, Right: View>: NSViewRepresentable {
 /// double-click action (zoom or minimise, from System Settings ▸ Desktop & Dock).
 /// Clicks below the title bar pass straight through. It also carries the pane divider's line
 /// on up through the title bar to the window's top edge: drawn here, above the dimming of the
-/// panes' content there, it stays a full hairline. Dragging in the bar still moves the window.
+/// panes' content there, it stays a full hairline (or the full accent bar while the divider is
+/// hovered or dragged). Dragging in the bar still moves the window.
 struct TitlebarDragArea: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView { DragView() }
     func updateNSView(_ v: NSView, context: Context) {}
@@ -190,9 +197,16 @@ struct TitlebarDragArea: NSViewRepresentable {
             let x = convert(NSPoint(x: mid, y: split.bounds.midY), from: split).x
             let barBottom = convert(NSPoint(x: 0, y: w.contentLayoutRect.maxY), from: nil).y
             let top = isFlipped ? bounds.minY : bounds.maxY
-            let scale = w.backingScaleFactor
-            NSColor.separatorColor.setFill()
-            NSRect(x: x - 0.5 / scale, y: min(top, barBottom), width: 1 / scale, height: abs(top - barBottom)).fill()
+            let lo = min(top, barBottom), height = abs(top - barBottom)
+            if let alpha = split.highlight {
+                // The divider's accent bar, carried on to the top edge (see `drawDivider`).
+                NSColor.controlAccentColor.withAlphaComponent(alpha).setFill()
+                NSRect(x: x - 1.5, y: lo, width: 3, height: height).fill()
+            } else {
+                let scale = w.backingScaleFactor
+                NSColor.separatorColor.setFill()
+                NSRect(x: x - 0.5 / scale, y: lo, width: 1 / scale, height: height).fill()
+            }
         }
 
         private static func find(in v: NSView?) -> LeafSplitView? {
