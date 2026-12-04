@@ -34,6 +34,9 @@ final class LeafSplitView: NSSplitView {
     }
 
     override func drawDivider(in rect: NSRect) {
+        // AppKit still asks for the divider of a hidden pane, as a zero-width rect at the edge;
+        // the line would show there, so with one pane there is none.
+        guard rect.width > 0, dividerRect != .zero else { return }
         // Nothing behind the strip: the panes share one background, drawn behind the split view.
         // Only the editor is dimmed under the title bar, so the line runs edge to edge as it is.
         drawLine(x: rect.midX, from: rect.minY, to: rect.maxY)
@@ -156,6 +159,7 @@ struct SplitPane<Left: View, Right: View>: NSViewRepresentable {
         r.isHidden = !right
         split.adjustSubviews()
         split.updateTrackingAreas()
+        split.needsDisplay = true                       // drop or redraw the divider's line
         if left && right {
             let position = c.position
             DispatchQueue.main.async {
