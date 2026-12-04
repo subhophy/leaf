@@ -119,7 +119,7 @@ final class LeafTextView: NSTextView {
     }
 }
 
-/// Plain text editor for SwiftUI, with LaTeX highlighting and no "smart" substitutions.
+/// Plain text editor for SwiftUI, with LaTeX (and BibTeX) highlighting and no "smart" substitutions.
 struct EditorView: NSViewRepresentable {
     /// The text to show when `revision` changes; edits go back through `onEdit`.
     var text: String
@@ -196,7 +196,7 @@ struct EditorView: NSViewRepresentable {
         guard let tv = scroll.documentView as? LeafTextView else { return }
         tv.onCommandClick = onCommandClick
         let c = context.coordinator
-        if revision != c.revision {                    // Leaf replaced the text (another file, a pull…)
+        if revision != c.revision || document != c.document {   // another file, or new text (a pull…)
             let sameFile = document == c.document
             let place = sameFile ? c.place(in: tv, scroll) : nil
             let caret = tv.selectedRange()
@@ -223,7 +223,7 @@ struct EditorView: NSViewRepresentable {
 
     final class Coordinator: NSObject, NSTextViewDelegate, NSTextStorageDelegate {
         var parent: EditorView
-        let highlighter = LaTeXHighlighter()
+        let highlighter = SyntaxHighlighter()
         private var appliedKey = ""
         /// The store's text revision the view shows, and the file it belongs to.
         var revision = -1
@@ -318,6 +318,7 @@ struct EditorView: NSViewRepresentable {
         func rehighlight(_ tv: NSTextView) {
             guard let storage = tv.textStorage else { return }
             pending = nil
+            highlighter.syntax = Syntax(document)
             highlighter.paragraphStyle = tv.defaultParagraphStyle ?? .default
             highlighter.highlight(storage)
         }

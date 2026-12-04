@@ -37,7 +37,7 @@
 - **Precise source ⇄ PDF jumps.** ⌘‑click either side to land on the exact line, even inside `align`
   environments and beamer frames, where SyncTeX alone only knows the `\end` line.
 - **Typesets locally** with `latexmk` (pdfLaTeX, XeLaTeX or LuaLaTeX); errors jump to their line.
-- **Native and minimal.** AppKit editing with LaTeX highlighting, the standard find bar, and a PDF preview
+- **Native and minimal.** AppKit editing with LaTeX and BibTeX highlighting, the standard find bar, and a PDF preview
   that keeps your page and zoom across rebuilds.
 - **Your look.** Light or dark; opaque, frosted or see‑through windows; seven color schemes and a choice of
   fonts. Each project window can have its own look.
@@ -169,7 +169,7 @@ let more of the desktop through, so they look best over a calm wallpaper in the 
 |---|---|
 | App, windows, menus | `LeafApp.swift`, `Projects.swift`, `WindowHooks.swift`, `ContentView.swift`, `TitlebarHost.swift`, `SplitPane.swift`, `Bench.swift` |
 | Look and colors | `EditorAppearance.swift`, `ColorSchemes.swift`, `Contrast.swift` |
-| Editor | `EditorView.swift`, `LaTeXHighlighter.swift` |
+| Editor | `EditorView.swift`, `SyntaxHighlighter.swift` |
 | Typesetting, PDF | `Compiler.swift`, `PDFPreview.swift`, `PDFWindow.swift`, `Shell.swift` |
 | Source ⇄ PDF | `SyncTeX.swift`, `LayoutAlign.swift`, `LayoutPage.swift`, `PDFStreamOrder.swift` (benchmark: `scripts/syncbench`) |
 | Project state | `ProjectStore.swift`, `FileNode.swift` |
