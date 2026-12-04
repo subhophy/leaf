@@ -47,9 +47,9 @@
 - **Themes and colors.** Light, dark or matching the system; four window backgrounds, from opaque through
   frosted and light to clear; and seven color schemes, each in a light and a dark version (Classic, Seaside,
   Coral, Picnic, Fern, Blossom, Sage), with vivid LaTeX highlighting: commands, environments and maths each in
-  their own hue. Every scheme is checked for contrast (WCAG 2 and APCA) and for color blindness on every
-  background, and on a see‑through window Leaf measures what is really behind it and offers only the
-  schemes that stay readable there (see [Colors](#colors)). Editor font and size are yours to pick, and
+  their own hue. Every scheme is made to stay easy to read on every background, and on a see‑through
+  window Leaf looks at what is really behind it and offers only the schemes that stay readable there (see
+  [Colors](#colors)). Editor font and size are yours to pick, and
   each project window can have its own look.
 - **One window per project.** Each project opens in its own window, with its own editor, PDF, typesetting and
   sync, so several papers stay open side by side without touching each other. Leaf reopens them next time.
@@ -185,30 +185,35 @@ Deleting files on Overleaf isn't supported yet.
 
 ## Colors
 
-Classic sets the colors most code editors use by default on plain white or charcoal, with no tint. Six
-more schemes, each light and dark, are built around a palette of four colors: Seaside (cream, sage
-mint, dusty blue, orange), Coral (dark teal, coral, peach, sage teal), Picnic (tomato red, peach, cream,
-lime), Fern (navy, slate, pale greens), Blossom (pinks, cream, apricot) and Sage (sage greens, mint white).
-The palette gives the background, text and selection, and the hues of the three accents: commands,
-environment names and maths, each kind its own hue, with braces and comments muted.
+**Classic** uses the plain colors most code editors start with, on white or charcoal paper. The other six
+schemes each grow out of a small palette, in a light and a dark version:
 
-- **Vivid but legible.** Light themes set dark, saturated colors on a light page; dark themes light, pastel
-  ones on a dark page. Body text needs at least 7:1 (WCAG 2) and APCA Lc 75; everything else, comments
-  included, 4.5:1 and Lc 60. Within that, accents are near the most colorful sRGB allows at their lightness.
-- **Apart, and off the page's hue.** Every pair of kinds stays at least ΔE_OK 0.08 apart (0.06 for
-  comments and braces), and accents keep off the background's own hue where the palette allows. For color
-  blindness the floor is lower, ΔE_OK 0.02 in Brettel–Viénot–Mollon simulations, so the palettes keep their harmony.
-- **No glow.** In dark themes no color is lighter than about #E6E6E6 or very saturated, and light text is
-  drawn without font smoothing, so letters don't seem to glow on a dark or see‑through pane.
+- **Seaside:** cream, mint, dusty blue and orange
+- **Coral:** dark teal, coral, peach and sage
+- **Picnic:** tomato red, peach, cream and lime
+- **Fern:** navy, slate and pale greens
+- **Blossom:** pinks, cream and apricot
+- **Sage:** sage greens and mint white
 
-On a see‑through background the colors are checked against what shows through: *Frosted* against any
-desktop, *Light* and *Clear* against what is actually behind the window, measured with the Screen Recording
-permission (macOS asks once; Leaf takes only a small blurred image of that area, reduces it at once to its
-darkest and lightest colors, and keeps or sends nothing). Where a color falls short, the accents darken or
-lighten together, keeping their hue. A scheme that would lose too much color or contrast isn't offered: the
-Colors menu lists only the schemes that stay legible there, and the one you picked comes back when it fits
-again. Without the permission, Light and Clear would have to hold over any desktop, which no colors can, so
-they aren't offered.
+The palette sets the page, the text and the selection, and the three colors that pick out commands,
+environment names and maths. Braces and comments are drawn in quieter tones, so the LaTeX reads at a glance
+without shouting.
+
+- **Bright, yet easy to read.** Light themes use rich, darker colors on a light page; dark themes use soft,
+  lighter ones on a dark page. Every color stands well clear of the background and meets the usual
+  readability guidelines, the main text with extra margin, so a long session stays easy on the eyes.
+- **Easy to tell apart.** Commands, environments and maths always look clearly different, and none of them blends into
+  the page. The palettes stay in harmony rather than chasing every extreme, so a few pairs may be closer
+  for some kinds of color blindness.
+- **No glare in the dark.** Dark themes avoid stark white and neon colors, so letters don't seem to glow.
+
+**See‑through windows.** On *Frosted*, the colors are chosen to read well over any desktop. On *Light* and
+*Clear*, Leaf checks what is actually behind the window, so it needs the Screen Recording permission
+(macOS asks once). It only looks at a small, blurred patch behind the window, keeps just its darkest and
+lightest shade, and never stores or sends anything. If the colors would get hard to read there, Leaf
+adjusts them slightly, or hides that scheme from the Colors menu until the background suits it again; your
+choice is remembered. Without the permission, Light and Clear aren't offered, since no colors can stay
+readable over every possible desktop that see‑through.
 
 ## Code map
 
