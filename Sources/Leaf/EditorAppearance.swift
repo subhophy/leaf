@@ -630,7 +630,7 @@ struct SettingsView: View {
                 ForEach(EditorThemeChoice.allCases) { Text($0.label).tag($0) }
             }
             LookControls.colorsPicker(settings)
-            LookControls.backgroundPicker(settings)
+            LookControls.backgroundPicker(settings, explained: true)
             Picker("View", selection: settings.layout) {
                 ForEach(PaneLayout.allCases) { Text($0.label).tag($0) }
             }
@@ -663,7 +663,8 @@ struct SettingsView: View {
     }
 }
 
-/// The background control, the same in the toolbar menu and in Settings.
+/// The colour and background controls, the same in the title bar menu and in Settings. Only
+/// Settings explains why a background is unavailable; the menu stays a plain list.
 enum LookControls {
     @ViewBuilder static func colorsPicker(_ settings: LookSettings) -> some View {
         Picker("Colors", selection: settings.colors) {
@@ -671,12 +672,12 @@ enum LookControls {
         }
     }
 
-    @ViewBuilder static func backgroundPicker(_ settings: LookSettings) -> some View {
+    @ViewBuilder static func backgroundPicker(_ settings: LookSettings, explained: Bool = false) -> some View {
         Picker("Background", selection: settings.background) {
             ForEach(settings.offeredBackgrounds) { Text($0.label).tag($0) }
         }
         .disabled(settings.look.overridden)
-        if let note = settings.overrideNote ?? settings.backgroundNote {
+        if explained, let note = settings.overrideNote ?? settings.backgroundNote {
             Text(note).font(.caption).foregroundStyle(.secondary)
         }
     }

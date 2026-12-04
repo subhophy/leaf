@@ -6,10 +6,11 @@ import SwiftUI
 ///
 /// Controls drawn by the content under a see-through title bar get their clicks only after the
 /// title bar (and the toolbar in it) has decided the click isn't the start of a window drag, so
-/// some clicks were lost to a drag and the rest felt late. Inside the title bar view they are
-/// hit first, like the window buttons: every click lands at once, also the first click in an
-/// inactive window. In full screen the title bar lives in a window of its own that slides in,
-/// so there the controls stay in the content.
+/// some clicks were lost to a drag and the rest felt late. Inside the title bar view, above the
+/// toolbar, they are hit first, like the window buttons: every click lands at once, also the
+/// first click in an inactive window. AppKit rebuilds and re-stacks the title bar as the window
+/// is set up, so before each click the controls are put back on top if needed. In full screen
+/// the title bar is a strip in a window of its own, and the controls go there.
 ///
 /// This view itself takes no clicks: the area around the controls still moves the window.
 struct TitlebarHost<Content: View>: NSViewRepresentable {
@@ -29,6 +30,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
     final class Anchor: NSView {
         let host = Host(rootView: AnyView(EmptyView()))
         private var tokens: [NSObjectProtocol] = []
+        private var monitor: Any?
 
         override init(frame: NSRect) {
             super.init(frame: frame)
@@ -44,9 +46,18 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            tokens.forEach(NotificationCenter.default.removeObserver)
-            tokens = []
+            stopObserving()
             guard let w = window else { host.removeFromSuperview(); return }
+            // Before a click is dispatched (and so hit-tested), make sure the controls are still
+            // in the current title bar and on top of it.
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] e in
+                MainActor.assumeIsolated {
+                    if let self, let ew = e.window, ew === self.window || ew === self.host.window {
+                        self.ensureOnTop()
+                    }
+                }
+                return e
+            }
             let nc = NotificationCenter.default
             for name in [NSWindow.didResizeNotification, NSWindow.didEnterFullScreenNotification,
                          NSWindow.didExitFullScreenNotification] {
@@ -69,28 +80,56 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         override func setFrameOrigin(_ p: NSPoint) { super.setFrameOrigin(p); place() }
         override func layout() { super.layout(); place() }
 
-        func detach() {
+        private func stopObserving() {
             tokens.forEach(NotificationCenter.default.removeObserver)
             tokens = []
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+        }
+
+        func detach() {
+            stopObserving()
             host.removeFromSuperview()
         }
 
-        /// Moves the controls to the title bar view (or here, in full screen) over this view's
-        /// trailing end.
+        deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
+
+        /// The window's title bar view: in its own title bar, or in full screen in the strip
+        /// window that holds it.
+        private var titlebarView: NSView? {
+            guard let bar = window?.standardWindowButton(.closeButton)?.superview, bar.window != nil else { return nil }
+            return bar
+        }
+
+        /// Re-places the controls if the title bar was rebuilt, or lifts them back on top if
+        /// something was stacked over them.
+        func ensureOnTop() {
+            let parent = titlebarView ?? self
+            guard host.superview === parent else { place(); return }
+            if parent.subviews.last !== host { parent.addSubview(host, positioned: .above, relativeTo: nil) }
+        }
+
+        /// Moves the controls into the title bar view (or here, when there is none) over this
+        /// view's trailing end.
         func place() {
             guard let w = window, !isHiddenOrHasHiddenAncestor, bounds.width > 0 else {
                 host.removeFromSuperview(); return
             }
             let size = host.fittingSize
-            let bar = w.standardWindowButton(.closeButton)?.superview
-            let parent: NSView = (bar?.window === w && !w.styleMask.contains(.fullScreen)) ? bar! : self
-            if host.superview !== parent {
+            let parent = titlebarView ?? self
+            if host.superview !== parent || parent.subviews.last !== host {
                 host.removeFromSuperview()
-                parent.addSubview(host)         // last, so above the toolbar in the title bar
+                parent.addSubview(host, positioned: .above, relativeTo: nil)
             }
             let mine = NSRect(x: bounds.maxX - size.width, y: bounds.midY - size.height / 2,
                               width: size.width, height: size.height)
-            let r = parent === self ? mine : parent.convert(convert(mine, to: nil), from: nil)
+            var r = mine
+            if parent !== self, let pw = parent.window {
+                // Through the screen, as in full screen the title bar is in another window.
+                let onScreen = w.convertToScreen(convert(mine, to: nil))
+                r = parent.convert(pw.convertFromScreen(onScreen), from: nil)
+                r.origin.y = parent.bounds.midY - size.height / 2       // centred in the bar itself
+            }
             let rounded = r.integral
             if host.frame != rounded { host.frame = rounded }
         }

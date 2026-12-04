@@ -152,7 +152,8 @@ Opening or creating a project gives it a new window (an empty window takes it in
 already open brings its window to the front. Right‑click (two‑finger tap) the file name in the title bar for
 *Show in Finder*, *Copy Path* and *Open Project Folder*; ⌘‑click it for the folder path. The title bar sits over
 the editor only, with the sync status, the window's settings (the sliders) and Typeset; the PDF runs to the
-window's top edge. A look chosen in a window's settings stays with that project; what it never changed
+window's top edge. *PDF only* looks just like the PDF's own window in *separate windows*: the PDF under a plain
+title bar, with the menus and shortcuts for everything else. A look chosen in a window's settings stays with that project; what it never changed
 follows Settings (⌘,). *Open from Overleaf* on a project already on your Mac opens that folder rather than
 downloading it again.
 

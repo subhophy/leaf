@@ -31,7 +31,10 @@ struct ContentView: View {
     private var workspace: some View {
         let look = settings.look
         let layout = settings.prefs.layout
-        return NavigationSplitView(columnVisibility: $columns) {
+        // PDF Only looks exactly like the PDF's own window (see `PDFWindow`): no sidebar, no
+        // toolbar, the PDF's name as the title and a plain title bar with no controls.
+        let pdfOnly = layout == .pdf
+        return NavigationSplitView(columnVisibility: pdfOnly ? .constant(.detailOnly) : $columns) {
             FileSidebar()
                 .navigationSplitViewColumnWidth(min: 180, ideal: 220, max: 320)
         } detail: {
@@ -85,7 +88,7 @@ struct ContentView: View {
                     .animation(.easeInOut(duration: 0.2), value: store.statusMessage)
                     .ignoresSafeArea(.container, edges: .top)
                     .modifier(TitlebarFade(enabled: layout == .pdf))
-                    .overlay(alignment: .top) { if layout == .pdf { titlebar } }
+                    .overlay(alignment: .top) { if layout == .pdf { plainTitlebar } }
                     .environmentObject(store)
             }
             .ignoresSafeArea(.container, edges: .top)
@@ -95,10 +98,12 @@ struct ContentView: View {
             .background { PaneBackground(look: look).ignoresSafeArea() }
         }
         .transparentToolbar()
+        .toolbar(pdfOnly ? .hidden : .automatic, for: .windowToolbar)
         .background(TitlebarClear())
         .background(TitlebarHeight(height: $bar))
-        .navigationTitle(store.selection?.lastPathComponent ?? store.root?.lastPathComponent ?? "Leaf")
-        .navigationSubtitle(store.dirty ? "Edited" : "")
+        .navigationTitle(pdfOnly ? (store.pdfURL?.lastPathComponent ?? store.root?.lastPathComponent ?? "PDF")
+                                 : (store.selection?.lastPathComponent ?? store.root?.lastPathComponent ?? "Leaf"))
+        .navigationSubtitle(!pdfOnly && store.dirty ? "Edited" : "")
         .onChange(of: columns) { _, c in UserDefaults.standard.set(c != .detailOnly, forKey: "sidebarShown") }
         // Separate Windows: the PDF gets its own window, opened now and closed with the layout.
         .onChange(of: layout, initial: true) { _, l in
@@ -108,7 +113,15 @@ struct ContentView: View {
         .sheet(isPresented: $store.showConflicts) { ConflictSheet(sync: store.sync).environmentObject(store) }
     }
 
-    /// The title bar's controls, over whichever pane is under the title bar. They live in the
+    /// The title bar in PDF Only, as on the PDF's own window: it moves the window, nothing more.
+    private var plainTitlebar: some View {
+        Color.clear
+            .frame(height: max(bar, 28))
+            .background(TitlebarDragArea())
+            .ignoresSafeArea(.container, edges: .top)
+    }
+
+    /// The title bar's controls, over the editor. They live in the
     /// window's title bar view itself (see `TitlebarHost`), so every click reaches them at once.
     private var titlebar: some View {
         TitlebarHost {
