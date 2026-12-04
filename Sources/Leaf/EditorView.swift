@@ -106,6 +106,35 @@ final class LeafTextView: NSTextView {
         }
     }
 
+    /// Follows the caret (or a found match) at once, by the least scroll that puts its line fully
+    /// in view, clear of the title bar. AppKit animates this scroll, and a held arrow key restarted
+    /// the animation on every repeat: the view lagged behind the caret, then sprang after it.
+    override func scrollRangeToVisible(_ range: NSRange) {
+        guard let lm = layoutManager, let tc = textContainer, let sv = enclosingScrollView else {
+            return super.scrollRangeToVisible(range)
+        }
+        let n = (string as NSString).length
+        var r: NSRect
+        if range.location >= n && !lm.extraLineFragmentRect.isEmpty {
+            r = lm.extraLineFragmentRect                    // the caret on the empty last line
+        } else {
+            let chars = NSRange(location: min(range.location, max(n - 1, 0)), length: max(range.length, 1))
+            r = lm.boundingRect(forGlyphRange: lm.glyphRange(forCharacterRange: chars, actualCharacterRange: nil), in: tc)
+            if range.length == 0 {                          // a caret: its whole line
+                r = lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: chars.location), effectiveRange: nil)
+            }
+        }
+        r = r.offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
+        let clip = sv.contentView
+        var b = clip.bounds
+        let top = b.minY + sv.contentInsets.top, bottom = b.maxY - sv.contentInsets.bottom
+        if r.maxY > bottom { b.origin.y += min(r.maxY - bottom, r.minY - top) }
+        else if r.minY < top { b.origin.y -= top - r.minY }
+        else { return }
+        clip.scroll(to: clip.constrainBoundsRect(b).origin)
+        sv.reflectScrolledClipView(clip)
+    }
+
     override func mouseDown(with event: NSEvent) {
         guard event.modifierFlags.contains(.command), let onCommandClick else {
             super.mouseDown(with: event); return
@@ -146,7 +175,12 @@ struct EditorView: NSViewRepresentable {
         scroll.borderType = .noBorder
 
         let size = scroll.contentSize
-        let tv = LeafTextView(frame: NSRect(origin: .zero, size: size))
+        // TextKit 1, laid out in full: every line's height is known, so the view scrolls by exactly
+        // the lines the caret moves (TextKit 2 estimates the lines it hasn't laid out yet, and
+        // corrects them as they come into view, so holding ↓ made the text jump). Leaf also
+        // measures lines through the layout manager, which would switch TextKit 2 off anyway.
+        let tv = LeafTextView(usingTextLayoutManager: false)
+        tv.frame = NSRect(origin: .zero, size: size)
         tv.minSize = .zero
         tv.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
         tv.isVerticallyResizable = true
