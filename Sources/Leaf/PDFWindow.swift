@@ -53,6 +53,8 @@ private struct PDFWindowContent: View {
             .frame(minWidth: 360, minHeight: 400)
             .background(WindowClearBackground(look: look, prefs: settings.prefs, measure: false))
             .background(PDFWindowHooks(store: store))
+            // As on the project window: without it SwiftUI keeps this title bar solid.
+            .transparentToolbar()
             .background(TitlebarClear())
             .background(TitlebarHeight(height: $bar))
             .preferredColorScheme(look.colorScheme)
@@ -78,8 +80,10 @@ private struct PDFWindowHooks: NSViewRepresentable {
             w.isRestorable = false                      // Leaf reopens it itself, from the layout
             store.pdfWindow = w
             if store.refocusEditorAfterPDFWindow {
+                // Typing goes on in the editor, with the PDF window in front of it, in view.
                 store.refocusEditorAfterPDFWindow = false
-                store.window?.makeKeyAndOrderFront(nil)
+                w.orderFront(nil)
+                store.window?.makeKey()
             }
             if let root = store.root, Projects.remembersLast {
                 let name = "PDF " + Projects.key(root)
