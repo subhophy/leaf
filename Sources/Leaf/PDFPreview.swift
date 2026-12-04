@@ -65,10 +65,39 @@ final class LeafPDFView: PDFView {
     override func layout() {
         super.layout()
         fitUnderTitlebar()
+        if holdingTop { scrollToTop() }
     }
 
-    func fitUnderTitlebar() { scrollView?.fitUnderTitlebar(self, underBar: underTitlebar, edgeGap: 6) }
+    func fitUnderTitlebar() { scrollView?.fitUnderTitlebar(self, underBar: underTitlebar) }
     func scrollToTop() { scrollView?.scrollToTop() }
+
+    // MARK: Reading position
+
+    // When the pages are laid out again (the view resized, which in fit-to-width mode rescales
+    // them, or a new PDF), PDFKit keeps the point at the view's top edge where it was, as in
+    // Preview. A reader at the top is the one exception: that point lies in the margin above the
+    // first page, which scales with the zoom, so the page would drift. That reader stays at the
+    // top instead, through the layout and PDFKit's own deferred one.
+
+    private var holdingTop = false
+
+    /// Make `change`, keeping a reader who is at the top there.
+    func keepingTop(_ change: () -> Void) {
+        guard scrollView?.isAtTop ?? true else { return change() }
+        change()
+        scrollToTop()
+        guard !holdingTop else { return }
+        holdingTop = true
+        DispatchQueue.main.async { [weak self] in
+            self?.holdingTop = false
+            self?.scrollToTop()
+        }
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        guard newSize != frame.size else { return super.setFrameSize(newSize) }
+        keepingTop { super.setFrameSize(newSize) }
+    }
 
     /// Scroll so that point `p` on `page` sits `fromTop` points below this view's top edge, as far
     /// as the document's ends allow. Unlike `go(to:)`, this means the same thing however PDFKit
@@ -135,7 +164,8 @@ struct PDFPreview: NSViewRepresentable {
         // Remember where the reader was: the page point at the view's top-left corner, taken from
         // the page actually under that corner (`currentPage` and `currentDestination` can name
         // different pages), and the zoom. Restore it after the new document is laid out, and once
-        // more on the next turn of the run loop, after PDFKit's own deferred layout.
+        // more on the next turn of the run loop, after PDFKit's own deferred layout. A reader at
+        // the top (and a first PDF) stays at the top.
         let corner = NSPoint(x: v.bounds.minX + 1, y: v.isFlipped ? v.bounds.minY + 1 : v.bounds.maxY - 1)
         let oldPage = v.document == nil ? nil : v.page(for: corner, nearest: true)
         let pageIndex = oldPage.flatMap { v.document?.index(for: $0) }
@@ -143,24 +173,22 @@ struct PDFPreview: NSViewRepresentable {
         let wasAutoScaling = v.autoScales
         let scale = v.scaleFactor
 
-        v.document = doc
-        if !wasAutoScaling { v.scaleFactor = scale }
-        v.fitUnderTitlebar()
-        guard let pageIndex, let page = doc.page(at: min(pageIndex, max(doc.pageCount - 1, 0))) else {
-            // A first PDF opens at its top, with the first page's top edge below the title bar.
+        func load() {
+            v.document = doc
+            if !wasAutoScaling { v.scaleFactor = scale }
             v.layoutDocumentView()
-            v.scrollToTop()
-            DispatchQueue.main.async { v.scrollToTop() }
-            return
+        }
+        guard !(v.scrollView?.isAtTop ?? true), let pageIndex, let page = doc.page(at: min(pageIndex, max(doc.pageCount - 1, 0))) else {
+            return v.keepingTop(load)
         }
         let destination = pointOnPage.map { PDFDestination(page: page, at: $0) }
         func restore() {
             if let destination { v.go(to: destination) } else { v.go(to: page) }
             // go(to:) puts the point at the top of the area it thinks is visible; put it back at
-            // the very spot it was (the view's top edge), so a reader at the top stays at the top.
+            // the very spot it was (the view's top edge).
             if let pointOnPage { v.place(pointOnPage, on: page, fromTop: 1) }
         }
-        v.layoutDocumentView()
+        load()
         restore()
         DispatchQueue.main.async(execute: restore)
     }

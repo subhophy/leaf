@@ -3,10 +3,9 @@ import AppKit
 /// The editor's colour schemes, each in a light and a dark variant: Classic, plain white or
 /// charcoal paper with the familiar code-editor colours, and six built from palettes of four
 /// colours each (the backgrounds, text, selections and the hues of the code colours come from
-/// them). The colours below are the Opaque look; `Contrast` adapts them to each background and
-/// decides which schemes stay legible there (`Look.legible`), so the Colors menu offers only
-/// those. Code colours are vivid (near the most colourful sRGB allows at their lightness) and
-/// apart from each other and from the paper's own hue.
+/// them). The colours below are the Opaque look; `Contrast` adapts them to each background.
+/// Code colours are vivid (near the most colourful sRGB allows at their lightness) and apart
+/// from each other and from the paper's own hue.
 enum EditorColors: String, CaseIterable, Identifiable {
     case classic, seaside, coral, picnic, fern, blossom, sage
     var id: String { rawValue }

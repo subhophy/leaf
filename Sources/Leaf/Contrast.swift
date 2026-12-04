@@ -1,6 +1,6 @@
 import AppKit
 
-/// Legible syntax colours on every background, and which schemes stay legible on which.
+/// Legible syntax colours on every background.
 ///
 /// Contrast is measured two ways: as WCAG 2 defines it, (L₁ + 0.05) / (L₂ + 0.05) with L the
 /// relative luminance, and as APCA's lightness contrast Lc (Somers, APCA-W3 0.0.98G-4g, the
@@ -9,19 +9,13 @@ import AppKit
 /// 4.5:1 and Lc 60 (10:1 / Lc 90 and 7:1 / Lc 75 with Increase Contrast).
 ///
 /// A see-through pane shows the theme colour P at opacity α over the blurred desktop D, blended
-/// per channel: α·P + (1 − α)·D. Frosted must hold over any desktop (black and white); Light and
-/// Clear over what is measured behind the window (`Backdrop`), or over any desktop when nothing
-/// could be measured.
+/// per channel: α·P + (1 − α)·D, over each desktop the background must hold over (see
+/// `EditorBackground.desktops`).
 ///
 /// Where a colour falls short it moves only in lightness, in OKLab (Ottosson 2020), keeping hue
 /// and as much chroma as sRGB allows. The three accents move together, and so do comments and
-/// braces, so the lightness steps between the kinds survive. A scheme is legible on a background
-/// when every colour can reach its floor there, the accents keep at least 70 % of their chroma,
-/// and every pair of kinds stays apart: ΔE_OK ≥ 0.08 between accents and against the text,
-/// 0.06 for comments and braces, and 0.02 (about one JND) in simulations of protanopia,
-/// deuteranopia and tritanopia (Brettel, Viénot and Mollon 1997). That last floor is kept low on
-/// purpose, so the schemes can keep their palettes' harmony and keep code colours off their
-/// backgrounds' hues; every kind still stays apart for typical colour vision.
+/// braces, so the lightness steps between the kinds survive. Where no lightness reaches the
+/// floor, the colour goes as far as it can.
 enum Contrast {
     typealias RGB = (r: Double, g: Double, b: Double)
 
@@ -29,21 +23,13 @@ enum Contrast {
     static let textLc = 75.0, otherLc = 60.0
     /// No glow: on a dark theme nothing is lighter than OKLCH lightness 0.92.
     static let darkMaxLightness = 0.92
-    static let minChromaKept = 0.7, accentSeparation = 0.08, mutedSeparation = 0.06, cvdSeparation = 0.02
-
-    struct Tuned {
-        let palette: EditorPalette
-        /// Every colour meets its floor and the kinds stay apart (see above).
-        let legible: Bool
-    }
-
     /// `palette` tuned for a pane of opacity `alpha` (1 = opaque) over each of `desktops` (sRGB).
     /// Results are cached: a look is resolved on every redraw.
-    static func tuned(_ palette: EditorPalette, paneOpacity alpha: Double, desktops: [RGB], raised: Bool) -> Tuned {
+    static func tuned(_ palette: EditorPalette, paneOpacity alpha: Double, desktops: [RGB], raised: Bool) -> EditorPalette {
         let key = Key(name: palette.name, alpha: alpha, raised: raised, desktops: desktops.flatMap { [$0.r, $0.g, $0.b] })
         lock.lock(); defer { lock.unlock() }
         if let t = cache[key] { return t }
-        if cache.count > 512 { cache.removeAll() }      // a new backdrop now and then; keep it bounded
+        if cache.count > 512 { cache.removeAll() }      // keep it bounded
         let dark = palette.isDark
         let bg = srgb(palette.background)
         let panes: [RGB] = alpha >= 1 || desktops.isEmpty ? [bg] : desktops.map { d -> RGB in
@@ -72,10 +58,9 @@ enum Contrast {
             for _ in 0..<26 { let m = (a + b) / 2; if ok(rgb(i, m), w, l) { b = m } else { a = m } }
             return b
         }
-        var legible = true
         func single(_ c: NSColor, _ w: Double, _ l: Double) -> NSColor {
             let i = ink(c)
-            guard let L = need(i, w, l) else { legible = false; return color(rgb(i, extreme), alpha: c.alphaComponent) }
+            guard let L = need(i, w, l) else { return color(rgb(i, extreme), alpha: c.alphaComponent) }
             return L == i.L ? c : color(rgb(i, L), alpha: c.alphaComponent)
         }
         /// Moves the colours together, by the largest step any of them needs.
@@ -83,7 +68,7 @@ enum Contrast {
             let inks = cs.map(ink)
             var shift = 0.0
             for i in inks {
-                guard let L = need(i, w, l) else { legible = false; return cs.map { _ in color(rgb(i, extreme), alpha: 1) } }
+                guard let L = need(i, w, l) else { return cs.map { _ in color(rgb(i, extreme), alpha: 1) } }
                 shift = max(shift, abs(L - i.L))
             }
             return zip(cs, inks).map { c, i in
@@ -101,70 +86,13 @@ enum Contrast {
             name: "\(palette.name)@\(alpha)", isDark: dark, background: palette.background, text: text,
             command: accents[0], environment: accents[1], math: accents[2], brace: muted[1], comment: muted[0],
             heading: heading, selection: palette.selection, cursor: cursor)
-        if legible {
-            let kept = zip([palette.command, palette.environment, palette.math], accents).map { ink($1).C / max(ink($0).C, 1e-6) }
-            legible = kept.min()! >= minChromaKept && separated(p)
-        }
-        let t = Tuned(palette: p, legible: legible)
-        cache[key] = t
-        return t
+        cache[key] = p
+        return p
     }
     private struct Key: Hashable { let name: String, alpha: Double, raised: Bool, desktops: [Double] }
-    private static var cache: [Key: Tuned] = [:]
+    private static var cache: [Key: EditorPalette] = [:]
     static var cacheCount: Int { lock.lock(); defer { lock.unlock() }; return cache.count }
     private static let lock = NSLock()
-
-    /// Every pair of kinds apart, for normal vision and in the three dichromacy simulations
-    /// (comments and braces may look alike; text keeps the wider margin from both).
-    static func separated(_ p: EditorPalette) -> Bool {
-        let kinds: [(String, NSColor)] = [("text", p.text), ("command", p.command), ("environment", p.environment),
-                                          ("math", p.math), ("brace", p.brace), ("comment", p.comment)]
-        let muted: Set = ["brace", "comment"]
-        for a in 0..<kinds.count {
-            for b in (a + 1)..<kinds.count {
-                let (na, ca) = kinds[a], (nb, cb) = kinds[b]
-                if muted.contains(na) && muted.contains(nb) { continue }
-                let x = srgb(ca), y = srgb(cb)
-                let faint = na != "text" && (muted.contains(na) || muted.contains(nb))
-                let need = faint ? mutedSeparation : accentSeparation
-                if deltaE(x, y) < need { return false }
-                for d in Dichromacy.allCases where deltaE(d.simulate(x), d.simulate(y)) < cvdSeparation { return false }
-            }
-        }
-        return true
-    }
-
-    /// Euclidean distance in OKLab; 0.02 is about one just-noticeable difference.
-    static func deltaE(_ x: RGB, _ y: RGB) -> Double {
-        func lab(_ c: RGB) -> (Double, Double, Double) { let (L, C, h) = oklch(c.r, c.g, c.b); return (L, C * cos(h), C * sin(h)) }
-        let (a, b) = (lab(x), lab(y))
-        return ((a.0 - b.0) * (a.0 - b.0) + (a.1 - b.1) * (a.1 - b.1) + (a.2 - b.2) * (a.2 - b.2)).squareRoot()
-    }
-
-    /// Brettel, Viénot and Mollon (1997) dichromacy simulation, with the sRGB matrices and
-    /// separating planes precomputed in libDaltonLens (public domain).
-    enum Dichromacy: CaseIterable {
-        case protan, deutan, tritan
-        private var data: (m1: [Double], m2: [Double], n: [Double]) {
-            switch self {
-            case .protan: return ([0.14980, 1.19548, -0.34528, 0.10764, 0.84864, 0.04372, 0.00384, -0.00540, 1.00156],
-                                  [0.14570, 1.16172, -0.30742, 0.10816, 0.85291, 0.03892, 0.00386, -0.00524, 1.00139],
-                                  [0.00048, 0.00393, -0.00441])
-            case .deutan: return ([0.36477, 0.86381, -0.22858, 0.26294, 0.64245, 0.09462, -0.02006, 0.02728, 0.99278],
-                                  [0.37298, 0.88166, -0.25464, 0.25954, 0.63506, 0.10540, -0.01980, 0.02784, 0.99196],
-                                  [-0.00281, -0.00611, 0.00892])
-            case .tritan: return ([1.01277, 0.13548, -0.14826, -0.01243, 0.86812, 0.14431, 0.07589, 0.80500, 0.11911],
-                                  [0.93678, 0.18979, -0.12657, 0.06154, 0.81526, 0.12320, -0.37562, 1.12767, 0.24796],
-                                  [0.03901, -0.02788, -0.01113])
-            }
-        }
-        func simulate(_ c: RGB) -> RGB {
-            let v = [Contrast.linear(c.r), Contrast.linear(c.g), Contrast.linear(c.b)], d = data
-            let m = v[0] * d.n[0] + v[1] * d.n[1] + v[2] * d.n[2] >= 0 ? d.m1 : d.m2
-            func row(_ i: Int) -> Double { Contrast.encoded(m[3 * i] * v[0] + m[3 * i + 1] * v[1] + m[3 * i + 2] * v[2]) }
-            return (row(0), row(1), row(2))
-        }
-    }
 
     // MARK: Measures
 

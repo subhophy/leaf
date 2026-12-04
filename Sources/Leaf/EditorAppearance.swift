@@ -70,18 +70,17 @@ enum EditorBackground: String, CaseIterable, Identifiable {
         }
     }
 
-    /// The blurred desktops (sRGB) the colours must stay legible over: none when opaque; any
-    /// desktop (black and white) when frosted; on Light and Clear the darkest (light theme) or
-    /// lightest (dark theme) part of what is measured behind the window, or any desktop when
-    /// nothing could be measured.
-    func desktops(dark: Bool, backdrop: Backdrop.Sample?) -> [Contrast.RGB] {
+    /// The blurred desktops (sRGB) the colours are tuned to stay legible over: none when opaque,
+    /// any desktop (black and white) when frosted. Light and Clear let so much through that no
+    /// colours hold over every desktop, so there they are tuned for a desktop in the theme's own
+    /// tone (dark behind a dark theme, light behind a light one) and keep their design; how well
+    /// they read then depends on what is behind the window, which is the user's to choose.
+    func desktops(dark: Bool) -> [Contrast.RGB] {
         func grey(_ d: Double) -> Contrast.RGB { (d, d, d) }
         switch self {
         case .opaque: return []
         case .frosted: return [grey(0), grey(1)]
-        case .light, .clear:
-            if let b = backdrop { return [dark ? b.lightest : b.darkest] }
-            return [grey(0), grey(1)]
+        case .light, .clear: return [grey(dark ? 0 : 1)]
         }
     }
 }
@@ -99,9 +98,6 @@ struct Look: Equatable {
     let overridden: Bool
     /// How much of the theme colour covers the blurred desktop in the panes (1 = opaque).
     let paneOpacity: Double
-    /// The scheme stays legible on this background (see `Contrast`); the Colors menu offers only
-    /// schemes that do.
-    let legible: Bool
 
     var isClear: Bool { transparency != nil }
 
@@ -110,7 +106,7 @@ struct Look: Equatable {
     var blurRadius: Int { transparency.map { Int(24 + 40 * $0) } ?? 0 }
 
     init(theme: EditorThemeChoice, colors: EditorColors = .seaside, background: EditorBackground, scheme: ColorScheme,
-         reduceTransparency: Bool, increaseContrast: Bool, backdrop: Backdrop.Sample? = nil) {
+         reduceTransparency: Bool, increaseContrast: Bool) {
         let base = colors.palette(dark: theme.isDark(for: scheme))
         overridden = background != .opaque && (reduceTransparency || increaseContrast)
         let shown: EditorBackground = overridden ? .opaque : background
@@ -118,10 +114,8 @@ struct Look: Equatable {
         // Each colour placed for legibility on this background (see `Contrast`); with Increase
         // Contrast the faint colours are first pulled toward the text as well.
         paneOpacity = transparency.map { 1 - 0.75 * $0 } ?? 1
-        let desktops = shown.desktops(dark: base.isDark, backdrop: backdrop)
         palette = Contrast.tuned(base.emphasized(increaseContrast ? 0.6 : 0), paneOpacity: paneOpacity,
-                                 desktops: desktops, raised: increaseContrast).palette
-        legible = Contrast.tuned(base, paneOpacity: paneOpacity, desktops: desktops, raised: false).legible
+                                 desktops: shown.desktops(dark: base.isDark), raised: increaseContrast)
         colorScheme = theme == .system ? nil : (base.isDark ? .dark : .light)
     }
 }
@@ -136,12 +130,6 @@ final class LookPrefs: ObservableObject {
 
     /// The project (`Projects.key`) whose own look this is; nil for the defaults.
     var project: String? { didSet { if project != oldValue { publish() } } }
-    /// What was last measured behind this window (see `Backdrop`); nil if nothing yet.
-    @Published var backdrop: Backdrop.Sample?
-    /// The look the project window resolved from these settings, which the PDF's own window takes
-    /// as it is, so the two always match (worked out again there, it could fall back to another
-    /// background than the project window's).
-    @Published var resolved: Look?
 
     /// Every project's own choices, by project, in one saved dictionary.
     private static let saved = "projectLooks"
@@ -170,7 +158,6 @@ final class LookPrefs: ObservableObject {
         get { EditorColors(rawValue: value(EditorDefaults.colors) as? String ?? "") ?? .seaside }
         set { set(newValue.rawValue, EditorDefaults.colors) }
     }
-    /// The chosen background, before any fallback (see `LookSettings.background`).
     var background: EditorBackground {
         get { EditorBackground(rawValue: value(EditorDefaults.background) as? String ?? "") ?? .light }
         set { set(newValue.rawValue, EditorDefaults.background) }
@@ -188,8 +175,6 @@ final class LookPrefs: ObservableObject {
         get { PaneLayout(rawValue: value(EditorDefaults.layout) as? String ?? "") ?? .split }
         set { set(newValue.rawValue, EditorDefaults.layout) }
     }
-    /// Light or Clear is chosen, so what is behind the window needs measuring.
-    var seeThroughChosen: Bool { background == .light || background == .clear }
 
     private func value(_ key: String) -> Any? {
         if let p = project, let v = own(p)[key] { return v }
@@ -232,43 +217,17 @@ struct LookSettings: DynamicProperty {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
-    @ObservedObject private var backdrop = Backdrop.shared
 
     init(prefs: LookPrefs = .defaults) { _prefs = ObservedObject(wrappedValue: prefs) }
-
-    /// What is behind this window; for the defaults, what was last measured behind any window.
-    private var sample: Backdrop.Sample? { prefs.project == nil ? backdrop.sample : prefs.backdrop }
 
     var theme: Binding<EditorThemeChoice> {
         Binding(get: { prefs.theme }, set: { prefs.theme = $0 })
     }
-    /// The backgrounds on which at least one scheme is legible; Opaque always is.
-    var offeredBackgrounds: [EditorBackground] {
-        EditorBackground.allCases.filter { bg in bg == .opaque || EditorColors.allCases.contains { resolvedLook($0, bg).legible } }
-    }
-    /// The schemes legible on the background in effect.
-    var offeredColors: [EditorColors] {
-        let ok = EditorColors.allCases.filter { resolvedLook($0, background.wrappedValue).legible }
-        return ok.isEmpty ? EditorColors.allCases : ok
-    }
-    /// The chosen scheme, or while it isn't legible on this background the first that is; the
-    /// choice itself is kept, so it returns with a background it suits.
     var colors: Binding<EditorColors> {
-        Binding(get: {
-            let chosen = prefs.colors
-            let offered = offeredColors
-            return offered.contains(chosen) ? chosen : offered[0]
-        }, set: { prefs.colors = $0 })
+        Binding(get: { prefs.colors }, set: { prefs.colors = $0 })
     }
-    /// The chosen background, or while no scheme is legible on it the most see-through one below
-    /// it where one is; the choice itself is kept.
     var background: Binding<EditorBackground> {
-        Binding(get: {
-            let chosen = prefs.background
-            let offered = offeredBackgrounds
-            return offered.contains(chosen) ? chosen
-                : offered.last { $0.transparency ?? 0 < chosen.transparency ?? 0 } ?? .opaque
-        }, set: { prefs.background = $0 })
+        Binding(get: { prefs.background }, set: { prefs.background = $0 })
     }
     var font: Binding<EditorFontChoice> {
         Binding(get: { prefs.font }, set: { prefs.font = $0 })
@@ -279,20 +238,9 @@ struct LookSettings: DynamicProperty {
     var fontSize: Binding<Double> {
         Binding(get: { prefs.fontSize }, set: { prefs.fontSize = $0 })
     }
-    var look: Look { resolvedLook(colors.wrappedValue, background.wrappedValue) }
-    private func resolvedLook(_ colors: EditorColors, _ bg: EditorBackground) -> Look {
-        Look(theme: theme.wrappedValue, colors: colors, background: bg, scheme: scheme,
-             reduceTransparency: reduceTransparency, increaseContrast: contrast == .increased,
-             backdrop: sample)
-    }
-    /// Why Light or Clear isn't offered, if it isn't.
-    var backgroundNote: String? {
-        let missing = [EditorBackground.light, .clear].filter { !offeredBackgrounds.contains($0) }
-        guard !missing.isEmpty, !look.overridden else { return nil }
-        let names = missing.map(\.label).joined(separator: " and ")
-        return sample == nil
-            ? "\(names) \(missing.count == 1 ? "needs" : "need") Screen Recording (Privacy & Security), so Leaf can check what is behind the window"
-            : "\(names): no colors stay legible over what is behind the window"
+    var look: Look {
+        Look(theme: prefs.theme, colors: prefs.colors, background: prefs.background, scheme: scheme,
+             reduceTransparency: reduceTransparency, increaseContrast: contrast == .increased)
     }
     /// Why the background setting isn't in effect, if it isn't.
     var overrideNote: String? {
@@ -456,19 +404,24 @@ extension NSScrollView {
     /// so it holds for any window size, full screen, page size or zoom; call it on every layout.
     /// A view resting at the top stays at the top. (AppKit's automatic insets don't apply here:
     /// the panes run under a see-through title bar.)
-    /// With `underBar` false (the PDF beside the editor, which has no title bar) the content rests
-    /// `edgeGap` below the window's top edge instead: the pages then sit as far from the top as
-    /// from the divider, and clear of the window's rounded corner.
-    func fitUnderTitlebar(_ area: NSView, underBar: Bool = true, edgeGap: CGFloat = 0) {
+    /// With `underBar` false (the PDF beside the editor, which has no title bar) there is no inset.
+    func fitUnderTitlebar(_ area: NSView, underBar: Bool = true) {
         guard let w = area.window else { return }
-        let covered = underBar ? max(0, area.convert(area.bounds, to: nil).maxY - w.contentLayoutRect.maxY) : edgeGap
+        let covered = underBar ? max(0, area.convert(area.bounds, to: nil).maxY - w.contentLayoutRect.maxY) : 0
         guard automaticallyAdjustsContentInsets || abs(contentInsets.top - covered) > 0.5 else { return }
-        let wasAtTop = abs(contentView.bounds.origin.y - topRest.y) < 1
+        let wasAtTop = isAtTop
         automaticallyAdjustsContentInsets = false
         var insets = contentInsets
         insets.top = covered
         contentInsets = insets
         if wasAtTop { scrollToTop() }
+    }
+
+    /// Resting at the top, to within a point on screen (the clip view's units are the document's,
+    /// scaled by any zoom).
+    var isAtTop: Bool {
+        let pointsPerUnit = contentView.bounds.height > 0 ? contentView.frame.height / contentView.bounds.height : 1
+        return abs(contentView.bounds.origin.y - topRest.y) * pointsPerUnit < 1
     }
 
     /// Where the clip view settles at the very top, after the elastic edge lets go.
@@ -553,23 +506,16 @@ enum WindowBlur {
 
 /// Makes the hosting window non-opaque while the look is see-through, so views that draw nothing
 /// (or are partly transparent) show the desktop behind the window, blurred by the look's radius.
-/// It also tells `Backdrop` which window this look belongs to, so what is behind that window
-/// is measured for it.
 struct WindowClearBackground: NSViewRepresentable {
     var look: Look
-    var prefs: LookPrefs
-    /// Measure behind this window for `prefs` (the project window; not the PDF's own window).
-    var measure = true
     func makeNSView(context: Context) -> NSView { NSView() }
     func updateNSView(_ v: NSView, context: Context) {
         let clear = look.isClear, radius = WindowBlur.available ? look.blurRadius : 0
-        let prefs = self.prefs
         DispatchQueue.main.async {                       // the window is attached after creation
             guard let w = v.window else { return }
             w.isOpaque = !clear
             w.backgroundColor = clear ? .clear : .windowBackgroundColor
             WindowBlur.set(w, radius: radius)
-            if measure { Backdrop.shared.track(w, prefs) }
         }
     }
 }
@@ -694,20 +640,20 @@ struct SettingsView: View {
 }
 
 /// The colour and background controls, the same in the title bar menu and in Settings. Only
-/// Settings explains why a background is unavailable; the menu stays a plain list.
+/// Settings explains why a background isn't in effect; the menu stays a plain list.
 enum LookControls {
     @ViewBuilder static func colorsPicker(_ settings: LookSettings) -> some View {
         Picker("Colors", selection: settings.colors) {
-            ForEach(settings.offeredColors) { Text($0.label).tag($0) }
+            ForEach(EditorColors.allCases) { Text($0.label).tag($0) }
         }
     }
 
     @ViewBuilder static func backgroundPicker(_ settings: LookSettings, explained: Bool = false) -> some View {
         Picker("Background", selection: settings.background) {
-            ForEach(settings.offeredBackgrounds) { Text($0.label).tag($0) }
+            ForEach(EditorBackground.allCases) { Text($0.label).tag($0) }
         }
         .disabled(settings.look.overridden)
-        if explained, let note = settings.overrideNote ?? settings.backgroundNote {
+        if explained, let note = settings.overrideNote {
             Text(note).font(.caption).foregroundStyle(.secondary)
         }
     }

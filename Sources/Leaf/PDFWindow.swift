@@ -32,7 +32,7 @@ private struct PDFWindowContent: View {
     }
 
     var body: some View {
-        let look = store.look.resolved ?? settings.look    // the project window's, see `LookPrefs.resolved`
+        let look = settings.look
         PDFPreview(url: store.pdfURL, revision: store.pdfRevision, highlight: store.pdfHighlight,
                    underTitlebar: true,
                    onCommandClick: { store.inverseSearch(pageIndex: $0, x: $1, y: $2); store.focus() })
@@ -51,7 +51,7 @@ private struct PDFWindowContent: View {
             }
             .background { PaneBackground(look: look).ignoresSafeArea() }
             .frame(minWidth: 360, minHeight: 400)
-            .background(WindowClearBackground(look: look, prefs: settings.prefs, measure: false))
+            .background(WindowClearBackground(look: look))
             .background(PDFWindowHooks(store: store))
             // As on the project window: without it SwiftUI keeps this title bar solid.
             .transparentToolbar()

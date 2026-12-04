@@ -31,9 +31,7 @@ final class Bench: NSObject {
         // Launch: from process start until the window shows the editor with its file.
         guard let tv = await poll(timeout: 30, { self.textView() }) else { return finish("no editor") }
         results["launch_to_editor_ms"] = Self.processAge() * 1000
-        _ = await Backdrop.shared.measured(timeout: 8)
         results["contrast"] = Self.contrastTable()
-        results["backdrop_cost"] = await Self.backdropCost()
         guard let pdf = await poll(timeout: 120, { self.pdfView().flatMap { $0.document == nil ? nil : $0 } })
         else { return finish("no PDF (typesetting failed?)") }
         try? await Task.sleep(for: .seconds(4))                  // let the first typeset settle
@@ -230,7 +228,6 @@ final class Bench: NSObject {
             stages.append(await measure())
         }
         r["stages"] = stages
-        r["backdrop_measurements_so_far"] = Backdrop.shared.count
         r["seconds_since_launch"] = (Self.processAge() * 10).rounded() / 10
         r["contrast_cache_entries"] = Contrast.cacheCount
         if let m1 = stages.first?["memory_mb"] as? Double, let mn = stages.last?["memory_mb"] as? Double, opened.count > 0 {
@@ -288,14 +285,6 @@ final class Bench: NSObject {
     private static func contrastTable() -> [String: Any] {
         var table: [String: Any] = [:]
         func r(_ x: Double) -> Double { (x * 10).rounded() / 10 }
-        // What Leaf measured behind its window, and which schemes it would offer over it.
-        let measured = Backdrop.shared.sample
-        func r2(_ x: Double) -> Double { (x * 100).rounded() / 100 }
-        if let b = measured {
-            table["backdrop"] = ["dark": b.dark.map(r2), "light": b.light.map(r2)]
-        } else {
-            table["backdrop"] = "not measured: \(Backdrop.shared.status)"
-        }
         for colors in EditorColors.allCases {
             for (theme, scheme) in [(EditorThemeChoice.light, ColorScheme.light), (.dark, .dark)] {
                 for bg in EditorBackground.allCases {
@@ -319,49 +308,11 @@ final class Bench: NSObject {
                     table["\(colors.rawValue)-\(theme.rawValue)-\(bg.rawValue)"] = [
                         "others": low.map(r), "text": contrasts(p.text).map(r), "lowest": worst.0,
                         "lc_grey": ["text": r(lc(p.text)), "others": r(others.map { lc($0.1) }.min()!)],
-                        "legible": look.legible,
-                        "legible_on_backdrop": Look(theme: theme, colors: colors, background: bg, scheme: scheme,
-                                                    reduceTransparency: false, increaseContrast: false,
-                                                    backdrop: measured).legible,
                         "hex": (others + [("text", p.text), ("heading", p.heading)]).map { "\($0.0) \(hex($0.1))" }]
                 }
             }
         }
         return table
-    }
-
-    /// What checking the backdrop costs: five measurements in a row (wall time and this process's
-    /// CPU time, capture included), and re-checking every scheme against a backdrop never seen.
-    @MainActor private static func backdropCost() async -> [String: Any] {
-        let b = Backdrop.shared
-        var wall: [Double] = [], cpu: [Double] = []
-        for _ in 0..<5 {
-            let c0 = cpuSeconds(), n = b.count
-            _ = await b.measured(timeout: 5)
-            let end = Date().addingTimeInterval(5)
-            while b.count == n && Date() < end { try? await Task.sleep(for: .milliseconds(20)) }
-            wall.append(b.lastMs); cpu.append((cpuSeconds() - c0) * 1000)
-        }
-        let c0 = cpuSeconds(), t0 = CACurrentMediaTime()
-        let fake = Backdrop.Sample(dark: [0.43, 0.41, 0.39], light: [0.57, 0.59, 0.61])
-        var legible = 0
-        for colors in EditorColors.allCases {
-            for (theme, scheme) in [(EditorThemeChoice.light, ColorScheme.light), (.dark, .dark)] {
-                for bg in EditorBackground.allCases where Look(theme: theme, colors: colors, background: bg, scheme: scheme,
-                    reduceTransparency: false, increaseContrast: false, backdrop: fake).legible { legible += 1 }
-            }
-        }
-        let t1 = CACurrentMediaTime()
-        for colors in EditorColors.allCases {          // the same again, from the cache
-            for bg in EditorBackground.allCases {
-                _ = Look(theme: .dark, colors: colors, background: bg, scheme: .dark,
-                         reduceTransparency: false, increaseContrast: false, backdrop: fake)
-            }
-        }
-        func r(_ x: Double) -> Double { (x * 10).rounded() / 10 }
-        return ["measure_wall_ms": wall.map(r), "measure_cpu_ms": cpu.map(r), "status": b.status,
-                "recheck_48_looks_ms": r((t1 - t0) * 1000), "recheck_cpu_ms": r((cpuSeconds() - c0) * 1000),
-                "cached_24_looks_ms": r((CACurrentMediaTime() - t1) * 1000), "legible_on_fake": legible]
     }
 
     /// CPU use of this process while nothing happens.

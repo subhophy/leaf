@@ -20,14 +20,13 @@ struct ContentView: View {
             if store.root == nil { EmptyStateView() } else { workspace }
         }
         .frame(minWidth: 900, minHeight: 560)
-        .background(WindowClearBackground(look: settings.look, prefs: settings.prefs))
+        .background(WindowClearBackground(look: settings.look))
         // In PDF Only no file is named in the title bar (no icon or path menu), as on the PDF's window.
         .background(WindowHooks(store: store, document: settings.prefs.layout == .pdf ? nil : store.selection ?? store.root))
         // With the toolbar see-through, the title, toolbar items and sidebar sit over the editor,
         // so the window takes the editor theme's light or dark appearance and the system colours
         // (title text, glass, vibrancy) adapt to it. "Match System" leaves it to macOS.
         .preferredColorScheme(settings.look.colorScheme)
-        .onChange(of: settings.look, initial: true) { _, l in settings.prefs.resolved = l }
         .sheet(isPresented: $showSyncSettings) { SyncSettingsView().environmentObject(store) }
         .sheet(isPresented: $store.showOverleafPicker) { OverleafProjectsView().environmentObject(store) }
     }
