@@ -10,7 +10,8 @@ import SwiftUI
 /// toolbar, they are hit first, like the window buttons: every click lands at once, also the
 /// first click in an inactive window. AppKit rebuilds and re-stacks the title bar as the window
 /// is set up, so before each click the controls are put back on top if needed. In full screen
-/// the title bar is a strip in a window of its own, and the controls go there.
+/// the toolbar strip only slides in on hover (see `transparentToolbar`), and the controls stay
+/// in the content.
 ///
 /// This view itself takes no clicks: the area around the controls still moves the window.
 struct TitlebarHost<Content: View>: NSViewRepresentable {
@@ -94,10 +95,11 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
 
         deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
 
-        /// The window's title bar view: in its own title bar, or in full screen in the strip
-        /// window that holds it.
+        /// The window's own title bar view. None in full screen, where the title bar is a strip
+        /// in a window of its own that only slides in on hover: there the controls stay here.
         private var titlebarView: NSView? {
-            guard let bar = window?.standardWindowButton(.closeButton)?.superview, bar.window != nil else { return nil }
+            guard let w = window, !w.styleMask.contains(.fullScreen),
+                  let bar = w.standardWindowButton(.closeButton)?.superview, bar.window === w else { return nil }
             return bar
         }
 
@@ -112,7 +114,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         /// Moves the controls into the title bar view (or here, when there is none) over this
         /// view's trailing end.
         func place() {
-            guard let w = window, !isHiddenOrHasHiddenAncestor, bounds.width > 0 else {
+            guard window != nil, !isHiddenOrHasHiddenAncestor, bounds.width > 0 else {
                 host.removeFromSuperview(); return
             }
             let size = host.fittingSize
@@ -124,10 +126,8 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             let mine = NSRect(x: bounds.maxX - size.width, y: bounds.midY - size.height / 2,
                               width: size.width, height: size.height)
             var r = mine
-            if parent !== self, let pw = parent.window {
-                // Through the screen, as in full screen the title bar is in another window.
-                let onScreen = w.convertToScreen(convert(mine, to: nil))
-                r = parent.convert(pw.convertFromScreen(onScreen), from: nil)
+            if parent !== self {
+                r = parent.convert(convert(mine, to: nil), from: nil)
                 r.origin.y = parent.bounds.midY - size.height / 2       // centred in the bar itself
             }
             let rounded = r.integral

@@ -598,10 +598,12 @@ struct MaterialBackground: NSViewRepresentable {
 
 extension View {
     /// No toolbar backing (macOS 15+): content shows through, and on macOS 26 the toolbar's
-    /// controls float on Liquid Glass over it with the system's scroll edge effect.
+    /// controls float on Liquid Glass over it with the system's scroll edge effect. In full
+    /// screen the toolbar strip, which macOS draws solid, slides in only on hover.
     @ViewBuilder func transparentToolbar() -> some View {
         if #available(macOS 15.0, *) {
             self.toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+                .windowToolbarFullScreenVisibility(.onHover)
         } else {
             self
         }
