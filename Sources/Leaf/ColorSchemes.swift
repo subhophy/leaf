@@ -1,17 +1,19 @@
 import AppKit
 
-/// The editor's colour schemes, each in a light and a dark variant, built from six palettes of
-/// four colours each (the backgrounds, text, selections and the hues of the code colours come
-/// from them). The colours below are the Opaque look; `Contrast` adapts them to each background
-/// and decides which schemes stay legible there (`Look.legible`), so the Colors menu offers only
-/// those. Code colours are vivid (near the most colourful sRGB allows at their lightness) and a
-/// lightness step apart, so the kinds stay apart under every common colour-vision deficiency.
+/// The editor's colour schemes, each in a light and a dark variant: Classic, plain white or
+/// charcoal paper with the familiar code-editor colours, and six built from palettes of four
+/// colours each (the backgrounds, text, selections and the hues of the code colours come from
+/// them). The colours below are the Opaque look; `Contrast` adapts them to each background and
+/// decides which schemes stay legible there (`Look.legible`), so the Colors menu offers only
+/// those. Code colours are vivid (near the most colourful sRGB allows at their lightness) and
+/// apart from each other and from the paper's own hue.
 enum EditorColors: String, CaseIterable, Identifiable {
-    case seaside, coral, picnic, fern, blossom, sage
+    case classic, seaside, coral, picnic, fern, blossom, sage
     var id: String { rawValue }
 
     var label: String {
         switch self {
+        case .classic: return "Classic"
         case .seaside: return "Seaside"
         case .coral: return "Coral"
         case .picnic: return "Picnic"
@@ -23,6 +25,8 @@ enum EditorColors: String, CaseIterable, Identifiable {
 
     func palette(dark: Bool) -> EditorPalette {
         switch (self, dark) {
+        case (.classic, false): return Self.classicLight
+        case (.classic, true): return Self.classicDark
         case (.seaside, false): return Self.seasideLight
         case (.seaside, true): return Self.seasideDark
         case (.coral, false): return Self.coralLight
@@ -39,6 +43,21 @@ enum EditorColors: String, CaseIterable, Identifiable {
     }
 
     private static func hex(_ v: UInt32) -> NSColor { EditorPalette.hex(v) }
+
+    // Classic: no tint, white or charcoal paper, with the colours most code editors use by
+    // default: blue commands, teal environments, red (dark: salmon) maths, green comments.
+    private static let classicLight = EditorPalette(
+        name: "classic-light", isDark: false,
+        background: hex(0xFFFFFF), text: hex(0x1F1F1F), command: hex(0x0A2BD9),
+        environment: hex(0x267F99), math: hex(0xA31515), brace: hex(0x6E6E6E),
+        comment: hex(0x008000), heading: hex(0x000000),
+        selection: hex(0xADD6FF), cursor: hex(0x000000))
+    private static let classicDark = EditorPalette(
+        name: "classic-dark", isDark: true,
+        background: hex(0x1E1E1E), text: hex(0xE2E2E2), command: hex(0x6BB2ED),
+        environment: hex(0x55CFB6), math: hex(0xD89A81), brace: hex(0xA4A4A4),
+        comment: hex(0x7EAE69), heading: hex(0xE4E4E4),
+        selection: hex(0x264F78), cursor: hex(0xAEAFAD))
 
     // Seaside: cream, sage mint, dusty blue and orange: blue commands, sea-green
     // environments, burnt-orange maths; the dark variant sets periwinkle, teal and apricot on deep harbour
@@ -88,8 +107,8 @@ enum EditorColors: String, CaseIterable, Identifiable {
         selection: hex(0x5A3930), cursor: hex(0xFFBEB2))
 
     // Fern: navy, slate and two pale greens: indigo commands, teal environments (a step off
-    // the green paper), ochre maths on pale green; the dark variant sets lilac, green and gold on navy (lilac, not a
-    // periwinkle, which sat too close to the navy's own hue).
+    // the green paper), ochre maths on pale green; the dark variant sets lilac, green and gold
+    // on navy (lilac, not a periwinkle, which sat too close to the navy's own hue).
     private static let fernLight = EditorPalette(
         name: "fern-light", isDark: false,
         background: hex(0xF2FBE5), text: hex(0x212733), command: hex(0x314DC6),
@@ -121,8 +140,8 @@ enum EditorColors: String, CaseIterable, Identifiable {
         selection: hex(0x57383F), cursor: hex(0xFD99D3))
 
     // Sage: greys of sage and a mint white: blue commands, teal-green environments (a step
-    // off the mint paper), terracotta maths on mint; the dark variant sets sky blue, mint and terracotta on deep moss (mint,
-    // a step off the moss's green).
+    // off the mint paper), terracotta maths on mint; the dark variant sets sky blue, mint and
+    // terracotta on deep moss (mint, a step off the moss's green).
     private static let sageLight = EditorPalette(
         name: "sage-light", isDark: false,
         background: hex(0xEBF8EA), text: hex(0x253221), command: hex(0x0E6BCB),

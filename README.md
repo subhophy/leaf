@@ -19,7 +19,7 @@
   <img src="docs/screenshots/picnic-light-clear.png" width="32%" alt="Leaf with LaTeX source on the left and the typeset PDF on the right: Picnic colors, light theme, clear see-through background, SF Mono">
   <img src="docs/screenshots/sage-dark-light.png" width="32%" alt="Leaf with LaTeX source on the left and the typeset PDF on the right: Sage colors, dark theme, light see-through background, Menlo">
 </p>
-<p align="center"><sub>Six color schemes in light and dark, on opaque, frosted and see-through windows, with a choice of fonts.</sub></p>
+<p align="center"><sub>Color schemes in light and dark, on opaque, frosted and see-through windows, with a choice of fonts.</sub></p>
 
 > [!NOTE]
 > Leaf is an independent hobby project. It is **not affiliated with, endorsed by, or supported by Overleaf**;
@@ -45,8 +45,8 @@
   standard find bar (⌘F), ⌘/ to comment lines, PDFKit preview that keeps your page and zoom across
   rebuilds, and a frosted, see‑through window in light or dark themes.
 - **Themes and colors.** Light, dark or matching the system; four window backgrounds, from opaque through
-  frosted and light to clear; and six color schemes, each in a light and a dark version (Seaside, Coral,
-  Picnic, Fern, Blossom, Sage), with vivid LaTeX highlighting: commands, environments and maths each in
+  frosted and light to clear; and seven color schemes, each in a light and a dark version (Classic, Seaside,
+  Coral, Picnic, Fern, Blossom, Sage), with vivid LaTeX highlighting: commands, environments and maths each in
   their own hue. Every scheme is checked for contrast (WCAG 2 and APCA) and for color blindness on every
   background, and on a see‑through window Leaf measures what is really behind it and offers only the
   schemes that stay readable there (see [Colors](#colors)). Editor font and size are yours to pick, and
@@ -185,7 +185,8 @@ Deleting files on Overleaf isn't supported yet.
 
 ## Colors
 
-Six color schemes, each light and dark, each built around a palette of four colors: Seaside (cream, sage
+Classic sets the colors most code editors use by default on plain white or charcoal, with no tint. Six
+more schemes, each light and dark, are built around a palette of four colors: Seaside (cream, sage
 mint, dusty blue, orange), Coral (dark teal, coral, peach, sage teal), Picnic (tomato red, peach, cream,
 lime), Fern (navy, slate, pale greens), Blossom (pinks, cream, apricot) and Sage (sage greens, mint white).
 The palette gives the background, text and selection, and the hues of the three accents: commands,
@@ -194,8 +195,9 @@ environment names and maths, each kind its own hue, with braces and comments mut
 - **Vivid but legible.** Light themes set dark, saturated colors on a light page; dark themes light, pastel
   ones on a dark page. Body text needs at least 7:1 (WCAG 2) and APCA Lc 75; everything else, comments
   included, 4.5:1 and Lc 60. Within that, accents are near the most colorful sRGB allows at their lightness.
-- **Apart for everyone.** The accents are a lightness step apart, and every pair of kinds stays at least
-  ΔE_OK 0.035 apart in Brettel–Viénot–Mollon simulations of all three kinds of color blindness.
+- **Apart, and off the page's hue.** Every pair of kinds stays at least ΔE_OK 0.08 apart (0.06 for
+  comments and braces), and accents keep off the background's own hue where the palette allows. For color
+  blindness the floor is lower, ΔE_OK 0.02 in Brettel–Viénot–Mollon simulations, so the palettes keep their harmony.
 - **No glow.** In dark themes no color is lighter than about #E6E6E6 or very saturated, and light text is
   drawn without font smoothing, so letters don't seem to glow on a dark or see‑through pane.
 
