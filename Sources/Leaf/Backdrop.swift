@@ -2,19 +2,19 @@ import AppKit
 import Combine
 import ScreenCaptureKit
 
-/// What the panes show through on Light and Clear: the screen behind Leaf's window (Leaf's own
-/// windows left out), blurred as the pane blurs it, summed up by its dark and light parts. The
-/// colours are checked against these (see `EditorBackground.desktops`), so the Colors menu
-/// offers only schemes that stay legible over what is really there.
+/// What the panes show through on Light and Clear: the screen behind each Leaf window (Leaf's own
+/// windows left out), blurred as the pane blurs it, summed up by its dark and light parts. Each
+/// window's colours are checked against what is behind it (see `EditorBackground.desktops`), so
+/// its Colors menu offers only schemes that stay legible over what is really there.
 ///
 /// Measuring needs the Screen Recording permission, asked for once, the first time a
 /// see-through background is chosen. Only a small, blurred image of the area behind the window
 /// is taken, reduced at once to two colours; nothing is kept or sent anywhere. Without the
-/// permission `sample` is nil, and Light and Clear must then hold over any desktop.
+/// permission nothing is measured, and Light and Clear must then hold over any desktop.
 ///
-/// The measurement is taken again when Leaf becomes active, a window has moved or been
-/// resized, the screens or the Space change, and every 20 seconds while a see-through
-/// background is chosen.
+/// Only windows whose own background is Light or Clear are measured (see `LookPrefs`), again
+/// when Leaf becomes active, a window has moved or been resized, the screens or the Space
+/// change, and every 20 seconds while one is see-through.
 final class Backdrop: ObservableObject {
     static let shared = Backdrop()
 
@@ -25,6 +25,7 @@ final class Backdrop: ObservableObject {
         var lightest: Contrast.RGB { (light[0], light[1], light[2]) }
     }
 
+    /// The latest measurement behind any window: what Settings checks the defaults against.
     @Published private(set) var sample: Sample?
     /// How the last attempt went, for the bench: "measured", or why not.
     private(set) var status = "not tried"
@@ -36,6 +37,14 @@ final class Backdrop: ObservableObject {
     private var last = Date.distantPast
     private static let asked = "backdropAskedScreenRecording"
 
+    /// The windows to measure for, each with the look its measurement goes to.
+    private final class Tracked {
+        weak var window: NSWindow?
+        weak var prefs: LookPrefs?
+        init(_ w: NSWindow, _ p: LookPrefs) { window = w; prefs = p }
+    }
+    private var tracked: [Tracked] = []
+
     private init() {
         let nc = NotificationCenter.default, ws = NSWorkspace.shared.notificationCenter
         let names: [Notification.Name] = [NSApplication.didBecomeActiveNotification,
@@ -46,19 +55,33 @@ final class Backdrop: ObservableObject {
         observers = names.map { nc.addObserver(forName: $0, object: nil, queue: .main) { [weak self] _ in self?.refresh() } }
         observers.append(ws.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.refresh() })
         timer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in self?.refresh() }
-        refresh()
-        // Windows open after this object is made; measure as soon as the first one is up.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.refresh() }
     }
 
-    /// A see-through background with room to measure: Light or Clear.
-    private var wanted: Bool {
-        let bg = EditorBackground(rawValue: UserDefaults.standard.string(forKey: EditorDefaults.background) ?? "") ?? .light
-        return bg == .light || bg == .clear
+    /// Measure behind `window` for `prefs` whenever its background is see-through.
+    func track(_ window: NSWindow, _ prefs: LookPrefs) {
+        tracked.removeAll { $0.window == nil || $0.prefs == nil }
+        if let t = tracked.first(where: { $0.window === window }) {
+            guard t.prefs !== prefs else { return }
+            t.prefs = prefs
+        } else {
+            tracked.append(Tracked(window, prefs))
+        }
+        last = .distantPast
+        refresh()
+    }
+
+    /// The windows to measure now: on screen, with Light or Clear chosen.
+    private var due: [(NSWindow, LookPrefs)] {
+        tracked.compactMap { t in
+            guard let w = t.window, let p = t.prefs, w.isVisible, p.seeThroughChosen else { return nil }
+            return (w, p)
+        }
     }
 
     func refresh() {
-        guard wanted else { status = "not see-through"; return }
+        tracked.removeAll { $0.window == nil || $0.prefs == nil }
+        let due = self.due
+        guard !due.isEmpty else { status = "not see-through"; return }
         guard !busy, Date().timeIntervalSince(last) > 1 else { return }
         guard CGPreflightScreenCaptureAccess() else {
             status = "no Screen Recording permission"
@@ -66,28 +89,34 @@ final class Backdrop: ObservableObject {
                 UserDefaults.standard.set(true, forKey: Self.asked)
                 _ = CGRequestScreenCaptureAccess()      // the system prompt; takes effect after a relaunch
             }
+            for (_, p) in due where p.backdrop != nil { p.backdrop = nil }
             if sample != nil { sample = nil }
             return
         }
-        // Leaf's own windows are left out of the capture, so its transparency doesn't matter.
-        guard let window = NSApp.mainWindow ?? NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }),
-              let screen = window.screen,
-              let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
-        else { status = "no window"; return }
-        // The window in the display's own points, origin top left.
-        let f = window.frame, s = screen.frame
-        let rect = CGRect(x: f.minX - s.minX, y: s.maxY - f.maxY, width: f.width, height: f.height)
+        // Each window in its display's own points, origin top left. Leaf's own windows are left
+        // out of the capture, so their transparency doesn't matter.
+        let jobs: [(CGDirectDisplayID, CGRect, LookPrefs)] = due.compactMap { w, p in
+            guard let screen = w.screen,
+                  let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
+            else { return nil }
+            let f = w.frame, s = screen.frame
+            return (id, CGRect(x: f.minX - s.minX, y: s.maxY - f.maxY, width: f.width, height: f.height), p)
+        }
+        guard !jobs.isEmpty else { status = "no window"; return }
         busy = true
         last = Date()
         Task { @MainActor [weak self] in
-            let t0 = Date()
-            let (new, status) = await Self.measure(display: id, rect: rect)
-            guard let self else { return }
-            self.busy = false
-            self.status = status
-            self.count += 1
-            self.lastMs = Date().timeIntervalSince(t0) * 1000
-            if self.sample != new { self.sample = new }
+            for (id, rect, prefs) in jobs {
+                let t0 = Date()
+                let (new, status) = await Self.measure(display: id, rect: rect)
+                guard let self else { return }
+                self.status = status
+                self.count += 1
+                self.lastMs = Date().timeIntervalSince(t0) * 1000
+                if prefs.backdrop != new { prefs.backdrop = new }
+                if let new, self.sample != new { self.sample = new }
+            }
+            self?.busy = false
         }
     }
 

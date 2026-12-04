@@ -16,32 +16,15 @@ final class LeafSplitView: NSSplitView {
     /// The opacity of the accent colour, or nil while the line is in the separator colour.
     var highlight: CGFloat? { dragging ? 0.9 : hovering ? 0.55 : nil }
 
-    /// The divider's line, 2 pt wide, centred on `x`, from `lo` to `hi`. Drawn here below the
-    /// title bar and by `TitlebarDragArea` through it, so the two parts match.
-    func drawLine(x: CGFloat, from lo: CGFloat, to hi: CGFloat) {
+    /// The divider's line, 2 pt wide, centred on `x`, from `lo` to `hi`.
+    private func drawLine(x: CGFloat, from lo: CGFloat, to hi: CGFloat) {
         let color = highlight.map { NSColor.controlAccentColor.withAlphaComponent($0) } ?? .separatorColor
         color.setFill()
         NSRect(x: x - 1, y: min(lo, hi), width: 2, height: abs(hi - lo)).fill()
     }
 
-    private func highlightChanged() {
-        setNeedsDisplay(dividerRect)
-        titlebarLine?.needsDisplay = true
-    }
+    private func highlightChanged() { setNeedsDisplay(dividerRect) }
     private var tracking: NSTrackingArea?
-    /// Draws the line on through the title bar, above the dimming there (`TitlebarDragArea`).
-    weak var titlebarLine: NSView?
-
-    /// The divider's centre line, in this view's coordinates.
-    var dividerMidX: CGFloat? {
-        guard let first = arrangedSubviews.first, arrangedSubviews.count > 1 else { return nil }
-        return first.frame.maxX + dividerThickness / 2
-    }
-
-    override func resizeSubviews(withOldSize oldSize: NSSize) {
-        super.resizeSubviews(withOldSize: oldSize)
-        titlebarLine?.needsDisplay = true
-    }
 
     /// Where the first divider is, with its grab margin.
     var dividerRect: NSRect {
@@ -52,16 +35,8 @@ final class LeafSplitView: NSSplitView {
 
     override func drawDivider(in rect: NSRect) {
         // Nothing behind the strip: the panes share one background, drawn behind the split view.
-        // From the window's bottom edge up to the title bar only: through the title bar the line
-        // is drawn by `TitlebarDragArea`, above the dimming there, so it is one line at one
-        // strength from edge to edge (and never two lines over each other).
-        var lo = rect.minY, hi = rect.maxY
-        if let w = window {
-            let barBottom = convert(NSPoint(x: 0, y: w.contentLayoutRect.maxY), from: nil).y
-            if isFlipped { lo = max(lo, barBottom) } else { hi = min(hi, barBottom) }
-        }
-        guard hi > lo else { return }
-        drawLine(x: rect.midX, from: lo, to: hi)
+        // Only the editor is dimmed under the title bar, so the line runs edge to edge as it is.
+        drawLine(x: rect.midX, from: rect.minY, to: rect.maxY)
     }
 
     override func updateTrackingAreas() {
@@ -76,7 +51,6 @@ final class LeafSplitView: NSSplitView {
     override func layout() {
         super.layout()
         updateTrackingAreas()                     // the divider may have moved
-        titlebarLine?.needsDisplay = true
     }
 
     override func mouseEntered(with event: NSEvent) { hovering = true }
@@ -164,10 +138,6 @@ struct SplitPane<Left: View, Right: View>: NSViewRepresentable {
         var minRight: CGFloat = 320
 
         /// The divider can be grabbed a little to either side of its strip.
-        func splitViewDidResizeSubviews(_ notification: Notification) {
-            (notification.object as? LeafSplitView)?.titlebarLine?.needsDisplay = true
-        }
-
         func splitView(_ s: NSSplitView, effectiveRect proposed: NSRect, forDrawnRect drawn: NSRect,
                        ofDividerAt i: Int) -> NSRect {
             proposed.insetBy(dx: -2, dy: 0)
@@ -182,52 +152,17 @@ struct SplitPane<Left: View, Right: View>: NSViewRepresentable {
     }
 }
 
-/// The strip of the window under the (see-through) title bar, over the editor and PDF panes.
-/// Those panes extend up under the title bar, and their scroll views would otherwise take
-/// drags there; this keeps the whole title bar moving the window, with the system's
-/// double-click action (zoom or minimise, from System Settings ▸ Desktop & Dock).
-/// Clicks below the title bar pass straight through. It also carries the pane divider's line
-/// on up through the title bar to the window's top edge: drawn here, above the dimming of the
-/// panes' content there, it keeps its full strength (see `LeafSplitView.drawLine`). Dragging
-/// in the bar still moves the window.
+/// The editor's side of the (see-through) title bar. The editor runs up under the title bar, and
+/// its scroll view would otherwise take drags there; this keeps that part of the bar moving the
+/// window, with the system's double-click action (zoom or minimise, from System Settings ▸
+/// Desktop & Dock). Clicks below the title bar pass straight through. The PDF side has no title
+/// bar: there the pages take clicks and drags right up to the window's top edge.
 struct TitlebarDragArea: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView { DragView() }
     func updateNSView(_ v: NSView, context: Context) {}
 
     final class DragView: NSView {
         override var mouseDownCanMoveWindow: Bool { true }
-        private weak var split: LeafSplitView?
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            split = nil
-            needsDisplay = true
-        }
-
-        override func setFrameSize(_ newSize: NSSize) {
-            super.setFrameSize(newSize)
-            needsDisplay = true
-        }
-
-        override func draw(_ dirtyRect: NSRect) {
-            guard let w = window else { return }
-            if split == nil {
-                split = Self.find(in: w.contentView)
-                split?.titlebarLine = self
-            }
-            guard let split, !split.isHiddenOrHasHiddenAncestor, let mid = split.dividerMidX else { return }
-            let x = convert(NSPoint(x: mid, y: split.bounds.midY), from: split).x
-            let barBottom = convert(NSPoint(x: 0, y: w.contentLayoutRect.maxY), from: nil).y
-            let top = isFlipped ? bounds.minY : bounds.maxY
-            split.drawLine(x: x, from: barBottom, to: top)
-        }
-
-        private static func find(in v: NSView?) -> LeafSplitView? {
-            guard let v else { return nil }
-            if let s = v as? LeafSplitView { return s }
-            for c in v.subviews { if let s = find(in: c) { return s } }
-            return nil
-        }
 
         override func hitTest(_ point: NSPoint) -> NSView? {
             guard let w = window, let sv = superview else { return nil }

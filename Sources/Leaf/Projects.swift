@@ -25,13 +25,13 @@ enum Projects {
 
     /// `-LeafOpenProject <folder>` (scripted runs, screenshots) opens just that folder and leaves
     /// the remembered windows alone.
-    static let scripted = UserDefaults.standard.string(forKey: "LeafOpenProject") != nil
+    nonisolated static let scripted = UserDefaults.standard.string(forKey: "LeafOpenProject") != nil
     /// `-LeafWindowsFile <file.plist>` keeps the list of open windows in that file instead of the
     /// settings, so a test can check reopening without touching the real list.
-    private static let windowsFile = UserDefaults.standard.string(forKey: "LeafWindowsFile")
+    nonisolated private static let windowsFile = UserDefaults.standard.string(forKey: "LeafWindowsFile")
         .map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
     /// Whether this run may change what is remembered for next time (the last project, window frames).
-    static var remembersLast: Bool { !scripted && windowsFile == nil }
+    nonisolated static var remembersLast: Bool { !scripted && windowsFile == nil }
 
     private static func savedWindows() -> [String] {
         guard let windowsFile else { return UserDefaults.standard.stringArray(forKey: "openProjects") ?? [] }

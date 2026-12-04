@@ -121,8 +121,8 @@ final class Bench: NSObject {
 
     // MARK: Phases
 
-    /// Where the top edges rest. The first page of the PDF and the editor's first line should
-    /// settle just below the title bar (gap ≥ 0, in points) when scrolled right up, and stay there
+    /// Where the top edges rest. The editor's first line should settle just below the title bar,
+    /// and the PDF's first page just below the window's top edge (gap ≥ 0, in points) when scrolled right up, and stay there
     /// after a new typeset. A typeset while reading further down should leave the view in place
     /// (drift 0).
     private func topEdges(_ tv: NSTextView, _ pdf: PDFView) async -> [String: Any] {
@@ -138,7 +138,9 @@ final class Bench: NSObject {
         func pageTopGap() -> Double {
             guard let page = pdf.document?.page(at: 0) else { return -999 }
             let box = page.bounds(for: pdf.displayBox)
-            return Double(barBottom - pdf.convert(pdf.convert(NSPoint(x: box.midX, y: box.maxY), from: page), to: nil).y)
+            // The PDF side has no title bar: its pages settle just below the window's top edge.
+            let windowTop = w.contentView.map { $0.convert($0.bounds, to: nil).maxY } ?? barBottom
+            return Double(windowTop - pdf.convert(pdf.convert(NSPoint(x: box.midX, y: box.maxY), from: page), to: nil).y)
         }
         func lineTopGap() -> Double {
             Double(barBottom - tv.convert(NSPoint(x: 0, y: tv.textContainerOrigin.y), to: nil).y)
@@ -411,7 +413,6 @@ final class Bench: NSObject {
     private func stability(_ tv: NSTextView) async -> [String: Any] {
         guard let sv = tv.enclosingScrollView, let lm = tv.layoutManager, let tc = tv.textContainer,
               let w = tv.window else { return ["error": "no editor"] }
-        let key = EditorDefaults.fontSize
 
         func line(of i: Int) -> Int {
             (tv.string as NSString).substring(to: min(i, (tv.string as NSString).length)).reduce(1) { $1 == "\n" ? $0 + 1 : $0 }
@@ -469,7 +470,7 @@ final class Bench: NSObject {
             if bad { problems += 1 }
             steps.append(["step": name, "top_line": top0, "top_line_range": [topMin, topMax], "caret": caret,
                           "caret_expected": expectedCaret, "blank_frames": blank, "frames": frames,
-                          "font_size": UserDefaults.standard.double(forKey: key), "ok": !bad])
+                          "font_size": ProjectStore.current?.look.fontSize ?? 0, "ok": !bad])
         }
 
         for round in 1...6 {

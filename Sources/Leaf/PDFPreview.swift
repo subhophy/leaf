@@ -59,7 +59,7 @@ final class LeafPDFView: PDFView {
         fitUnderTitlebar()
     }
 
-    func fitUnderTitlebar() { scrollView?.fitUnderTitlebar(self) }
+    func fitUnderTitlebar() { scrollView?.fitUnderTitlebar(self, underBar: false) }
     func scrollToTop() { scrollView?.scrollToTop() }
 
     /// Scroll so that point `p` on `page` sits `fromTop` points below this view's top edge, as far

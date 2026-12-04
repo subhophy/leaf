@@ -126,19 +126,111 @@ struct Look: Equatable {
     }
 }
 
-/// The look settings and the system state they combine with, for any view that needs them.
-/// The settings live in UserDefaults under `EditorDefaults` keys; this is the only reader.
+/// One window's look: theme, colors, background, font and size. Each project window has its own,
+/// so two projects can look different side by side; a setting never changed in a window follows
+/// the defaults, which Settings (⌘,) edits through `LookPrefs.defaults`. A window's own choices
+/// are kept with its project for next time (except in scripted runs, which keep them in memory).
+final class LookPrefs: ObservableObject {
+    static let defaults = LookPrefs()
+
+    /// The project (`Projects.key`) whose own look this is; nil for the defaults.
+    var project: String? { didSet { if project != oldValue { publish() } } }
+    /// What was last measured behind this window (see `Backdrop`); nil if nothing yet.
+    @Published var backdrop: Backdrop.Sample?
+
+    /// Every project's own choices, by project, in one saved dictionary.
+    private static let saved = "projectLooks"
+    private var unsaved: [String: [String: Any]] = [:]
+    private var token: NSObjectProtocol?
+    private var shown: [String] = []
+
+    init(project: String? = nil) {
+        self.project = project
+        shown = snapshot()
+        // The defaults may change in Settings, in another window's menus or by a launch argument.
+        token = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification,
+                                                       object: nil, queue: .main) { [weak self] _ in
+            guard let self, self.snapshot() != self.shown else { return }
+            self.publish()
+        }
+    }
+
+    deinit { if let token { NotificationCenter.default.removeObserver(token) } }
+
+    var theme: EditorThemeChoice {
+        get { EditorThemeChoice(rawValue: value(EditorDefaults.theme) as? String ?? "") ?? .system }
+        set { set(newValue.rawValue, EditorDefaults.theme) }
+    }
+    var colors: EditorColors {
+        get { EditorColors(rawValue: value(EditorDefaults.colors) as? String ?? "") ?? .seaside }
+        set { set(newValue.rawValue, EditorDefaults.colors) }
+    }
+    /// The chosen background, before any fallback (see `LookSettings.background`).
+    var background: EditorBackground {
+        get { EditorBackground(rawValue: value(EditorDefaults.background) as? String ?? "") ?? .light }
+        set { set(newValue.rawValue, EditorDefaults.background) }
+    }
+    var font: EditorFontChoice {
+        get { EditorFontChoice(rawValue: value(EditorDefaults.font) as? String ?? "") ?? .ibmPlexMono }
+        set { set(newValue.rawValue, EditorDefaults.font) }
+    }
+    var fontSize: Double {
+        get { (value(EditorDefaults.fontSize) as? NSNumber)?.doubleValue ?? 14 }
+        set { set(min(max(newValue, 10), 24), EditorDefaults.fontSize) }
+    }
+    /// Light or Clear is chosen, so what is behind the window needs measuring.
+    var seeThroughChosen: Bool { background == .light || background == .clear }
+
+    private func value(_ key: String) -> Any? {
+        if let p = project, let v = own(p)[key] { return v }
+        return UserDefaults.standard.object(forKey: key)
+    }
+
+    private func own(_ p: String) -> [String: Any] {
+        Projects.remembersLast ? (UserDefaults.standard.dictionary(forKey: Self.saved)?[p] as? [String: Any] ?? [:])
+            : unsaved[p] ?? [:]
+    }
+
+    private func set(_ v: Any, _ key: String) {
+        guard let p = project else { UserDefaults.standard.set(v, forKey: key); return }
+        if Projects.remembersLast {
+            var all = UserDefaults.standard.dictionary(forKey: Self.saved) ?? [:]
+            var mine = all[p] as? [String: Any] ?? [:]
+            mine[key] = v
+            all[p] = mine
+            UserDefaults.standard.set(all, forKey: Self.saved)       // publishes, via the observer
+        } else {
+            unsaved[p, default: [:]][key] = v
+        }
+        publish()
+    }
+
+    private func snapshot() -> [String] {
+        [theme.rawValue, colors.rawValue, background.rawValue, font.rawValue, String(fontSize)]
+    }
+
+    private func publish() {
+        shown = snapshot()
+        objectWillChange.send()
+    }
+}
+
+/// The look settings and the system state they combine with, for any view that needs them: a
+/// window's own (`LookPrefs` of its project), or the defaults in Settings.
 struct LookSettings: DynamicProperty {
-    @AppStorage(EditorDefaults.theme) private var themeRaw = EditorThemeChoice.system.rawValue
-    @AppStorage(EditorDefaults.colors) private var colorsRaw = EditorColors.seaside.rawValue
-    @AppStorage(EditorDefaults.background) private var backgroundRaw = EditorBackground.light.rawValue
+    @ObservedObject var prefs: LookPrefs
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
     @ObservedObject private var backdrop = Backdrop.shared
 
+    init(prefs: LookPrefs = .defaults) { _prefs = ObservedObject(wrappedValue: prefs) }
+
+    /// What is behind this window; for the defaults, what was last measured behind any window.
+    private var sample: Backdrop.Sample? { prefs.project == nil ? backdrop.sample : prefs.backdrop }
+
     var theme: Binding<EditorThemeChoice> {
-        Binding(get: { EditorThemeChoice(rawValue: themeRaw) ?? .system }, set: { themeRaw = $0.rawValue })
+        Binding(get: { prefs.theme }, set: { prefs.theme = $0 })
     }
     /// The backgrounds on which at least one scheme is legible; Opaque always is.
     var offeredBackgrounds: [EditorBackground] {
@@ -153,33 +245,39 @@ struct LookSettings: DynamicProperty {
     /// choice itself is kept, so it returns with a background it suits.
     var colors: Binding<EditorColors> {
         Binding(get: {
-            let chosen = EditorColors(rawValue: colorsRaw) ?? .seaside
+            let chosen = prefs.colors
             let offered = offeredColors
             return offered.contains(chosen) ? chosen : offered[0]
-        }, set: { colorsRaw = $0.rawValue })
+        }, set: { prefs.colors = $0 })
     }
     /// The chosen background, or while no scheme is legible on it the most see-through one below
     /// it where one is; the choice itself is kept.
     var background: Binding<EditorBackground> {
         Binding(get: {
-            let chosen = EditorBackground(rawValue: backgroundRaw) ?? .light
+            let chosen = prefs.background
             let offered = offeredBackgrounds
             return offered.contains(chosen) ? chosen
                 : offered.last { $0.transparency ?? 0 < chosen.transparency ?? 0 } ?? .opaque
-        }, set: { backgroundRaw = $0.rawValue })
+        }, set: { prefs.background = $0 })
+    }
+    var font: Binding<EditorFontChoice> {
+        Binding(get: { prefs.font }, set: { prefs.font = $0 })
+    }
+    var fontSize: Binding<Double> {
+        Binding(get: { prefs.fontSize }, set: { prefs.fontSize = $0 })
     }
     var look: Look { resolvedLook(colors.wrappedValue, background.wrappedValue) }
     private func resolvedLook(_ colors: EditorColors, _ bg: EditorBackground) -> Look {
         Look(theme: theme.wrappedValue, colors: colors, background: bg, scheme: scheme,
              reduceTransparency: reduceTransparency, increaseContrast: contrast == .increased,
-             backdrop: backdrop.sample)
+             backdrop: sample)
     }
     /// Why Light or Clear isn't offered, if it isn't.
     var backgroundNote: String? {
         let missing = [EditorBackground.light, .clear].filter { !offeredBackgrounds.contains($0) }
         guard !missing.isEmpty, !look.overridden else { return nil }
         let names = missing.map(\.label).joined(separator: " and ")
-        return backdrop.sample == nil
+        return sample == nil
             ? "\(names) \(missing.count == 1 ? "needs" : "need") Screen Recording (Privacy & Security), so Leaf can check what is behind the window"
             : "\(names): no colors stay legible over what is behind the window"
     }
@@ -320,9 +418,10 @@ extension NSScrollView {
     /// so it holds for any window size, full screen, page size or zoom; call it on every layout.
     /// A view resting at the top stays at the top. (AppKit's automatic insets don't apply here:
     /// the panes run under a see-through title bar.)
-    func fitUnderTitlebar(_ area: NSView) {
+    /// With `underBar` false (the PDF side, which has no title bar) the content rests at the very top.
+    func fitUnderTitlebar(_ area: NSView, underBar: Bool = true) {
         guard let w = area.window else { return }
-        let covered = max(0, area.convert(area.bounds, to: nil).maxY - w.contentLayoutRect.maxY)
+        let covered = underBar ? max(0, area.convert(area.bounds, to: nil).maxY - w.contentLayoutRect.maxY) : 0
         guard automaticallyAdjustsContentInsets || abs(contentInsets.top - covered) > 0.5 else { return }
         let wasAtTop = abs(contentView.bounds.origin.y - topRest.y) < 1
         automaticallyAdjustsContentInsets = false
@@ -347,7 +446,7 @@ extension NSScrollView {
 
 /// Reports the height of the window's title bar (with its toolbar), and keeps it current as
 /// the window resizes or enters and leaves full screen.
-private struct TitlebarHeight: NSViewRepresentable {
+struct TitlebarHeight: NSViewRepresentable {
     @Binding var height: CGFloat
 
     func makeNSView(context: Context) -> Probe { Probe() }
@@ -408,16 +507,21 @@ enum WindowBlur {
 
 /// Makes the hosting window non-opaque while the look is see-through, so views that draw nothing
 /// (or are partly transparent) show the desktop behind the window, blurred by the look's radius.
+/// It also tells `Backdrop` which window this look belongs to, so what is behind that window
+/// is measured for it.
 struct WindowClearBackground: NSViewRepresentable {
     var look: Look
+    var prefs: LookPrefs
     func makeNSView(context: Context) -> NSView { NSView() }
     func updateNSView(_ v: NSView, context: Context) {
         let clear = look.isClear, radius = WindowBlur.available ? look.blurRadius : 0
+        let prefs = self.prefs
         DispatchQueue.main.async {                       // the window is attached after creation
             guard let w = v.window else { return }
             w.isOpaque = !clear
             w.backgroundColor = clear ? .clear : .windowBackgroundColor
             WindowBlur.set(w, radius: radius)
+            Backdrop.shared.track(w, prefs)
         }
     }
 }
@@ -493,7 +597,8 @@ extension View {
     }
 }
 
-/// Settings window (⌘,).
+/// Settings window (⌘,): the look every window starts with. A window's own settings menu (in its
+/// title bar) changes that window only; what it never changed follows these.
 struct SettingsView: View {
     private var settings = LookSettings()
     @AppStorage(EditorDefaults.font) private var font = EditorFontChoice.ibmPlexMono.rawValue
@@ -516,6 +621,8 @@ struct SettingsView: View {
                 Text("\(Int(fontSize)) pt").monospacedDigit().frame(width: 44, alignment: .trailing)
             }
             preview
+            Text("Every window uses these unless you change a setting in the window itself (the sliders button in its title bar); then that window keeps its own.")
+                .font(.caption).foregroundStyle(.secondary)
         }
         .formStyle(.grouped)
         .frame(width: 460)

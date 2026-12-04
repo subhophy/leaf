@@ -6,16 +6,19 @@ struct ContentView: View {
     /// Each window shows or hides its sidebar on its own; a new window starts as the last one was left.
     @State private var columns: NavigationSplitViewVisibility =
         UserDefaults.standard.object(forKey: "sidebarShown") as? Bool == false ? .detailOnly : .all
-    @AppStorage(EditorDefaults.font) private var fontRaw = EditorFontChoice.ibmPlexMono.rawValue
-    @AppStorage(EditorDefaults.fontSize) private var fontSize = 14.0
-    private var settings = LookSettings()
+    /// The title bar's height, toolbar included.
+    @State private var bar: CGFloat = 0
+    /// This window's own look (its project's), see `LookPrefs`.
+    private var settings: LookSettings
+
+    init(look: LookPrefs) { settings = LookSettings(prefs: look) }
 
     var body: some View {
         Group {
             if store.root == nil { EmptyStateView() } else { workspace }
         }
         .frame(minWidth: 900, minHeight: 560)
-        .background(WindowClearBackground(look: settings.look))
+        .background(WindowClearBackground(look: settings.look, prefs: settings.prefs))
         .background(WindowHooks(store: store, document: store.selection ?? store.root))
         // With the toolbar see-through, the title, toolbar items and sidebar sit over the editor,
         // so the window takes the editor theme's light or dark appearance and the system colours
@@ -37,17 +40,29 @@ struct ContentView: View {
                                onEdit: store.edited,
                                jumpToLine: $store.jumpToLine,
                                palette: look.palette,
-                               font: EditorFontChoice(rawValue: fontRaw) ?? .ibmPlexMono,
-                               fontSize: CGFloat(fontSize),
+                               font: settings.prefs.font,
+                               fontSize: CGFloat(settings.prefs.fontSize),
                                translucent: look.isClear,
                                onCommandClick: { store.forwardSearch(line: $0) })
                     if !store.issues.isEmpty { IssuesBar() }
                 }
-                // Run under the toolbar, as macOS 26 windows do: the text scrolls beneath the glass
-                // toolbar (the scroll view makes room for it at the top, so nothing starts hidden).
+                // Run under the title bar, as macOS 26 windows do: the text scrolls beneath it (the
+                // scroll view makes room for it at the top, so nothing starts hidden), dimmed there
+                // so the title and controls stay clear.
                 .ignoresSafeArea(.container, edges: .top)
+                .modifier(TitlebarFade())
+                // The editor's side of the title bar: it moves the window, and carries the sync
+                // status, the settings menu and Typeset, plain, with no glass behind them.
+                .overlay(alignment: .top) {
+                    TitlebarControls(settings: settings, showSyncSettings: $showSyncSettings)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .frame(height: max(bar, 28))
+                        .background(TitlebarDragArea())
+                        .ignoresSafeArea(.container, edges: .top)
+                }
                 .environmentObject(store)       // each pane is its own hosting view
             } right: {
+                // No title bar on this side: the pages run to the window's top edge.
                 PDFPreview(url: store.pdfURL, revision: store.pdfRevision, highlight: store.pdfHighlight,
                            onCommandClick: { store.inverseSearch(pageIndex: $0, x: $1, y: $2) })
                     // Keep pages off the window's bottom edge: there the system draws a light rim
@@ -72,27 +87,32 @@ struct ContentView: View {
                     .ignoresSafeArea(.container, edges: .top)
             }
             .ignoresSafeArea(.container, edges: .top)
-            // Text and pages scroll under the title bar; dim them there so the controls stay clear.
-            .modifier(TitlebarFade())
             // One surface behind both panes (the PDF's surround is see-through), so the window's
             // edge and corners are drawn over the same backing everywhere and the divider is just
             // a line on it.
             .background { PaneBackground(look: look).ignoresSafeArea() }
-            .overlay { TitlebarDragArea().ignoresSafeArea(.container, edges: .top) }
         }
         .transparentToolbar()
         .background(TitlebarClear())
+        .background(TitlebarHeight(height: $bar))
         .navigationTitle(store.selection?.lastPathComponent ?? store.root?.lastPathComponent ?? "Leaf")
         .navigationSubtitle(store.dirty ? "Edited" : "")
-        .toolbar { toolbar }
         .onChange(of: columns) { _, c in UserDefaults.standard.set(c != .detailOnly, forKey: "sidebarShown") }
         .sheet(isPresented: $store.showLog) { LogView(log: store.log) }
         .sheet(isPresented: $store.showConflicts) { ConflictSheet(sync: store.sync).environmentObject(store) }
     }
+}
 
-    @ToolbarContentBuilder
-    private var toolbar: some ToolbarContent {
-        ToolbarItemGroup(placement: .primaryAction) {
+/// The controls on the editor's side of the title bar: sync status, the window's settings menu
+/// and Typeset, as plain icons on the bar itself (no toolbar glass), so the PDF side keeps no
+/// title bar at all. The settings menu changes this window's look only (see `LookPrefs`).
+struct TitlebarControls: View {
+    @EnvironmentObject var store: ProjectStore
+    var settings: LookSettings
+    @Binding var showSyncSettings: Bool
+
+    var body: some View {
+        HStack(spacing: 14) {
             SyncBadge(onOpenSettings: { showSyncSettings = true })
 
             Menu {
@@ -105,23 +125,30 @@ struct ContentView: View {
                 }
                 LookControls.colorsPicker(settings)
                 LookControls.backgroundPicker(settings)
-                Picker("Font", selection: $fontRaw) {
-                    ForEach(EditorFontChoice.allCases.filter(\.isAvailable)) { Text($0.family).tag($0.rawValue) }
+                Picker("Font", selection: settings.font) {
+                    ForEach(EditorFontChoice.allCases.filter(\.isAvailable)) { Text($0.family).tag($0) }
                 }
                 Divider()
                 Button("Show Log") { store.showLog = true }
             } label: {
                 Image(systemName: "slider.horizontal.3")
             }
+            .menuStyle(.button)
+            .buttonStyle(.borderless)
             .menuIndicator(.hidden)
+            .fixedSize()
+            .help("Settings for this window")
 
             Button { store.compile() } label: {
                 if store.isCompiling { ProgressView().controlSize(.small) }
                 else { Image(systemName: "play.fill") }
             }
+            .buttonStyle(.borderless)
             .help("Typeset (⌘B)")
             .disabled(store.mainFile == nil)
         }
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 14)
     }
 }
 

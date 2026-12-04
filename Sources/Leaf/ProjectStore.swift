@@ -31,6 +31,8 @@ final class ProjectStore: ObservableObject {
     @Published var showConflicts = false
 
     let sync = SyncEngine()
+    /// This window's look (theme, colors, background, font), kept with the project.
+    let look = LookPrefs()
 
     /// The open file's contents as last read from or written to disk.
     private var savedText = ""
@@ -91,6 +93,7 @@ final class ProjectStore: ObservableObject {
         savedText = ""
         dirty = false
         let old = root
+        look.project = Projects.key(url)
         root = url
         Projects.didOpen(self, url, replacing: old)
         config = ProjectConfig.load(root: url)
@@ -110,7 +113,13 @@ final class ProjectStore: ObservableObject {
     }
 
     /// Download an Overleaf project into `parent/<name>`, link it for sync and open it.
+    /// If this Mac already has a folder linked to the project (open in a window, or in `parent`),
+    /// that folder opens instead, and its sync brings it up to date: no second copy.
     func openFromOverleaf(_ project: OverleafProject, into parent: URL) async throws {
+        if let existing = Self.localCopy(of: project.id, in: parent) {
+            Projects.open(existing, from: self)
+            return
+        }
         guard let cookie = Keychain.load(account: ProjectConfig.cookieAccount) else { throw SyncError.authExpired }
         let safe = project.name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
         var dest = parent.appendingPathComponent(safe)
@@ -132,6 +141,16 @@ final class ProjectStore: ObservableObject {
         cfg.save(root: dest)
         SyncEngine.markInSync(root: dest, link: cfg.link!)
         Projects.open(dest, from: self)
+    }
+
+    /// A folder already linked to Overleaf project `id`: an open window's, else one directly in
+    /// `parent` (where "Open from Overleaf…" puts them).
+    static func localCopy(of id: String, in parent: URL) -> URL? {
+        func linked(_ c: ProjectConfig) -> Bool { c.kind == .overleaf && c.overleafProjectId == id }
+        if let open = Projects.stores.first(where: { linked($0.config) }), let root = open.root { return root }
+        let folders = (try? FileManager.default.contentsOfDirectory(
+            at: parent, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles])) ?? []
+        return folders.sorted { $0.path < $1.path }.first { linked(ProjectConfig.load(root: $0)) }
     }
 
     func newProject() { Self.newProject(from: self) }

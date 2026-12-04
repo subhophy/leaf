@@ -45,7 +45,7 @@ struct ProjectWindow: View {
     @StateObject private var store = ProjectStore()
 
     var body: some View {
-        ContentView()
+        ContentView(look: store.look)
             .environmentObject(store)
             .focusedSceneObject(store)                      // the menus act on the front window
             .onAppear { Projects.windowAppeared(store, url: url) }
@@ -64,8 +64,8 @@ struct ProjectWindow: View {
 struct LeafCommands: Commands {
     @FocusedObject private var store: ProjectStore?
     @Environment(\.openWindow) private var openWindow
-    @AppStorage(EditorDefaults.fontSize) private var fontSize = 14.0
-    @AppStorage(EditorDefaults.theme) private var themeRaw = EditorThemeChoice.system.rawValue
+    /// The front window's look; the defaults when no project window is in front.
+    private var look: LookPrefs { store?.look ?? .defaults }
 
     var body: some Commands {
         // The app's own way to open windows. Taken from here, not from a window, so that holding
@@ -87,11 +87,11 @@ struct LeafCommands: Commands {
             Button("Save") { store?.saveNow() }.keyboardShortcut("s")
         }
         CommandGroup(after: .toolbar) {
-            Button("Bigger Text") { fontSize = min(fontSize + 1, 24) }.keyboardShortcut("+")
-            Button("Smaller Text") { fontSize = max(fontSize - 1, 10) }.keyboardShortcut("-")
-            Button("Actual Size") { fontSize = 14 }.keyboardShortcut("0")
+            Button("Bigger Text") { look.fontSize += 1 }.keyboardShortcut("+")
+            Button("Smaller Text") { look.fontSize -= 1 }.keyboardShortcut("-")
+            Button("Actual Size") { look.fontSize = 14 }.keyboardShortcut("0")
             Button("Toggle Light/Dark Editor") {
-                themeRaw = (themeRaw == EditorThemeChoice.dark.rawValue ? EditorThemeChoice.light : .dark).rawValue
+                look.theme = look.theme == .dark ? .light : .dark
             }
             .keyboardShortcut("t", modifiers: [.command, .option])
             Divider()

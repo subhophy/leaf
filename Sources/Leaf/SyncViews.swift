@@ -39,6 +39,8 @@ private struct SyncBadgeContent: View {
                 Text(label).font(.callout)
             }
         }
+        .menuStyle(.button)
+        .buttonStyle(.borderless)
         .menuIndicator(.hidden)
         .fixedSize()
         .help(help)
