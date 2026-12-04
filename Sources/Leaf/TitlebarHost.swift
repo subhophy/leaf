@@ -24,6 +24,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
     func updateNSView(_ v: Anchor, context: Context) {
         let host = v.host
         v.host.rootView = AnyView(content
+            .environmentObject(host.pointer)
             .coordinateSpace(.named(TitlebarCells.space))
             .onPreferenceChange(TitlebarCells.self) { [weak host] cells in MainActor.assumeIsolated { host?.cells = cells } })
         v.place()
@@ -35,6 +36,8 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         let host = Host(rootView: AnyView(EmptyView()))
         private var tokens: [NSObjectProtocol] = []
         private var monitor: Any?
+        /// The control last clicked (its area; see `Host.cell(at:)`), nil after a click elsewhere.
+        private var pressed: CGRect?
 
         override init(frame: NSRect) {
             super.init(frame: frame)
@@ -58,6 +61,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
                 MainActor.assumeIsolated {
                     if let self, let ew = e.window, ew === self.window || ew === self.host.window {
                         self.ensureOnTop()
+                        self.pressed = e.type == .leftMouseDown ? self.host.cell(at: e.locationInWindow) : nil
                     }
                 }
                 return e
@@ -69,6 +73,10 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
                     MainActor.assumeIsolated { self?.place() }
                 })
             }
+            // At once (no queue), while the click that closed the menu is still the current one.
+            tokens.append(nc.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: nil) {
+                [weak self] _ in MainActor.assumeIsolated { self?.menuClosed() }
+            })
             // A divider or the sidebar moved: the panes, and this view with them, moved too.
             tokens.append(nc.addObserver(forName: NSSplitView.didResizeSubviewsNotification, object: nil,
                                          queue: .main) { [weak self] n in
@@ -104,6 +112,30 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             guard let w = window, !w.styleMask.contains(.fullScreen),
                   let bar = w.standardWindowButton(.closeButton)?.superview, bar.window === w else { return nil }
             return bar
+        }
+
+        /// A click outside an open menu only closes it, in AppKit. When that click is on another of
+        /// these controls, it goes on to that control, as in the menu bar: one menu straight after
+        /// another, or Typeset straight after a menu. A click on the open menu's own control just
+        /// closes it.
+        private func menuClosed() {
+            host.pointerMoved()
+            // The menu ends on the closing click's release (or on the press itself).
+            guard let e = NSApp.currentEvent, e.type == .leftMouseUp || e.type == .leftMouseDown,
+                  let w = host.window else { return }
+            let screen = NSEvent.mouseLocation
+            guard NSWindow.windowNumber(at: screen, belowWindowWithWindowNumber: 0) == w.windowNumber else { return }
+            let p = w.convertFromScreen(NSRect(origin: screen, size: .zero)).origin
+            guard let cell = host.cell(at: p), cell != pressed else { return }
+            func click(_ type: NSEvent.EventType) -> NSEvent? {
+                NSEvent.mouseEvent(with: type, location: p, modifierFlags: [],
+                                   timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber,
+                                   context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)
+            }
+            // The click again, ahead of anything queued: its press, and its release unless the
+            // button is still down (the real release then follows).
+            if NSEvent.pressedMouseButtons & 1 == 0, let up = click(.leftMouseUp) { NSApp.postEvent(up, atStart: true) }
+            if let down = click(.leftMouseDown) { NSApp.postEvent(down, atStart: true) }
         }
 
         /// Re-places the controls if the title bar was rebuilt, or lifts them back on top if
@@ -142,6 +174,33 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         weak var anchor: Anchor?
         /// Each control's whole highlighted area (see `TitlebarHover`), top-left origin.
         var cells: [CGRect] = []
+        let pointer = TitlebarPointer()
+
+        // MARK: Pointer
+
+        // The control under the pointer is lit. It is taken from where the pointer is, not from
+        // enter and exit events, which a menu's tracking swallows: after one menu opens straight
+        // from another, the control it left would otherwise stay lit.
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if !trackingAreas.contains(where: { $0.owner === self && $0.userInfo?["pointer"] != nil }) {
+                addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved,
+                                                                      .activeAlways, .inVisibleRect],
+                                               owner: self, userInfo: ["pointer": true]))
+            }
+        }
+        override func mouseEntered(with event: NSEvent) { super.mouseEntered(with: event); pointerMoved() }
+        override func mouseMoved(with event: NSEvent) { super.mouseMoved(with: event); pointerMoved() }
+        override func mouseExited(with event: NSEvent) { super.mouseExited(with: event); pointerMoved() }
+
+        /// Where the pointer is now, over these controls or not.
+        func pointerMoved() {
+            guard let w = window else { pointer.location = nil; return }
+            let p = topLeft(convert(w.convertFromScreen(NSRect(origin: NSEvent.mouseLocation, size: .zero)).origin, from: nil))
+            let location = CGRect(origin: .zero, size: bounds.size).contains(p) ? p : nil
+            if pointer.location != location { pointer.location = location }
+        }
 
         override var mouseDownCanMoveWindow: Bool { false }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -155,9 +214,14 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             else { super.mouseDown(with: event) }
         }
 
-        private func control(at windowPoint: NSPoint) -> NSControl? {
+        /// The area of the control at this point of the window, if any.
+        func cell(at windowPoint: NSPoint) -> CGRect? {
             let p = topLeft(convert(windowPoint, from: nil))
-            guard let cell = cells.first(where: { $0.contains(p) }) else { return nil }
+            return cells.first { $0.contains(p) }
+        }
+
+        private func control(at windowPoint: NSPoint) -> NSControl? {
+            guard let cell = cell(at: windowPoint) else { return nil }
             return controls(in: self).first { c in
                 let r = topLeft(c.convert(c.bounds, to: self))
                 return cell.contains(CGPoint(x: r.midX, y: r.midY))
@@ -211,20 +275,25 @@ struct TitlebarCells: PreferenceKey {
 /// and when pressed.
 struct TitlebarHover: ViewModifier {
     var pressed = false
-    @State private var hovering = false
+    @EnvironmentObject private var pointer: TitlebarPointer
     @Environment(\.isEnabled) private var isEnabled
 
     func body(content: Content) -> some View {
         content
             .frame(minWidth: 28, minHeight: 24)
             .contentShape(RoundedRectangle(cornerRadius: 6))
-            .background {
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(.primary.opacity(pressed ? 0.16 : hovering && isEnabled ? 0.08 : 0))
-            }
-            .onHover { hovering = $0 }
             .background(GeometryReader { g in
-                Color.clear.preference(key: TitlebarCells.self, value: [g.frame(in: .named(TitlebarCells.space))])
+                let cell = g.frame(in: .named(TitlebarCells.space))
+                let lit = isEnabled && pointer.location.map { cell.contains($0) } == true
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(.primary.opacity(pressed ? 0.16 : lit ? 0.08 : 0))
+                    .preference(key: TitlebarCells.self, value: [cell])
             })
     }
+}
+
+/// Where the pointer is over the title bar's controls (in the `TitlebarHost`'s coordinates), or
+/// nil; see `TitlebarHost.Host`.
+final class TitlebarPointer: ObservableObject {
+    @Published var location: CGPoint?
 }
