@@ -10,9 +10,8 @@ import AppKit
 ///
 /// A see-through pane shows the theme colour P at opacity α over the blurred desktop D, blended
 /// per channel: α·P + (1 − α)·D. Frosted must hold over any desktop (black and white); Light and
-/// Clear over the desktop actually there, read from the wallpaper (`Backdrop`), or, when it
-/// can't be read, over a wallpaper as light as a light theme (a grey of 0.7 on Light, 0.8 on
-/// Clear) or as dark as a dark one (0.4, 0.3).
+/// Clear over what is measured behind the window (`Backdrop`), or over any desktop when nothing
+/// could be measured.
 ///
 /// Where a colour falls short it moves only in lightness, in OKLab (Ottosson 2020), keeping hue
 /// and as much chroma as sRGB allows. The three accents move together, and so do comments and

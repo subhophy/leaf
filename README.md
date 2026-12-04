@@ -178,12 +178,14 @@ environment names and maths, each kind its own hue, with braces and comments mut
 - **No glow.** In dark themes no color is lighter than about #E6E6E6 or very saturated, and light text is
   drawn without font smoothing, so letters don't seem to glow on a dark or see‑through pane.
 
-On a see‑through background the colors are checked against the desktop behind them: *Frosted* against any
-desktop, *Light* and *Clear* against the desktop picture itself, blurred as the pane blurs it. Where a color
-falls short, the accents darken or lighten together, keeping their hue. A scheme that would lose too much
-color or contrast there isn't offered: the Colors menu lists only the schemes that stay legible on the
-chosen background and wallpaper, and the one you picked comes back when it fits again. When the picture
-can't be read (dynamic wallpapers), Leaf assumes one as light as a light theme or as dark as a dark one.
+On a see‑through background the colors are checked against what shows through: *Frosted* against any
+desktop, *Light* and *Clear* against what is actually behind the window, measured with the Screen Recording
+permission (macOS asks once; Leaf takes only a small blurred image of that area, reduces it at once to its
+darkest and lightest colors, and keeps or sends nothing). Where a color falls short, the accents darken or
+lighten together, keeping their hue. A scheme that would lose too much color or contrast isn't offered: the
+Colors menu lists only the schemes that stay legible there, and the one you picked comes back when it fits
+again. Without the permission, Light and Clear would have to hold over any desktop, which no colors can, so
+they aren't offered.
 
 ## Code map
 

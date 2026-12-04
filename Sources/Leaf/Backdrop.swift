@@ -1,24 +1,25 @@
 import AppKit
 import Combine
-import ImageIO
+import ScreenCaptureKit
 
-/// What the panes show through on Light and Clear: the desktop picture, blurred as the window
-/// server blurs it behind Leaf, summed up by its dark and light parts. The colours are checked
-/// against these (see `EditorBackground.desktops`), so the Colors menu offers only schemes that
-/// stay legible over this wallpaper.
+/// What the panes show through on Light and Clear: the screen behind Leaf's window (Leaf's own
+/// windows left out), blurred as the pane blurs it, summed up by its dark and light parts. The
+/// colours are checked against these (see `EditorBackground.desktops`), so the Colors menu
+/// offers only schemes that stay legible over what is really there.
 ///
-/// The picture is read again whenever Leaf becomes active (it may have changed meanwhile), the
-/// screens change or the Space does. `sample` is nil when it can't be read, and then a wallpaper
-/// matching the theme is assumed: dynamic wallpapers (several images, shown by time or by light
-/// and dark appearance) do match it, and pictures in Desktop, Documents or Downloads are left
-/// unread so that macOS never asks for access to those folders. Other apps' windows behind
-/// Leaf can't be seen.
+/// Measuring needs the Screen Recording permission, asked for once, the first time a
+/// see-through background is chosen. Only a small, blurred image of the area behind the window
+/// is taken, reduced at once to two colours; nothing is kept or sent anywhere. Without the
+/// permission `sample` is nil, and Light and Clear must then hold over any desktop.
+///
+/// The measurement is taken again when Leaf becomes active, a window has moved or been
+/// resized, the screens or the Space change, and every 20 seconds while a see-through
+/// background is chosen.
 final class Backdrop: ObservableObject {
     static let shared = Backdrop()
 
     struct Sample: Equatable {
-        /// sRGB of the darkest and the lightest tenth of the blurred picture: a window covers a
-        /// good part of the screen, so a few small dark or bright spots don't decide.
+        /// sRGB of the darkest and the lightest twentieth of the blurred area.
         var dark, light: [Double]
         var darkest: Contrast.RGB { (dark[0], dark[1], dark[2]) }
         var lightest: Contrast.RGB { (light[0], light[1], light[2]) }
@@ -26,60 +27,91 @@ final class Backdrop: ObservableObject {
 
     @Published private(set) var sample: Sample?
     private var observers: [NSObjectProtocol] = []
-    private let queue = DispatchQueue(label: "Backdrop", qos: .utility)
+    private var timer: Timer?
+    private var busy = false
+    private var last = Date.distantPast
+    private static let asked = "backdropAskedScreenRecording"
 
     private init() {
         let nc = NotificationCenter.default, ws = NSWorkspace.shared.notificationCenter
-        observers = [
-            nc.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.refresh() },
-            nc.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in self?.refresh() },
-            ws.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.refresh() },
-        ]
+        let names: [Notification.Name] = [NSApplication.didBecomeActiveNotification,
+                                          NSApplication.didChangeScreenParametersNotification,
+                                          NSWindow.didMoveNotification, NSWindow.didEndLiveResizeNotification,
+                                          UserDefaults.didChangeNotification]
+        observers = names.map { nc.addObserver(forName: $0, object: nil, queue: .main) { [weak self] _ in self?.refresh() } }
+        observers.append(ws.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.refresh() })
+        timer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in self?.refresh() }
         refresh()
     }
 
+    /// A see-through background with room to measure: Light or Clear.
+    private var wanted: Bool {
+        let bg = EditorBackground(rawValue: UserDefaults.standard.string(forKey: EditorDefaults.background) ?? "") ?? .light
+        return bg == .light || bg == .clear
+    }
+
     func refresh() {
-        guard let screen = NSScreen.main, let url = NSWorkspace.shared.desktopImageURL(for: screen) else {
-            sample = nil
+        guard wanted, !busy, Date().timeIntervalSince(last) > 1 else { return }
+        guard CGPreflightScreenCaptureAccess() else {
+            if !UserDefaults.standard.bool(forKey: Self.asked) {
+                UserDefaults.standard.set(true, forKey: Self.asked)
+                _ = CGRequestScreenCaptureAccess()      // the system prompt; takes effect after a relaunch
+            }
+            if sample != nil { sample = nil }
             return
         }
-        let size = screen.frame.size
-        queue.async { [weak self] in
-            let s = Self.read(url, screen: size)
-            DispatchQueue.main.async { if self?.sample != s { self?.sample = s } }
+        guard let window = NSApp.windows.first(where: { $0.isVisible && !$0.isOpaque && $0.isMainWindow })
+                ?? NSApp.windows.first(where: { $0.isVisible && !$0.isOpaque }),
+              let screen = window.screen,
+              let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
+        else { return }
+        // The window in the display's own points, origin top left.
+        let f = window.frame, s = screen.frame
+        let rect = CGRect(x: f.minX - s.minX, y: s.maxY - f.maxY, width: f.width, height: f.height)
+        busy = true
+        last = Date()
+        Task { [weak self] in
+            let new = await Self.measure(display: id, rect: rect)
+            await MainActor.run {
+                guard let self else { return }
+                self.busy = false
+                if self.sample != new { self.sample = new }
+            }
         }
     }
 
-    /// The picture scaled to fill the screen (as macOS shows it by default), blurred by the
-    /// smaller of the two see-through radii (Light, 44 pt) and sorted by luminance.
-    static func read(_ url: URL, screen: CGSize) -> Sample? {
-        let home = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path
-        let guarded = ["Desktop", "Documents", "Downloads"].map { home + "/" + $0 + "/" }
-        let path = url.standardizedFileURL.path
-        guard !guarded.contains(where: { path.hasPrefix($0) }),
-              let src = CGImageSourceCreateWithURL(url as CFURL, nil), CGImageSourceGetCount(src) == 1,
-              let image = CGImageSourceCreateThumbnailAtIndex(src, 0, [
-                  kCGImageSourceCreateThumbnailFromImageAlways: true,
-                  kCGImageSourceThumbnailMaxPixelSize: 256] as CFDictionary),
-              screen.width > 0, screen.height > 0 else { return nil }
-        let w = 96, h = max(1, Int((Double(w) * screen.height / screen.width).rounded()))
+    private static func measure(display id: CGDirectDisplayID, rect: CGRect) async -> Sample? {
+        guard rect.width > 1, rect.height > 1,
+              let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true),
+              let display = content.displays.first(where: { $0.displayID == id }) else { return nil }
+        let me = content.applications.filter { $0.processID == ProcessInfo.processInfo.processIdentifier }
+        let filter = SCContentFilter(display: display, excludingApplications: me, exceptingWindows: [])
+        let config = SCStreamConfiguration()
+        let w = 96, h = max(1, Int((96 * rect.height / rect.width).rounded()))
+        config.sourceRect = rect
+        config.width = w
+        config.height = h
+        config.showsCursor = false
+        guard let image = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        else { return nil }
+        // The pane's blur at Light, 44 pt, the smaller of the two: more of the detail survives.
+        return summarise(image, w: w, h: h, blurCells: max(1, Int((44 / rect.width * Double(w)).rounded())))
+    }
+
+    static func summarise(_ image: CGImage, w: Int, h: Int, blurCells r: Int) -> Sample? {
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
               let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 4 * w, space: space,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        let iw = Double(image.width), ih = Double(image.height)
-        let scale = max(Double(w) / iw, Double(h) / ih)
-        let rect = CGRect(x: (Double(w) - iw * scale) / 2, y: (Double(h) - ih * scale) / 2, width: iw * scale, height: ih * scale)
         ctx.interpolationQuality = .high
-        ctx.draw(image, in: rect)
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
         guard let data = ctx.data else { return nil }
         let px = data.bindMemory(to: UInt8.self, capacity: 4 * w * h)
         var rgb = [[Double]](repeating: [0, 0, 0], count: w * h)
         for i in 0..<(w * h) { rgb[i] = (0..<3).map { Double(px[4 * i + $0]) / 255 } }
         // Two passes of a separable box blur approximate the window server's Gaussian.
-        let r = max(1, Int((44 / screen.width * Double(w)).rounded()))
         for _ in 0..<2 { rgb = blur(rgb, w: w, h: h, r: r) }
         let sorted = rgb.sorted { Contrast.luminance($0[0], $0[1], $0[2]) < Contrast.luminance($1[0], $1[1], $1[2]) }
-        return Sample(dark: sorted[sorted.count / 10], light: sorted[sorted.count * 9 / 10])
+        return Sample(dark: sorted[sorted.count / 20], light: sorted[sorted.count * 19 / 20])
     }
 
     private static func blur(_ a: [[Double]], w: Int, h: Int, r: Int) -> [[Double]] {

@@ -70,18 +70,18 @@ enum EditorBackground: String, CaseIterable, Identifiable {
         }
     }
 
-    /// The blurred desktops (sRGB) the colours must stay legible over: none when opaque; black
-    /// and white when frosted; on Light and Clear the wallpaper's darkest (light theme) or
-    /// lightest (dark theme) part when it could be read, else a grey as light as a light theme
-    /// or as dark as a dark one.
-    func desktops(dark: Bool, wallpaper: Backdrop.Sample?) -> [Contrast.RGB] {
+    /// The blurred desktops (sRGB) the colours must stay legible over: none when opaque; any
+    /// desktop (black and white) when frosted; on Light and Clear the darkest (light theme) or
+    /// lightest (dark theme) part of what is measured behind the window, or any desktop when
+    /// nothing could be measured.
+    func desktops(dark: Bool, backdrop: Backdrop.Sample?) -> [Contrast.RGB] {
         func grey(_ d: Double) -> Contrast.RGB { (d, d, d) }
         switch self {
         case .opaque: return []
         case .frosted: return [grey(0), grey(1)]
         case .light, .clear:
-            if let w = wallpaper { return [dark ? w.lightest : w.darkest] }
-            return [grey(self == .light ? (dark ? 0.4 : 0.7) : (dark ? 0.3 : 0.8))]
+            if let b = backdrop { return [dark ? b.lightest : b.darkest] }
+            return [grey(0), grey(1)]
         }
     }
 }
@@ -110,7 +110,7 @@ struct Look: Equatable {
     var blurRadius: Int { transparency.map { Int(24 + 40 * $0) } ?? 0 }
 
     init(theme: EditorThemeChoice, colors: EditorColors = .seaside, background: EditorBackground, scheme: ColorScheme,
-         reduceTransparency: Bool, increaseContrast: Bool, wallpaper: Backdrop.Sample? = nil) {
+         reduceTransparency: Bool, increaseContrast: Bool, backdrop: Backdrop.Sample? = nil) {
         let base = colors.palette(dark: theme.isDark(for: scheme))
         overridden = background != .opaque && (reduceTransparency || increaseContrast)
         let shown: EditorBackground = overridden ? .opaque : background
@@ -118,7 +118,7 @@ struct Look: Equatable {
         // Each colour placed for legibility on this background (see `Contrast`); with Increase
         // Contrast the faint colours are first pulled toward the text as well.
         paneOpacity = transparency.map { 1 - 0.75 * $0 } ?? 1
-        let desktops = shown.desktops(dark: base.isDark, wallpaper: wallpaper)
+        let desktops = shown.desktops(dark: base.isDark, backdrop: backdrop)
         palette = Contrast.tuned(base.emphasized(increaseContrast ? 0.6 : 0), paneOpacity: paneOpacity,
                                  desktops: desktops, raised: increaseContrast).palette
         legible = Contrast.tuned(base, paneOpacity: paneOpacity, desktops: desktops, raised: false).legible
@@ -140,9 +140,13 @@ struct LookSettings: DynamicProperty {
     var theme: Binding<EditorThemeChoice> {
         Binding(get: { EditorThemeChoice(rawValue: themeRaw) ?? .system }, set: { themeRaw = $0.rawValue })
     }
-    /// The schemes legible on the current background (all of them if none is).
+    /// The backgrounds on which at least one scheme is legible; Opaque always is.
+    var offeredBackgrounds: [EditorBackground] {
+        EditorBackground.allCases.filter { bg in bg == .opaque || EditorColors.allCases.contains { resolvedLook($0, bg).legible } }
+    }
+    /// The schemes legible on the background in effect.
     var offeredColors: [EditorColors] {
-        let ok = EditorColors.allCases.filter { resolvedLook($0).legible }
+        let ok = EditorColors.allCases.filter { resolvedLook($0, background.wrappedValue).legible }
         return ok.isEmpty ? EditorColors.allCases : ok
     }
     /// The chosen scheme, or while it isn't legible on this background the first that is; the
@@ -154,14 +158,30 @@ struct LookSettings: DynamicProperty {
             return offered.contains(chosen) ? chosen : offered[0]
         }, set: { colorsRaw = $0.rawValue })
     }
+    /// The chosen background, or while no scheme is legible on it the most see-through one below
+    /// it where one is; the choice itself is kept.
     var background: Binding<EditorBackground> {
-        Binding(get: { EditorBackground(rawValue: backgroundRaw) ?? .light }, set: { backgroundRaw = $0.rawValue })
+        Binding(get: {
+            let chosen = EditorBackground(rawValue: backgroundRaw) ?? .light
+            let offered = offeredBackgrounds
+            return offered.contains(chosen) ? chosen
+                : offered.last { $0.transparency ?? 0 < chosen.transparency ?? 0 } ?? .opaque
+        }, set: { backgroundRaw = $0.rawValue })
     }
-    var look: Look { resolvedLook(colors.wrappedValue) }
-    private func resolvedLook(_ colors: EditorColors) -> Look {
-        Look(theme: theme.wrappedValue, colors: colors, background: background.wrappedValue, scheme: scheme,
+    var look: Look { resolvedLook(colors.wrappedValue, background.wrappedValue) }
+    private func resolvedLook(_ colors: EditorColors, _ bg: EditorBackground) -> Look {
+        Look(theme: theme.wrappedValue, colors: colors, background: bg, scheme: scheme,
              reduceTransparency: reduceTransparency, increaseContrast: contrast == .increased,
-             wallpaper: backdrop.sample)
+             backdrop: backdrop.sample)
+    }
+    /// Why Light or Clear isn't offered, if it isn't.
+    var backgroundNote: String? {
+        let missing = [EditorBackground.light, .clear].filter { !offeredBackgrounds.contains($0) }
+        guard !missing.isEmpty, !look.overridden else { return nil }
+        let names = missing.map(\.label).joined(separator: " and ")
+        return backdrop.sample == nil
+            ? "\(names) \(missing.count == 1 ? "needs" : "need") Screen Recording (Privacy & Security), so Leaf can check what is behind the window"
+            : "\(names): no colors stay legible over what is behind the window"
     }
     /// Why the background setting isn't in effect, if it isn't.
     var overrideNote: String? {
@@ -523,9 +543,11 @@ enum LookControls {
 
     @ViewBuilder static func backgroundPicker(_ settings: LookSettings) -> some View {
         Picker("Background", selection: settings.background) {
-            ForEach(EditorBackground.allCases) { Text($0.label).tag($0) }
+            ForEach(settings.offeredBackgrounds) { Text($0.label).tag($0) }
         }
         .disabled(settings.look.overridden)
-        if let note = settings.overrideNote { Text(note).font(.caption).foregroundStyle(.secondary) }
+        if let note = settings.overrideNote ?? settings.backgroundNote {
+            Text(note).font(.caption).foregroundStyle(.secondary)
+        }
     }
 }

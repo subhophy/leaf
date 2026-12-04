@@ -281,14 +281,13 @@ final class Bench: NSObject {
     private static func contrastTable() -> [String: Any] {
         var table: [String: Any] = [:]
         func r(_ x: Double) -> Double { (x * 10).rounded() / 10 }
-        // The wallpaper as Leaf reads it, and which schemes it would offer over it.
-        let screen = NSScreen.main
-        let wallpaper = screen.flatMap { s in NSWorkspace.shared.desktopImageURL(for: s).flatMap { Backdrop.read($0, screen: s.frame.size) } }
+        // What Leaf measured behind its window, and which schemes it would offer over it.
+        let measured = Backdrop.shared.sample
         func r2(_ x: Double) -> Double { (x * 100).rounded() / 100 }
-        if let w = wallpaper {
-            table["backdrop"] = ["dark": w.dark.map(r2), "light": w.light.map(r2)]
+        if let b = measured {
+            table["backdrop"] = ["dark": b.dark.map(r2), "light": b.light.map(r2)]
         } else {
-            table["backdrop"] = "unread"
+            table["backdrop"] = CGPreflightScreenCaptureAccess() ? "not measured" : "no Screen Recording permission"
         }
         for colors in EditorColors.allCases {
             for (theme, scheme) in [(EditorThemeChoice.light, ColorScheme.light), (.dark, .dark)] {
@@ -314,9 +313,9 @@ final class Bench: NSObject {
                         "others": low.map(r), "text": contrasts(p.text).map(r), "lowest": worst.0,
                         "lc_grey": ["text": r(lc(p.text)), "others": r(others.map { lc($0.1) }.min()!)],
                         "legible": look.legible,
-                        "legible_on_wallpaper": Look(theme: theme, colors: colors, background: bg, scheme: scheme,
-                                                     reduceTransparency: false, increaseContrast: false,
-                                                     wallpaper: wallpaper).legible,
+                        "legible_on_backdrop": Look(theme: theme, colors: colors, background: bg, scheme: scheme,
+                                                    reduceTransparency: false, increaseContrast: false,
+                                                    backdrop: measured).legible,
                         "hex": (others + [("text", p.text), ("heading", p.heading)]).map { "\($0.0) \(hex($0.1))" }]
                 }
             }
