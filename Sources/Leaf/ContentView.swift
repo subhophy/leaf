@@ -32,9 +32,12 @@ struct ContentView: View {
         let look = settings.look
         let layout = settings.prefs.layout
         // PDF Only looks exactly like the PDF's own window (see `PDFWindow`): no sidebar, no
-        // toolbar, the PDF's name as the title and a plain title bar with no controls.
+        // toolbar, the PDF's name as the title and a plain title bar with no controls. The
+        // sidebar is only kept out meanwhile: leaving PDF Only shows it again if it was shown.
         let pdfOnly = layout == .pdf
-        return NavigationSplitView(columnVisibility: pdfOnly ? .constant(.detailOnly) : $columns) {
+        let sidebar = Binding(get: { pdfOnly ? .detailOnly : columns },
+                              set: { if !pdfOnly { columns = $0 } })
+        return NavigationSplitView(columnVisibility: sidebar) {
             FileSidebar()
                 .navigationSplitViewColumnWidth(min: 180, ideal: 220, max: 320)
         } detail: {
@@ -98,8 +101,7 @@ struct ContentView: View {
             .background { PaneBackground(look: look).ignoresSafeArea() }
         }
         .transparentToolbar()
-        .toolbar(pdfOnly ? .hidden : .automatic, for: .windowToolbar)
-        .background(TitlebarClear())
+        .background(TitlebarClear(toolbar: !pdfOnly))
         .background(TitlebarHeight(height: $bar))
         .navigationTitle(pdfOnly ? (store.pdfURL?.lastPathComponent ?? store.root?.lastPathComponent ?? "PDF")
                                  : (store.selection?.lastPathComponent ?? store.root?.lastPathComponent ?? "Leaf"))

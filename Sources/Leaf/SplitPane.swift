@@ -51,8 +51,19 @@ final class LeafSplitView: NSSplitView {
         tracking = t
     }
 
+    /// After both panes are shown again: the divider's place, as a share of the width, held
+    /// until `holdUntil` while the window settles (the sidebar may slide in or out with it).
+    var heldShare: CGFloat?
+    var holdUntil = Date.distantPast
+
     override func layout() {
         super.layout()
+        if let share = heldShare, Date() < holdUntil {
+            let x = ((bounds.width - dividerThickness) * share).rounded()
+            if let first = arrangedSubviews.first, abs(first.frame.width - x) > 0.5 { setPosition(x, ofDividerAt: 0) }
+        } else {
+            heldShare = nil
+        }
         updateTrackingAreas()                     // the divider may have moved
     }
 
@@ -82,6 +93,7 @@ final class LeafSplitView: NSSplitView {
     override func mouseDown(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
         guard dividerRect.contains(p) else { return super.mouseDown(with: event) }
+        heldShare = nil
         dragging = true
         super.mouseDown(with: event)              // NSSplitView tracks the drag until the mouse goes up
         dragging = false
@@ -150,9 +162,10 @@ struct SplitPane<Left: View, Right: View>: NSViewRepresentable {
         guard split.arrangedSubviews.count == 2 else { return }
         let l = split.arrangedSubviews[0], r = split.arrangedSubviews[1]
         guard l.isHidden == left || r.isHidden == right else { return }      // no change
+        let room = split.bounds.width - split.dividerThickness
         if !l.isHidden && !r.isHidden {
             // Leaving the side-by-side layout: note the divider, and don't save the one-pane one.
-            if l.frame.width > 1 { c.position = l.frame.width }
+            if l.frame.width > 1, room > 1 { c.share = l.frame.width / room }
             split.autosaveName = nil
         }
         l.isHidden = !left
@@ -160,11 +173,17 @@ struct SplitPane<Left: View, Right: View>: NSViewRepresentable {
         split.adjustSubviews()
         split.updateTrackingAreas()
         split.needsDisplay = true                       // drop or redraw the divider's line
+        // A pane that was hidden lays its content out again for the width it has now.
+        [l, r].forEach { $0.needsLayout = true }
         if left && right {
-            let position = c.position
+            // The divider goes back to the same share of the width, which may have changed
+            // meanwhile (with the sidebar), and stays there while the window settles.
+            split.heldShare = c.share ?? 0.5
+            split.holdUntil = Date().addingTimeInterval(0.6)
+            split.needsLayout = true
             DispatchQueue.main.async {
                 split.autosaveName = Self.key
-                split.setPosition(position ?? split.bounds.width / 2, ofDividerAt: 0)
+                split.layoutSubtreeIfNeeded()
             }
         }
     }
@@ -172,8 +191,8 @@ struct SplitPane<Left: View, Right: View>: NSViewRepresentable {
     final class Coordinator: NSObject, NSSplitViewDelegate {
         var minLeft: CGFloat = 360
         var minRight: CGFloat = 320
-        /// The divider's place before a pane was hidden.
-        var position: CGFloat?
+        /// The divider's place before a pane was hidden, as a share of the width.
+        var share: CGFloat?
 
         /// No divider while a pane is hidden.
         func splitView(_ s: NSSplitView, shouldHideDividerAt i: Int) -> Bool {

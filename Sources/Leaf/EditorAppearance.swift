@@ -380,15 +380,22 @@ enum EditorDefaults {
     }
 }
 
-/// Title bar with no backing of its own and no system scroll-edge treatment, so the area under
-/// the traffic lights is exactly the editor's background at every transparency.
+/// Title bar with no backing of its own and no separator line or shadow under it, so the area
+/// under the traffic lights is exactly the editor's background at every transparency.
+/// With `toolbar` false the window's toolbar is put away but the title bar stays, with the
+/// traffic lights and the title, as on a window that has no toolbar (the PDF's own window).
 struct TitlebarClear: NSViewRepresentable {
+    var toolbar = true
+
     func makeNSView(context: Context) -> NSView { NSView() }
     func updateNSView(_ v: NSView, context: Context) {
+        let toolbar = self.toolbar
         DispatchQueue.main.async {
             guard let w = v.window else { return }
             w.titlebarAppearsTransparent = true
             w.styleMask.insert(.fullSizeContentView)
+            w.titlebarSeparatorStyle = .none
+            if let t = w.toolbar, t.isVisible != toolbar { t.isVisible = toolbar }
         }
     }
 }
@@ -476,11 +483,17 @@ struct TitlebarHeight: NSViewRepresentable {
     final class Probe: NSView {
         var report: ((CGFloat) -> Void)?
         private var tokens: [NSObjectProtocol] = []
+        /// The bar also changes without the window resizing: when its toolbar is shown or hidden.
+        private var layoutRect: NSKeyValueObservation?
 
         override func viewDidMoveToWindow() {
             tokens.forEach(NotificationCenter.default.removeObserver)
             tokens = []
+            layoutRect = nil
             guard let w = window else { return }
+            layoutRect = w.observe(\.contentLayoutRect) { [weak self] _, _ in
+                MainActor.assumeIsolated { self?.measure() }
+            }
             for name in [NSWindow.didResizeNotification, NSWindow.didEnterFullScreenNotification,
                          NSWindow.didExitFullScreenNotification] {
                 tokens.append(NotificationCenter.default.addObserver(forName: name, object: w, queue: .main) {
