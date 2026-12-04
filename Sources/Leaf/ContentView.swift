@@ -76,7 +76,7 @@ struct ContentView: View {
             .modifier(TitlebarFade())
             // One surface behind both panes (the PDF's surround is see-through), so the window's
             // edge and corners are drawn over the same backing everywhere and the divider is just
-            // a hairline on it.
+            // a line on it.
             .background { PaneBackground(look: look).ignoresSafeArea() }
             .overlay { TitlebarDragArea().ignoresSafeArea(.container, edges: .top) }
         }

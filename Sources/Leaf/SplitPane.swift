@@ -1,11 +1,11 @@
 import AppKit
 import SwiftUI
 
-/// NSSplitView whose divider draws as a hairline but is easy to grab: the divider is a real
-/// 10 pt strip that neither pane covers (so the resize cursor appears reliably over it; with
-/// SwiftUI's HSplitView the 1 pt divider shares its edge with the text view's and PDF view's own
-/// cursors), and it reaches 2 pt further into each pane. While the pointer is over it, and while
-/// it is dragged, the line turns into a soft bar in the accent colour, the window's full height.
+/// NSSplitView whose divider draws as one slightly thick line, the window's full height, but is
+/// easy to grab: the divider is a real 10 pt strip that neither pane covers (so the resize cursor
+/// appears reliably over it; with SwiftUI's HSplitView the 1 pt divider shares its edge with the
+/// text view's and PDF view's own cursors), and it reaches 2 pt further into each pane. While the
+/// pointer is over it, and while it is dragged, the same line takes the accent colour.
 final class LeafSplitView: NSSplitView {
     override var dividerThickness: CGFloat { 10 }
 
@@ -13,8 +13,16 @@ final class LeafSplitView: NSSplitView {
     private var hovering = false { didSet { if hovering != oldValue { highlightChanged() } } }
     private var dragging = false { didSet { if dragging != oldValue { highlightChanged() } } }
 
-    /// The opacity of the accent bar, or nil while the divider shows as a hairline.
+    /// The opacity of the accent colour, or nil while the line is in the separator colour.
     var highlight: CGFloat? { dragging ? 0.9 : hovering ? 0.55 : nil }
+
+    /// The divider's line, 2 pt wide, centred on `x`, from `lo` to `hi`. Drawn here below the
+    /// title bar and by `TitlebarDragArea` through it, so the two parts match.
+    func drawLine(x: CGFloat, from lo: CGFloat, to hi: CGFloat) {
+        let color = highlight.map { NSColor.controlAccentColor.withAlphaComponent($0) } ?? .separatorColor
+        color.setFill()
+        NSRect(x: x - 1, y: min(lo, hi), width: 2, height: abs(hi - lo)).fill()
+    }
 
     private func highlightChanged() {
         setNeedsDisplay(dividerRect)
@@ -44,22 +52,16 @@ final class LeafSplitView: NSSplitView {
 
     override func drawDivider(in rect: NSRect) {
         // Nothing behind the strip: the panes share one background, drawn behind the split view.
-        let scale = window?.backingScaleFactor ?? 2
-        guard let alpha = highlight else {
-            NSColor.separatorColor.setFill()
-            NSRect(x: rect.midX - 0.5 / scale, y: rect.minY, width: 1 / scale, height: rect.height).fill()
-            return
-        }
-        // From the window's bottom edge up to the title bar. Through the title bar the bar is
-        // drawn by `TitlebarDragArea`, above the dimming there, so it runs on to the top edge
-        // at the same strength.
+        // From the window's bottom edge up to the title bar only: through the title bar the line
+        // is drawn by `TitlebarDragArea`, above the dimming there, so it is one line at one
+        // strength from edge to edge (and never two lines over each other).
         var lo = rect.minY, hi = rect.maxY
         if let w = window {
             let barBottom = convert(NSPoint(x: 0, y: w.contentLayoutRect.maxY), from: nil).y
             if isFlipped { lo = max(lo, barBottom) } else { hi = min(hi, barBottom) }
         }
-        NSColor.controlAccentColor.withAlphaComponent(alpha).setFill()
-        NSRect(x: rect.midX - 1.5, y: lo, width: 3, height: max(0, hi - lo)).fill()
+        guard hi > lo else { return }
+        drawLine(x: rect.midX, from: lo, to: hi)
     }
 
     override func updateTrackingAreas() {
@@ -186,8 +188,8 @@ struct SplitPane<Left: View, Right: View>: NSViewRepresentable {
 /// double-click action (zoom or minimise, from System Settings ▸ Desktop & Dock).
 /// Clicks below the title bar pass straight through. It also carries the pane divider's line
 /// on up through the title bar to the window's top edge: drawn here, above the dimming of the
-/// panes' content there, it stays a full hairline (or the full accent bar while the divider is
-/// hovered or dragged). Dragging in the bar still moves the window.
+/// panes' content there, it keeps its full strength (see `LeafSplitView.drawLine`). Dragging
+/// in the bar still moves the window.
 struct TitlebarDragArea: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView { DragView() }
     func updateNSView(_ v: NSView, context: Context) {}
@@ -217,16 +219,7 @@ struct TitlebarDragArea: NSViewRepresentable {
             let x = convert(NSPoint(x: mid, y: split.bounds.midY), from: split).x
             let barBottom = convert(NSPoint(x: 0, y: w.contentLayoutRect.maxY), from: nil).y
             let top = isFlipped ? bounds.minY : bounds.maxY
-            let lo = min(top, barBottom), height = abs(top - barBottom)
-            if let alpha = split.highlight {
-                // The divider's accent bar, carried on to the top edge (see `drawDivider`).
-                NSColor.controlAccentColor.withAlphaComponent(alpha).setFill()
-                NSRect(x: x - 1.5, y: lo, width: 3, height: height).fill()
-            } else {
-                let scale = w.backingScaleFactor
-                NSColor.separatorColor.setFill()
-                NSRect(x: x - 0.5 / scale, y: lo, width: 1 / scale, height: height).fill()
-            }
+            split.drawLine(x: x, from: barBottom, to: top)
         }
 
         private static func find(in v: NSView?) -> LeafSplitView? {
