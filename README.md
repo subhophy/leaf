@@ -37,10 +37,12 @@
 - **Native and minimal.** AppKit text editing with LaTeX highlighting and no "smart" substitutions, the
   standard find bar (⌘F), ⌘/ to comment lines, PDFKit preview that keeps your page and zoom across
   rebuilds, and a frosted, see‑through window in light or dark themes.
-- **Colors that stay legible.** Six light and dark color schemes (Seaside, Coral, Picnic, Fern, Blossom,
-  Sage) with vivid LaTeX highlighting, checked for contrast and color blindness on every background, from
-  opaque to clear. On a see‑through window Leaf offers only the schemes that stay readable over what is
-  really behind it (see [Colors](#colors)).
+- **Themes and colors.** Light, dark or matching the system; four window backgrounds, from opaque through
+  frosted and light to clear; and six color schemes, each in a light and a dark version (Seaside, Coral,
+  Picnic, Fern, Blossom, Sage), with vivid LaTeX highlighting: commands, environments and maths each in
+  their own hue. Every scheme is checked for contrast (WCAG 2 and APCA) and for color blindness on every
+  background, and on a see‑through window Leaf measures what is really behind it and offers only the
+  schemes that stay readable there (see [Colors](#colors)). Editor font and size are yours to pick.
 - **One window per project.** Each project opens in its own window, with its own editor, PDF, typesetting and
   sync, so several papers stay open side by side without touching each other. Leaf reopens them next time.
 - **Private.** No account, no telemetry. For Overleaf, only the session cookie is kept, in your Keychain.
