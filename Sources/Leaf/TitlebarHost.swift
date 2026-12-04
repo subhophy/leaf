@@ -22,7 +22,10 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
     func makeNSView(context: Context) -> Anchor { Anchor() }
 
     func updateNSView(_ v: Anchor, context: Context) {
-        v.host.rootView = AnyView(content)
+        let host = v.host
+        v.host.rootView = AnyView(content
+            .coordinateSpace(.named(TitlebarCells.space))
+            .onPreferenceChange(TitlebarCells.self) { [weak host] cells in MainActor.assumeIsolated { host?.cells = cells } })
         v.place()
     }
 
@@ -137,9 +140,37 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
 
     final class Host: NSHostingView<AnyView> {
         weak var anchor: Anchor?
+        /// Each control's whole highlighted area (see `TitlebarHover`), top-left origin.
+        var cells: [CGRect] = []
 
         override var mouseDownCanMoveWindow: Bool { false }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        /// A click anywhere in a control's highlighted area belongs to that control, as on a
+        /// toolbar. SwiftUI's own buttons take their whole shape already; a menu is an AppKit
+        /// pop-up button only as big as its label (and follows a click only within it), so a click
+        /// elsewhere in its area presses it.
+        override func mouseDown(with event: NSEvent) {
+            if let menu = control(at: event.locationInWindow) { menu.performClick(nil) }
+            else { super.mouseDown(with: event) }
+        }
+
+        private func control(at windowPoint: NSPoint) -> NSControl? {
+            let p = topLeft(convert(windowPoint, from: nil))
+            guard let cell = cells.first(where: { $0.contains(p) }) else { return nil }
+            return controls(in: self).first { c in
+                let r = topLeft(c.convert(c.bounds, to: self))
+                return cell.contains(CGPoint(x: r.midX, y: r.midY))
+            }
+        }
+
+        private func topLeft(_ p: NSPoint) -> CGPoint { isFlipped ? p : CGPoint(x: p.x, y: bounds.height - p.y) }
+        private func topLeft(_ r: NSRect) -> CGRect {
+            isFlipped ? r : CGRect(x: r.minX, y: bounds.height - r.maxY, width: r.width, height: r.height)
+        }
+        private func controls(in v: NSView) -> [NSControl] {
+            v.subviews.flatMap { s in (s as? NSControl).map { [$0] } ?? controls(in: s) }
+        }
 
         /// The controls changed size (e.g. the sync status text): place them again.
         override func invalidateIntrinsicContentSize() {
@@ -168,8 +199,16 @@ struct TitlebarButtonStyle: ButtonStyle {
     }
 }
 
+/// The areas of the title bar's controls, in the `TitlebarHost`'s coordinates.
+struct TitlebarCells: PreferenceKey {
+    static let space = "titlebar"
+    static let defaultValue: [CGRect] = []
+    static func reduce(value: inout [CGRect], nextValue: () -> [CGRect]) { value += nextValue() }
+}
+
 /// The hit area and highlight of a title bar control: at least 28×24 points, the whole of which
-/// takes the click (not only the glyph's pixels), lit under the pointer and when pressed.
+/// takes the click (not only the glyph's pixels; see `TitlebarHost.Host`), lit under the pointer
+/// and when pressed.
 struct TitlebarHover: ViewModifier {
     var pressed = false
     @State private var hovering = false
@@ -184,5 +223,8 @@ struct TitlebarHover: ViewModifier {
                     .fill(.primary.opacity(pressed ? 0.16 : hovering && isEnabled ? 0.08 : 0))
             }
             .onHover { hovering = $0 }
+            .background(GeometryReader { g in
+                Color.clear.preference(key: TitlebarCells.self, value: [g.frame(in: .named(TitlebarCells.space))])
+            })
     }
 }

@@ -101,17 +101,7 @@ struct LeafCommands: Commands {
             }
             .keyboardShortcut("t", modifiers: [.command, .option])
             Divider()
-            ForEach(Array(PaneLayout.allCases.enumerated()), id: \.element) { i, layout in
-                // A checkmark on the front window's layout. Choosing Separate Windows again
-                // brings back a PDF window that was closed.
-                Toggle(layout.label, isOn: Binding(get: { store != nil && look.layout == layout },
-                                                   set: { on in
-                    if look.layout == layout { if layout == .windows { store?.openPDFWindow() } }
-                    else if on { look.layout = layout }
-                }))
-                    .keyboardShortcut(KeyEquivalent(Character(String(i + 1))), modifiers: [.command, .option])
-                    .disabled(store?.root == nil)
-            }
+            LayoutItems(store: store, look: look)
             Divider()
         }
         // Edit ▸ Find, wired explicitly to the text view's find bar (NSTextFinder). SwiftUI

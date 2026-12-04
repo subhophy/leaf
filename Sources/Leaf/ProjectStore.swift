@@ -52,7 +52,8 @@ final class ProjectStore: ObservableObject {
     weak var pdfWindow: NSWindow? { didSet { if pdfWindow != nil { pdfWindowRequested = nil } } }
     /// When the PDF window was asked for and hasn't appeared yet, so it isn't asked for twice.
     private var pdfWindowRequested: Date?
-    /// Typesetting reopened the PDF window: the editor keeps the keyboard.
+    /// The PDF window is being opened or brought back from the Dock: the editor keeps the
+    /// keyboard (see `PDFWindowHooks`).
     var refocusEditorAfterPDFWindow = false
 
     init() {
@@ -67,7 +68,10 @@ final class ProjectStore: ObservableObject {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    /// Shows the PDF window, opening it or bringing it back from the Dock if need be. Typing goes
+    /// on in the editor: the PDF window is for looking at.
     func openPDFWindow() {
+        if pdfWindow?.isMiniaturized ?? true { refocusEditorAfterPDFWindow = true }
         if let pdfWindow {
             if pdfWindow.isMiniaturized { pdfWindow.deminiaturize(nil) }
             pdfWindow.orderFront(nil)
@@ -75,6 +79,17 @@ final class ProjectStore: ObservableObject {
         }
         if let t = pdfWindowRequested, Date().timeIntervalSince(t) < 2 { return }     // on its way
         if let root { pdfWindowRequested = Date(); Projects.openPDFWindow(for: root) }
+    }
+
+    /// Typesetting shows its result: the PDF comes into view whatever the layout. Editor Only
+    /// becomes Editor and PDF; in Separate Windows the PDF window opens, or comes to the front.
+    /// Typing goes on in the editor.
+    func showPDF() {
+        switch look.layout {
+        case .split, .pdf: break
+        case .editor: look.layout = .split
+        case .windows: openPDFWindow()
+        }
     }
 
     func closePDFWindow() {
@@ -468,11 +483,7 @@ final class ProjectStore: ObservableObject {
         guard let root, let main = mainFile, !isCompiling else { return }
         saveNow()
         isCompiling = true
-        // Separate Windows with the PDF window closed: typesetting brings it back to show the result.
-        if look.layout == .windows && pdfWindow == nil {
-            refocusEditorAfterPDFWindow = true
-            openPDFWindow()
-        }
+        showPDF()
         Task {
             let out = await Compiler.compile(main: main, root: root, engine: engine)
             isCompiling = false

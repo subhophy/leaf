@@ -167,6 +167,30 @@ enum PaneLayout: String, CaseIterable, Identifiable {
     /// The project window shows the editor (in Separate Windows, the PDF has its own window).
     var showsEditor: Bool { self != .pdf }
     var showsPDF: Bool { self == .split || self == .pdf }
+    /// ⌥⌘1 – ⌥⌘4, in menu order.
+    var shortcut: KeyboardShortcut {
+        KeyboardShortcut(KeyEquivalent(Character(String(Self.allCases.firstIndex(of: self)! + 1))),
+                         modifiers: [.command, .option])
+    }
+}
+
+/// The views to choose from, with their shortcuts: the same items in the View menu and in the
+/// title bar's menu. A checkmark on the window's view; choosing Separate Windows again brings
+/// back a PDF window that was closed.
+struct LayoutItems: View {
+    var store: ProjectStore?
+    @ObservedObject var look: LookPrefs
+
+    var body: some View {
+        ForEach(PaneLayout.allCases) { layout in
+            Toggle(layout.label, isOn: Binding(get: { store != nil && look.layout == layout }, set: { on in
+                if look.layout == layout { if layout == .windows { store?.openPDFWindow() } }
+                else if on { look.layout = layout }
+            }))
+            .keyboardShortcut(layout.shortcut)
+            .disabled(store?.root == nil)
+        }
+    }
 }
 
 /// The controls on the editor's side of the title bar: sync status, the window's settings menu
@@ -182,9 +206,7 @@ struct TitlebarControls: View {
             SyncBadge(onOpenSettings: { showSyncSettings = true })
 
             Menu {
-                Picker("View", selection: settings.layout) {
-                    ForEach(PaneLayout.allCases) { Text($0.label).tag($0) }
-                }
+                Menu("View") { LayoutItems(store: store, look: store.look) }
                 Picker("Engine", selection: Binding(get: { store.engine }, set: { store.engine = $0 })) {
                     ForEach(TeXEngine.allCases) { Text($0.rawValue).tag($0) }
                 }
@@ -200,10 +222,8 @@ struct TitlebarControls: View {
                 Divider()
                 Button("Show Log") { store.showLog = true }
             } label: {
-                // The label sets the button's size, so the whole highlighted area opens the menu.
                 Image(systemName: "slider.horizontal.3")
                     .frame(width: 28, height: 24)
-                    .contentShape(Rectangle())
             }
             .menuStyle(.button)
             .buttonStyle(.borderless)

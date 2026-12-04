@@ -79,12 +79,18 @@ private struct PDFWindowHooks: NSViewRepresentable {
             c.window = w
             w.isRestorable = false                      // Leaf reopens it itself, from the layout
             store.pdfWindow = w
-            if store.refocusEditorAfterPDFWindow {
-                // Typing goes on in the editor, with the PDF window in front of it, in view.
+            // Leaf opened the window, or brought it back from the Dock: typing goes on in the
+            // editor, with the PDF window in front of it, in view. (AppKit makes a new or
+            // restored window key first, so the keyboard goes back once it has.)
+            let shown = { [weak store, weak w] in
+                guard let store, store.refocusEditorAfterPDFWindow else { return }
                 store.refocusEditorAfterPDFWindow = false
-                w.orderFront(nil)
-                store.window?.makeKey()
+                DispatchQueue.main.async {
+                    w?.orderFront(nil)
+                    store.window?.makeKey()
+                }
             }
+            shown()
             if let root = store.root, Projects.remembersLast {
                 let name = "PDF " + Projects.key(root)
                 if !w.setFrameUsingName(name) {
@@ -97,24 +103,30 @@ private struct PDFWindowHooks: NSViewRepresentable {
                 }
                 w.setFrameAutosaveName(name)
             }
-            c.token = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification,
-                                                             object: w, queue: .main) { [weak store, weak w] _ in
-                MainActor.assumeIsolated {
-                    guard let store, let w else { return }
-                    if store.pdfWindow === w { store.pdfWindow = nil }
-                }
-            }
+            let nc = NotificationCenter.default
+            c.tokens = [
+                nc.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { [weak store, weak w] _ in
+                    MainActor.assumeIsolated {
+                        guard let store, let w else { return }
+                        if store.pdfWindow === w { store.pdfWindow = nil }
+                    }
+                },
+                nc.addObserver(forName: NSWindow.didDeminiaturizeNotification, object: w, queue: .main) { _ in
+                    MainActor.assumeIsolated { shown() }
+                },
+            ]
         }
     }
 
     static func dismantleNSView(_ v: NSView, coordinator: Coordinator) {
-        if let t = coordinator.token { NotificationCenter.default.removeObserver(t) }
+        coordinator.tokens.forEach(NotificationCenter.default.removeObserver)
+        coordinator.tokens = []
     }
 
     final class Coordinator {
         weak var window: NSWindow?
-        var token: NSObjectProtocol?
-        deinit { if let token { NotificationCenter.default.removeObserver(token) } }
+        var tokens: [NSObjectProtocol] = []
+        deinit { tokens.forEach(NotificationCenter.default.removeObserver) }
     }
 }
 
