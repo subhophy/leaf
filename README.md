@@ -47,9 +47,8 @@
 - **Themes and colors.** Light, dark or matching the system; four window backgrounds, from opaque through
   frosted and light to clear; and seven color schemes, each in a light and a dark version (Classic, Seaside,
   Coral, Picnic, Fern, Blossom, Sage), with vivid LaTeX highlighting: commands, environments and maths each in
-  their own hue. Every scheme is made to stay easy to read on every background, and on a see‑through
-  window Leaf looks at what is really behind it and offers only the schemes that stay readable there (see
-  [Colors](#colors)). Editor font and size are yours to pick, and
+  their own hue. Every scheme and background can be combined freely (see [Colors](#colors)). Editor font
+  and size are yours to pick, and
   each project window can have its own look.
 - **One window per project.** Each project opens in its own window, with its own editor, PDF, typesetting and
   sync, so several papers stay open side by side without touching each other. Leaf reopens them next time.
@@ -200,27 +199,25 @@ environment names and maths. Braces and comments are drawn in quieter tones, so 
 without shouting.
 
 - **Bright, yet easy to read.** Light themes use rich, darker colors on a light page; dark themes use soft,
-  lighter ones on a dark page. Every color stands well clear of the background and meets the usual
-  readability guidelines, the main text with extra margin, so a long session stays easy on the eyes.
-- **Easy to tell apart.** Commands, environments and maths always look clearly different, and none of them blends into
-  the page. The palettes stay in harmony rather than chasing every extreme, so a few pairs may be closer
-  for some kinds of color blindness.
+  lighter ones on a dark page. On an opaque or frosted window every color stands well clear of the
+  background and meets the usual readability guidelines, the main text with extra margin, so a long
+  session stays easy on the eyes.
+- **Easy to tell apart.** Commands, environments and maths always look clearly different, and none of them
+  blends into the page. The palettes stay in harmony rather than chasing every extreme, so a few pairs may
+  be closer for some kinds of color blindness.
 - **No glare in the dark.** Dark themes avoid stark white and neon colors, so letters don't seem to glow.
 
-**See‑through windows.** On *Frosted*, the colors are chosen to read well over any desktop. On *Light* and
-*Clear*, Leaf checks what is actually behind the window, so it needs the Screen Recording permission
-(macOS asks once). It only looks at a small, blurred patch behind the window, keeps just its darkest and
-lightest shade, and never stores or sends anything. If the colors would get hard to read there, Leaf
-adjusts them slightly, or hides that scheme from the Colors menu until the background suits it again; your
-choice is remembered. Without the permission, Light and Clear aren't offered, since no colors can stay
-readable over every possible desktop that see‑through.
+**See‑through windows.** Every scheme works with every background, so pick whatever you like. On
+*Frosted*, the colors are adjusted to read well over any desktop. *Light* and *Clear* let much more of the
+desktop through, so how well they read depends on what's behind the window: they look best over a calm
+wallpaper in the same tone as the theme (dark behind a dark theme, light behind a light one).
 
 ## Code map
 
 | Area | Files |
 |---|---|
 | App, windows, menus | `LeafApp.swift`, `Projects.swift`, `WindowHooks.swift`, `ContentView.swift`, `SplitPane.swift`, `Bench.swift` |
-| Look and colors | `EditorAppearance.swift`, `ColorSchemes.swift`, `Contrast.swift`, `Backdrop.swift` |
+| Look and colors | `EditorAppearance.swift`, `ColorSchemes.swift`, `Contrast.swift` |
 | Editor | `EditorView.swift`, `LaTeXHighlighter.swift` |
 | Typesetting, PDF | `Compiler.swift`, `PDFPreview.swift`, `Shell.swift` |
 | Source ⇄ PDF | `SyncTeX.swift`, `LayoutAlign.swift`, `LayoutPage.swift`, `PDFStreamOrder.swift` (benchmark: `scripts/syncbench`) |
