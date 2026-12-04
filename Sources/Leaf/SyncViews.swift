@@ -34,15 +34,20 @@ private struct SyncBadgeContent: View {
             }
             ForEach(sync.notes, id: \.self) { Text($0) }
         } label: {
+            // The label sets the button's size, so the whole highlighted area opens the menu.
             HStack(spacing: 6) {
                 Circle().fill(color).frame(width: 7, height: 7)
                 Text(label).font(.callout)
             }
+            .padding(.horizontal, 7)
+            .frame(height: 24)
+            .contentShape(Rectangle())
         }
         .menuStyle(.button)
         .buttonStyle(.borderless)
         .menuIndicator(.hidden)
         .fixedSize()
+        .modifier(TitlebarHover())
         .help(help)
     }
 

@@ -108,13 +108,17 @@ struct ContentView: View {
         .sheet(isPresented: $store.showConflicts) { ConflictSheet(sync: store.sync).environmentObject(store) }
     }
 
-    /// The title bar's controls, over whichever pane is under the title bar.
+    /// The title bar's controls, over whichever pane is under the title bar. They live in the
+    /// window's title bar view itself (see `TitlebarHost`), so every click reaches them at once.
     private var titlebar: some View {
-        TitlebarControls(settings: settings, showSyncSettings: $showSyncSettings)
-            .frame(maxWidth: .infinity, alignment: .trailing)
-            .frame(height: max(bar, 28))
-            .background(TitlebarDragArea())
-            .ignoresSafeArea(.container, edges: .top)
+        TitlebarHost {
+            TitlebarControls(settings: settings, showSyncSettings: $showSyncSettings)
+                .environmentObject(store)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: max(bar, 28))
+        .background(TitlebarDragArea())
+        .ignoresSafeArea(.container, edges: .top)
     }
 }
 
@@ -144,7 +148,7 @@ struct TitlebarControls: View {
     @Binding var showSyncSettings: Bool
 
     var body: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 4) {
             SyncBadge(onOpenSettings: { showSyncSettings = true })
 
             Menu {
@@ -166,24 +170,33 @@ struct TitlebarControls: View {
                 Divider()
                 Button("Show Log") { store.showLog = true }
             } label: {
+                // The label sets the button's size, so the whole highlighted area opens the menu.
                 Image(systemName: "slider.horizontal.3")
+                    .frame(width: 28, height: 24)
+                    .contentShape(Rectangle())
             }
             .menuStyle(.button)
             .buttonStyle(.borderless)
             .menuIndicator(.hidden)
             .fixedSize()
+            .modifier(TitlebarHover())
             .help("Settings for this window")
 
             Button { store.compile() } label: {
-                if store.isCompiling { ProgressView().controlSize(.small) }
-                else { Image(systemName: "play.fill") }
+                // Same size typesetting or not, so nothing beside it shifts.
+                ZStack {
+                    Image(systemName: "play.fill").opacity(store.isCompiling ? 0 : 1)
+                    if store.isCompiling { ProgressView().controlSize(.small).scaleEffect(0.8) }
+                }
+                .frame(width: 28, height: 24)
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(TitlebarButtonStyle())
             .help("Typeset (⌘B)")
             .disabled(store.mainFile == nil)
         }
         .foregroundStyle(.secondary)
-        .padding(.horizontal, 14)
+        .padding(.leading, 8)
+        .padding(.trailing, 10)
     }
 }
 

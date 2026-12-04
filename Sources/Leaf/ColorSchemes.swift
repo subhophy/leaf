@@ -102,7 +102,9 @@ enum EditorColors: String, CaseIterable, Identifiable {
         selection: hex(0x36415A), cursor: hex(0xB8DC85))
 
     // Blossom: pinks, cream and apricot: rose commands, violet environments, apricot maths
-    // on cream; the dark variant sets pale pink, orchid and gold on deep plum.
+    // on cream; the dark variant sets rose pink, lavender and gold on deep plum, with sage-grey
+    // braces and comments (a vivid pink a lightness step from a paler lavender keeps the two
+    // apart, also under colour-vision deficiencies).
     private static let blossomLight = EditorPalette(
         name: "blossom-light", isDark: false,
         background: hex(0xFCF4DF), text: hex(0x45252D), command: hex(0xAE1B5A),
@@ -111,10 +113,10 @@ enum EditorColors: String, CaseIterable, Identifiable {
         selection: hex(0xF8D0D8), cursor: hex(0xA0194D))
     private static let blossomDark = EditorPalette(
         name: "blossom-dark", isDark: true,
-        background: hex(0x2F1D21), text: hex(0xEFE4C7), command: hex(0xFCC7DF),
-        environment: hex(0xE3AEFB), math: hex(0xFBC565), brace: hex(0xA7B7C8),
-        comment: hex(0xACB7C2), heading: hex(0xFFDAD9),
-        selection: hex(0x57383F), cursor: hex(0xFFBECB))
+        background: hex(0x2F1D21), text: hex(0xEFE4C7), command: hex(0xFA9CD2),
+        environment: hex(0xCEC1FB), math: hex(0xFBC565), brace: hex(0xA0BDAC),
+        comment: hex(0xA7BAAF), heading: hex(0xFFDAD9),
+        selection: hex(0x57383F), cursor: hex(0xFA9CD2))
 
     // Sage: greys of sage and a mint white: blue commands, green environments, terracotta
     // maths on mint; the dark variant sets them on deep moss.

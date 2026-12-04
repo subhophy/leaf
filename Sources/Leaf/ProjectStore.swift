@@ -49,9 +49,11 @@ final class ProjectStore: ObservableObject {
     /// The window showing this project.
     weak var window: NSWindow?
     /// The PDF's own window, in the Separate Windows layout (see `PDFWindow`).
-    weak var pdfWindow: NSWindow?
-    /// Leaf itself is closing the PDF window, so its closing doesn't change the layout.
-    private(set) var closingPDFWindow = false
+    weak var pdfWindow: NSWindow? { didSet { if pdfWindow != nil { pdfWindowRequested = nil } } }
+    /// When the PDF window was asked for and hasn't appeared yet, so it isn't asked for twice.
+    private var pdfWindowRequested: Date?
+    /// Typesetting reopened the PDF window: the editor keeps the keyboard.
+    var refocusEditorAfterPDFWindow = false
 
     init() {
         if Self.current == nil { Self.current = self }
@@ -66,16 +68,20 @@ final class ProjectStore: ObservableObject {
     }
 
     func openPDFWindow() {
-        if let pdfWindow { pdfWindow.orderFront(nil); return }
-        if let root { Projects.openPDFWindow(for: root) }
+        if let pdfWindow {
+            if pdfWindow.isMiniaturized { pdfWindow.deminiaturize(nil) }
+            pdfWindow.orderFront(nil)
+            return
+        }
+        if let t = pdfWindowRequested, Date().timeIntervalSince(t) < 2 { return }     // on its way
+        if let root { pdfWindowRequested = Date(); Projects.openPDFWindow(for: root) }
     }
 
     func closePDFWindow() {
+        pdfWindowRequested = nil
         guard let w = pdfWindow else { return }
-        closingPDFWindow = true
-        w.close()
-        closingPDFWindow = false
         pdfWindow = nil
+        w.close()
     }
 
     /// The window is closing: save, and stop watching and syncing the folder.
@@ -462,6 +468,11 @@ final class ProjectStore: ObservableObject {
         guard let root, let main = mainFile, !isCompiling else { return }
         saveNow()
         isCompiling = true
+        // Separate Windows with the PDF window closed: typesetting brings it back to show the result.
+        if look.layout == .windows && pdfWindow == nil {
+            refocusEditorAfterPDFWindow = true
+            openPDFWindow()
+        }
         Task {
             let out = await Compiler.compile(main: main, root: root, engine: engine)
             isCompiling = false

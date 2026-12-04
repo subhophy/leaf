@@ -10,9 +10,16 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/leaf-light.png" width="49%" alt="Leaf, light theme: LaTeX source on the left, typeset PDF on the right">
-  <img src="docs/screenshots/leaf-dark.png" width="49%" alt="Leaf, dark theme">
+  <img src="docs/screenshots/seaside-light-opaque.png" width="32%" alt="Leaf with LaTeX source on the left and the typeset PDF on the right: Seaside colors, light theme, opaque background, IBM Plex Mono">
+  <img src="docs/screenshots/coral-dark-opaque.png" width="32%" alt="Leaf with LaTeX source on the left and the typeset PDF on the right: Coral colors, dark theme, opaque background, JetBrains Mono">
+  <img src="docs/screenshots/fern-light-frosted.png" width="32%" alt="Leaf with LaTeX source on the left and the typeset PDF on the right: Fern colors, light theme, frosted background, Fira Code">
 </p>
+<p align="center">
+  <img src="docs/screenshots/blossom-dark-frosted.png" width="32%" alt="Leaf with LaTeX source on the left and the typeset PDF on the right: Blossom colors, dark theme, frosted background, Source Code Pro">
+  <img src="docs/screenshots/picnic-light-clear.png" width="32%" alt="Leaf with LaTeX source on the left and the typeset PDF on the right: Picnic colors, light theme, clear see-through background, SF Mono">
+  <img src="docs/screenshots/sage-dark-light.png" width="32%" alt="Leaf with LaTeX source on the left and the typeset PDF on the right: Sage colors, dark theme, light see-through background, Menlo">
+</p>
+<p align="center"><sub>Six color schemes in light and dark, on opaque, frosted and see-through windows, with a choice of fonts.</sub></p>
 
 > [!NOTE]
 > Leaf is an independent hobby project. It is **not affiliated with, endorsed by, or supported by Overleaf**;

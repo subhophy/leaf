@@ -3,8 +3,9 @@ import SwiftUI
 
 /// The PDF in a window of its own, for the Separate Windows layout: the project's PDF on the same
 /// background and look as its editor window, under a plain title bar. ⌘-click jumps to the source
-/// in the editor window, and the menus act on the project from here too. Closing this window puts
-/// the project window back to the editor alone; closing the project window closes this one.
+/// in the editor window, and the menus act on the project from here too. Closing this window keeps
+/// the layout: typesetting (⌘B) or choosing Separate Windows again brings it back. Closing the
+/// project window closes this one.
 struct PDFWindow: View {
     static let id = "pdf"
     /// The project folder, as for project windows.
@@ -61,8 +62,8 @@ private struct PDFWindowContent: View {
 }
 
 /// Ties the window to its project: the store knows it (to close it with the project window or
-/// when the layout changes), it keeps its place per project, and closing it by hand puts the
-/// project window back to the editor alone.
+/// when the layout changes, and to bring it back on typesetting after it was closed), and it
+/// keeps its place per project.
 private struct PDFWindowHooks: NSViewRepresentable {
     let store: ProjectStore
 
@@ -76,6 +77,10 @@ private struct PDFWindowHooks: NSViewRepresentable {
             c.window = w
             w.isRestorable = false                      // Leaf reopens it itself, from the layout
             store.pdfWindow = w
+            if store.refocusEditorAfterPDFWindow {
+                store.refocusEditorAfterPDFWindow = false
+                store.window?.makeKeyAndOrderFront(nil)
+            }
             if let root = store.root, Projects.remembersLast {
                 let name = "PDF " + Projects.key(root)
                 if !w.setFrameUsingName(name) {
@@ -93,7 +98,6 @@ private struct PDFWindowHooks: NSViewRepresentable {
                 MainActor.assumeIsolated {
                     guard let store, let w else { return }
                     if store.pdfWindow === w { store.pdfWindow = nil }
-                    if !store.closingPDFWindow, store.look.layout == .windows { store.look.layout = .editor }
                 }
             }
         }
