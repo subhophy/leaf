@@ -37,6 +37,12 @@ struct WindowHooks: NSViewRepresentable {
             super.viewDidMoveToWindow()
             coordinator?.attach(window)
             if let w = window, let doc = coordinator?.document, w.representedURL != doc { w.representedURL = doc }
+            // Place the window now, not on SwiftUI's next update, which may only come with the
+            // first change of layout (and would then undo a resize made before it).
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let w = self.window, let c = self.coordinator, let root = c.store?.root else { return }
+                c.place(w, for: root)
+            }
         }
     }
 
