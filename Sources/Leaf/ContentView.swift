@@ -6,6 +6,8 @@ struct ContentView: View {
     /// Each window shows or hides its sidebar on its own; a new window starts as the last one was left.
     @State private var columns: NavigationSplitViewVisibility =
         UserDefaults.standard.object(forKey: "sidebarShown") as? Bool == false ? .detailOnly : .all
+    /// The sidebar as it was when PDF Only was chosen, to show it again after.
+    @State private var sidebarBeforePDF: NavigationSplitViewVisibility?
     /// The title bar's height, toolbar included.
     @State private var bar: CGFloat = 0
     /// This window's own look (its project's), see `LookPrefs`.
@@ -19,7 +21,8 @@ struct ContentView: View {
         }
         .frame(minWidth: 900, minHeight: 560)
         .background(WindowClearBackground(look: settings.look, prefs: settings.prefs))
-        .background(WindowHooks(store: store, document: store.selection ?? store.root))
+        // In PDF Only no file is named in the title bar (no icon or path menu), as on the PDF's window.
+        .background(WindowHooks(store: store, document: settings.prefs.layout == .pdf ? nil : store.selection ?? store.root))
         // With the toolbar see-through, the title, toolbar items and sidebar sit over the editor,
         // so the window takes the editor theme's light or dark appearance and the system colours
         // (title text, glass, vibrancy) adapt to it. "Match System" leaves it to macOS.
@@ -110,6 +113,18 @@ struct ContentView: View {
         // Separate Windows: the PDF gets its own window, opened now and closed with the layout.
         .onChange(of: layout, initial: true) { _, l in
             if l == .windows { store.openPDFWindow() } else { store.closePDFWindow() }
+            if l == .pdf {
+                if sidebarBeforePDF == nil { sidebarBeforePDF = columns }
+            } else if let c = sidebarBeforePDF {
+                // The split view may still report the sidebar it hid for PDF Only, as its animation
+                // ends; once the window has settled, show the sidebar as it was.
+                columns = c
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    guard settings.prefs.layout != .pdf, let c = sidebarBeforePDF else { return }
+                    sidebarBeforePDF = nil
+                    if columns != c { columns = c }
+                }
+            }
         }
         .sheet(isPresented: $store.showLog) { LogView(log: store.log) }
         .sheet(isPresented: $store.showConflicts) { ConflictSheet(sync: store.sync).environmentObject(store) }
