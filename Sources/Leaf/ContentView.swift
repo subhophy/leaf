@@ -27,7 +27,7 @@ struct ContentView: View {
         // so the window takes the editor theme's light or dark appearance and the system colours
         // (title text, glass, vibrancy) adapt to it. "Match System" leaves it to macOS.
         .preferredColorScheme(settings.look.colorScheme)
-        .onChange(of: settings.look, initial: true) { _, l in settings.prefs.shown = l }
+        .onChange(of: settings.look, initial: true) { _, l in settings.prefs.resolved = l }
         .sheet(isPresented: $showSyncSettings) { SyncSettingsView().environmentObject(store) }
         .sheet(isPresented: $store.showOverleafPicker) { OverleafProjectsView().environmentObject(store) }
     }

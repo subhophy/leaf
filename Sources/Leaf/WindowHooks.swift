@@ -84,7 +84,7 @@ struct WindowHooks: NSViewRepresentable {
         /// saved frame gets the default size (SwiftUI gives only the first window its default).
         func place(_ w: NSWindow, for root: URL) {
             let name = "Project " + Projects.key(root)
-            guard Self.placed.object(forKey: w) as String? != name else { return }
+            guard Self.placed.object(forKey: w).map({ $0 as String }) != name else { return }
             Self.placed.setObject(name as NSString, forKey: w)
             let remember = Projects.remembersLast             // test runs leave the saved frames alone
             if !(remember && w.setFrameUsingName(name)) {
