@@ -46,6 +46,7 @@ struct WindowHooks: NSViewRepresentable {
         private weak var window: NSWindow?
         private var monitor: Any?
         private var closeToken: NSObjectProtocol?
+        private var keyToken: NSObjectProtocol?
 
         func attach(_ w: NSWindow?) {
             guard let w, w !== window else { return }
@@ -60,19 +61,31 @@ struct WindowHooks: NSViewRepresentable {
                     self?.detach()
                 }
             }
+            // Back from another window (the PDF's, say, closed) with nothing focused: the editor
+            // takes the keys again, so typing goes on where it left off.
+            keyToken = NotificationCenter.default.addObserver(
+                forName: NSWindow.didBecomeKeyNotification, object: w, queue: .main) { [weak w] _ in
+                MainActor.assumeIsolated {
+                    guard let w, w.firstResponder === w, let text = w.contentView?.firstSubview(LeafTextView.self),
+                          !text.isHiddenOrHasHiddenAncestor else { return }
+                    w.makeFirstResponder(text)
+                }
+            }
             monitor = NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown, .leftMouseDown]) { [weak self] e in
                 MainActor.assumeIsolated { self?.titleMenu(for: e) == true ? nil : e }
             }
         }
 
-        private var placedFor: String?
+        /// The project each window was placed for: a window is placed once, even when SwiftUI
+        /// makes this view and its coordinator again (place() ran again on switching to PDF Only).
+        private static let placed = NSMapTable<NSWindow, NSString>.weakToStrongObjects()
 
         /// Each project's window comes back where and at the size it was last left; one with no
         /// saved frame gets the default size (SwiftUI gives only the first window its default).
         func place(_ w: NSWindow, for root: URL) {
             let name = "Project " + Projects.key(root)
-            guard placedFor != name else { return }
-            placedFor = name
+            guard Self.placed.object(forKey: w) as String? != name else { return }
+            Self.placed.setObject(name as NSString, forKey: w)
             let remember = Projects.remembersLast             // test runs leave the saved frames alone
             if !(remember && w.setFrameUsingName(name)) {
                 let area = (w.screen ?? NSScreen.main)?.visibleFrame ?? .infinite
@@ -89,8 +102,10 @@ struct WindowHooks: NSViewRepresentable {
         func detach() {
             if let monitor { NSEvent.removeMonitor(monitor) }
             if let closeToken { NotificationCenter.default.removeObserver(closeToken) }
+            if let keyToken { NotificationCenter.default.removeObserver(keyToken) }
             monitor = nil
             closeToken = nil
+            keyToken = nil
         }
 
         /// Shows the title's menu for a right-click (or control-click) on the title; true if it did.
@@ -153,5 +168,15 @@ enum TitleMenu {
         }
         required init(coder: NSCoder) { fatalError("not used") }
         @objc private func run() { handler() }
+    }
+}
+
+extension NSView {
+    /// The first view of type `T` in this view's subtree, depth first.
+    func firstSubview<T: NSView>(_ type: T.Type) -> T? {
+        for v in subviews {
+            if let t = v as? T ?? v.firstSubview(type) { return t }
+        }
+        return nil
     }
 }

@@ -32,7 +32,7 @@ private struct PDFWindowContent: View {
     }
 
     var body: some View {
-        let look = settings.look
+        let look = store.look.shown ?? settings.look       // the project window's, see `LookPrefs.shown`
         PDFPreview(url: store.pdfURL, revision: store.pdfRevision, highlight: store.pdfHighlight,
                    underTitlebar: true,
                    onCommandClick: { store.inverseSearch(pageIndex: $0, x: $1, y: $2); store.focus() })

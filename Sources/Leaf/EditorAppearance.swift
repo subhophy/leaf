@@ -138,6 +138,10 @@ final class LookPrefs: ObservableObject {
     var project: String? { didSet { if project != oldValue { publish() } } }
     /// What was last measured behind this window (see `Backdrop`); nil if nothing yet.
     @Published var backdrop: Backdrop.Sample?
+    /// The look the project window resolved from these settings, which the PDF's own window takes
+    /// as it is, so the two always match (worked out again there, it could fall back to another
+    /// background than the project window's).
+    @Published var shown: Look?
 
     /// Every project's own choices, by project, in one saved dictionary.
     private static let saved = "projectLooks"
