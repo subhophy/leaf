@@ -74,16 +74,6 @@ struct WindowHooks: NSViewRepresentable {
             guard placedFor != name else { return }
             placedFor = name
             let remember = Projects.remembersLast             // test runs leave the saved frames alone
-            // `-LeafWindowSize 1120x680` (scripted runs, screenshots): that size, centred in the
-            // screen's visible area, clear of the menu bar and the Dock. Never saved.
-            if let s = UserDefaults.standard.string(forKey: "LeafWindowSize")?.split(separator: "x"),
-               s.count == 2, let width = Double(s[0]), let height = Double(s[1]) {
-                let area = (w.screen ?? NSScreen.main)?.visibleFrame ?? .zero
-                let size = NSSize(width: min(width, area.width), height: min(height, area.height))
-                w.setFrame(NSRect(x: area.midX - size.width / 2, y: area.midY - size.height / 2,
-                                  width: size.width, height: size.height), display: true)
-                return
-            }
             if !(remember && w.setFrameUsingName(name)) {
                 let area = (w.screen ?? NSScreen.main)?.visibleFrame ?? .infinite
                 let size = NSSize(width: min(1280, area.width), height: min(800, area.height))
