@@ -78,8 +78,27 @@ final class LeafSplitView: NSSplitView {
     }
 
     override func mouseEntered(with event: NSEvent) { hovering = true }
-    override func mouseExited(with event: NSEvent) { hovering = false }
-    override func cursorUpdate(with event: NSEvent) { NSCursor.resizeLeftRight.set() }
+    override func mouseExited(with event: NSEvent) {
+        hovering = false
+        if !dragging { leaveDivider() }
+    }
+
+    /// Cursor updates that the panes leave unhandled (the PDF view's, for one, while it scrolls)
+    /// come up the responder chain to here, so the resize cursor is set only over the divider.
+    override func cursorUpdate(with event: NSEvent) {
+        if dragging || dividerRect.contains(convert(event.locationInWindow, from: nil)) {
+            NSCursor.resizeLeftRight.set()
+        } else {
+            NSCursor.arrow.set()
+        }
+    }
+
+    /// Off the divider: back to the arrow at once, and let the pane underneath set its own
+    /// cursor (the text view's I-beam) rather than keep the resize cursor until it does.
+    private func leaveDivider() {
+        NSCursor.arrow.set()
+        window?.invalidateCursorRects(for: self)
+    }
 
     override func mouseDown(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
@@ -88,6 +107,7 @@ final class LeafSplitView: NSSplitView {
         super.mouseDown(with: event)              // NSSplitView tracks the drag until the mouse goes up
         dragging = false
         hovering = dividerRect.contains(convert(window?.mouseLocationOutsideOfEventStream ?? .zero, from: nil))
+        if !hovering { leaveDivider() }            // let go beside the divider
     }
 }
 
