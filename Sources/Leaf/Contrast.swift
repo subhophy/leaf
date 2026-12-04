@@ -38,10 +38,10 @@ enum Contrast {
     /// `palette` tuned for a pane of opacity `alpha` (1 = opaque) over each of `desktops` (sRGB).
     /// Results are cached: a look is resolved on every redraw.
     static func tuned(_ palette: EditorPalette, paneOpacity alpha: Double, desktops: [RGB], raised: Bool) -> Tuned {
-        let key = "\(palette.name)|\(alpha)|\(raised)|" + desktops.map {
-            String(format: "%.3f,%.3f,%.3f", $0.r, $0.g, $0.b) }.joined(separator: ";")
+        let key = Key(name: palette.name, alpha: alpha, raised: raised, desktops: desktops.flatMap { [$0.r, $0.g, $0.b] })
         lock.lock(); defer { lock.unlock() }
         if let t = cache[key] { return t }
+        if cache.count > 512 { cache.removeAll() }      // a new backdrop now and then; keep it bounded
         let dark = palette.isDark
         let bg = srgb(palette.background)
         let panes: [RGB] = alpha >= 1 || desktops.isEmpty ? [bg] : desktops.map { d -> RGB in
@@ -96,7 +96,7 @@ enum Contrast {
         let accents = group([palette.command, palette.environment, palette.math], wO, lO)
         let muted = group([palette.comment, palette.brace], wO, lO)
         let p = EditorPalette(
-            name: key, isDark: dark, background: palette.background, text: text,
+            name: "\(palette.name)@\(alpha)", isDark: dark, background: palette.background, text: text,
             command: accents[0], environment: accents[1], math: accents[2], brace: muted[1], comment: muted[0],
             heading: heading, selection: palette.selection, cursor: cursor)
         if legible {
@@ -107,7 +107,9 @@ enum Contrast {
         cache[key] = t
         return t
     }
-    private static var cache: [String: Tuned] = [:]
+    private struct Key: Hashable { let name: String, alpha: Double, raised: Bool, desktops: [Double] }
+    private static var cache: [Key: Tuned] = [:]
+    static var cacheCount: Int { lock.lock(); defer { lock.unlock() }; return cache.count }
     private static let lock = NSLock()
 
     /// Every pair of kinds apart, for normal vision and in the three dichromacy simulations

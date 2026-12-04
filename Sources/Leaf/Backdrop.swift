@@ -28,6 +28,8 @@ final class Backdrop: ObservableObject {
     @Published private(set) var sample: Sample?
     /// How the last attempt went, for the bench: "measured", or why not.
     private(set) var status = "not tried"
+    /// For the bench: measurements taken, and how long the last one took (ms, capture included).
+    private(set) var count = 0, lastMs = 0.0
     private var observers: [NSObjectProtocol] = []
     private var timer: Timer?
     private var busy = false
@@ -78,10 +80,13 @@ final class Backdrop: ObservableObject {
         busy = true
         last = Date()
         Task { @MainActor [weak self] in
+            let t0 = Date()
             let (new, status) = await Self.measure(display: id, rect: rect)
             guard let self else { return }
             self.busy = false
             self.status = status
+            self.count += 1
+            self.lastMs = Date().timeIntervalSince(t0) * 1000
             if self.sample != new { self.sample = new }
         }
     }
@@ -133,7 +138,9 @@ final class Backdrop: ObservableObject {
         // Two passes of a separable box blur approximate the window server's Gaussian.
         for _ in 0..<2 { rgb = blur(rgb, w: w, h: h, r: r) }
         let sorted = rgb.sorted { Contrast.luminance($0[0], $0[1], $0[2]) < Contrast.luminance($1[0], $1[1], $1[2]) }
-        return Sample(dark: sorted[sorted.count / 20], light: sorted[sorted.count * 19 / 20])
+        // In steps of 1/50, so small flickers behind the window don't count as a new backdrop.
+        func q(_ v: [Double]) -> [Double] { v.map { ($0 * 50).rounded() / 50 } }
+        return Sample(dark: q(sorted[sorted.count / 20]), light: q(sorted[sorted.count * 19 / 20]))
     }
 
     private static func blur(_ a: [[Double]], w: Int, h: Int, r: Int) -> [[Double]] {
