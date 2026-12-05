@@ -58,12 +58,6 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         /// Watches for a press while one of these controls' menus is open (see `menuOpened`).
         private var watch: Timer?
 
-        override init(frame: NSRect) {
-            super.init(frame: frame)
-            host.anchor = self
-        }
-        required init?(coder: NSCoder) { fatalError() }
-
         /// Clicks go to the controls (when they are a subview here, in full screen) or through.
         override func hitTest(_ point: NSPoint) -> NSView? {
             let v = super.hitTest(point)
@@ -248,7 +242,6 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
     }
 
     final class Host: NSHostingView<AnyView>, TitlebarLayer {
-        weak var anchor: Anchor?
         var isCentrepiece = false
         /// Each control's whole highlighted area (see `TitlebarHover`), top-left origin.
         var cells: [CGRect] = []
