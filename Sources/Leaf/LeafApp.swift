@@ -110,6 +110,8 @@ struct LeafCommands: Commands {
             Button("Export PDF…", systemImage: PDFActions.exportSymbol) { store?.exportPDF() }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
                 .disabled(store?.typesetPDF == nil)
+            Button("Export Project…", systemImage: "archivebox") { store?.exportProject() }
+                .disabled(store?.root == nil)
         }
         CommandGroup(replacing: .saveItem) {
             Button("Save") { store?.saveNow() }.keyboardShortcut("s")

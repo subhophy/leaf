@@ -37,8 +37,8 @@
 - **Precise source ⇄ PDF jumps.** ⌘‑click either side to land on the exact line, even inside `align`
   environments and beamer frames, where SyncTeX alone only knows the `\end` line.
 - **Typesets locally** with `latexmk` (pdfLaTeX, XeLaTeX or LuaLaTeX); errors jump to their line. The PDF
-  lands beside your main `.tex` (never replacing a file of yours, never sent to Overleaf), and File ▸ Export
-  PDF… saves it anywhere.
+  lands beside your main `.tex` (never replacing a file of yours, never sent to Overleaf). File ▸ Export
+  PDF… saves it anywhere; File ▸ Export Project… saves the source files as a `.zip`, like Overleaf's Download Source.
 - **Native and minimal.** AppKit editing with LaTeX and BibTeX highlighting, the standard find bar, and a PDF preview
   that keeps your page and zoom across rebuilds, all from one quiet title bar.
 - **Your look.** Light or dark; opaque, frosted or see‑through windows; seven color schemes and a choice of

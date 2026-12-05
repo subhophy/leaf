@@ -292,18 +292,9 @@ final class ProjectStore: ObservableObject {
             let tmp = fm.temporaryDirectory.appendingPathComponent("leaf-new-\(UUID().uuidString)")
             defer { try? fm.removeItem(at: tmp) }
             do {
-                // A snapshot of the files, inside one top-level folder: Overleaf descends into a lone
-                // top-level folder, so the project gets exactly this folder's layout (even when that
-                // is itself a single folder).
-                let stage = tmp.appendingPathComponent("files").appendingPathComponent(name)
-                for p in files {
-                    let dst = stage.appendingPathComponent(p)
-                    try fm.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
-                    try fm.copyItem(at: root.appendingPathComponent(p), to: dst)
-                }
-                let zip = tmp.appendingPathComponent("project.zip")
-                let z = await Shell.run("zip", ["-q", "-r", "-X", zip.path, name], cwd: stage.deletingLastPathComponent())
-                guard z.ok else { throw SyncError.remote("Couldn't zip the project: \(z.stderr)") }
+                // Overleaf descends into the zip's lone top-level folder, so the project gets
+                // exactly this folder's layout (even when that is itself a single folder).
+                let (stage, zip) = try await Self.zipSources(files, of: root, named: name, in: tmp)
                 let id = try await OverleafWebBackend.createProject(name: name, zip: zip, cookie: cookie)
 
                 var cfg = start
@@ -328,6 +319,23 @@ final class ProjectStore: ObservableObject {
                 alert("Couldn't create the project on Overleaf.", error.localizedDescription)
             }
         }
+    }
+
+    /// Copy `files` of `root` into `tmp/files/<name>/` and zip that folder as `tmp/<name>.zip`, so
+    /// unzipping gives one folder with the project's layout.
+    private static func zipSources(_ files: [String], of root: URL, named name: String,
+                                   in tmp: URL) async throws -> (stage: URL, zip: URL) {
+        let fm = FileManager.default
+        let stage = tmp.appendingPathComponent("files").appendingPathComponent(name)
+        for p in files {
+            let dst = stage.appendingPathComponent(p)
+            try fm.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try fm.copyItem(at: root.appendingPathComponent(p), to: dst)
+        }
+        let zip = tmp.appendingPathComponent(name + ".zip")
+        let z = await Shell.run("zip", ["-q", "-r", "-X", zip.path, name], cwd: stage.deletingLastPathComponent())
+        guard z.ok else { throw SyncError.remote("Couldn't zip the project: \(z.stderr)") }
+        return (stage, zip)
     }
 
     private func alert(_ message: String, _ info: String) { Self.alert(message, info) }
@@ -525,6 +533,36 @@ final class ProjectStore: ObservableObject {
         PDFPresentation.start(doc, at: max(pane.page - 1, 0), on: window?.screen) { [weak pane] in
             pane?.show(pageIndex: $0)
         }
+    }
+
+    /// File ▸ Export Project…: a .zip of the project's source files, the files sync covers, like
+    /// Overleaf's Download Source. Leaf's `.leaf/`, hidden files and build output stay out.
+    func exportProject() {
+        guard let root else { return }
+        saveNow()
+        let name = root.lastPathComponent
+        let panel = NSSavePanel()
+        panel.title = "Export Project"
+        panel.prompt = "Export"
+        panel.nameFieldStringValue = name + ".zip"
+        panel.allowedContentTypes = [.zip]
+        panel.canCreateDirectories = true
+        let save = { (response: NSApplication.ModalResponse) in
+            guard response == .OK, let url = panel.url else { return }
+            Task { @MainActor in
+                let fm = FileManager.default
+                let tmp = fm.temporaryDirectory.appendingPathComponent("leaf-export-\(UUID().uuidString)")
+                defer { try? fm.removeItem(at: tmp) }
+                do {
+                    let zip = try await Self.zipSources(Snapshot.listFiles(root), of: root, named: name, in: tmp).zip
+                    try? fm.removeItem(at: url)                  // the save panel asked to replace it
+                    try fm.moveItem(at: zip, to: url)
+                } catch {
+                    Self.alert("Couldn't export “\(url.lastPathComponent)”.", error.localizedDescription)
+                }
+            }
+        }
+        if let window { panel.beginSheetModal(for: window, completionHandler: save) } else { save(panel.runModal()) }
     }
 
     /// File ▸ Export PDF…: save a copy of the typeset PDF wherever you choose.
