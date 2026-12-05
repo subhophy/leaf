@@ -42,7 +42,8 @@
 - **Native and minimal.** AppKit editing with LaTeX and BibTeX highlighting, the standard find bar, and a PDF preview
   that keeps your page and zoom across rebuilds.
 - **Your look.** Light or dark; opaque, frosted or see‑through windows; seven color schemes and a choice of
-  fonts, margins and quiet line numbers. Each project window can have its own look.
+  fonts and margins. Optional reading aids: quiet line numbers, space between paragraphs, a line above each
+  section and guides beside nested environments. Each project window can have its own look.
 - **One window per project**, each with its own editor, PDF and sync. Leaf reopens them next time.
 - **Private.** No account, no telemetry. For Overleaf, only the session cookie is kept, in your Keychain.
 
