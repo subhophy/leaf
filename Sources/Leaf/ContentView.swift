@@ -256,7 +256,7 @@ struct LayoutGlyph: View {
     /// side, so each half keeps the same room around its contents as a single sheet. The shared
     /// side is one point, a touch finer than the border: a line inside the sheet reads heavier
     /// than its outline.
-    private static let sheetSize = TitlebarHover.glyph, k = sheetSize.height / 15,
+    private static let sheetSize = TitlebarHover.glyph, k = TitlebarHover.glyph.height / 15,
                        stroke = 1.3 * k, divider: CGFloat = 1
 
     var body: some View {
