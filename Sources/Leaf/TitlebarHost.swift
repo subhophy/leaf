@@ -418,11 +418,14 @@ struct TitlebarCells: PreferenceKey {
 /// of which takes the click (not only the glyph's pixels; see `TitlebarHost.Host`), lit under
 /// the pointer and when pressed.
 struct TitlebarHover: ViewModifier {
-    /// Every title bar control's size, and its glyphs' size (text stays at the body size).
-    static let size = CGSize(width: 32, height: 30)
-    static let font = Font.system(size: 15)
+    /// One scale for everything on the title bar: the controls, their glyphs and text, and the
+    /// view switcher's sheets.
+    static let scale: CGFloat = 1.1
+    /// Every title bar control's size, and its glyphs' size.
+    static let size = CGSize(width: (32 * scale).rounded(), height: (30 * scale).rounded())   // whole points: crisp
+    static let font = Font.system(size: 15 * scale)
     /// Space either side of a control's text, as on a toolbar's text button.
-    static let textInset: CGFloat = 14
+    static let textInset: CGFloat = 14 * scale
 
     var pressed = false
     @EnvironmentObject private var pointer: TitlebarPointer

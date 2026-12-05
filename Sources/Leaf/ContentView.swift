@@ -166,7 +166,7 @@ struct TitlebarToolbar: ToolbarContent {
         ToolbarItem(placement: .navigation) {
             if let columns {
                 Button { withAnimation { columns.wrappedValue = columns.wrappedValue == .detailOnly ? .all : .detailOnly } } label: {
-                    Image(systemName: "sidebar.left")
+                    Image(systemName: "sidebar.left").font(TitlebarHover.font)
                 }
                 .help(columns.wrappedValue == .detailOnly ? "Show Sidebar" : "Hide Sidebar")
             } else {
@@ -256,7 +256,8 @@ struct LayoutGlyph: View {
     /// side, so each half keeps the same room around its contents as a single sheet. The shared
     /// side is one point, a touch finer than the border: a line inside the sheet reads heavier
     /// than its outline.
-    private static let sheetSize = CGSize(width: 17, height: 15), stroke: CGFloat = 1.3, divider: CGFloat = 1
+    private static let k = TitlebarHover.scale
+    private static let sheetSize = CGSize(width: (17 * k).rounded(), height: (15 * k).rounded()), stroke = 1.3 * k, divider: CGFloat = 1
 
     var body: some View {
         let sheet = RoundedRectangle(cornerRadius: 3.5, style: .continuous)
@@ -274,12 +275,12 @@ struct LayoutGlyph: View {
     }
 
     private var braces: some View {
-        Image(systemName: "curlybraces").font(.system(size: 8, weight: .bold))   // a symbol: centred on its own box
+        Image(systemName: "curlybraces").font(.system(size: 8 * Self.k, weight: .bold))   // a symbol: centred on its own box
     }
 
     private var lines: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            ForEach(0..<3) { Capsule().frame(width: $0 == 2 ? 4.5 : 7, height: Self.stroke) }
+        VStack(alignment: .leading, spacing: 2 * Self.k) {
+            ForEach(0..<3) { Capsule().frame(width: ($0 == 2 ? 4.5 : 7) * Self.k, height: Self.stroke) }
         }
     }
 }

@@ -94,7 +94,8 @@ final class Bench: NSObject {
     // MARK: Your settings
 
     /// The settings a run changes as it zooms and switches themes and backgrounds.
-    private static let touched = [EditorDefaults.theme, EditorDefaults.background, EditorDefaults.fontSize]
+    private static let touched = [EditorDefaults.theme, EditorDefaults.background, EditorDefaults.fontSize,
+                                  "NSSplitView Subview Frames LeafEditorPDFSplit"]          // the divider phase moves it
     private static var restorePoint: URL {
         FileManager.default.temporaryDirectory.appendingPathComponent("leaf-bench-restore.plist")
     }
@@ -360,7 +361,7 @@ final class Bench: NSObject {
         }
     }
 
-    /// Drag the divider between the panes as a pointer does: down on it, 3 pt to the left each
+    /// Drag the divider between the panes as a pointer does: down on it, 3 pt to the right each
     /// frame for 40 frames, then up; then wait a second. Each frame notes the editor's width, its
     /// scroll offset and the text at its top. Once the pointer stops, nothing may move: the
     /// `after_release` deltas compare the last frame of the drag with every frame after it.
@@ -387,7 +388,7 @@ final class Bench: NSObject {
             let t = Timer(timeInterval: 1.0 / 60, repeats: true) { t in
                 MainActor.assumeIsolated {
                     tick += 1
-                    if tick <= 40 { p.x -= 3; post(.leftMouseDragged); during.append(state()) }
+                    if tick <= 40 { p.x += 3; post(.leftMouseDragged); during.append(state()) }
                     else if tick == 41 { during.append(state()); post(.leftMouseUp) }
                     else if tick <= 101 { after.append(state()) }
                     else { t.invalidate(); done.resume() }
