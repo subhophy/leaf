@@ -422,10 +422,12 @@ struct TitlebarHover: ViewModifier {
     static let scale: CGFloat = 1.1
     /// Every title bar control's size, in whole points so that it lands on the pixel grid.
     static let size = CGSize(width: (32 * scale).rounded(), height: (30 * scale).rounded())
-    /// The box every icon on the bar is fitted into (`TitlebarSymbol`): as tall as the traffic
-    /// lights, as in the system's own windows, and a little wider, for the wide symbols. SF Symbols
-    /// differ in shape, so one point size draws them at different sizes; one box draws them alike.
-    static let glyph = CGSize(width: 18, height: 13)
+    /// The box every icon on the bar is fitted into (`TitlebarSymbol`): a little taller than the
+    /// traffic lights (13 pt), and wider, for the wide symbols; in half points, the 2x pixel grid.
+    /// SF Symbols differ in shape, so one point size draws them at different sizes; one box draws
+    /// them alike.
+    static let glyphScale: CGFloat = 1.07
+    static let glyph = CGSize(width: (36 * glyphScale).rounded() / 2, height: (26 * glyphScale).rounded() / 2)
     /// The bar's labels (the sync status, the page, Typeset).
     static let font = Font.system(size: 15.5)
     /// Space either side of a control's text, as on a toolbar's text button.
