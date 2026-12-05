@@ -1,11 +1,12 @@
 import AppKit
 import SwiftUI
 
-/// NSSplitView whose divider is the boundary itself: a 3 pt gap between the panes, invisible
-/// (the panes share one background) until the pointer is over it or it is dragged, when it fills
-/// with the accent colour, the window's full height. It can be grabbed `reach` into each pane
-/// too, like the system's thin dividers, and there the split view, not the pane, takes the click
-/// and sets the cursor.
+/// NSSplitView whose divider is the boundary itself: a 3 pt gap between the panes, which share
+/// one background, so the window reads as one surface. A hairline, fading out towards the top and
+/// bottom, marks the boundary, and a small grip in its middle shows where to take it; the grip
+/// lights in the accent colour while the pointer is over the divider or drags it. The divider can
+/// be grabbed `reach` into each pane too, like the system's thin dividers, and there the split
+/// view, not the pane, takes the click and sets the cursor.
 final class LeafSplitView: NSSplitView {
     override var dividerThickness: CGFloat { 3 }
     /// How far the grab area reaches into each pane.
@@ -15,8 +16,12 @@ final class LeafSplitView: NSSplitView {
     private var hovering = false { didSet { if hovering != oldValue { highlightChanged() } } }
     private var dragging = false { didSet { if dragging != oldValue { highlightChanged() } } }
 
-    /// The opacity of the accent line, or nil while there is none.
-    var highlight: CGFloat? { dragging ? 0.9 : hovering ? 0.55 : nil }
+    /// The grip's colour: the accent while the divider is in use, else a quiet grey.
+    private var gripColor: NSColor {
+        dragging ? .controlAccentColor : hovering ? .controlAccentColor.withAlphaComponent(0.7) : .tertiaryLabelColor
+    }
+    /// The grip's size.
+    static let grip = CGSize(width: 3, height: 28)
 
     private func highlightChanged() { setNeedsDisplay(dividerRect) }
     private var tracking: NSTrackingArea?
@@ -30,10 +35,17 @@ final class LeafSplitView: NSSplitView {
 
     override func drawDivider(in rect: NSRect) {
         // AppKit still asks for the divider of a hidden pane, as a zero-width rect at the edge;
-        // with one pane there is none. Nothing behind the strip: the panes share one background.
-        guard rect.width > 0, dividerRect != .zero, let alpha = highlight else { return }
-        NSColor.controlAccentColor.withAlphaComponent(alpha).setFill()
-        rect.fill()
+        // with one pane there is none.
+        guard rect.width > 0, dividerRect != .zero else { return }
+        let pixel = 1 / (window?.backingScaleFactor ?? 2)
+        let line = NSRect(x: rect.midX - pixel / 2, y: rect.minY, width: pixel, height: rect.height)
+        let faint = NSColor.separatorColor, clear = faint.withAlphaComponent(0)
+        NSGradient(colorsAndLocations: (clear, 0), (faint, 0.25), (faint, 0.75), (clear, 1))?.draw(in: line, angle: 90)
+        let g = Self.grip
+        gripColor.setFill()
+        NSBezierPath(roundedRect: NSRect(x: rect.midX - g.width / 2, y: rect.midY - g.height / 2,
+                                         width: g.width, height: g.height),
+                     xRadius: g.width / 2, yRadius: g.width / 2).fill()
     }
 
     /// The grab area takes the click, also where it reaches over a pane.
