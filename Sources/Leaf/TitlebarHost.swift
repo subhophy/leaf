@@ -460,40 +460,39 @@ struct TitlebarHover: ViewModifier {
     }
 }
 
-/// An icon on the title bar: its symbol drawn so that its ink is `TitlebarHover.glyphHeight`
-/// tall and centred in its frame. A symbol's image carries padding that differs from symbol to
-/// symbol (room for text alignment), so fitting images draws their shapes at different sizes and
-/// heights; sizing and centring by the ink itself draws every icon alike.
+/// An icon on the title bar: its symbol's ink, `TitlebarHover.glyphHeight` tall. A symbol's image
+/// carries padding that differs from symbol to symbol (room for text alignment), so sizing images
+/// draws their shapes at different sizes and heights; the ink alone, sized alike, draws every
+/// icon alike, centred.
 struct TitlebarSymbol: View {
     let name: String
     var body: some View {
-        let (size, ink) = SymbolInk.measure(name)
-        let k = TitlebarHover.glyphHeight / ink.height
-        Image(systemName: name).resizable()
-            .frame(width: size.width * k, height: size.height * k)
-            .offset(x: (size.width / 2 - ink.midX) * k, y: (size.height / 2 - ink.midY) * k)
-            .frame(width: (ink.width * k * 2).rounded() / 2, height: TitlebarHover.glyphHeight)
+        Image(nsImage: SymbolInk.image(name)).renderingMode(.template)
     }
 }
 
-/// Where a symbol's ink lies in its image (top-left origin, in the image's points), found once by
-/// drawing it.
+/// A symbol cropped to its ink, `TitlebarHover.glyphHeight` tall: the ink is found once by drawing
+/// the symbol, and the crop is drawn by the same image, so what is measured is what is shown.
 @MainActor enum SymbolInk {
-    private static var cache: [String: (CGSize, CGRect)] = [:]
+    private static var cache: [String: NSImage] = [:]
 
-    static func measure(_ name: String) -> (size: CGSize, ink: CGRect) {
-        if let m = cache[name] { return m }
+    static func image(_ name: String) -> NSImage {
+        if let i = cache[name] { return i }
+        let empty = NSImage(size: NSSize(width: 1, height: 1))
         let scale: CGFloat = 8                           // pixels per point, for a fine measure
-        guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil),
+        guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil),
               let rep = NSBitmapImageRep(bitmapDataPlanes: nil,
-                                         pixelsWide: Int((image.size.width * scale).rounded(.up)),
-                                         pixelsHigh: Int((image.size.height * scale).rounded(.up)),
+                                         pixelsWide: Int((symbol.size.width * scale).rounded(.up)),
+                                         pixelsHigh: Int((symbol.size.height * scale).rounded(.up)),
                                          bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
                                          colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
-              let data = rep.bitmapData else { return (CGSize(width: 1, height: 1), CGRect(x: 0, y: 0, width: 1, height: 1)) }
+              let data = rep.bitmapData else { return empty }
+        let full = NSRect(x: 0, y: 0, width: CGFloat(rep.pixelsWide) / scale, height: CGFloat(rep.pixelsHigh) / scale)
         NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-        image.draw(in: NSRect(x: 0, y: 0, width: rep.pixelsWide, height: rep.pixelsHigh))
+        let context = NSGraphicsContext(bitmapImageRep: rep)
+        NSGraphicsContext.current = context
+        context?.cgContext.scaleBy(x: scale, y: scale)
+        symbol.draw(in: full)
         NSGraphicsContext.restoreGraphicsState()
         var minX = rep.pixelsWide, minY = rep.pixelsHigh, maxX = -1, maxY = -1
         for y in 0..<rep.pixelsHigh {                    // rows from the top
@@ -501,12 +500,20 @@ struct TitlebarSymbol: View {
                 minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y)
             }
         }
-        let size = CGSize(width: CGFloat(rep.pixelsWide) / scale, height: CGFloat(rep.pixelsHigh) / scale)
-        let ink = maxX < 0 ? CGRect(origin: .zero, size: size)
-            : CGRect(x: CGFloat(minX) / scale, y: CGFloat(minY) / scale,
-                     width: CGFloat(maxX - minX + 1) / scale, height: CGFloat(maxY - minY + 1) / scale)
-        cache[name] = (size, ink)
-        return (size, ink)
+        guard maxX >= 0 else { return empty }
+        // The ink, in the symbol's points, bottom-left origin as the image draws.
+        let ink = NSRect(x: CGFloat(minX) / scale, y: full.height - CGFloat(maxY + 1) / scale,
+                         width: CGFloat(maxX - minX + 1) / scale, height: CGFloat(maxY - minY + 1) / scale)
+        // As big as it is shown, so that it is drawn at its size rather than scaled.
+        let shown = NSSize(width: ink.width * TitlebarHover.glyphHeight / ink.height, height: TitlebarHover.glyphHeight)
+        let cropped = NSImage(size: shown, flipped: false) { r in
+            let k = r.height / ink.height
+            symbol.draw(in: NSRect(x: -ink.minX * k, y: -ink.minY * k, width: full.width * k, height: full.height * k))
+            return true
+        }
+        cropped.isTemplate = true
+        cache[name] = cropped
+        return cropped
     }
 }
 
