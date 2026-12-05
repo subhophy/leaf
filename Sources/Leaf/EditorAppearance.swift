@@ -400,9 +400,7 @@ struct TitlebarClear: NSViewRepresentable {
 /// background: darker in a dark theme, lighter in a light one, and see-through wherever the
 /// background is. The title bar thus matches every theme and transparency with no band or edge of
 /// its own. The dimming eases back to full strength over the bar's bottom fifth, where the scroll views
-/// start their content, so nothing at rest is dimmed. It stands in for macOS's own scroll edge
-/// effect, which is turned off here: under a toolbar that drew a lighter band with a shadow over
-/// one pane but not the other.
+/// start their content, so nothing at rest is dimmed.
 struct TitlebarFade: ViewModifier {
     /// How much of the content shows under the controls.
     static let underBar = 0.22
@@ -422,13 +420,6 @@ struct TitlebarFade: ViewModifier {
                 .ignoresSafeArea()
             }
             .background(TitlebarHeight(height: $bar))
-            .systemScrollEdgeHidden()
-    }
-}
-
-private extension View {
-    @ViewBuilder func systemScrollEdgeHidden() -> some View {
-        if #available(macOS 26.0, *) { self.scrollEdgeEffectHidden(true, for: .top) } else { self }
     }
 }
 
