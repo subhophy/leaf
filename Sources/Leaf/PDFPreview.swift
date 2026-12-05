@@ -261,6 +261,7 @@ final class PDFControls: ObservableObject {
 
     func zoom(in bigger: Bool) { view?.zoom(in: bigger) }
     func fitToWidth() { view?.fitToWidth() }
+    func show(pageIndex: Int) { if let p = view?.document?.page(at: pageIndex) { view?.go(to: p) } }
 
     private func refresh() {
         let doc = view?.document

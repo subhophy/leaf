@@ -115,6 +115,9 @@ struct LeafCommands: Commands {
             Button("Fit PDF to Width", systemImage: "arrow.left.and.right") { store?.shownPDF.fitToWidth() }
                 .keyboardShortcut("0", modifiers: [.command, .option])
                 .disabled(store?.pdfURL == nil)
+            Button("Present PDF", systemImage: PDFTitlebarControls.presentSymbol) { store?.presentPDF() }
+                .keyboardShortcut("p", modifiers: [.command, .option])
+                .disabled(store?.pdfURL == nil)
             Divider()
             LayoutItems(store: store, look: look)
             Divider()

@@ -519,6 +519,16 @@ final class ProjectStore: ObservableObject {
         }
     }
 
+    /// View ▸ Present PDF: full screen from the page in view; afterwards the PDF here shows the
+    /// page it ended on.
+    func presentPDF() {
+        let pane = shownPDF
+        guard let url = pdfURL, let doc = PDFDocument(url: url) else { return }
+        PDFPresentation.start(doc, at: max(pane.page - 1, 0), on: window?.screen) { [weak pane] in
+            pane?.show(pageIndex: $0)
+        }
+    }
+
     /// File ▸ Export PDF…: save a copy of the typeset PDF wherever you choose.
     func exportPDF() {
         guard let pdf = typesetPDF else { return }

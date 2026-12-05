@@ -238,7 +238,7 @@ struct TitlebarControls: View {
 }
 
 /// The controls on the PDF's side of the title bar (in the project window and in the PDF's own
-/// window): zoom out and in, the page in view, and Export PDF.
+/// window): zoom out and in, the page in view, Present and Export PDF.
 struct PDFTitlebarControls: View {
     @EnvironmentObject var store: ProjectStore
     @ObservedObject var pdf: PDFControls
@@ -250,6 +250,7 @@ struct PDFTitlebarControls: View {
             Text(pdf.pageCount > 0 ? "\(pdf.page) of \(pdf.pageCount)" : "")
                 .monospacedDigit()
                 .frame(minWidth: 64)
+            button(PDFTitlebarControls.presentSymbol, "Present PDF (⌥⌘P)") { store.presentPDF() }
             button(PDFTitlebarControls.exportSymbol, "Export PDF… (⇧⌘E)") { store.exportPDF() }
         }
         .disabled(store.pdfURL == nil)
@@ -259,6 +260,7 @@ struct PDFTitlebarControls: View {
     }
 
     static let exportSymbol = "arrow.down.doc"
+    static let presentSymbol = "rectangle.inset.filled.and.person.filled"
 
     private func button(_ symbol: String, _ help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) { Image(systemName: symbol).frame(width: 28, height: 24) }

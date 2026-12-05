@@ -141,6 +141,7 @@ it becomes an ordinary file again.
 | ⌘O / ⇧⌘O | Open a folder / open from Overleaf |
 | ⌘B · ⇧⌘L | Typeset · show the LaTeX log |
 | ⇧⌘E · ⌥⌘+ ⌥⌘− ⌥⌘0 | Export the PDF · zoom the PDF in, out, to the width |
+| ⌥⌘P | Present the PDF full screen: ← → turn pages, Esc ends |
 | ⌘‑click | Jump between source and PDF |
 | ⌘F · ⌘/ | Find & replace · comment lines |
 | ⇧⌘S | Sync now |
