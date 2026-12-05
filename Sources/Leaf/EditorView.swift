@@ -69,7 +69,7 @@ final class LeafTextView: NSTextView {
     var lineNumberColor: NSColor? {
         didSet { if lineNumberColor != oldValue { fitInsets(); marginView.needsDisplay = true } }
     }
-    /// Width of the line numbers' column, the gap after it included.
+    /// Width of the line numbers' column and the environments' bars, the gap after them included.
     private var gutter: CGFloat = 0
     /// Where each line of the file starts (UTF-16 offsets); nil after a change, found again when needed.
     private var lineStarts: [Int]?
@@ -122,11 +122,11 @@ final class LeafTextView: NSTextView {
     }
 
     func fitInsets() {
-        var g: CGFloat = 0
+        var g = barsWidth
         if lineNumberColor != nil, let font {
             let digits = max(2, String(starts().count).count)
             let w = ("0" as NSString).size(withAttributes: [.font: numberFont(font)]).width
-            g = (CGFloat(digits) * w + font.pointSize).rounded(.up)
+            g += (CGFloat(digits) * w + font.pointSize).rounded(.up)
         }
         let side = margin + g / 2
         guard g != gutter || textContainerInset.width != side else { return fitMarginView() }
@@ -151,23 +151,39 @@ final class LeafTextView: NSTextView {
     // MARK: Structure
 
     /// The environment tint (display only); nil hides it. Each outermost environment other than
-    /// `document` gets a faint wash with a thin bar beside it.
-    struct EnvironmentColors: Equatable { let wash, bar: NSColor }
+    /// `document` gets a faint wash. Every environment gets a thin bar in the margin, one column per
+    /// level of nesting, as code editors draw indent guides; the innermost one around the caret
+    /// has the stronger `activeBar`.
+    struct EnvironmentColors: Equatable { let wash, bar, activeBar: NSColor }
     var environmentColors: EnvironmentColors? {
-        didSet { if environmentColors != oldValue { blocks = nil; needsDisplay = true; marginView.needsDisplay = true } }
+        didSet {
+            guard environmentColors != oldValue else { return }
+            blocks = nil
+            fitInsets()
+            needsDisplay = true
+            marginView.needsDisplay = true
+        }
     }
+    /// Levels of nesting that get a bar; deeper environments go without.
+    private static let barLevels = 4
+    /// Distance between the bars of successive levels.
+    private static let barStep: CGFloat = 3
+    /// Room the bars need left of the text beyond the first.
+    private var barsWidth: CGFloat { environmentColors == nil ? 0 : Self.barStep * CGFloat(Self.barLevels - 1) }
     /// The hairline above each line the highlighter marks `.leafSection` (see `EditorAids.sectionLines`).
     var sectionRuleColor: NSColor? {
         didSet { if sectionRuleColor != oldValue { needsDisplay = true } }
     }
-    /// The outermost environments, as character ranges from their \begin to their \end.
-    private var blocks: [NSRange]?
+    /// An environment, from its \begin to its \end, and how deeply it is nested (0: outermost).
+    private struct Block: Equatable { let range: NSRange, depth: Int }
+    /// The environments, in order of their \begin.
+    private var blocks: [Block]?
     private static let environment = try! NSRegularExpression(pattern: #"(?<!\\)\\(begin|end)\{([^}\n]*)\}"#)
 
-    private func structureBlocks() -> [NSRange] {
+    private func structureBlocks() -> [Block] {
         if let blocks { return blocks }
         let ns = string as NSString
-        var open: [(name: String, at: Int)] = [], found: [NSRange] = []
+        var open: [(name: String, at: Int)] = [], found: [Block] = []
         Self.environment.enumerateMatches(in: string, range: NSRange(location: 0, length: ns.length)) { m, _, _ in
             guard let m else { return }
             // Not inside a comment: no unescaped % earlier on the line.
@@ -181,11 +197,27 @@ final class LeafTextView: NSTextView {
             } else if let i = open.lastIndex(where: { $0.name == name }) {
                 let start = open[i].at
                 open.removeSubrange(i...)
-                if open.isEmpty { found.append(NSRange(location: start, length: NSMaxRange(m.range) - start)) }
+                found.append(Block(range: NSRange(location: start, length: NSMaxRange(m.range) - start), depth: open.count))
             }
         }
+        found.sort { $0.range.location < $1.range.location }
         blocks = found
         return found
+    }
+
+    /// The innermost barred environment around the caret, and the one the margin last showed as such.
+    private func activeBlock() -> Block? {
+        let caret = selectedRange().location
+        return structureBlocks().last {
+            $0.depth < Self.barLevels && $0.range.location <= caret && caret <= NSMaxRange($0.range)
+        }
+    }
+    private var shownActive: Block?
+
+    override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
+        super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
+        guard environmentColors != nil, activeBlock() != shownActive else { return }
+        marginView.setNeedsDisplay(marginView.visibleRect)
     }
 
     /// The characters on the rows `rect` covers, across the whole width (it may cover only the margin).
@@ -202,12 +234,13 @@ final class LeafTextView: NSTextView {
         return lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: char), effectiveRange: nil).offsetBy(dx: o.x, dy: o.y)
     }
 
-    /// The outermost environments on the rows `rect` covers, as their top and bottom.
-    private func shownBlocks(in rect: NSRect) -> [(top: CGFloat, bottom: CGFloat)] {
+    /// The environments less than `depth` deep on the rows `rect` covers, with their top and bottom.
+    private func shownBlocks(in rect: NSRect, depth: Int) -> [(block: Block, top: CGFloat, bottom: CGFloat)] {
         guard environmentColors != nil, let shown = shownCharacters(in: rect) else { return [] }
         return structureBlocks()
-            .filter { NSIntersectionRange($0, shown).length > 0 || NSLocationInRange(shown.location, $0) }
-            .map { (row(of: $0.location).minY, row(of: NSMaxRange($0) - 1).maxY) }
+            .filter { $0.depth < depth
+                && (NSIntersectionRange($0.range, shown).length > 0 || NSLocationInRange(shown.location, $0.range)) }
+            .map { ($0, row(of: $0.range.location).minY, row(of: NSMaxRange($0.range) - 1).maxY) }
     }
 
     /// Behind the text: the environments' wash, and the rules above sections.
@@ -216,7 +249,7 @@ final class LeafTextView: NSTextView {
         guard let tc = textContainer, let storage = textStorage, let shown = shownCharacters(in: rect) else { return }
         let left = textContainerOrigin.x, width = tc.size.width
         environmentColors?.wash.setFill()
-        for b in shownBlocks(in: rect) {
+        for b in shownBlocks(in: rect, depth: 1) {
             NSBezierPath(roundedRect: NSRect(x: left, y: b.top, width: width, height: b.bottom - b.top),
                          xRadius: 4, yRadius: 4).fill()
         }
@@ -231,13 +264,18 @@ final class LeafTextView: NSTextView {
         }
     }
 
-    /// In the margin: the environments' bars, then the line numbers, right-aligned a font size
-    /// before the text, on the baseline of each line's first row.
+    /// In the margin: the environments' bars, outermost leftmost, then the line numbers,
+    /// right-aligned a font size before the bars, on the baseline of each line's first row.
     fileprivate func drawMargin(in rect: NSRect) {
         let textLeft = textContainerOrigin.x
         if let colors = environmentColors {
-            colors.bar.setFill()
-            for b in shownBlocks(in: rect) { NSRect(x: textLeft - 5, y: b.top, width: 2, height: b.bottom - b.top).fill() }
+            let active = activeBlock()
+            shownActive = active
+            for b in shownBlocks(in: rect, depth: Self.barLevels) {
+                (b.block == active ? colors.activeBar : colors.bar).setFill()
+                let x = textLeft - 5 - barsWidth + Self.barStep * CGFloat(b.block.depth)
+                NSRect(x: x, y: b.top, width: 1.5, height: b.bottom - b.top).fill()
+            }
         }
         guard let color = lineNumberColor, let font, let lm = layoutManager,
               let chars = shownCharacters(in: rect) else { return }
@@ -262,7 +300,7 @@ final class LeafTextView: NSTextView {
             }
             let label = String(i + 1) as NSString
             let size = label.size(withAttributes: attrs)
-            label.draw(at: NSPoint(x: textLeft - font.pointSize - size.width, y: frag.minY + baseline - nf.ascender),
+            label.draw(at: NSPoint(x: textLeft - font.pointSize - barsWidth - size.width, y: frag.minY + baseline - nf.ascender),
                        withAttributes: attrs)
         }
     }
@@ -459,15 +497,21 @@ struct EditorView: NSViewRepresentable {
         guard let tv = scroll.documentView as? LeafTextView else { return }
         tv.onCommandClick = onCommandClick
         let numbers = aids.contains(.lineNumbers) ? palette.comment : nil
-        if tv.margin != margin || (tv.lineNumberColor == nil) != (numbers == nil) {   // reflows: keep your place
+        let environments = aids.contains(.environmentTint)
+            ? LeafTextView.EnvironmentColors(wash: palette.environment.withAlphaComponent(0.06),
+                                             bar: palette.environment.withAlphaComponent(0.3),
+                                             activeBar: palette.environment.withAlphaComponent(0.75)) : nil
+        // A change in the margin's width reflows the text: keep your place.
+        if tv.margin != margin || (tv.lineNumberColor == nil) != (numbers == nil)
+            || (tv.environmentColors == nil) != (environments == nil) {
             let place = context.coordinator.place(in: tv, scroll)
             tv.margin = margin
             tv.lineNumberColor = numbers
+            tv.environmentColors = environments
             if let place { context.coordinator.restore(place, in: tv, scroll) }
         }
         tv.lineNumberColor = numbers                     // a new theme
-        tv.environmentColors = aids.contains(.environmentTint)
-            ? .init(wash: palette.environment.withAlphaComponent(0.06), bar: palette.environment.withAlphaComponent(0.5)) : nil
+        tv.environmentColors = environments
         tv.sectionRuleColor = aids.contains(.sectionLines) ? palette.brace.withAlphaComponent(0.45) : nil
         let c = context.coordinator
         if revision != c.revision || document != c.document {   // another file, or new text (a pull…)

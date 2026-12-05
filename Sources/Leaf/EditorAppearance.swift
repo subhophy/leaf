@@ -356,7 +356,8 @@ struct EditorAids: OptionSet, Hashable {
     static let paragraphSpacing = EditorAids(rawValue: 1 << 1)
     /// Room and a hairline above each \part, \chapter, \section and \subsection.
     static let sectionLines = EditorAids(rawValue: 1 << 2)
-    /// A faint tint, with a bar beside it, behind each outermost environment.
+    /// A faint tint behind each outermost environment, and a thin bar beside every environment, one
+    /// column per level of nesting (the one around the caret stronger).
     static let environmentTint = EditorAids(rawValue: 1 << 3)
 
     struct Item: Identifiable {
