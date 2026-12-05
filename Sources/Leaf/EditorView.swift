@@ -119,7 +119,13 @@ final class LeafTextView: NSTextView {
         let place = newSize.width != frame.width ? self.place() : nil
         super.setFrameSize(newSize)
         fitMarginView()
-        if let place { restore(place) }
+        if let place {
+            restore(place)
+            // The margin is drawn from the layout, which every line may have changed: redraw
+            // all of it now, not only what AppKit finds newly exposed, so the numbers move with
+            // their lines during a drag rather than catch up when it ends.
+            marginView.needsDisplay = true
+        }
     }
 
     /// The place the last reflow kept, and the scroll position it left. Until you scroll or
