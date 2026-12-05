@@ -58,7 +58,6 @@ final class LeafTextView: NSTextView {
     override func draw(_ dirtyRect: NSRect) {
         if !smoothsFonts { NSGraphicsContext.current?.cgContext.setShouldSmoothFonts(false) }
         super.draw(dirtyRect)
-        drawLineNumbers(in: dirtyRect)
     }
 
     // MARK: Margins and line numbers
@@ -68,7 +67,7 @@ final class LeafTextView: NSTextView {
     /// The line numbers' colour; nil hides them. Each line of the file gets one number, beside its
     /// first row, so a line that wraps over several rows is still one line.
     var lineNumberColor: NSColor? {
-        didSet { if lineNumberColor != oldValue { fitInsets(); needsDisplay = true } }
+        didSet { if lineNumberColor != oldValue { fitInsets(); marginView.needsDisplay = true } }
     }
     /// Width of the line numbers' column, the gap after it included.
     private var gutter: CGFloat = 0
@@ -78,6 +77,32 @@ final class LeafTextView: NSTextView {
     /// The text sits right of the line numbers; the inset on each side is half the space they and
     /// the margins take, so the text keeps `margin` on its right.
     override var textContainerOrigin: NSPoint { NSPoint(x: margin + gutter, y: super.textContainerOrigin.y) }
+
+    /// The margin left of the text, for the line numbers and the environments' bars: NSTextView
+    /// clips its own drawing to the text container, so they are drawn by a view of their own.
+    private lazy var marginView: MarginView = {
+        let v = MarginView()
+        v.textView = self
+        addSubview(v)
+        return v
+    }()
+
+    private final class MarginView: NSView {
+        weak var textView: LeafTextView?
+        override var isFlipped: Bool { true }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }           // clicks go to the text
+        override func draw(_ dirtyRect: NSRect) { textView?.drawMargin(in: dirtyRect) }
+    }
+
+    private func fitMarginView() {
+        let f = NSRect(x: 0, y: 0, width: textContainerOrigin.x, height: bounds.height)
+        if marginView.frame != f { marginView.frame = f }
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        fitMarginView()
+    }
 
     /// The text changed (from any source): count lines again, and widen the column if needed.
     func textChanged() {
@@ -91,8 +116,8 @@ final class LeafTextView: NSTextView {
             self.fitInsets()
             let v = self.visibleRect
             // An environment that opened or closed changes the wash beyond the edited lines.
-            if self.structure != nil, self.structureBlocks() != oldBlocks ?? [] { self.setNeedsDisplay(v); return }
-            self.setNeedsDisplay(NSRect(x: v.minX, y: v.minY, width: self.textContainerOrigin.x, height: v.height))
+            self.marginView.setNeedsDisplay(self.marginView.visibleRect)
+            if self.structure != nil, self.structureBlocks() != oldBlocks ?? [] { self.setNeedsDisplay(v) }
         }
     }
 
@@ -104,9 +129,11 @@ final class LeafTextView: NSTextView {
             g = (CGFloat(digits) * w + font.pointSize).rounded(.up)
         }
         let side = margin + g / 2
-        guard g != gutter || textContainerInset.width != side else { return }
+        guard g != gutter || textContainerInset.width != side else { return fitMarginView() }
         gutter = g
         textContainerInset = NSSize(width: side, height: textContainerInset.height)
+        fitMarginView()
+        marginView.needsDisplay = true
     }
 
     private func numberFont(_ font: NSFont) -> NSFont {
@@ -127,7 +154,9 @@ final class LeafTextView: NSTextView {
     /// environment other than `document` gets a faint wash with a thin bar beside it, and each
     /// sectioning command a hairline above it (its line is marked `.leafSection`).
     struct StructureColors: Equatable { let wash, bar, rule: NSColor }
-    var structure: StructureColors? { didSet { if structure != oldValue { blocks = nil; needsDisplay = true } } }
+    var structure: StructureColors? {
+        didSet { if structure != oldValue { blocks = nil; needsDisplay = true; marginView.needsDisplay = true } }
+    }
     /// The outermost environments, as character ranges from their \begin to their \end.
     private var blocks: [NSRange]?
     private static let environment = try! NSRegularExpression(pattern: #"(?<!\\)\\(begin|end)\{([^}\n]*)\}"#)
@@ -156,45 +185,62 @@ final class LeafTextView: NSTextView {
         return found
     }
 
-    /// Behind the text: the environments' wash and bar, and the rules above sections.
+    /// The characters on the rows `rect` covers, across the whole width (it may cover only the margin).
+    private func shownCharacters(in rect: NSRect) -> NSRange? {
+        guard let lm = layoutManager, let tc = textContainer else { return nil }
+        let rows = NSRect(x: 0, y: rect.minY - textContainerOrigin.y, width: tc.size.width, height: rect.height)
+        return lm.characterRange(forGlyphRange: lm.glyphRange(forBoundingRect: rows, in: tc), actualGlyphRange: nil)
+    }
+
+    /// The whole row (line fragment) of a character, in this view.
+    private func row(of char: Int) -> NSRect {
+        guard let lm = layoutManager else { return .zero }
+        let o = textContainerOrigin
+        return lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: char), effectiveRange: nil).offsetBy(dx: o.x, dy: o.y)
+    }
+
+    /// The outermost environments on the rows `rect` covers, as their top and bottom.
+    private func shownBlocks(in rect: NSRect) -> [(top: CGFloat, bottom: CGFloat)] {
+        guard structure != nil, let shown = shownCharacters(in: rect) else { return [] }
+        return structureBlocks()
+            .filter { NSIntersectionRange($0, shown).length > 0 || NSLocationInRange(shown.location, $0) }
+            .map { (row(of: $0.location).minY, row(of: NSMaxRange($0) - 1).maxY) }
+    }
+
+    /// Behind the text: the environments' wash, and the rules above sections.
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
-        guard let colors = structure, let lm = layoutManager, let tc = textContainer, let storage = textStorage else { return }
-        let origin = textContainerOrigin
-        let rows = NSRect(x: 0, y: rect.minY - origin.y, width: tc.size.width, height: rect.height)
-        let shown = lm.characterRange(forGlyphRange: lm.glyphRange(forBoundingRect: rows, in: tc), actualGlyphRange: nil)
-        let left = origin.x - 6, right = origin.x + tc.size.width + 6
-        func lineRect(_ char: Int) -> NSRect {
-            lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: char), effectiveRange: nil)
-                .offsetBy(dx: origin.x, dy: origin.y)
-        }
-        for b in structureBlocks() where NSIntersectionRange(b, shown).length > 0 || NSLocationInRange(shown.location, b) {
-            let top = lineRect(b.location).minY, bottom = lineRect(NSMaxRange(b) - 1).maxY
-            colors.wash.setFill()
-            NSBezierPath(roundedRect: NSRect(x: left, y: top, width: right - left, height: bottom - top),
+        guard let colors = structure, let tc = textContainer, let storage = textStorage,
+              let shown = shownCharacters(in: rect) else { return }
+        let left = textContainerOrigin.x, width = tc.size.width
+        colors.wash.setFill()
+        for b in shownBlocks(in: rect) {
+            NSBezierPath(roundedRect: NSRect(x: left, y: b.top, width: width, height: b.bottom - b.top),
                          xRadius: 4, yRadius: 4).fill()
-            colors.bar.setFill()
-            NSRect(x: left - 1, y: top, width: 2, height: bottom - top).fill()
         }
+        colors.rule.setFill()
+        let hairline = 1 / max(window?.backingScaleFactor ?? 2, 1)
         storage.enumerateAttribute(.leafSection, in: shown) { v, r, _ in
             guard v != nil else { return }
-            let line = lineRect(r.location)
             let space = (storage.attribute(.paragraphStyle, at: r.location, effectiveRange: nil) as? NSParagraphStyle)?
                 .paragraphSpacingBefore ?? 0
-            colors.rule.setFill()
-            NSRect(x: left, y: (line.minY + space / 2).rounded(), width: right - left, height: 1 / max(window?.backingScaleFactor ?? 2, 1)).fill()
+            NSRect(x: left, y: (row(of: r.location).minY + space / 2).rounded(), width: width, height: hairline).fill()
         }
     }
 
-    private func drawLineNumbers(in rect: NSRect) {
-        guard let color = lineNumberColor, let font, let lm = layoutManager, let tc = textContainer else { return }
-        let starts = starts(), n = (string as NSString).length, origin = textContainerOrigin
+    /// In the margin: the environments' bars, then the line numbers, right-aligned a font size
+    /// before the text, on the baseline of each line's first row.
+    fileprivate func drawMargin(in rect: NSRect) {
+        let textLeft = textContainerOrigin.x
+        if let colors = structure {
+            colors.bar.setFill()
+            for b in shownBlocks(in: rect) { NSRect(x: textLeft - 5, y: b.top, width: 2, height: b.bottom - b.top).fill() }
+        }
+        guard let color = lineNumberColor, let font, let lm = layoutManager,
+              let chars = shownCharacters(in: rect) else { return }
+        let starts = starts(), n = (string as NSString).length
         let nf = numberFont(font)
         let attrs: [NSAttributedString.Key: Any] = [.font: nf, .foregroundColor: color]
-        // The rows across the whole width: `rect` may cover only the margin, where no text is.
-        let rows = NSRect(x: 0, y: rect.minY - origin.y, width: tc.size.width, height: rect.height)
-        let glyphs = lm.glyphRange(forBoundingRect: rows, in: tc)
-        let chars = lm.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
         // The first line that starts at or before the drawn text.
         var lo = 0, hi = starts.count - 1
         while lo < hi { let mid = (lo + hi + 1) / 2; if starts[mid] <= chars.location { lo = mid } else { hi = mid - 1 } }
@@ -205,16 +251,16 @@ final class LeafTextView: NSTextView {
             var frag: NSRect
             if s < n {
                 let g = lm.glyphIndexForCharacter(at: s)
-                frag = lm.lineFragmentRect(forGlyphAt: g, effectiveRange: nil)
+                frag = row(of: s)
                 baseline = lm.location(forGlyphAt: g).y
             } else {
-                frag = lm.extraLineFragmentRect                // the empty last line
-                if frag.isEmpty { break }
+                frag = lm.extraLineFragmentRect.offsetBy(dx: textLeft, dy: textContainerOrigin.y)   // the empty last line
+                if lm.extraLineFragmentRect.isEmpty { break }
             }
             let label = String(i + 1) as NSString
             let size = label.size(withAttributes: attrs)
-            let top = origin.y + frag.minY + baseline - nf.ascender
-            label.draw(at: NSPoint(x: origin.x - font.pointSize - size.width, y: top), withAttributes: attrs)
+            label.draw(at: NSPoint(x: textLeft - font.pointSize - size.width, y: frag.minY + baseline - nf.ascender),
+                       withAttributes: attrs)
         }
     }
 
