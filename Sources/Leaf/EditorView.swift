@@ -465,7 +465,7 @@ struct EditorView: NSViewRepresentable {
             if let place { context.coordinator.restore(place, in: tv, scroll) }
         }
         tv.lineNumberColor = numbers                     // a new theme
-        tv.structure = structure ? .init(wash: palette.environment.withAlphaComponent(palette.isDark ? 0.08 : 0.06),
+        tv.structure = structure ? .init(wash: palette.environment.withAlphaComponent(0.06),
                                          bar: palette.environment.withAlphaComponent(0.5),
                                          rule: palette.brace.withAlphaComponent(0.45)) : nil
         let c = context.coordinator
