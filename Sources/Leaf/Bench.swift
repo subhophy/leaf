@@ -55,6 +55,8 @@ final class Bench: NSObject {
         // AppKit's own path (hit-testing, responsive scrolling, PDFKit's tiling) as your scrolls do.
         results["wheel_editor"] = await phase("wheel_editor") { await self.wheel(tv, in: window, seconds: 6) }
         results["wheel_pdf"] = await phase("wheel_pdf") { await self.wheel(pdf, in: window, seconds: 6) }
+        results["divider"] = await phase("divider") { await self.dragDivider(tv, in: window) }
+        results["arrows"] = await phase("arrows") { await self.arrows(tv, in: window) }
         results["typing"] = await phase("typing") { await self.type(into: tv, keystrokes: 300) }
         results["stability"] = await phase("stability") { await self.stability(tv) }
         results["idle_after"] = await phase("idle_after") { await self.idle(seconds: 5) }
@@ -356,6 +358,80 @@ final class Bench: NSObject {
             cg.location = location
             if let e = NSEvent(cgEvent: cg) { window.sendEvent(e) }
         }
+    }
+
+    /// Drag the divider between the panes as a pointer does: down on it, 3 pt to the left each
+    /// frame for 40 frames, then up; then wait a second. Each frame notes the editor's width, its
+    /// scroll offset and the text at its top. Once the pointer stops, nothing may move: the
+    /// `after_release` deltas compare the last frame of the drag with every frame after it.
+    private func dragDivider(_ tv: NSTextView, in window: NSWindow) async -> [String: Any] {
+        guard let split = sequence(first: tv as NSView, next: \.superview).first(where: { $0 is NSSplitView }) as? NSSplitView,
+              let sv = tv.enclosingScrollView, let first = split.arrangedSubviews.first else { return ["error": "no split view"] }
+        var p = split.convert(NSPoint(x: first.frame.maxX + split.dividerThickness / 2, y: split.bounds.midY), to: nil)
+        func post(_ type: NSEvent.EventType) {
+            guard let e = NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                             windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                                             pressure: type == .leftMouseUp ? 0 : 1) else { return }
+            NSApp.postEvent(e, atStart: false)
+        }
+        func state() -> [Double] {
+            let place = (tv as? LeafTextView)?.place()
+            return [tv.frame.width, sv.contentView.bounds.minY, Double(place?.index ?? -1), place?.offset ?? 0, first.frame.width]
+        }
+        var during: [[Double]] = [], after: [[Double]] = []
+        post(.leftMouseDown)
+        // NSSplitView tracks the drag in its own event loop; a timer in the common modes runs in it.
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            var tick = 0
+            let t = Timer(timeInterval: 1.0 / 60, repeats: true) { t in
+                MainActor.assumeIsolated {
+                    tick += 1
+                    if tick <= 40 { p.x -= 3; post(.leftMouseDragged); during.append(state()) }
+                    else if tick == 41 { during.append(state()); post(.leftMouseUp) }
+                    else if tick <= 101 { after.append(state()) }
+                    else { t.invalidate(); done.resume() }
+                }
+            }
+            RunLoop.main.add(t, forMode: .common)
+        }
+        guard let last = during.last else { return ["error": "no frames"] }
+        let names = ["editor_width", "scroll_y", "top_char", "top_offset", "pane_width"]
+        var moved: [String: Double] = [:]
+        for (i, n) in names.enumerated() { moved[n] = after.map { abs($0[i] - last[i]) }.max() ?? 0 }
+        let firstChange = after.firstIndex { a in zip(a, last).contains { abs($0 - $1) > 0.01 } }
+        return ["after_release": moved, "first_change_frame": firstChange ?? -1,
+                "pane_width_start_end": [during.first?[4] ?? 0, last[4]], "last_during": last, "after": after.prefix(10).map { $0 }]
+    }
+
+    /// Hold ↓ then ↑ (a key-repeat event each frame, through the window, as a held key sends
+    /// them) from the top of the file, in the editor at its current width. The view should
+    /// follow the caret by whole lines in one direction only: `backwards` counts frames where it
+    /// moved against the caret, `jump_max` is the largest single move, against the line height.
+    private func arrows(_ tv: NSTextView, in window: NSWindow) async -> [String: Any] {
+        guard let sv = tv.enclosingScrollView else { return ["error": "no scroll view"] }
+        window.makeFirstResponder(tv)
+        tv.setSelectedRange(NSRange(location: 0, length: 0))
+        tv.scrollRangeToVisible(tv.selectedRange())
+        var n = 0, lastY = sv.contentView.bounds.minY, moves: [Double] = []
+        var backwards = 0
+        let timing = await frames(in: window, seconds: .infinity, count: 240) {
+            let down = n < 120
+            n += 1
+            guard let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.numericPad, .function],
+                                           timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                           context: nil, characters: String(UnicodeScalar(down ? NSDownArrowFunctionKey : NSUpArrowFunctionKey)!),
+                                           charactersIgnoringModifiers: String(UnicodeScalar(down ? NSDownArrowFunctionKey : NSUpArrowFunctionKey)!),
+                                           isARepeat: n > 1, keyCode: down ? 125 : 126) else { return }
+            window.sendEvent(e)
+            let y = sv.contentView.bounds.minY, dy = y - lastY
+            lastY = y
+            if dy != 0 { moves.append(abs(dy)) }
+            if (down && dy < -0.5) || (!down && dy > 0.5) { backwards += 1 }
+        }
+        let line = tv.layoutManager.map { $0.defaultLineHeight(for: tv.font ?? .systemFont(ofSize: 14)) } ?? 0
+        return ["timing": timing, "editor_width": tv.frame.width, "backwards": backwards, "scrolls": moves.count,
+                "jump_max": moves.max() ?? 0, "line_height": line,
+                "jumps_over_2_lines": moves.filter { $0 > 2 * line * 1.25 }.count]
     }
 
     private func type(into tv: NSTextView, keystrokes: Int, freshParagraph: Bool = false) async -> [String: Any] {
