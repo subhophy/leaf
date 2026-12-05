@@ -253,17 +253,19 @@ struct LayoutGlyph: View {
     let layout: PaneLayout
 
     /// One sheet's size, and the stroke of its border; the split glyph is two sheets sharing a
-    /// side, so each half keeps the same room around its contents as a single sheet.
-    private static let sheetSize = CGSize(width: 17, height: 15), stroke: CGFloat = 1.3
+    /// side, so each half keeps the same room around its contents as a single sheet. The shared
+    /// side is one point, a touch finer than the border: a line inside the sheet reads heavier
+    /// than its outline.
+    private static let sheetSize = CGSize(width: 17, height: 15), stroke: CGFloat = 1.3, divider: CGFloat = 1
 
     var body: some View {
         let sheet = RoundedRectangle(cornerRadius: 3.5, style: .continuous)
         HStack(spacing: 0) {
             if layout != .pdf { braces.frame(maxWidth: .infinity) }
-            if layout == .split { Rectangle().frame(width: Self.stroke) }
+            if layout == .split { Rectangle().frame(width: Self.divider) }
             if layout != .editor { lines.frame(maxWidth: .infinity) }
         }
-        .frame(width: layout == .split ? 2 * Self.sheetSize.width - Self.stroke : Self.sheetSize.width,
+        .frame(width: layout == .split ? 2 * Self.sheetSize.width - Self.divider : Self.sheetSize.width,
                height: Self.sheetSize.height)
         .overlay { sheet.strokeBorder(lineWidth: Self.stroke) }
         .clipShape(sheet)
