@@ -432,9 +432,10 @@ struct TitlebarHover: ViewModifier {
     static let scale: CGFloat = 1.1
     /// Every title bar control's size, in whole points so that it lands on the pixel grid.
     static let size = CGSize(width: (32 * scale).rounded(), height: (30 * scale).rounded())
-    /// How tall every icon on the bar is drawn (`TitlebarSymbol`), its ink: a little taller
-    /// than the traffic lights' 13 pt, in half points (the 2x pixel grid).
-    static let glyphHeight: CGFloat = 14.5
+    /// The size of every icon on the bar: one sheet of the view switcher (`LayoutGlyph`), a
+    /// little taller than the traffic lights. Other icons are drawn with the same area of ink
+    /// (`TitlebarSymbol`), so a wide one is a little lower and a square one a little taller.
+    static let glyph = CGSize(width: 16.5, height: 14.5)
     /// The bar's labels (the page, Typeset).
     static let font = Font.system(size: 15.5)
     /// The status beside the title (`SyncBadge`), set as body text.
@@ -460,10 +461,10 @@ struct TitlebarHover: ViewModifier {
     }
 }
 
-/// An icon on the title bar: its symbol's ink, `TitlebarHover.glyphHeight` tall. A symbol's image
-/// carries padding that differs from symbol to symbol (room for text alignment), so sizing images
-/// draws their shapes at different sizes and heights; the ink alone, sized alike, draws every
-/// icon alike, centred.
+/// An icon on the title bar: its symbol's ink, with the area of `TitlebarHover.glyph`. A symbol's
+/// image carries padding that differs from symbol to symbol (room for text alignment), so sizing
+/// images draws their shapes at different sizes and heights; the ink alone, at one area, draws
+/// every icon the same size to the eye, centred.
 struct TitlebarSymbol: View {
     let name: String
     var body: some View {
@@ -471,8 +472,8 @@ struct TitlebarSymbol: View {
     }
 }
 
-/// A symbol cropped to its ink, `TitlebarHover.glyphHeight` tall: the ink is found once by drawing
-/// the symbol, and the crop is drawn by the same image, so what is measured is what is shown.
+/// A symbol cropped to its ink, at the area of `TitlebarHover.glyph`: the ink is found once by
+/// drawing the symbol, and the crop is drawn by the same image, so what is measured is what is shown.
 @MainActor enum SymbolInk {
     private static var cache: [String: NSImage] = [:]
 
@@ -505,10 +506,11 @@ struct TitlebarSymbol: View {
         let ink = NSRect(x: CGFloat(minX) / scale, y: full.height - CGFloat(maxY + 1) / scale,
                          width: CGFloat(maxX - minX + 1) / scale, height: CGFloat(maxY - minY + 1) / scale)
         // As big as it is shown, so that it is drawn at its size rather than scaled.
-        let shown = NSSize(width: ink.width * TitlebarHover.glyphHeight / ink.height, height: TitlebarHover.glyphHeight)
+        let g = TitlebarHover.glyph, k = (g.width * g.height / (ink.width * ink.height)).squareRoot()
+        let shown = NSSize(width: (ink.width * k * 2).rounded() / 2, height: (ink.height * k * 2).rounded() / 2)
         let cropped = NSImage(size: shown, flipped: false) { r in
-            let k = r.height / ink.height
-            symbol.draw(in: NSRect(x: -ink.minX * k, y: -ink.minY * k, width: full.width * k, height: full.height * k))
+            let kx = r.width / ink.width, ky = r.height / ink.height
+            symbol.draw(in: NSRect(x: -ink.minX * kx, y: -ink.minY * ky, width: full.width * kx, height: full.height * ky))
             return true
         }
         cropped.isTemplate = true
