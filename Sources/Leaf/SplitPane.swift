@@ -5,12 +5,13 @@ import SwiftUI
 /// one background, so the window reads as one surface. A hairline, fading out towards the top and
 /// bottom, marks the boundary, and a small grip in its middle shows where to take it; the grip
 /// lights in the accent colour while the pointer is over the divider or drags it. The divider can
-/// be grabbed `reach` into each pane too, like the system's thin dividers, and there the split
-/// view, not the pane, takes the click and sets the cursor.
+/// be grabbed `reach` into each pane too, like the system's thin dividers. There the split view,
+/// not the pane, takes the click and keeps the cursor: the panes' own cursors (the text's I-beam,
+/// the PDF's arrow) are set as the pointer moves, so moves over the grab area stop here.
 final class LeafSplitView: NSSplitView {
     override var dividerThickness: CGFloat { 3 }
     /// How far the grab area reaches into each pane.
-    static let reach: CGFloat = 6
+    static let reach: CGFloat = 8
 
     /// The pointer is over the divider, or the divider is being dragged.
     private var hovering = false { didSet { if hovering != oldValue { highlightChanged() } } }
@@ -57,7 +58,7 @@ final class LeafSplitView: NSSplitView {
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let tracking { removeTrackingArea(tracking) }
-        let t = NSTrackingArea(rect: dividerRect, options: [.mouseEnteredAndExited, .cursorUpdate, .activeInActiveApp],
+        let t = NSTrackingArea(rect: dividerRect, options: [.mouseEnteredAndExited, .mouseMoved, .cursorUpdate, .activeInActiveApp],
                                owner: self, userInfo: nil)
         addTrackingArea(t)
         tracking = t
@@ -79,10 +80,32 @@ final class LeafSplitView: NSSplitView {
         updateTrackingAreas()                     // the divider may have moved
     }
 
-    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseEntered(with event: NSEvent) {
+        hovering = true
+        NSCursor.resizeLeftRight.set()
+        guard moves == nil else { return }
+        moves = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { [weak self] e in
+            guard let self, e.window === self.window,
+                  self.dividerRect.contains(self.convert(e.locationInWindow, from: nil)) else { return e }
+            NSCursor.resizeLeftRight.set()
+            return nil
+        }
+    }
     override func mouseExited(with event: NSEvent) {
         hovering = false
+        stopWatchingMoves()
         if !dragging { leaveDivider() }
+    }
+
+    /// While the pointer is over the grab area: its moves, kept from the panes.
+    private var moves: Any?
+    private func stopWatchingMoves() {
+        if let moves { NSEvent.removeMonitor(moves) }
+        moves = nil
+    }
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil { stopWatchingMoves() }
+        super.viewWillMove(toWindow: newWindow)
     }
 
     /// Cursor updates that the panes leave unhandled (the PDF view's, for one, while it scrolls)
@@ -110,7 +133,7 @@ final class LeafSplitView: NSSplitView {
         super.mouseDown(with: event)              // NSSplitView tracks the drag until the mouse goes up
         dragging = false
         hovering = dividerRect.contains(convert(window?.mouseLocationOutsideOfEventStream ?? .zero, from: nil))
-        if !hovering { leaveDivider() }            // let go beside the divider
+        if !hovering { stopWatchingMoves(); leaveDivider() }   // let go beside the divider
     }
 }
 
