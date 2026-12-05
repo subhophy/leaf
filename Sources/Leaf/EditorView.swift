@@ -116,10 +116,27 @@ final class LeafTextView: NSTextView {
     /// A new width (a pane shown or hidden, the sidebar, a window resize) reflows every line:
     /// keep the same text at the top, as a change of margin or font does.
     override func setFrameSize(_ newSize: NSSize) {
-        let place = newSize.width != frame.width ? self.place() : nil
+        let place = newSize.width != frame.width ? resizeAnchor ?? self.place() : nil
         super.setFrameSize(newSize)
         fitMarginView()
         if let place { restore(place) }
+    }
+
+    /// Where you were when a live resize (dragging the window's edge or the divider) began.
+    /// Every width it passes through is laid out from that one place, and so is the end, where
+    /// AppKit otherwise moves the view back to its own anchor. Taking the top line afresh at each
+    /// step instead let the text creep a little per step, then jump back when the drag ended.
+    private var resizeAnchor: Place?
+
+    override func viewWillStartLiveResize() {
+        super.viewWillStartLiveResize()
+        resizeAnchor = place()
+    }
+
+    override func viewDidEndLiveResize() {
+        super.viewDidEndLiveResize()
+        if let resizeAnchor { restore(resizeAnchor) }
+        resizeAnchor = nil
     }
 
     /// Where you are in the text: the character at the top of the visible area, and how far

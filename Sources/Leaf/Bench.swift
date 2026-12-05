@@ -379,6 +379,7 @@ final class Bench: NSObject {
             return [tv.frame.width, sv.contentView.bounds.minY, Double(place?.index ?? -1), Double(place?.offset ?? 0), first.frame.width]
         }
         var during: [[Double]] = [], after: [[Double]] = []
+        let before = state()
         post(.leftMouseDown)
         // NSSplitView tracks the drag in its own event loop; a timer in the common modes runs in it.
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
@@ -399,7 +400,7 @@ final class Bench: NSObject {
         var moved: [String: Double] = [:]
         for (i, n) in names.enumerated() { moved[n] = after.map { abs($0[i] - last[i]) }.max() ?? 0 }
         let firstChange = after.firstIndex { a in zip(a, last).contains { abs($0 - $1) > 0.01 } }
-        return ["after_release": moved, "first_change_frame": firstChange ?? -1,
+        return ["after_release": moved, "first_change_frame": firstChange ?? -1, "before": before,
                 "pane_width_start_end": [during.first?[4] ?? 0, last[4]], "last_during": last, "after": after.prefix(10).map { $0 }]
     }
 
