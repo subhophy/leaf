@@ -418,12 +418,16 @@ struct TitlebarCells: PreferenceKey {
 /// of which takes the click (not only the glyph's pixels; see `TitlebarHost.Host`), lit under
 /// the pointer and when pressed.
 struct TitlebarHover: ViewModifier {
-    /// The title bar's two scales: its controls' (their hover area), and the one size shared by
-    /// every glyph and label on it, the sidebar button's and the view switcher's sheets included.
-    static let scale: CGFloat = 1.1, glyphScale: CGFloat = 1.045
+    /// The controls' scale (their hover area).
+    static let scale: CGFloat = 1.1
     /// Every title bar control's size, in whole points so that it lands on the pixel grid.
     static let size = CGSize(width: (32 * scale).rounded(), height: (30 * scale).rounded())
-    static let font = Font.system(size: 15 * glyphScale)
+    /// The box every icon on the bar is fitted into (`TitlebarSymbol`): as tall as the traffic
+    /// lights, as in the system's own windows, and a little wider, for the wide symbols. SF Symbols
+    /// differ in shape, so one point size draws them at different sizes; one box draws them alike.
+    static let glyph = CGSize(width: 18, height: 13)
+    /// The bar's labels (the sync status, the page, Typeset).
+    static let font = Font.system(size: 15.5)
     /// Space either side of a control's text, as on a toolbar's text button.
     static let textInset: CGFloat = 14 * scale
 
@@ -442,6 +446,15 @@ struct TitlebarHover: ViewModifier {
                     .fill(.primary.opacity(pressed ? 0.16 : lit ? 0.08 : 0))
                     .preference(key: TitlebarCells.self, value: [cell])
             })
+    }
+}
+
+/// An icon on the title bar: its symbol fitted into `TitlebarHover.glyph`.
+struct TitlebarSymbol: View {
+    let name: String
+    var body: some View {
+        Image(systemName: name).resizable().scaledToFit()
+            .frame(width: TitlebarHover.glyph.width, height: TitlebarHover.glyph.height)
     }
 }
 

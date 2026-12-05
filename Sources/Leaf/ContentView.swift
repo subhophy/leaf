@@ -166,7 +166,7 @@ struct TitlebarToolbar: ToolbarContent {
         ToolbarItem(placement: .navigation) {
             if let columns {
                 Button { withAnimation { columns.wrappedValue = columns.wrappedValue == .detailOnly ? .all : .detailOnly } } label: {
-                    Image(systemName: "sidebar.left").font(TitlebarHover.font)
+                    TitlebarSymbol(name: "sidebar.left")
                 }
                 .help(columns.wrappedValue == .detailOnly ? "Show Sidebar" : "Hide Sidebar")
             } else {
@@ -256,7 +256,7 @@ struct LayoutGlyph: View {
     /// side, so each half keeps the same room around its contents as a single sheet. The shared
     /// side is one point, a touch finer than the border: a line inside the sheet reads heavier
     /// than its outline.
-    private static let k = TitlebarHover.glyphScale
+    private static let k = TitlebarHover.glyph.height / 15         // the sheets are as tall as the icons
     private static let sheetSize = CGSize(width: (17 * k).rounded(), height: (15 * k).rounded()), stroke = 1.3 * k, divider: CGFloat = 1
 
     var body: some View {
@@ -316,7 +316,7 @@ struct WindowTitlebarControls: View {
                 Divider()
                 Button("Show Log") { store.showLog = true }
             } label: {
-                Image(systemName: "slider.horizontal.3")
+                TitlebarSymbol(name: "slider.horizontal.3")
             }
             .menuStyle(.button)
             .buttonStyle(.borderless)
@@ -388,7 +388,7 @@ struct PDFActions: View {
     static let fitSymbol = "arrow.left.and.right"
 
     static func button(_ symbol: String, _ help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: symbol) }
+        Button(action: action) { TitlebarSymbol(name: symbol) }
             .buttonStyle(TitlebarButtonStyle())
             .help(help)
     }
