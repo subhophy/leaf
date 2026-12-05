@@ -88,6 +88,10 @@ struct LeafCommands: Commands {
                 .disabled(store == nil)
             Button("Put on Overleaf…") { store?.putOnOverleaf() }
                 .disabled(!(store?.canPutOnOverleaf ?? false))
+            Divider()
+            Button("Export PDF…") { store?.exportPDF() }
+                .keyboardShortcut("e", modifiers: [.command, .shift])
+                .disabled(store?.typesetPDF == nil)
         }
         CommandGroup(replacing: .saveItem) {
             Button("Save") { store?.saveNow() }.keyboardShortcut("s")

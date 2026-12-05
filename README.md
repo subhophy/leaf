@@ -36,7 +36,9 @@
 - **Sees live edits.** Changes still open in a collaborator's browser are pulled too, not just saved ones.
 - **Precise source ⇄ PDF jumps.** ⌘‑click either side to land on the exact line, even inside `align`
   environments and beamer frames, where SyncTeX alone only knows the `\end` line.
-- **Typesets locally** with `latexmk` (pdfLaTeX, XeLaTeX or LuaLaTeX); errors jump to their line.
+- **Typesets locally** with `latexmk` (pdfLaTeX, XeLaTeX or LuaLaTeX); errors jump to their line. The PDF
+  lands beside your main `.tex` (never replacing a file of yours, never sent to Overleaf), and File ▸ Export
+  PDF… saves it anywhere.
 - **Native and minimal.** AppKit editing with LaTeX and BibTeX highlighting, the standard find bar, and a PDF preview
   that keeps your page and zoom across rebuilds.
 - **Your look.** Light or dark; opaque, frosted or see‑through windows; seven color schemes and a choice of
@@ -128,6 +130,8 @@ Let $B$ be the file hashes at the last sync, $L$ the local ones and $R$ Overleaf
 So the offline queue is just $\{p : L(p)\neq B(p)\}$, which survives quitting or crashing. Linking a new
 project starts from $B=\varnothing$, so the first sync never deletes. Merges are three‑way (`diff3`) against
 the last synced text; failures back off from 30 s to 30 min; each sync logs one line to `.leaf/sync.log`.
+The PDF Leaf writes beside the main `.tex` is not part of $L$; should Overleaf ever hold a file at that path,
+it becomes an ordinary file again.
 
 ## Shortcuts
 
@@ -136,6 +140,7 @@ the last synced text; failures back off from 30 s to 30 min; each sync logs one 
 | ⌘N / ⌥⌘N | New project / new file |
 | ⌘O / ⇧⌘O | Open a folder / open from Overleaf |
 | ⌘B · ⇧⌘L | Typeset · show the LaTeX log |
+| ⇧⌘E | Export the PDF |
 | ⌘‑click | Jump between source and PDF |
 | ⌘F · ⌘/ | Find & replace · comment lines |
 | ⇧⌘S | Sync now |

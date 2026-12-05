@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import PDFKit
+import UniformTypeIdentifiers
 
 /// All state for one open project: tree, open file, compile results, sync. Each window has its
 /// own (see `Projects`).
@@ -139,11 +140,7 @@ final class ProjectStore: ObservableObject {
         refreshTree()
         mainFile = config.mainFile.map { url.appendingPathComponent($0) }
             ?? Compiler.detectMainFile(in: url)
-        let existingPDF = mainFile.map {
-            url.appendingPathComponent(Compiler.buildDirName)
-                .appendingPathComponent($0.deletingPathExtension().lastPathComponent + ".pdf")
-        }
-        pdfURL = existingPDF.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
+        pdfURL = typesetPDF
         pdfRevision += 1
         issues = []
         if let mainFile { select(mainFile) }
@@ -345,7 +342,8 @@ final class ProjectStore: ObservableObject {
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), !isDir.boolValue else { return }
         guard Self.isTextFile(url) else {
-            if url.pathExtension.lowercased() == "pdf" { pdfURL = url; pdfRevision += 1 }
+            // Leaf's copy beside the main .tex shows as the typeset PDF, so ⌘-click still jumps.
+            if url.pathExtension.lowercased() == "pdf" { pdfURL = url == pdfCopy ? typesetPDF : url; pdfRevision += 1 }
             else { NSWorkspace.shared.open(url) }
             return
         }
@@ -491,7 +489,47 @@ final class ProjectStore: ObservableObject {
             log = out.log
             if let pdf = out.pdf { pdfURL = pdf; pdfRevision += 1 }
             if out.pdf == nil && out.issues.isEmpty { showLog = true }   // e.g. latexmk missing
+            if out.succeeded, let pdf = out.pdf { keepCopy(of: pdf) }
         }
+    }
+
+    /// The PDF of the last typeset, if there is one.
+    var typesetPDF: URL? {
+        guard let root, let mainFile else { return nil }
+        let pdf = Compiler.pdf(for: mainFile, in: root)
+        return FileManager.default.fileExists(atPath: pdf.path) ? pdf : nil
+    }
+
+    /// Where the project keeps a copy of the typeset PDF: beside the main .tex.
+    private var pdfCopy: URL? { mainFile?.deletingPathExtension().appendingPathExtension("pdf") }
+
+    private var notedOwnPDF: URL?
+
+    /// Keep the copy beside the main .tex up to date. A file of yours already there is left alone.
+    private func keepCopy(of pdf: URL) {
+        guard let root, let copy = pdfCopy, let rel = relativePath(copy) else { return }
+        if BuildOutputs.place(pdf, at: rel, root: root, taken: sync.isSynced(rel)) { return }
+        if notedOwnPDF != copy {                                  // say so once, not on every typeset
+            notedOwnPDF = copy
+            flash("“\(rel)” is your own file, so Leaf left it as it is. File ▸ Export PDF… saves the typeset PDF.")
+        }
+    }
+
+    /// File ▸ Export PDF…: save a copy of the typeset PDF wherever you choose.
+    func exportPDF() {
+        guard let pdf = typesetPDF else { return }
+        let panel = NSSavePanel()
+        panel.title = "Export PDF"
+        panel.prompt = "Export"
+        panel.nameFieldStringValue = pdf.lastPathComponent
+        panel.allowedContentTypes = [.pdf]
+        panel.canCreateDirectories = true
+        let save = { (response: NSApplication.ModalResponse) in
+            guard response == .OK, let url = panel.url else { return }
+            do { try Data(contentsOf: pdf).write(to: url, options: .atomic) }
+            catch { Self.alert("Couldn't export “\(url.lastPathComponent)”.", error.localizedDescription) }
+        }
+        if let window { panel.beginSheetModal(for: window, completionHandler: save) } else { save(panel.runModal()) }
     }
 
     // MARK: SyncTeX

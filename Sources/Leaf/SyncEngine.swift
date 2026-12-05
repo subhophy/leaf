@@ -11,6 +11,7 @@ enum Snapshot {
         guard let e = FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys,
                                                      options: [.skipsHiddenFiles]) else { return [] }
         var out: [String] = []
+        let outputs = BuildOutputs.paths(root)                     // Leaf's own, not the project's
         let prefix = root.standardizedFileURL.path + "/"           // the usual spelling: no syscalls
         for case let url as URL in e {
             let values = try? url.resourceValues(forKeys: Set(keys))
@@ -20,6 +21,7 @@ enum Snapshot {
             guard let rel = p.hasPrefix(prefix) ? String(p.dropFirst(prefix.count)) : url.path(inside: root)
             else { continue }
             if rel.contains(SyncEngine.conflictMarker) { continue }   // copies made by older Leaf builds
+            if outputs.contains(rel) { continue }
             out.append(rel)
         }
         return out.sorted()
@@ -200,8 +202,10 @@ final class SyncEngine: ObservableObject {
             state = .error(error.localizedDescription); retryLater(error); return
         }
 
-        let L = await Self.manifest(root)
         let R = await Self.manifest(remoteDir)
+        // A file Overleaf has is the project's, even where Leaf keeps its PDF: compare it as usual.
+        BuildOutputs.release(Set(R.keys), root: root)
+        let L = await Self.manifest(root)
         guard epoch == self.epoch else { return }
         let oldBase = base
         var newBase = base
@@ -284,6 +288,9 @@ final class SyncEngine: ObservableObject {
         if let stop { state = .error(stop.localizedDescription) }
         else if !conflicts.isEmpty { state = .conflict(conflicts.map(\.path)) } else { refreshState() }
     }
+
+    /// The path was in the project on both sides at the last sync.
+    func isSynced(_ path: String) -> Bool { base[path] != nil }
 
     // MARK: Conflicts
 

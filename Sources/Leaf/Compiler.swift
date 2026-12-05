@@ -20,9 +20,15 @@ enum TeXEngine: String, CaseIterable, Identifiable {
 }
 
 /// Thin wrapper around `latexmk`. Build products go to `.leaf/build/` so they never
-/// pollute the Overleaf repository.
+/// pollute the Overleaf project; only the PDF is copied out, as a `BuildOutputs` file.
 enum Compiler {
     static let buildDirName = ".leaf/build"
+
+    /// Where `compile` leaves the PDF of `main` inside `root`.
+    static func pdf(for main: URL, in root: URL) -> URL {
+        root.appendingPathComponent(buildDirName)
+            .appendingPathComponent(main.deletingPathExtension().lastPathComponent + ".pdf")
+    }
 
     struct Output {
         let pdf: URL?
@@ -63,7 +69,7 @@ enum Compiler {
             relMain,
         ], cwd: root)
 
-        let pdf = outDir.appendingPathComponent(main.deletingPathExtension().lastPathComponent + ".pdf")
+        let pdf = Self.pdf(for: main, in: root)
         let logURL = outDir.appendingPathComponent(main.deletingPathExtension().lastPathComponent + ".log")
         let log = (try? String(contentsOf: logURL, encoding: .utf8))
             ?? (try? String(contentsOf: logURL, encoding: .isoLatin1))
@@ -101,5 +107,48 @@ enum Compiler {
             return CompileIssue(file: file.hasPrefix("./") ? String(file.dropFirst(2)) : file,
                                 line: line, message: msg)
         }
+    }
+}
+
+/// Files Leaf itself writes into the project folder: the typeset PDF beside the main .tex, as
+/// other TeX editors keep it. Their paths are listed in `.leaf/outputs.json`.
+///
+/// Leaf only claims a path that is free, so it never replaces a file of yours. A claimed path is
+/// not one of the project's files: sync neither uploads nor deletes it. If Overleaf ever has a
+/// file at that path, the claim ends and the two are compared like any other file.
+enum BuildOutputs {
+    private static func url(_ root: URL) -> URL { root.appendingPathComponent(".leaf/outputs.json") }
+
+    static func paths(_ root: URL) -> Set<String> {
+        guard let d = try? Data(contentsOf: url(root)) else { return [] }
+        return Set((try? JSONDecoder().decode([String].self, from: d)) ?? [])
+    }
+
+    private static func save(_ paths: Set<String>, _ root: URL) {
+        try? FileManager.default.createDirectory(at: url(root).deletingLastPathComponent(),
+                                                 withIntermediateDirectories: true)
+        try? JSONEncoder().encode(paths.sorted()).write(to: url(root), options: .atomic)
+    }
+
+    /// Copy `source` to `rel` in `root`, unless `rel` holds a file that isn't Leaf's. Returns
+    /// false when it was left alone. `taken` is true for paths the project already shares with
+    /// Overleaf (even if the file is missing here), which Leaf must not claim either.
+    static func place(_ source: URL, at rel: String, root: URL, taken: Bool) -> Bool {
+        var claimed = paths(root)
+        let dest = root.appendingPathComponent(rel)
+        if !claimed.contains(rel) {
+            guard !taken, !FileManager.default.fileExists(atPath: dest.path) else { return false }
+            claimed.insert(rel)
+            save(claimed, root)
+        }
+        guard let data = try? Data(contentsOf: source) else { return false }
+        if (try? Data(contentsOf: dest)) == data { return true }
+        return (try? data.write(to: dest, options: .atomic)) != nil
+    }
+
+    /// End Leaf's claim on these paths: the files there are now the project's own.
+    static func release(_ rels: Set<String>, root: URL) {
+        let claimed = paths(root)
+        if !claimed.isDisjoint(with: rels) { save(claimed.subtracting(rels), root) }
     }
 }
