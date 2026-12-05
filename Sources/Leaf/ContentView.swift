@@ -309,7 +309,7 @@ struct WindowTitlebarControls: View {
         }
         TitlebarGroup {
             PDFActions()
-            Menu {
+            PDFActions.menu("slider.horizontal.3", "Settings for this window") {
                 Menu("View") { LayoutItems(store: store, look: store.look) }
                 Picker("Engine", selection: Binding(get: { store.engine }, set: { store.engine = $0 })) {
                     ForEach(TeXEngine.allCases) { Text($0.rawValue).tag($0) }
@@ -324,15 +324,7 @@ struct WindowTitlebarControls: View {
                 AidToggles(prefs: settings.prefs)
                 Divider()
                 Button("Show Log") { store.showLog = true }
-            } label: {
-                TitlebarSymbol(name: "slider.horizontal.3")
             }
-            .menuStyle(.button)
-            .buttonStyle(.borderless)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .modifier(TitlebarHover())
-            .help("Settings for this window")
         }
         TitlebarDivider()
         Button { store.compile() } label: {
@@ -380,16 +372,18 @@ struct PDFNavigation: View {
     }
 }
 
-/// Export PDF and Present PDF.
+/// Export (the PDF or the whole project) and Present PDF.
 struct PDFActions: View {
     @EnvironmentObject var store: ProjectStore
 
     var body: some View {
-        Group {
-            Self.button(Self.exportSymbol, "Export PDF… (⇧⌘E)") { store.exportPDF() }
-            Self.button(Self.presentSymbol, "Present PDF (⌥⌘P)") { store.presentPDF() }
+        Self.menu(Self.exportSymbol, "Export") {
+            Button("Export PDF…") { store.exportPDF() }.disabled(store.typesetPDF == nil)
+            Button("Export Project…") { store.exportProject() }
         }
-        .disabled(store.pdfURL == nil)
+        .disabled(store.root == nil)
+        Self.button(Self.presentSymbol, "Present PDF (⌥⌘P)") { store.presentPDF() }
+            .disabled(store.pdfURL == nil)
     }
 
     static let exportSymbol = "arrow.down.doc"
@@ -399,6 +393,18 @@ struct PDFActions: View {
     static func button(_ symbol: String, _ help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) { TitlebarSymbol(name: symbol) }
             .buttonStyle(TitlebarButtonStyle())
+            .help(help)
+    }
+
+    /// A title bar symbol that opens a menu, looking like `button`.
+    static func menu(_ symbol: String, _ help: String,
+                     @ViewBuilder content: () -> some View) -> some View {
+        Menu(content: content) { TitlebarSymbol(name: symbol) }
+            .menuStyle(.button)
+            .buttonStyle(.borderless)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .modifier(TitlebarHover())
             .help(help)
     }
 }
