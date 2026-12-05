@@ -170,6 +170,8 @@ final class LeafTextView: NSTextView {
     }
 
     func fitInsets() {
+        barsWidth = guideColors == nil ? 0
+            : Self.barStep * CGFloat(min(structureBlocks().map(\.depth).max() ?? 0, Self.barLevels - 1))
         var g = barsWidth
         if lineNumberColor != nil, let font {
             let digits = max(2, String(starts().count).count)
@@ -211,11 +213,12 @@ final class LeafTextView: NSTextView {
         }
     }
     /// Levels of nesting that get a bar; deeper environments go without.
-    private static let barLevels = 4
+    private static let barLevels = 8
     /// Distance between the bars of successive levels.
     private static let barStep: CGFloat = 5
-    /// Room the bars need left of the text beyond the first.
-    private var barsWidth: CGFloat { guideColors == nil ? 0 : Self.barStep * CGFloat(Self.barLevels - 1) }
+    /// Room the bars need left of the text beyond the first: as many levels as the file nests
+    /// (up to `barLevels`), so a shallow file keeps a narrow margin. Set by `fitInsets`.
+    private var barsWidth: CGFloat = 0
     /// The hairline above each line the highlighter marks `.leafSection` (see `EditorAids.sectionLines`).
     var sectionRuleColor: NSColor? {
         didSet { if sectionRuleColor != oldValue { needsDisplay = true } }
