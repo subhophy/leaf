@@ -385,14 +385,27 @@ struct TitlebarGroup<Content: View>: View {
     }
 }
 
-/// The title bar controls' colour, the system's for its own title bar: the label colour, and
-/// the tertiary label colour, as the title and toolbar buttons fade to, when the window is not
-/// the key window. (The sidebar button, in the toolbar, is coloured by the system itself.)
+/// The title bar controls' colour, the system's for its own title bar: the label colour, faded
+/// to the strength of the tertiary label colour, as the title and the toolbar's sidebar button
+/// are, when the window is not the key window. The fade is an opacity, not a colour, because a
+/// menu's label (the sync status, the settings) is drawn by AppKit in the label colour whatever
+/// SwiftUI's foreground style.
 struct TitlebarInk: ViewModifier {
     @Environment(\.controlActiveState) private var state
+    @Environment(\.colorScheme) private var scheme
 
     func body(content: Content) -> some View {
-        content.foregroundStyle(state == .inactive ? .tertiary : .primary)
+        content.foregroundStyle(.primary).opacity(state == .inactive ? Self.fade(scheme) : 1)
+    }
+
+    /// The tertiary label colour's strength over the label colour's, in the scheme's appearance.
+    private static func fade(_ scheme: ColorScheme) -> Double {
+        var fade = 1.0
+        NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
+            func alpha(_ c: NSColor) -> Double { c.usingColorSpace(.sRGB)?.alphaComponent ?? 1 }
+            fade = alpha(.tertiaryLabelColor) / alpha(.labelColor)
+        }
+        return fade
     }
 }
 
