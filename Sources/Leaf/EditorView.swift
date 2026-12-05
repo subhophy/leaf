@@ -92,6 +92,20 @@ final class LeafTextView: NSTextView {
         override var isFlipped: Bool { true }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }           // clicks go to the text
         override func draw(_ dirtyRect: NSRect) { textView?.drawMargin(in: dirtyRect) }
+
+        // The pointer over the margin shows what a click there folds.
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            trackingAreas.forEach(removeTrackingArea)
+            addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved,
+                                                                  .activeInKeyWindow, .inVisibleRect],
+                                           owner: self, userInfo: nil))
+        }
+        override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
+        override func mouseMoved(with event: NSEvent) {
+            textView?.hover = textView?.convert(event.locationInWindow, from: nil)
+        }
+        override func mouseExited(with event: NSEvent) { textView?.hover = nil }
     }
 
     private func fitMarginView() {
@@ -137,10 +151,14 @@ final class LeafTextView: NSTextView {
         scroll.reflectScrolledClipView(clip)
     }
 
-    /// The text changed (from any source): count lines again, and widen the column if needed.
-    func textChanged() {
+    /// The text changed (from any source), `edited` being the new text's range and `delta` the
+    /// change in length: count lines again, move or open folds, and widen the column if needed.
+    func textChanged(_ edited: NSRange, delta: Int) {
         lineStarts = nil
         blocks = nil
+        headings = nil
+        // Not while the text storage is processing the edit: the layout manager hasn't taken it yet.
+        if let opened = folds.textEdited(edited, delta: delta) { DispatchQueue.main.async { self.relayout(opened) } }
         // Not while the text storage is still processing the edit: changing the inset relays it out.
         // Lines below the edit may have moved, and AppKit redraws only the text's own column.
         DispatchQueue.main.async { [weak self] in
@@ -243,6 +261,12 @@ final class LeafTextView: NSTextView {
     private var shownActive: Block?
 
     override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
+        // The caret or a selection's end in folded lines (a search match, a jump, an arrow key): unfold them.
+        let opened = folds.ranges.filter { f in ranges.contains { Self.reveals(f, $0.rangeValue) } }
+        if !opened.isEmpty {
+            opened.forEach(folds.remove)
+            relayout(opened.reduce(opened[0], NSUnionRange))
+        }
         super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
         guard guideColors != nil, activeBlock() != shownActive else { return }
         marginView.setNeedsDisplay(marginView.visibleRect)
@@ -266,21 +290,30 @@ final class LeafTextView: NSTextView {
     private func shownBlocks(in rect: NSRect) -> [(block: Block, top: CGFloat, bottom: CGFloat)] {
         guard let shown = shownCharacters(in: rect) else { return [] }
         return structureBlocks()
-            .filter { $0.depth < Self.barLevels
+            .filter { $0.depth < Self.barLevels && !folds.hides($0.range.location)
                 && (NSIntersectionRange($0.range, shown).length > 0 || NSLocationInRange(shown.location, $0.range)) }
             .map { ($0, row(of: $0.range.location).minY, row(of: NSMaxRange($0.range) - 1).maxY) }
     }
 
-    /// Behind the text: the rules above sections.
+    /// Behind the text: a placeholder after each fold's first line, and the rules above sections.
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
+        for f in folds.ranges {
+            guard let r = placeholder(for: f), r.intersects(rect) else { continue }
+            foldColor.withAlphaComponent(0.16).setFill()
+            NSBezierPath(roundedRect: r, xRadius: r.height / 2, yRadius: r.height / 2).fill()
+            foldColor.setFill()
+            for dx in [-1, 0, 1] as [CGFloat] {
+                NSBezierPath(ovalIn: NSRect(x: r.midX + dx * 4.5 - 1.25, y: r.midY - 1.25, width: 2.5, height: 2.5)).fill()
+            }
+        }
         guard let rule = sectionRuleColor, let tc = textContainer, let storage = textStorage,
               let shown = shownCharacters(in: rect) else { return }
         let left = textContainerOrigin.x, width = tc.size.width
         rule.setFill()
         let hairline = 1 / max(window?.backingScaleFactor ?? 2, 1)
         storage.enumerateAttribute(.leafSection, in: shown) { v, r, _ in
-            guard v != nil else { return }
+            guard v != nil, !folds.hides(r.location) else { return }
             let space = (storage.attribute(.paragraphStyle, at: r.location, effectiveRange: nil) as? NSParagraphStyle)?
                 .paragraphSpacingBefore ?? 0
             NSRect(x: left, y: (row(of: r.location).minY + space / 2).rounded(), width: width, height: hairline).fill()
@@ -291,15 +324,20 @@ final class LeafTextView: NSTextView {
     /// right-aligned a font size before the bars, on the baseline of each line's first row.
     fileprivate func drawMargin(in rect: NSRect) {
         let textLeft = textContainerOrigin.x
+        let target = hover.flatMap(foldTarget)
         if let colors = guideColors {
             let active = activeBlock()
             shownActive = active
             for b in shownBlocks(in: rect) {
-                (b.block == active ? colors.active : colors.line).setFill()
+                let fold = foldRange(b.block)
+                let lit = b.block == active || fold.map { $0 == target || folds.contains($0) } == true
+                (lit ? colors.active : colors.line).setFill()
                 let x = textLeft - 5 - barsWidth + Self.barStep * CGFloat(b.block.depth)
-                NSRect(x: x, y: b.top, width: 1.5, height: b.bottom - b.top).fill()
+                let width: CGFloat = fold != nil && fold == target ? 2.5 : 1.5
+                NSRect(x: x - (width - 1.5) / 2, y: b.top, width: width, height: b.bottom - b.top).fill()
             }
         }
+        drawChevrons(in: rect, target: target)
         guard let color = lineNumberColor, let font, let lm = layoutManager,
               let chars = shownCharacters(in: rect) else { return }
         let starts = starts(), n = (string as NSString).length
@@ -312,6 +350,7 @@ final class LeafTextView: NSTextView {
         for i in lo..<starts.count {
             let s = starts[i]
             guard s <= NSMaxRange(chars) else { break }
+            if folds.hides(s) { continue }
             var frag: NSRect
             if s < n {
                 let g = lm.glyphIndexForCharacter(at: s)
@@ -326,6 +365,186 @@ final class LeafTextView: NSTextView {
             label.draw(at: NSPoint(x: textLeft - font.pointSize - barsWidth - size.width, y: frag.minY + baseline - nf.ascender),
                        withAttributes: attrs)
         }
+    }
+
+    // MARK: Folding
+
+    /// The folded lines; the layout manager's delegate, which hides them.
+    let folds = Folds()
+    /// The colour of fold placeholders and the headings' fold chevrons.
+    var foldColor: NSColor = .secondaryLabelColor {
+        didSet { if foldColor != oldValue { needsDisplay = true; marginView.needsDisplay = true } }
+    }
+    /// The pointer over the margin, in this view; nil when it is elsewhere.
+    fileprivate var hover: NSPoint? {
+        didSet {
+            guard (hover == nil) != (oldValue == nil) || hover.flatMap(foldTarget) != oldValue.flatMap(foldTarget) else { return }
+            marginView.setNeedsDisplay(marginView.visibleRect)
+        }
+    }
+
+    /// The lines an environment's fold hides: those between its \begin line and its \end line.
+    private func foldRange(_ b: Block) -> NSRange? {
+        let ns = string as NSString
+        let start = NSMaxRange(ns.lineRange(for: NSRange(location: b.range.location, length: 0)))
+        let end = ns.lineRange(for: NSRange(location: NSMaxRange(b.range) - 1, length: 0)).location
+        return end > start ? NSRange(location: start, length: end - start) : nil
+    }
+
+    /// A sectioning command's line, and the lines its fold hides: up to the next heading of the
+    /// same rank or higher, or \end{document}.
+    private struct Heading { let line: NSRange, fold: NSRange? }
+    private var headings: [Heading]?
+    private static let heading = try! NSRegularExpression(
+        pattern: #"^[ \t]*\\(?:(part)|(chapter)|(section)|(subsection)|(subsubsection))\*?[\[{]|^[ \t]*\\end\{document\}"#,
+        options: [.anchorsMatchLines])
+
+    private func sectionHeadings() -> [Heading] {
+        if let headings { return headings }
+        let ns = string as NSString
+        var found: [(line: NSRange, rank: Int)] = []           // rank 1 (\part) to 5; \end{document} 0
+        Self.heading.enumerateMatches(in: string, range: NSRange(location: 0, length: ns.length)) { m, _, _ in
+            guard let m else { return }
+            let rank = (1...5).first { m.range(at: $0).location != NSNotFound } ?? 0
+            found.append((ns.lineRange(for: NSRange(location: m.range.location, length: 0)), rank))
+        }
+        let list = found.indices.compactMap { i -> Heading? in
+            guard found[i].rank > 0 else { return nil }
+            let start = NSMaxRange(found[i].line)
+            let stop = found[(i + 1)...].first { $0.rank <= found[i].rank }?.line.location ?? ns.length
+            return Heading(line: found[i].line, fold: stop > start ? NSRange(location: start, length: stop - start) : nil)
+        }
+        headings = list
+        return list
+    }
+
+    /// Everything that folds: each environment and section, from its first line to its end,
+    /// with the lines its fold hides.
+    private func foldables() -> [(extent: NSRange, fold: NSRange)] {
+        let environments = structureBlocks().compactMap { b in foldRange(b).map { (extent: b.range, fold: $0) } }
+        let sections = sectionHeadings().compactMap { h in
+            h.fold.map { (extent: NSRange(location: h.line.location, length: NSMaxRange($0) - h.line.location), fold: $0) }
+        }
+        return environments + sections
+    }
+
+    /// Where the headings' chevrons sit: between the line numbers and the environments' bars.
+    private var chevronX: CGFloat { textContainerOrigin.x - barsWidth - ((font?.pointSize ?? 13) + 5) / 2 }
+
+    /// What a click at `p` in the margin folds or unfolds: a heading's chevron, or an environment's bar.
+    private func foldTarget(at p: NSPoint) -> NSRange? {
+        guard let chars = shownCharacters(in: NSRect(x: 0, y: p.y, width: 1, height: 1)) else { return nil }
+        if abs(p.x - chevronX) <= 6 {
+            return sectionHeadings().first { NSLocationInRange(chars.location, $0.line) }?.fold
+        }
+        guard guideColors != nil else { return nil }
+        let left = textContainerOrigin.x - 5 - barsWidth
+        guard p.x >= left - 3, p.x <= left + barsWidth + 4 else { return nil }
+        let depth = (p.x - left) / Self.barStep
+        return shownBlocks(in: NSRect(x: 0, y: p.y, width: 1, height: 1))
+            .filter { $0.top <= p.y && p.y <= $0.bottom && foldRange($0.block) != nil }
+            .min { abs(CGFloat($0.block.depth) - depth) < abs(CGFloat($1.block.depth) - depth) }
+            .flatMap { foldRange($0.block) }
+    }
+
+    /// Beside each heading that folds: a chevron, pointing right while it is folded (always
+    /// shown) or down while it is open (shown with the pointer over the margin), as in Xcode.
+    private func drawChevrons(in rect: NSRect, target: NSRange?) {
+        guard let chars = shownCharacters(in: rect), let font, let lm = layoutManager else { return }
+        let x = chevronX, s: CGFloat = 3
+        for h in sectionHeadings() where NSIntersectionRange(h.line, chars).length > 0 || NSLocationInRange(chars.location, h.line) {
+            guard let fold = h.fold, !folds.hides(h.line.location) else { continue }
+            let folded = folds.contains(fold)
+            guard folded || hover != nil else { continue }
+            let g = lm.glyphIndexForCharacter(at: h.line.location)
+            let y = row(of: h.line.location).minY + lm.location(forGlyphAt: g).y - font.capHeight / 2
+            let path = NSBezierPath()
+            if folded {
+                path.move(to: NSPoint(x: x - s / 2, y: y - s)); path.line(to: NSPoint(x: x + s / 2, y: y))
+                path.line(to: NSPoint(x: x - s / 2, y: y + s))
+            } else {
+                path.move(to: NSPoint(x: x - s, y: y - s / 2)); path.line(to: NSPoint(x: x, y: y + s / 2))
+                path.line(to: NSPoint(x: x + s, y: y - s / 2))
+            }
+            path.lineWidth = 1.3
+            path.lineCapStyle = .round
+            path.lineJoinStyle = .round
+            foldColor.withAlphaComponent(fold == target ? 1 : 0.6).setStroke()
+            path.stroke()
+        }
+    }
+
+    /// The placeholder drawn after a fold's first line (the line before the folded ones); a click
+    /// on it unfolds. Nil when that line is itself folded away.
+    private func placeholder(for f: NSRange) -> NSRect? {
+        guard f.location > 0, !folds.hides(f.location - 1), let lm = layoutManager, let tc = textContainer,
+              let font else { return nil }
+        let end = f.location - 1                                 // the first line's line break
+        let g = lm.glyphIndexForCharacter(at: end)
+        let used = lm.lineFragmentUsedRect(forGlyphAt: g, effectiveRange: nil)
+        let baseline = row(of: end).minY + lm.location(forGlyphAt: g).y
+        let h = (font.capHeight + 7).rounded(), w = (font.pointSize * 2).rounded()
+        let left = textContainerOrigin.x
+        let x = min(left + used.maxX + 6, left + tc.size.width - w)
+        return NSRect(x: x, y: (baseline - font.capHeight / 2 - h / 2).rounded(), width: w, height: h)
+    }
+
+    /// Whether a selection shows text inside fold `f`: one of its ends lies among the folded lines.
+    private static func reveals(_ f: NSRange, _ s: NSRange) -> Bool {
+        NSLocationInRange(s.location, f) || (NSMaxRange(s) > f.location && NSMaxRange(s) < NSMaxRange(f))
+    }
+
+    private func toggleFold(_ f: NSRange) {
+        let place = self.place()
+        if folds.contains(f) {
+            folds.remove(f)
+        } else {
+            // The caret moves out of the lines that fold, to the end of the line before them.
+            if selectedRanges.contains(where: { Self.reveals(f, $0.rangeValue) }) {
+                setSelectedRange(NSRange(location: f.location - 1, length: 0))
+            }
+            folds.insert(f)
+        }
+        relayout(f)
+        if let place { restore(place) }
+    }
+
+    /// Lay `r` out again after folds in it changed.
+    private func relayout(_ r: NSRange) {
+        guard let lm = layoutManager, let tc = textContainer else { return }
+        let n = (string as NSString).length
+        let start = min(r.location, n), range = NSRange(location: start, length: min(NSMaxRange(r), n) - start)
+        lm.invalidateGlyphs(forCharacterRange: range, changeInLength: 0, actualCharacterRange: nil)
+        lm.invalidateLayout(forCharacterRange: range, actualCharacterRange: nil)
+        lm.ensureLayout(for: tc)
+        sizeToFit()
+        needsDisplay = true
+        marginView.setNeedsDisplay(marginView.visibleRect)
+    }
+
+    /// Editor ▸ Fold (⌥⌘←): fold the innermost environment or section around the caret that is
+    /// still open; again, the one around that.
+    @objc func fold(_ sender: Any?) {
+        let caret = selectedRange().location
+        let open = foldables().filter {
+            !folds.contains($0.fold) && (NSLocationInRange(caret, $0.extent) || caret == NSMaxRange($0.extent))
+        }
+        if let f = open.min(by: { $0.extent.length < $1.extent.length }) { toggleFold(f.fold) }
+    }
+
+    /// Editor ▸ Unfold (⌥⌘→): unfold the folds that follow the caret's line.
+    @objc func unfold(_ sender: Any?) {
+        let line = (string as NSString).lineRange(for: NSRange(location: selectedRange().location, length: 0))
+        folds.ranges.filter { $0.location == NSMaxRange(line) }.forEach(toggleFold)
+    }
+
+    /// Editor ▸ Unfold All (⇧⌥⌘→).
+    @objc func unfoldAll(_ sender: Any?) {
+        guard !folds.isEmpty else { return }
+        let place = self.place()
+        folds.removeAll()
+        relayout(NSRange(location: 0, length: (string as NSString).length))
+        if let place { restore(place) }
     }
 
     /// Edit ▸ Toggle Comment (⌘/): comment out the lines the selection touches (the caret's line
@@ -422,6 +641,11 @@ final class LeafTextView: NSTextView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        if let f = folds.ranges.first(where: { placeholder(for: $0)?.contains(p) == true })
+            ?? (p.x < textContainerOrigin.x ? foldTarget(at: p) : nil) {
+            return toggleFold(f)
+        }
         guard event.modifierFlags.contains(.command), let onCommandClick else {
             super.mouseDown(with: event); return
         }
@@ -506,6 +730,7 @@ struct EditorView: NSViewRepresentable {
         para.lineHeightMultiple = 1.25
         tv.defaultParagraphStyle = para
 
+        tv.layoutManager?.delegate = tv.folds
         scroll.documentView = tv
         tv.textStorage?.delegate = context.coordinator
         tv.string = text
@@ -519,6 +744,7 @@ struct EditorView: NSViewRepresentable {
         context.coordinator.parent = self
         guard let tv = scroll.documentView as? LeafTextView else { return }
         tv.onCommandClick = onCommandClick
+        tv.foldColor = palette.comment
         let numbers = aids.contains(.lineNumbers) ? palette.comment : nil
         let guides = aids.contains(.environmentGuides)
             ? LeafTextView.GuideColors(line: palette.environment.withAlphaComponent(0.3),
@@ -577,7 +803,7 @@ struct EditorView: NSViewRepresentable {
         func textStorage(_ storage: NSTextStorage, didProcessEditing mask: NSTextStorageEditActions,
                          range edited: NSRange, changeInLength delta: Int) {
             guard mask.contains(.editedCharacters) else { return }
-            (storage.layoutManagers.first?.firstTextView as? LeafTextView)?.textChanged()
+            (storage.layoutManagers.first?.firstTextView as? LeafTextView)?.textChanged(edited, delta: delta)
             guard let p = pending else { pending = edited; return }
             // Carry the earlier range across this edit: positions after the replaced text shift by
             // delta, positions inside it collapse to its end.

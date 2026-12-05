@@ -160,6 +160,13 @@ struct LeafCommands: Commands {
                 NSApp.sendAction(#selector(LeafTextView.toggleComment(_:)), to: nil, from: nil)
             }
             .keyboardShortcut("/")
+            Divider()
+            Button("Fold") { NSApp.sendAction(#selector(LeafTextView.fold(_:)), to: nil, from: nil) }
+                .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
+            Button("Unfold") { NSApp.sendAction(#selector(LeafTextView.unfold(_:)), to: nil, from: nil) }
+                .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
+            Button("Unfold All") { NSApp.sendAction(#selector(LeafTextView.unfoldAll(_:)), to: nil, from: nil) }
+                .keyboardShortcut(.rightArrow, modifiers: [.command, .option, .shift])
         }
         CommandMenu("Typeset") {
             Button("Typeset") { store?.compile() }.keyboardShortcut("b").disabled(store?.root == nil)
