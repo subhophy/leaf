@@ -265,6 +265,7 @@ struct LayoutGlyph: View {
             if layout == .split { Rectangle().frame(width: Self.divider) }
             if layout != .editor { lines.frame(maxWidth: .infinity) }
         }
+        .padding(.horizontal, Self.stroke)                // each half centred inside the border
         .frame(width: layout == .split ? 2 * Self.sheetSize.width - Self.divider : Self.sheetSize.width,
                height: Self.sheetSize.height)
         .overlay { sheet.strokeBorder(lineWidth: Self.stroke) }
@@ -273,7 +274,7 @@ struct LayoutGlyph: View {
     }
 
     private var braces: some View {
-        Text("{}").font(.system(size: 8.5, weight: .bold, design: .monospaced)).fixedSize()
+        Image(systemName: "curlybraces").font(.system(size: 8, weight: .bold))   // a symbol: centred on its own box
     }
 
     private var lines: some View {
