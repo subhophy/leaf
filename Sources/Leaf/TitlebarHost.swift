@@ -44,6 +44,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         // When they change size (a page field appears, the sync status changes), place them again.
         v.host.rootView = AnyView(content.fixedSize()
             .modifier(TitlebarInk())
+            .modifier(TitlebarActive(window: host.keyState))
             .onGeometryChange(for: CGSize.self, of: \.size) { [weak v] _ in
                 DispatchQueue.main.async { v?.place() }
             }
@@ -88,6 +89,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
                 }
                 return e
             }
+            host.keyState.watch(w)
             let nc = NotificationCenter.default
             for name in [NSWindow.didResizeNotification, NSWindow.didEnterFullScreenNotification,
                          NSWindow.didExitFullScreenNotification] {
@@ -274,6 +276,8 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         /// Each control's whole highlighted area (see `TitlebarHover`), top-left origin.
         var cells: [CGRect] = []
         let pointer = TitlebarPointer()
+        /// Whether the window these controls belong to is key (see `TitlebarWindow`).
+        let keyState = TitlebarWindow()
 
         // MARK: Pointer
 
@@ -518,6 +522,39 @@ struct TitlebarSymbol: View {
         cache[name] = cropped
         return cropped
     }
+}
+
+/// Whether the window that title bar controls belong to is key, main or neither, for
+/// `controlActiveState`. SwiftUI takes that from the window of the hosting view, and the title
+/// bar's hosting views (see `TitlebarHost`) are moved out of the SwiftUI hierarchy, where it
+/// reports them inactive while their window is key. So the window is watched here instead.
+@MainActor final class TitlebarWindow: ObservableObject {
+    @Published private(set) var state = ControlActiveState.key
+    private var tokens: [NSObjectProtocol] = []
+
+    func watch(_ w: NSWindow) {
+        tokens.forEach(NotificationCenter.default.removeObserver)
+        tokens = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
+                  NSWindow.didBecomeMainNotification, NSWindow.didResignMainNotification].map {
+            NotificationCenter.default.addObserver(forName: $0, object: w, queue: .main) { [weak self, weak w] _ in
+                MainActor.assumeIsolated { self?.update(w) }
+            }
+        }
+        update(w)
+    }
+
+    private func update(_ w: NSWindow?) {
+        let s: ControlActiveState = w?.isKeyWindow == true ? .key : w?.isMainWindow == true ? .active : .inactive
+        if s != state { state = s }
+    }
+
+    deinit { tokens.forEach(NotificationCenter.default.removeObserver) }
+}
+
+/// Gives title bar controls their window's `controlActiveState` (see `TitlebarWindow`).
+private struct TitlebarActive: ViewModifier {
+    @ObservedObject var window: TitlebarWindow
+    func body(content: Content) -> some View { content.environment(\.controlActiveState, window.state) }
 }
 
 /// Where the pointer is over the title bar's controls (in the `TitlebarHost`'s coordinates), or
