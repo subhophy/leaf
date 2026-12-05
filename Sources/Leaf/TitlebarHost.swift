@@ -432,17 +432,9 @@ struct TitlebarHover: ViewModifier {
     static let scale: CGFloat = 1.1
     /// Every title bar control's size, in whole points so that it lands on the pixel grid.
     static let size = CGSize(width: (32 * scale).rounded(), height: (30 * scale).rounded())
-    /// The box every icon on the bar is fitted into (`TitlebarSymbol`): a little taller than the
-    /// traffic lights, and wider, for the wide symbols. SF Symbols differ in shape, so one point
-    /// size draws them at different sizes; one box draws them alike.
-    static let glyph = box(1.10)
-    /// The sidebar button's box, 3% smaller: its symbol fills its frame, where the others are
-    /// open shapes, so at one size it reads larger.
-    static let sidebarGlyph = box(1.07)
-    /// 18 × 13 pt (the traffic lights' height) scaled, in half points: the 2x pixel grid.
-    private static func box(_ scale: CGFloat) -> CGSize {
-        CGSize(width: (36 * scale).rounded() / 2, height: (26 * scale).rounded() / 2)
-    }
+    /// How tall every icon on the bar is drawn (`TitlebarSymbol`), its ink: a little taller
+    /// than the traffic lights' 13 pt, in half points (the 2x pixel grid).
+    static let glyphHeight: CGFloat = 14.5
     /// The bar's labels (the page, Typeset).
     static let font = Font.system(size: 15.5)
     /// The status beside the title (`SyncBadge`), set as body text.
@@ -468,13 +460,53 @@ struct TitlebarHover: ViewModifier {
     }
 }
 
-/// An icon on the title bar: its symbol fitted into `TitlebarHover.glyph`.
+/// An icon on the title bar: its symbol drawn so that its ink is `TitlebarHover.glyphHeight`
+/// tall and centred in its frame. A symbol's image carries padding that differs from symbol to
+/// symbol (room for text alignment), so fitting images draws their shapes at different sizes and
+/// heights; sizing and centring by the ink itself draws every icon alike.
 struct TitlebarSymbol: View {
     let name: String
-    var box = TitlebarHover.glyph
     var body: some View {
-        Image(systemName: name).resizable().scaledToFit()
-            .frame(width: box.width, height: box.height)
+        let (size, ink) = SymbolInk.measure(name)
+        let k = TitlebarHover.glyphHeight / ink.height
+        Image(systemName: name).resizable()
+            .frame(width: size.width * k, height: size.height * k)
+            .offset(x: (size.width / 2 - ink.midX) * k, y: (size.height / 2 - ink.midY) * k)
+            .frame(width: (ink.width * k * 2).rounded() / 2, height: TitlebarHover.glyphHeight)
+    }
+}
+
+/// Where a symbol's ink lies in its image (top-left origin, in the image's points), found once by
+/// drawing it.
+@MainActor enum SymbolInk {
+    private static var cache: [String: (CGSize, CGRect)] = [:]
+
+    static func measure(_ name: String) -> (size: CGSize, ink: CGRect) {
+        if let m = cache[name] { return m }
+        let scale: CGFloat = 8                           // pixels per point, for a fine measure
+        guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil),
+              let rep = NSBitmapImageRep(bitmapDataPlanes: nil,
+                                         pixelsWide: Int((image.size.width * scale).rounded(.up)),
+                                         pixelsHigh: Int((image.size.height * scale).rounded(.up)),
+                                         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+              let data = rep.bitmapData else { return (CGSize(width: 1, height: 1), CGRect(x: 0, y: 0, width: 1, height: 1)) }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        image.draw(in: NSRect(x: 0, y: 0, width: rep.pixelsWide, height: rep.pixelsHigh))
+        NSGraphicsContext.restoreGraphicsState()
+        var minX = rep.pixelsWide, minY = rep.pixelsHigh, maxX = -1, maxY = -1
+        for y in 0..<rep.pixelsHigh {                    // rows from the top
+            for x in 0..<rep.pixelsWide where data[y * rep.bytesPerRow + x * 4 + 3] > 127 {
+                minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y)
+            }
+        }
+        let size = CGSize(width: CGFloat(rep.pixelsWide) / scale, height: CGFloat(rep.pixelsHigh) / scale)
+        let ink = maxX < 0 ? CGRect(origin: .zero, size: size)
+            : CGRect(x: CGFloat(minX) / scale, y: CGFloat(minY) / scale,
+                     width: CGFloat(maxX - minX + 1) / scale, height: CGFloat(maxY - minY + 1) / scale)
+        cache[name] = (size, ink)
+        return (size, ink)
     }
 }
 

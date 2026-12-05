@@ -425,11 +425,13 @@ struct TitlebarClear: NSViewRepresentable {
 /// lights, toolbar buttons and title. Only the content is dimmed, so it recedes into the pane
 /// background: darker in a dark theme, lighter in a light one, and see-through wherever the
 /// background is. The title bar thus matches every theme and transparency with no band or edge of
-/// its own. The dimming eases back to full strength over the bar's bottom fifth, where the scroll views
-/// start their content, so nothing at rest is dimmed.
+/// its own. The dimming eases back to full strength over the bar's last few points, so the band
+/// reads as the whole bar, with its controls in the middle, and nothing at rest below it is dimmed.
 struct TitlebarFade: ViewModifier {
     /// How much of the content shows under the controls.
     static let underBar = 0.22
+    /// The points at the bar's bottom over which the dimming eases off.
+    static let ease: CGFloat = 4
     @State private var bar: CGFloat = 0
 
     func body(content: Content) -> some View {
@@ -437,7 +439,8 @@ struct TitlebarFade: ViewModifier {
             .mask {
                 VStack(spacing: 0) {
                     LinearGradient(stops: [.init(color: .black.opacity(Self.underBar), location: 0),
-                                           .init(color: .black.opacity(Self.underBar), location: 0.8),
+                                           .init(color: .black.opacity(Self.underBar),
+                                                 location: bar > Self.ease ? 1 - Self.ease / bar : 0),
                                            .init(color: .black, location: 1)],
                                    startPoint: .top, endPoint: .bottom)
                         .frame(height: bar)
