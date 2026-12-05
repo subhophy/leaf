@@ -339,12 +339,12 @@ final class Bench: NSObject {
         }
     }
 
-    /// Scroll-wheel events of 15 points, one per frame, over the middle of `view`, turning back
-    /// at either end of the document.
+    /// Scroll-wheel events of 15 points, one per frame, over the middle of the visible part of
+    /// `view`, turning back at either end of the document.
     private func wheel(_ view: NSView, in window: NSWindow, seconds: Double) async -> [String: Any] {
         guard let sv = (view as? NSScrollView) ?? view.enclosingScrollView
                 ?? (view as? PDFView)?.documentView?.enclosingScrollView else { return ["error": "no scroll view"] }
-        let mid = window.convertPoint(toScreen: view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil))
+        let mid = window.convertPoint(toScreen: view.convert(NSPoint(x: view.visibleRect.midX, y: view.visibleRect.midY), to: nil))
         let location = CGPoint(x: mid.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - mid.y)   // CG: top-left origin
         var delta: Int32 = -15, lastY = CGFloat.nan
         return await frames(in: window, seconds: seconds) {

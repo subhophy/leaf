@@ -137,19 +137,30 @@ final class SyntaxHighlighter {
         return NSRange(location: start, length: end - start)
     }
 
+    /// Paint `range` on a scratch copy, then copy over only the runs that differ. Text whose
+    /// attributes are unchanged is left alone, so it needs no new layout or drawing: a keystroke
+    /// redraws what it changed, not its whole paragraph.
     private func highlight(_ storage: NSTextStorage, in range: NSRange) {
         guard range.length > 0 else { return }
-        let string = storage.string
-        storage.beginEditing()
-        storage.setAttributes([.font: theme.font, .foregroundColor: theme.text, .paragraphStyle: paragraphStyle],
-                              range: range)
+        let painted = NSMutableAttributedString(
+            string: (storage.string as NSString).substring(with: range),
+            attributes: [.font: theme.font, .foregroundColor: theme.text, .paragraphStyle: paragraphStyle])
+        let all = NSRange(location: 0, length: painted.length)
         for rule in syntax == .bibtex ? Self.bibtex : Self.latex {
             let attrs = rule.attributes(theme)
-            rule.regex.enumerateMatches(in: string, range: range) { match, _, _ in
-                guard let m = match else { return }
-                let r = m.range(at: rule.group)
-                if r.location != NSNotFound, r.length > 0 { storage.addAttributes(attrs, range: r) }
+            rule.regex.enumerateMatches(in: painted.string, range: all) { match, _, _ in
+                guard let r = match?.range(at: rule.group), r.location != NSNotFound, r.length > 0 else { return }
+                painted.addAttributes(attrs, range: r)
             }
+        }
+        storage.beginEditing()
+        painted.enumerateAttributes(in: all) { attrs, r, _ in
+            let target = NSRange(location: range.location + r.location, length: r.length)
+            var same = true
+            storage.enumerateAttributes(in: target) { old, _, stop in
+                if !(old as NSDictionary).isEqual(to: attrs) { same = false; stop.pointee = true }
+            }
+            if !same { storage.setAttributes(attrs, range: target) }
         }
         storage.endEditing()
     }
