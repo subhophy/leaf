@@ -667,11 +667,9 @@ struct SettingsView: View {
                 }
             }
             tab("Appearance", "paintpalette") {
-                Picker("Theme", selection: settings.theme) {
-                    ForEach(EditorThemeChoice.allCases) { Text($0.label).tag($0) }
-                }
-                LookControls.colorsPicker(settings)
-                LookControls.backgroundPicker(settings, explained: true)
+                ThemePicker(settings: settings)
+                ColorsPicker(settings: settings)
+                BackgroundPicker(settings: settings, explained: true)
                 Picker("Font", selection: $font) {
                     ForEach(EditorFontChoice.allCases.filter(\.isAvailable)) { f in
                         Text(f.family).font(Font(f.font(size: 13) as CTFont)).tag(f.rawValue)
@@ -684,9 +682,9 @@ struct SettingsView: View {
                 preview
             }
             tab("Editor", "text.alignleft") {
-                LookControls.marginPicker(settings)
+                MarginPicker(settings: settings)
                 Section {
-                    LookControls.aidToggles(settings.prefs)
+                    AidToggles(prefs: settings.prefs)
                 } footer: {
                     Text("Display only: none of these changes the file.")
                         .font(.caption).foregroundStyle(.secondary)
@@ -736,38 +734,69 @@ struct SettingsView: View {
     }
 }
 
-/// The colour and background controls, the same in the title bar menu and in Settings. Only
-/// Settings explains why a background isn't in effect; the menu stays a plain list.
-enum LookControls {
-    @ViewBuilder static func colorsPicker(_ settings: LookSettings) -> some View {
+/// The look's controls, the same in Settings, the title bar's menu and the View menu. Each is a
+/// view that observes the prefs it shows itself, so its value (a menu item's tick) is current
+/// wherever the setting was last changed, in whichever menu or window. Only Settings explains
+/// why a background isn't in effect; the menus stay plain lists.
+struct ThemePicker: View {
+    var settings: LookSettings
+    var body: some View {
+        Picker("Theme", selection: settings.theme) {
+            ForEach(EditorThemeChoice.allCases) { Text($0.label).tag($0) }
+        }
+    }
+}
+
+struct ColorsPicker: View {
+    var settings: LookSettings
+    var body: some View {
         Picker("Colors", selection: settings.colors) {
             ForEach(EditorColors.allCases) { Text($0.label).tag($0) }
         }
     }
+}
 
-    /// A switch for each editor aid.
-    static func aidToggles(_ prefs: LookPrefs) -> some View {
-        ForEach(EditorAids.items) { item in
-            Toggle(item.label, isOn: Binding(get: { prefs.aids.contains(item.aid) },
-                                             set: { on in
-                                                 if on { prefs.aids.insert(item.aid) } else { prefs.aids.remove(item.aid) }
-                                             }))
-        }
-    }
-
-    static func marginPicker(_ settings: LookSettings) -> some View {
-        Picker("Margins", selection: settings.margin) {
-            ForEach(EditorMargin.allCases) { Text($0.label).tag($0.rawValue) }
-        }
-    }
-
-    @ViewBuilder static func backgroundPicker(_ settings: LookSettings, explained: Bool = false) -> some View {
+struct BackgroundPicker: View {
+    var settings: LookSettings
+    var explained = false
+    var body: some View {
         Picker("Background", selection: settings.background) {
             ForEach(EditorBackground.allCases) { Text($0.label).tag($0) }
         }
         .disabled(settings.look.overridden)
         if explained, let note = settings.overrideNote {
             Text(note).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// The fonts installed, each named by its family.
+struct FontPicker: View {
+    var settings: LookSettings
+    var body: some View {
+        Picker("Font", selection: settings.font) {
+            ForEach(EditorFontChoice.allCases.filter(\.isAvailable)) { Text($0.family).tag($0) }
+        }
+    }
+}
+
+struct MarginPicker: View {
+    var settings: LookSettings
+    var body: some View {
+        Picker("Margins", selection: settings.margin) {
+            ForEach(EditorMargin.allCases) { Text($0.label).tag($0.rawValue) }
+        }
+    }
+}
+
+/// A switch for each editor aid.
+struct AidToggles: View {
+    @ObservedObject var prefs: LookPrefs
+    var body: some View {
+        ForEach(EditorAids.items) { item in
+            Toggle(item.label, isOn: Binding(get: { prefs.aids.contains(item.aid) }, set: { on in
+                if on { prefs.aids.insert(item.aid) } else { prefs.aids.remove(item.aid) }
+            }))
         }
     }
 }

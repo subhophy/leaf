@@ -305,17 +305,13 @@ struct WindowTitlebarControls: View {
                     ForEach(TeXEngine.allCases) { Text($0.rawValue).tag($0) }
                 }
                 Divider()
-                Picker("Theme", selection: settings.theme) {
-                    ForEach(EditorThemeChoice.allCases) { Text($0.label).tag($0) }
-                }
-                LookControls.colorsPicker(settings)
-                LookControls.backgroundPicker(settings)
-                Picker("Font", selection: settings.font) {
-                    ForEach(EditorFontChoice.allCases.filter(\.isAvailable)) { Text($0.family).tag($0) }
-                }
-                LookControls.marginPicker(settings)
+                ThemePicker(settings: settings)
+                ColorsPicker(settings: settings)
+                BackgroundPicker(settings: settings)
+                FontPicker(settings: settings)
+                MarginPicker(settings: settings)
                 Divider()
-                LookControls.aidToggles(settings.prefs)
+                AidToggles(prefs: settings.prefs)
                 Divider()
                 Button("Show Log") { store.showLog = true }
             } label: {

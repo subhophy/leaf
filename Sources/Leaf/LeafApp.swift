@@ -119,7 +119,7 @@ struct LeafCommands: Commands {
             Button("Smaller Text") { look.fontSize -= 1 }.keyboardShortcut("-")
             Button("Actual Size") { look.fontSize = 14 }.keyboardShortcut("0")
             Divider()
-            LookControls.aidToggles(look)
+            AidToggles(prefs: look)
             Divider()
             Button("Toggle Light/Dark Editor") {
                 look.theme = look.theme == .dark ? .light : .dark
