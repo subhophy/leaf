@@ -166,7 +166,7 @@ struct TitlebarToolbar: ToolbarContent {
         ToolbarItem(placement: .navigation) {
             if let columns {
                 Button { withAnimation { columns.wrappedValue = columns.wrappedValue == .detailOnly ? .all : .detailOnly } } label: {
-                    Image(systemName: "sidebar.left").font(TitlebarHover.font)
+                    Image(systemName: "sidebar.left").font(TitlebarHover.wideGlyphFont)
                 }
                 .help(columns.wrappedValue == .detailOnly ? "Show Sidebar" : "Hide Sidebar")
             } else {

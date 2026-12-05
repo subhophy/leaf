@@ -424,6 +424,9 @@ struct TitlebarHover: ViewModifier {
     /// Every title bar control's size, and its glyphs' size.
     static let size = CGSize(width: (32 * scale).rounded(), height: (30 * scale).rounded())   // whole points: crisp
     static let font = Font.system(size: 15 * scale)
+    /// For a glyph much wider than it is tall (the sidebar's): at the same point size it covers
+    /// more area and reads larger than its neighbours, so it is set 5% smaller.
+    static let wideGlyphFont = Font.system(size: 15 * scale * 0.95)
     /// Space either side of a control's text, as on a toolbar's text button.
     static let textInset: CGFloat = 14 * scale
 
