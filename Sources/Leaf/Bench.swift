@@ -51,6 +51,10 @@ final class Bench: NSObject {
         results["scroll_pdf"] = await phase("scroll_pdf") {
             await self.scroll(pdf.documentView?.enclosingScrollView, in: window, seconds: 6)
         }
+        // The same, as a trackpad does it: scroll-wheel events through the window, so they take
+        // AppKit's own path (hit-testing, responsive scrolling, PDFKit's tiling) as your scrolls do.
+        results["wheel_editor"] = await phase("wheel_editor") { await self.wheel(tv, in: window, seconds: 6) }
+        results["wheel_pdf"] = await phase("wheel_pdf") { await self.wheel(pdf, in: window, seconds: 6) }
         results["typing"] = await phase("typing") { await self.type(into: tv, keystrokes: 300) }
         results["stability"] = await phase("stability") { await self.stability(tv) }
         results["idle_after"] = await phase("idle_after") { await self.idle(seconds: 5) }
@@ -332,6 +336,25 @@ final class Bench: NSObject {
             if y > maxY || y < 0 { step = -step; y = min(max(y, 0), maxY) }
             clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: y))
             sv.reflectScrolledClipView(clip)
+        }
+    }
+
+    /// Scroll-wheel events of 15 points, one per frame, over the middle of `view`, turning back
+    /// at either end of the document.
+    private func wheel(_ view: NSView, in window: NSWindow, seconds: Double) async -> [String: Any] {
+        guard let sv = (view as? NSScrollView) ?? view.enclosingScrollView
+                ?? (view as? PDFView)?.documentView?.enclosingScrollView else { return ["error": "no scroll view"] }
+        let mid = window.convertPoint(toScreen: view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil))
+        let location = CGPoint(x: mid.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - mid.y)   // CG: top-left origin
+        var delta: Int32 = -15, lastY = CGFloat.nan
+        return await frames(in: window, seconds: seconds) {
+            let y = sv.contentView.bounds.minY
+            if y == lastY { delta = -delta }                    // at an end: go back the other way
+            lastY = y
+            guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
+                                   wheel1: delta, wheel2: 0, wheel3: 0) else { return }
+            cg.location = location
+            if let e = NSEvent(cgEvent: cg) { window.sendEvent(e) }
         }
     }
 
