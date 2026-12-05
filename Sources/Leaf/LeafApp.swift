@@ -105,7 +105,7 @@ struct LeafCommands: Commands {
             Button("Put on Overleaf…") { store?.putOnOverleaf() }
                 .disabled(!(store?.canPutOnOverleaf ?? false))
             Divider()
-            Button("Export PDF…", systemImage: PDFTitlebarControls.exportSymbol) { store?.exportPDF() }
+            Button("Export PDF…", systemImage: PDFActions.exportSymbol) { store?.exportPDF() }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
                 .disabled(store?.typesetPDF == nil)
         }
@@ -131,10 +131,10 @@ struct LeafCommands: Commands {
             Button("Zoom Out PDF", systemImage: "minus.magnifyingglass") { store?.shownPDF.zoom(in: false) }
                 .keyboardShortcut("-", modifiers: [.command, .option])
                 .disabled(store?.pdfURL == nil)
-            Button("Fit PDF to Width", systemImage: PDFTitlebarControls.fitSymbol) { store?.shownPDF.fitToWidth() }
+            Button("Fit PDF to Width", systemImage: PDFActions.fitSymbol) { store?.shownPDF.fitToWidth() }
                 .keyboardShortcut("0", modifiers: [.command, .option])
                 .disabled(store?.pdfURL == nil)
-            Button("Present PDF", systemImage: PDFTitlebarControls.presentSymbol) { store?.presentPDF() }
+            Button("Present PDF", systemImage: PDFActions.presentSymbol) { store?.presentPDF() }
                 .keyboardShortcut("p", modifiers: [.command, .option])
                 .disabled(store?.pdfURL == nil)
             Divider()

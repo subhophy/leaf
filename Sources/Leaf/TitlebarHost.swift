@@ -15,26 +15,31 @@ import SwiftUI
 ///
 /// This view itself takes no clicks: the area around the controls still moves the window.
 ///
-/// A `centrepiece` (the view switcher) sits centred over this view, and the other panes'
-/// controls keep clear of it: those that would run under it stop short of it on their side.
+/// Where the controls go (`Placement`): at this view's trailing end, centred over it (the view
+/// switcher, a centrepiece the other controls keep clear of: those that would run under it stop
+/// short of it on their side), or just after the window's title, on its line.
 struct TitlebarHost<Content: View>: NSViewRepresentable {
-    let content: Content
-    var centrepiece = false
+    enum Placement { case trailing, centre, afterTitle }
 
-    init(centrepiece: Bool = false, @ViewBuilder content: () -> Content) {
-        self.centrepiece = centrepiece
+    let content: Content
+    var placement: Placement
+
+    init(_ placement: Placement = .trailing, @ViewBuilder content: () -> Content) {
+        self.placement = placement
         self.content = content()
     }
 
     func makeNSView(context: Context) -> Anchor { Anchor() }
 
+    /// Only a trailing row takes what it is offered; the others take their controls' size.
     func sizeThatFits(_ proposal: ProposedViewSize, nsView v: Anchor, context: Context) -> CGSize? {
-        centrepiece ? v.host.fittingSize : nil
+        placement == .trailing ? nil : v.host.fittingSize
     }
 
     func updateNSView(_ v: Anchor, context: Context) {
         let host = v.host
-        host.isCentrepiece = centrepiece
+        v.placement = placement
+        host.isCentrepiece = placement == .centre
         // At their ideal size: the host is sized to fit them, and nothing in a row may be squeezed.
         // When they change size (a page field appears, the sync status changes), place them again.
         v.host.rootView = AnyView(content.fixedSize()
@@ -45,12 +50,15 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             .coordinateSpace(.named(TitlebarCells.space))
             .onPreferenceChange(TitlebarCells.self) { [weak host] cells in MainActor.assumeIsolated { host?.cells = cells } })
         v.place()
+        // Again once the window has applied this update (a new title moves what follows it).
+        DispatchQueue.main.async { [weak v] in v?.place() }
     }
 
     static func dismantleNSView(_ v: Anchor, coordinator: Void) { v.detach() }
 
     final class Anchor: NSView {
         let host = Host(rootView: AnyView(EmptyView()))
+        var placement = Placement.trailing
         private var tokens: [NSObjectProtocol] = []
         private var monitor: Any?
         /// The control last clicked (its area; see `Host.cell(at:)`), nil after a click elsewhere.
@@ -205,8 +213,8 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             host.pointerMoved()
         }
 
-        /// Moves the controls into the title bar view (or here, when there is none) over this
-        /// view's trailing end, clear of the centrepiece.
+        /// Moves the controls into the title bar view (or here, when there is none) at their
+        /// placement, clear of the centrepiece.
         func place() {
             guard window != nil, !isHiddenOrHasHiddenAncestor, bounds.width > 0 else {
                 host.removeFromSuperview(); return
@@ -214,14 +222,23 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             let size = host.fittingSize
             let parent = titlebarView ?? self
             if host.superview !== parent || !isOnTop(in: parent) { lift(in: parent) }
-            // The centrepiece stays centred as it changes size (its pill grows and shrinks).
-            let x = host.isCentrepiece ? bounds.midX - size.width / 2 : bounds.maxX - size.width
+            let x = switch placement {
+            case .trailing: bounds.maxX - size.width
+            case .centre: bounds.midX - size.width / 2
+            case .afterTitle: bounds.minX
+            }
             let mine = NSRect(x: x, y: bounds.midY - size.height / 2,
                               width: size.width, height: size.height)
             var r = mine
             if parent !== self {
                 r = parent.convert(convert(mine, to: nil), from: nil)
                 r.origin.y = parent.bounds.midY - size.height / 2       // centred in the bar itself
+                if placement == .afterTitle, let w = window, let title = WindowHooks.titleField(in: w) {
+                    let t = parent.convert(title.bounds, from: title)
+                    let text = min(title.attributedStringValue.size().width, t.width)
+                    r.origin.x = t.minX + text + TitlebarStrip<EmptyView>.spacing / 2
+                    r.origin.y = t.midY - size.height / 2
+                }
             }
             if !host.isCentrepiece,
                let c = parent.subviews.first(where: { ($0 as? TitlebarLayer)?.isCentrepiece == true })?.frame {
@@ -344,17 +361,20 @@ struct TitlebarStrip<Content: View>: View {
     }
 }
 
-/// Title bar controls that belong together, on one Liquid Glass capsule, as macOS 26 groups
-/// toolbar items (and as the system draws its own Show Sidebar button). Before macOS 26 the
-/// capsule is the regular material.
+/// Title bar controls that belong together, side by side, plain on the bar.
 struct TitlebarGroup<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
         HStack(spacing: 0) { content }
             .font(TitlebarHover.font)
-            .padding(2)
-            .floatingGlass(in: Capsule())
+    }
+}
+
+/// A thin line between groups of title bar controls.
+struct TitlebarDivider: View {
+    var body: some View {
+        Rectangle().fill(.separator).frame(width: 1, height: 18)
     }
 }
 
@@ -389,10 +409,7 @@ struct TitlebarCells: PreferenceKey {
 /// the pointer and when pressed.
 struct TitlebarHover: ViewModifier {
     /// Every title bar control's size, and its glyphs' size (text stays at the body size).
-    /// With the group's 2 pt inset, a lone control is a 36 pt circle; Liquid Glass draws its rim
-    /// half a point outside, so it shows at 37 pt, as the system's own toolbar buttons (Show
-    /// Sidebar) do in the unified title bar.
-    static let size = CGSize(width: 32, height: 32)
+    static let size = CGSize(width: 32, height: 30)
     static let font = Font.system(size: 15)
     /// Space either side of a control's text, as on a toolbar's text button.
     static let textInset: CGFloat = 14
