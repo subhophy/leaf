@@ -189,7 +189,7 @@ struct TitlebarControls: View {
     @Binding var showSyncSettings: Bool
 
     var body: some View {
-        HStack(spacing: 4) {
+        Group {
             SyncBadge(onOpenSettings: { showSyncSettings = true })
 
             Menu {
@@ -231,9 +231,6 @@ struct TitlebarControls: View {
             .help("Typeset (⌘B)")
             .disabled(store.mainFile == nil)
         }
-        .foregroundStyle(.secondary)
-        .padding(.leading, 8)
-        .padding(.trailing, 10)
     }
 }
 
@@ -244,7 +241,7 @@ struct PDFTitlebarControls: View {
     @ObservedObject var pdf: PDFControls
 
     var body: some View {
-        HStack(spacing: 4) {
+        Group {
             button("minus.magnifyingglass", "Zoom Out (⌥⌘−)") { pdf.zoom(in: false) }
             button("plus.magnifyingglass", "Zoom In (⌥⌘+)") { pdf.zoom(in: true) }
             Text(pdf.pageCount > 0 ? "\(pdf.page) of \(pdf.pageCount)" : "")
@@ -254,9 +251,6 @@ struct PDFTitlebarControls: View {
             button(PDFTitlebarControls.exportSymbol, "Export PDF… (⇧⌘E)") { store.exportPDF() }
         }
         .disabled(store.pdfURL == nil)
-        .foregroundStyle(.secondary)
-        .padding(.leading, 8)
-        .padding(.trailing, 10)
     }
 
     static let exportSymbol = "arrow.down.doc"

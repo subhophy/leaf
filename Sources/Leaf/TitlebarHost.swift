@@ -289,14 +289,22 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
 protocol TitlebarLayer: NSView {}
 
 /// A pane's part of the title bar: it moves the window, and carries `content`, the pane's
-/// controls, at its trailing end (see `TitlebarHost`).
+/// controls in a row, at its trailing end (see `TitlebarHost`). Every pane's controls share
+/// this spacing and colour.
 struct TitlebarStrip<Content: View>: View {
+    /// Space between two controls' highlighted areas.
+    static var spacing: CGFloat { 12 }
     /// The title bar's height, toolbar included (see `TitlebarHeight`).
     let height: CGFloat
     @ViewBuilder let content: Content
 
     var body: some View {
-        TitlebarHost { content }
+        TitlebarHost {
+            HStack(spacing: Self.spacing) { content }
+                .foregroundStyle(.secondary)
+                .padding(.leading, 8)
+                .padding(.trailing, 10)
+        }
             .frame(maxWidth: .infinity)
             .frame(height: max(height, 28))
             .background(TitlebarDragArea())
