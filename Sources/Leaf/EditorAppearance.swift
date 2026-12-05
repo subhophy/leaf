@@ -637,6 +637,12 @@ extension View {
         }
     }
 
+    /// The toolbar's backing always shown (macOS 15+), as a settings window has it. Left to the
+    /// system, macOS 26 shows it only while the pointer is over the toolbar.
+    @ViewBuilder func solidToolbar() -> some View {
+        if #available(macOS 15.0, *) { self.toolbarBackgroundVisibility(.visible, for: .windowToolbar) } else { self }
+    }
+
     /// Liquid Glass on macOS 26 and later, else the regular material, for floating controls.
     @ViewBuilder func floatingGlass<S: Shape>(in shape: S) -> some View {
         if #available(macOS 26.0, *) {
@@ -695,6 +701,7 @@ struct SettingsView: View {
             }
         }
         .frame(width: 460)
+        .solidToolbar()
         .background(SettingsWindowStyle())
     }
 
