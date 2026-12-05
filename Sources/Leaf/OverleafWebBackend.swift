@@ -121,10 +121,6 @@ struct OverleafWebBackend: SyncBackend {
         }
     }
 
-    func delete(relativePath: String) async throws {
-        throw SyncError.unsupported("deleting on Overleaf; delete \(relativePath) in the browser too")
-    }
-
     // MARK: Helpers
 
     /// The token Overleaf's pages carry in <meta name="ol-csrfToken">, required on every POST.

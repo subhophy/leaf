@@ -2,7 +2,8 @@ import Foundation
 
 /// Anything that can hold the "online" copy of a project.
 ///
-/// The engine only needs two primitives: fetch a full snapshot, and upload one file.
+/// The engine only needs two primitives: fetch a full snapshot, and upload one file. It never
+/// deletes remotely: a file deleted here comes back from the remote copy.
 /// Swap implementations without touching the offline logic:
 ///   • `FolderBackend`        — mirrors to another folder; for testing the engine offline.
 ///   • `OverleafWebBackend`   — unofficial, uses your browser session (works on the free plan).
@@ -15,16 +16,12 @@ protocol SyncBackend: Sendable {
 
     /// Create or overwrite one file. `relativePath` uses "/" separators, e.g. "chapters/intro.tex".
     func upload(relativePath: String, data: Data) async throws
-
-    /// Delete one file remotely. Backends that can't should throw `SyncError.unsupported`.
-    func delete(relativePath: String) async throws
 }
 
 enum SyncError: LocalizedError {
     case offline
     case authExpired
     case rateLimited
-    case unsupported(String)
     case remote(String)
 
     var errorDescription: String? {
@@ -32,7 +29,6 @@ enum SyncError: LocalizedError {
         case .offline: return "No connection to Overleaf."
         case .authExpired: return "Your Overleaf session has expired. Paste a fresh session cookie in Sync Settings."
         case .rateLimited: return "Overleaf is rate-limiting requests. Sync paused; try Sync Now later."
-        case .unsupported(let what): return "Not supported yet: \(what)."
         case .remote(let msg): return msg
         }
     }
@@ -63,9 +59,5 @@ struct FolderBackend: SyncBackend {
         let dst = remoteRoot.appendingPathComponent(relativePath)
         try FileManager.default.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
         try data.write(to: dst, options: .atomic)
-    }
-
-    func delete(relativePath: String) async throws {
-        try FileManager.default.removeItem(at: remoteRoot.appendingPathComponent(relativePath))
     }
 }

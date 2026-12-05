@@ -116,7 +116,7 @@ An existing folder can also be linked in *Sync Settings…*; Leaf then asks abou
 **Sign‑in.** Overleaf's Git bridge needs a paid plan, so Leaf talks to Overleaf the way its web editor does.
 You sign in on Overleaf's own page (Google sign‑in opens a private browser window) and Leaf keeps only the
 session cookie. It uploads only changed files, never polls in the background, and stops on rate limits.
-Deleting files on Overleaf isn't supported yet.
+Leaf never deletes on Overleaf: a file deleted here comes back, and you delete it on Overleaf in the browser.
 
 ### How sync decides
 
@@ -125,7 +125,7 @@ Let $B$ be the file hashes at the last sync, $L$ the local ones and $R$ Overleaf
 | Condition | Meaning | Action |
 |---|---|---|
 | $L(p)=R(p)$ | in sync | none |
-| $L(p)=B(p)\neq R(p)$ | edited on Overleaf | download |
+| $L(p)=B(p)\neq R(p)$, or $L(p)=\varnothing\neq R(p)$ | edited on Overleaf, or deleted here | download |
 | $R(p)=B(p)\neq L(p)$ | edited here | upload |
 | otherwise | edited on both sides | ask (keep / take / merge) |
 

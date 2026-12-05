@@ -73,7 +73,7 @@ final class SyncEngine: ObservableObject {
     @Published private(set) var state: State = .notConfigured
     @Published private(set) var isOnline = true
     @Published private(set) var lastSynced: Date?
-    @Published private(set) var notes: [String] = []    // non-fatal messages (e.g. unsupported deletes)
+    @Published private(set) var notes: [String] = []    // non-fatal messages (e.g. a file restored)
     /// Files changed on both sides, waiting for you. Their paths are neither uploaded nor pulled.
     @Published private(set) var conflicts: [SyncConflict] = []
 
@@ -162,7 +162,7 @@ final class SyncEngine: ObservableObject {
     /// After a failure, retry once later with exponential backoff; give up on auth/rate-limit errors.
     private func retryLater(_ error: Error) {
         switch error {
-        case SyncError.authExpired, SyncError.rateLimited, SyncError.unsupported: return
+        case SyncError.authExpired, SyncError.rateLimited: return
         default:
             backoff += 1
             scheduleSync(after: min(30 * pow(2, Double(backoff - 1)), 1800))
@@ -222,7 +222,10 @@ final class SyncEngine: ObservableObject {
             let b = base[p], l = L[p], r = R[p]
             if l == r { newBase[p] = l; continue }
 
-            if l == b {                                   // only remote changed
+            // Leaf never deletes on Overleaf: a file deleted here that Overleaf still has (l ≠ r, so
+            // r is there) comes back from it, as if only Overleaf had changed.
+            let restore = l == nil && b != nil
+            if l == b || l == nil {                       // only remote changed, or deleted here
                 let local = root.appendingPathComponent(p)
                 // Only if the file still holds what this sync read: you may have saved since (typing
                 // while the sync ran). Then it is left alone, and the next sync sees both changes.
@@ -236,21 +239,21 @@ final class SyncEngine: ObservableObject {
                     if let d = try? Data(contentsOf: remoteDir.appendingPathComponent(p)) { try? d.write(to: local, options: .atomic) }
                 }
                 newBase[p] = r; pulled = true; pulls += 1
-                log(root, "pulled \(p)")
+                if restore {
+                    log(root, "restored \(p) from Overleaf: Leaf doesn't delete files there")
+                    notes.append("“\(p)” came back from Overleaf: Leaf doesn't delete files there. Delete it on Overleaf in the browser.")
+                } else {
+                    log(root, "pulled \(p)")
+                }
             } else if r == b {                            // only local changed
                 do {
-                    if l != nil {
-                        // The file as it is now, which may be newer than when this sync read it.
-                        // What Overleaf then holds is exactly this, so that is what both sides share.
-                        let data = try Data(contentsOf: root.appendingPathComponent(p))
-                        try await backend.upload(relativePath: p, data: data)
-                        newBase[p] = Snapshot.hash(data)
-                        Self.storeBaseCopy(data, for: p, root: root)
-                        log(root, "uploaded \(p)"); uploads += 1
-                    } else {
-                        try await backend.delete(relativePath: p)
-                        newBase[p] = nil
-                    }
+                    // The file as it is now, which may be newer than when this sync read it.
+                    // What Overleaf then holds is exactly this, so that is what both sides share.
+                    let data = try Data(contentsOf: root.appendingPathComponent(p))
+                    try await backend.upload(relativePath: p, data: data)
+                    newBase[p] = Snapshot.hash(data)
+                    Self.storeBaseCopy(data, for: p, root: root)
+                    log(root, "uploaded \(p)"); uploads += 1
                 } catch SyncError.offline {
                     guard epoch == self.epoch else { return }
                     Self.saveBase(newBase, root); base = newBase
