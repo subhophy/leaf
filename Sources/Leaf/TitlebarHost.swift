@@ -239,6 +239,14 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
                     let text = min(title.attributedStringValue.size().width, t.width)
                     r.origin.x = t.minX + text + TitlebarStrip<EmptyView>.spacing / 2
                     r.origin.y = t.midY - size.height / 2
+                    // On the title's baseline, as text beside text sits in AppKit: the title field
+                    // is taller than its text, so their centres don't line up.
+                    let own = host.firstBaselineOffsetFromTop
+                    if own > 0 {
+                        let fb = title.firstBaselineOffsetFromTop
+                        let b = parent.convert(NSPoint(x: 0, y: title.isFlipped ? fb : title.bounds.height - fb), from: title).y
+                        r.origin.y = parent.isFlipped ? b - own : b - (size.height - own)
+                    }
                 }
             }
             if !host.isCentrepiece,
