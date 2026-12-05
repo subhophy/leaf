@@ -637,12 +637,6 @@ extension View {
         }
     }
 
-    /// No scroll edge effect under the toolbar (macOS 26+), for a view that never scrolls: the
-    /// system otherwise draws the effect's lighter band whenever the pointer is over the toolbar.
-    @ViewBuilder func withoutTopScrollEdge() -> some View {
-        if #available(macOS 26.0, *) { self.scrollEdgeEffectHidden(true, for: .top) } else { self }
-    }
-
     /// Liquid Glass on macOS 26 and later, else the regular material, for floating controls.
     @ViewBuilder func floatingGlass<S: Shape>(in shape: S) -> some View {
         if #available(macOS 26.0, *) {
@@ -719,8 +713,10 @@ struct SettingsView: View {
                 DispatchQueue.main.async { [weak self] in
                     guard let w = self?.window else { return }
                     w.toolbarStyle = .preference
-                    // Unbordered, a tab lights up only when chosen, not under the pointer.
-                    w.toolbar?.items.forEach { $0.isBordered = false }
+                    // One shade from top to bottom: macOS 26 otherwise lays a lighter backing
+                    // under the tabs whenever the pointer is over them.
+                    w.titlebarAppearsTransparent = true
+                    w.titlebarSeparatorStyle = .none
                     w.makeFirstResponder(nil)
                 }
             }
@@ -736,7 +732,6 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .scrollDisabled(true)
-        .withoutTopScrollEdge()
         .fixedSize(horizontal: false, vertical: true)
         .tabItem { Label(title, systemImage: symbol) }
     }
