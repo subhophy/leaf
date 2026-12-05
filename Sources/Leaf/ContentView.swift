@@ -257,8 +257,8 @@ struct LayoutGlyph: View {
     /// symbols. The split glyph is two sheets sharing a side, so each half keeps the same room
     /// around its contents as a single sheet. The shared side is one point, a touch finer than the
     /// border: a line inside the sheet reads heavier than its outline.
-    private static let sheetSize = CGSize(width: (TitlebarHover.glyph.width * 1.06 * 2).rounded() / 2,
-                                          height: (TitlebarHover.glyph.height * 1.06 * 2).rounded() / 2)
+    private static let sheetSize = CGSize(width: (TitlebarHover.glyph.width * 1.12 * 2).rounded() / 2,
+                                          height: (TitlebarHover.glyph.height * 1.12 * 2).rounded() / 2)
     private static let k = sheetSize.height / 15
     private static let stroke = 1.3 * k, divider: CGFloat = 1
 
