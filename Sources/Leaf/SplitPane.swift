@@ -1,14 +1,16 @@
 import AppKit
 import SwiftUI
 
-/// NSSplitView whose divider draws as one slightly thick line, from under the title bar (one bar
-/// for the whole window, which the line doesn't cut; see `lineTop`) to the bottom, but is
-/// easy to grab: the divider is a real 10 pt strip that neither pane covers (so the resize cursor
-/// appears reliably over it; with SwiftUI's HSplitView the 1 pt divider shares its edge with the
-/// text view's and PDF view's own cursors), and it reaches 2 pt further into each pane. While the
-/// pointer is over it, and while it is dragged, the same line takes the accent colour.
+/// NSSplitView whose divider is invisible, just the gap between the panes, but easy to grab: a
+/// real 12 pt strip that neither pane covers (so the resize cursor appears reliably over it; with
+/// SwiftUI's HSplitView the 1 pt divider shares its edge with the text view's and PDF view's own
+/// cursors), reaching `reach` further into each pane. Only while the pointer is over it, and
+/// while it is dragged, a line in the accent colour shows it, from under the title bar (one bar
+/// for the whole window, which the line doesn't cut; see `lineTop`) to the bottom.
 final class LeafSplitView: NSSplitView {
-    override var dividerThickness: CGFloat { 10 }
+    override var dividerThickness: CGFloat { 12 }
+    /// How far the grab area reaches into each pane.
+    static let reach: CGFloat = 4
     /// Where the line starts: below the title bar.
     var lineTop: CGFloat = 0 { didSet { if lineTop != oldValue { needsDisplay = true } } }
 
@@ -16,15 +18,8 @@ final class LeafSplitView: NSSplitView {
     private var hovering = false { didSet { if hovering != oldValue { highlightChanged() } } }
     private var dragging = false { didSet { if dragging != oldValue { highlightChanged() } } }
 
-    /// The opacity of the accent colour, or nil while the line is in the separator colour.
+    /// The opacity of the accent line, or nil while there is none.
     var highlight: CGFloat? { dragging ? 0.9 : hovering ? 0.55 : nil }
-
-    /// The divider's line, 2 pt wide, centred on `x`, from `lo` to `hi`.
-    private func drawLine(x: CGFloat, from lo: CGFloat, to hi: CGFloat) {
-        let color = highlight.map { NSColor.controlAccentColor.withAlphaComponent($0) } ?? .separatorColor
-        color.setFill()
-        NSRect(x: x - 1, y: min(lo, hi), width: 2, height: abs(hi - lo)).fill()
-    }
 
     private func highlightChanged() { setNeedsDisplay(dividerRect) }
     private var tracking: NSTrackingArea?
@@ -33,15 +28,16 @@ final class LeafSplitView: NSSplitView {
     var dividerRect: NSRect {
         guard let first = arrangedSubviews.first, !arrangedSubviews.contains(where: \.isHidden) else { return .zero }
         return NSRect(x: first.frame.maxX, y: bounds.minY, width: dividerThickness, height: bounds.height)
-            .insetBy(dx: -2, dy: 0)
+            .insetBy(dx: -Self.reach, dy: 0)
     }
 
     override func drawDivider(in rect: NSRect) {
         // AppKit still asks for the divider of a hidden pane, as a zero-width rect at the edge;
-        // the line would show there, so with one pane there is none.
-        guard rect.width > 0, dividerRect != .zero else { return }
-        // Nothing behind the strip: the panes share one background, drawn behind the split view.
-        drawLine(x: rect.midX, from: max(rect.minY, lineTop), to: rect.maxY)
+        // with one pane there is none. Nothing behind the strip: the panes share one background.
+        guard rect.width > 0, dividerRect != .zero, let alpha = highlight else { return }
+        NSColor.controlAccentColor.withAlphaComponent(alpha).setFill()
+        let top = max(rect.minY, lineTop)
+        NSRect(x: rect.midX - 1, y: top, width: 2, height: rect.maxY - top).fill()
     }
 
     override func updateTrackingAreas() {
@@ -208,7 +204,7 @@ struct SplitPane<Left: View, Right: View>: NSViewRepresentable {
         /// The divider can be grabbed a little to either side of its strip.
         func splitView(_ s: NSSplitView, effectiveRect proposed: NSRect, forDrawnRect drawn: NSRect,
                        ofDividerAt i: Int) -> NSRect {
-            proposed.insetBy(dx: -2, dy: 0)
+            proposed.insetBy(dx: -LeafSplitView.reach, dy: 0)
         }
 
         func splitView(_ s: NSSplitView, constrainMinCoordinate p: CGFloat, ofSubviewAt i: Int) -> CGFloat {
