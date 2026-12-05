@@ -167,19 +167,25 @@ final class LookPrefs: ObservableObject {
         set { set(newValue.rawValue, EditorDefaults.font) }
     }
     var fontSize: Double {
-        get { (value(EditorDefaults.fontSize) as? NSNumber)?.doubleValue ?? 14 }
+        get { number(EditorDefaults.fontSize) ?? 14 }
         set { set(min(max(newValue, 10), 24), EditorDefaults.fontSize) }
     }
     /// How close the editor's text comes to its left and right edges, in points. Lines always
     /// wrap to the width left between the margins.
     var margin: Double {
-        get { (value(EditorDefaults.margin) as? NSNumber)?.doubleValue ?? EditorMargin.regular.rawValue }
+        get { number(EditorDefaults.margin) ?? EditorMargin.regular.rawValue }
         set { set(newValue, EditorDefaults.margin) }
     }
     /// What the window shows: editor and PDF side by side, one of them, or each in its own window.
     var layout: PaneLayout {
         get { PaneLayout(rawValue: value(EditorDefaults.layout) as? String ?? "") ?? .split }
         set { set(newValue.rawValue, EditorDefaults.layout) }
+    }
+
+    /// A number, saved as one or passed as a launch argument (which arrives as text).
+    private func number(_ key: String) -> Double? {
+        let v = value(key)
+        return (v as? NSNumber)?.doubleValue ?? (v as? String).flatMap(Double.init)
     }
 
     private func value(_ key: String) -> Any? {
@@ -394,7 +400,9 @@ struct TitlebarClear: NSViewRepresentable {
 /// background: darker in a dark theme, lighter in a light one, and see-through wherever the
 /// background is. The title bar thus matches every theme and transparency with no band or edge of
 /// its own. The dimming eases back to full strength over the bar's bottom fifth, where the scroll views
-/// start their content, so nothing at rest is dimmed.
+/// start their content, so nothing at rest is dimmed. It stands in for macOS's own scroll edge
+/// effect, which is turned off here: under a toolbar that drew a lighter band with a shadow over
+/// one pane but not the other.
 struct TitlebarFade: ViewModifier {
     /// How much of the content shows under the controls.
     static let underBar = 0.22
@@ -414,6 +422,13 @@ struct TitlebarFade: ViewModifier {
                 .ignoresSafeArea()
             }
             .background(TitlebarHeight(height: $bar))
+            .systemScrollEdgeHidden()
+    }
+}
+
+private extension View {
+    @ViewBuilder func systemScrollEdgeHidden() -> some View {
+        if #available(macOS 26.0, *) { self.scrollEdgeEffectHidden(true, for: .top) } else { self }
     }
 }
 
