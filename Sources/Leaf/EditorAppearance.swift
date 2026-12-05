@@ -710,6 +710,21 @@ struct SettingsView: View {
             }
         }
         .frame(width: 460)
+        .background(NothingFocused())
+    }
+
+    /// The window opens with nothing focused, so no tab carries a focus ring. With keyboard
+    /// navigation on, AppKit otherwise focuses the first toolbar tab, and the ring, in the accent
+    /// colour, then stays on it whichever tab is shown. Tab and the arrow keys still move focus.
+    private struct NothingFocused: NSViewRepresentable {
+        func makeNSView(context: Context) -> NSView { Hook() }
+        func updateNSView(_ v: NSView, context: Context) {}
+        final class Hook: NSView {
+            override func viewDidMoveToWindow() {
+                super.viewDidMoveToWindow()
+                DispatchQueue.main.async { [weak self] in self?.window?.makeFirstResponder(nil) }
+            }
+        }
     }
 
     /// One tab: a grouped form, with the note on how windows follow these settings.
