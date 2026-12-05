@@ -132,7 +132,7 @@ struct LeafCommands: Commands {
             Button("Zoom Out PDF", systemImage: "minus.magnifyingglass") { store?.shownPDF.zoom(in: false) }
                 .keyboardShortcut("-", modifiers: [.command, .option])
                 .disabled(store?.pdfURL == nil)
-            Button("Fit PDF to Width", systemImage: "arrow.left.and.right") { store?.shownPDF.fitToWidth() }
+            Button("Fit PDF to Width", systemImage: PDFTitlebarControls.fitSymbol) { store?.shownPDF.fitToWidth() }
                 .keyboardShortcut("0", modifiers: [.command, .option])
                 .disabled(store?.pdfURL == nil)
             Button("Present PDF", systemImage: PDFTitlebarControls.presentSymbol) { store?.presentPDF() }

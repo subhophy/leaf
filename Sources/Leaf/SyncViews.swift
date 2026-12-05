@@ -36,9 +36,9 @@ private struct SyncBadgeContent: View {
         } label: {
             HStack(spacing: 6) {
                 Circle().fill(color).frame(width: 7, height: 7)
-                Text(label).font(.callout)
+                Text(label).font(.body)
             }
-            .padding(.horizontal, 7)
+            .padding(.horizontal, 9)
         }
         .menuStyle(.button)
         .buttonStyle(.borderless)

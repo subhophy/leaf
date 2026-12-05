@@ -65,8 +65,7 @@ struct ContentView: View {
                 // so the title and controls stay clear.
                 .ignoresSafeArea(.container, edges: .top)
                 .modifier(TitlebarFade())
-                // The editor's side of the title bar: the sync status, the settings menu and
-                // Typeset, plain, with no glass behind them.
+                // The editor's side of the title bar: the sync status, the settings menu and Typeset.
                 .overlay(alignment: .top) {
                     if layout != .pdf {
                         TitlebarStrip(height: bar) {
@@ -113,6 +112,12 @@ struct ContentView: View {
             // a line on it.
             .background { PaneBackground(look: look).ignoresSafeArea() }
         }
+        // The view switcher, in the middle of the title bar.
+        .overlay(alignment: .top) {
+            TitlebarHost(centrepiece: true) { LayoutSwitcher(look: settings.prefs) }
+                .frame(height: max(bar, 28))
+                .ignoresSafeArea(.container, edges: .top)
+        }
         .transparentToolbar()
         .background(TitlebarClear(toolbar: !pdfOnly))
         .background(TitlebarHeight(height: $bar))
@@ -153,6 +158,15 @@ enum PaneLayout: String, CaseIterable, Identifiable {
         case .windows: return "Separate Windows"
         }
     }
+    /// The view's glyph: the editor as an empty page, the PDF as a filled one.
+    var symbol: String {
+        switch self {
+        case .editor: return "rectangle"
+        case .split: return "rectangle.righthalf.filled"
+        case .pdf: return "rectangle.fill"
+        case .windows: return "rectangle.on.rectangle"
+        }
+    }
     /// The project window shows the editor (in Separate Windows, the PDF has its own window).
     var showsEditor: Bool { self != .pdf }
     var showsPDF: Bool { self == .split || self == .pdf }
@@ -182,18 +196,48 @@ struct LayoutItems: View {
     }
 }
 
-/// The controls on the editor's side of the title bar: sync status, the window's settings menu
-/// and Typeset, as plain icons on the bar itself (no toolbar glass). The settings menu changes
-/// this window's look only (see `LookPrefs`).
+/// The switcher in the middle of the title bar: Editor Only, Editor and PDF, PDF Only, as a
+/// segmented capsule with the window's view in a pill. (Separate Windows, in the View menu,
+/// selects none of them.)
+struct LayoutSwitcher: View {
+    @ObservedObject var look: LookPrefs
+    @Namespace private var pill
+
+    var body: some View {
+        TitlebarGroup {
+            ForEach([PaneLayout.editor, .split, .pdf]) { layout in
+                let on = look.layout == layout
+                Button { look.layout = layout } label: {
+                    Image(systemName: layout.symbol)
+                        .frame(width: TitlebarHover.size.width + 8)
+                        .foregroundStyle(on ? .primary : .secondary)
+                        .background {
+                            if on {
+                                Capsule().fill(.primary.opacity(0.1))
+                                    .frame(height: TitlebarHover.size.height)
+                                    .matchedGeometryEffect(id: "pill", in: pill)
+                            }
+                        }
+                }
+                .buttonStyle(TitlebarButtonStyle())
+                .help("\(layout.label) (⌥⌘\(PaneLayout.allCases.firstIndex(of: layout)! + 1))")
+            }
+        }
+        .foregroundStyle(.secondary)
+        .animation(.snappy(duration: 0.25), value: look.layout)
+    }
+}
+
+/// The controls on the editor's side of the title bar: sync status, then the window's settings
+/// menu and Typeset. The settings menu changes this window's look only (see `LookPrefs`).
 struct TitlebarControls: View {
     @EnvironmentObject var store: ProjectStore
     var settings: LookSettings
     @Binding var showSyncSettings: Bool
 
     var body: some View {
-        Group {
-            SyncBadge(onOpenSettings: { showSyncSettings = true })
-
+        TitlebarGroup { SyncBadge(onOpenSettings: { showSyncSettings = true }) }
+        TitlebarGroup {
             Menu {
                 Menu("View") { LayoutItems(store: store, look: store.look) }
                 Picker("Engine", selection: Binding(get: { store.engine }, set: { store.engine = $0 })) {
@@ -215,7 +259,6 @@ struct TitlebarControls: View {
                 Button("Show Log") { store.showLog = true }
             } label: {
                 Image(systemName: "slider.horizontal.3")
-                    .frame(width: 28, height: 24)
             }
             .menuStyle(.button)
             .buttonStyle(.borderless)
@@ -230,7 +273,6 @@ struct TitlebarControls: View {
                     Image(systemName: "play.fill").opacity(store.isCompiling ? 0 : 1)
                     if store.isCompiling { ProgressView().controlSize(.small).scaleEffect(0.8) }
                 }
-                .frame(width: 28, height: 24)
             }
             .buttonStyle(TitlebarButtonStyle())
             .help("Typeset (⌘B)")
@@ -240,29 +282,40 @@ struct TitlebarControls: View {
 }
 
 /// The controls on the PDF's side of the title bar (in the project window and in the PDF's own
-/// window): zoom out and in, the page in view, Present and Export PDF.
+/// window): zoom out, fit to width and zoom in, the page in view, then Present and Export PDF.
 struct PDFTitlebarControls: View {
     @EnvironmentObject var store: ProjectStore
     @ObservedObject var pdf: PDFControls
 
     var body: some View {
         Group {
-            button("minus.magnifyingglass", "Zoom Out (⌥⌘−)") { pdf.zoom(in: false) }
-            button("plus.magnifyingglass", "Zoom In (⌥⌘+)") { pdf.zoom(in: true) }
-            Text(pdf.pageCount > 0 ? "\(pdf.page) of \(pdf.pageCount)" : "")
-                .monospacedDigit()
-                .frame(minWidth: 64)
-            button(PDFTitlebarControls.presentSymbol, "Present PDF (⌥⌘P)") { store.presentPDF() }
-            button(PDFTitlebarControls.exportSymbol, "Export PDF… (⇧⌘E)") { store.exportPDF() }
+            TitlebarGroup {
+                button("minus.magnifyingglass", "Zoom Out (⌥⌘−)") { pdf.zoom(in: false) }
+                button(Self.fitSymbol, "Fit to Width (⌥⌘0)") { pdf.fitToWidth() }
+                button("plus.magnifyingglass", "Zoom In (⌥⌘+)") { pdf.zoom(in: true) }
+            }
+            if pdf.pageCount > 0 {
+                TitlebarGroup {
+                    Text("\(pdf.page) of \(pdf.pageCount)")
+                        .font(.body.monospacedDigit())
+                        .padding(.horizontal, 10)
+                        .frame(minWidth: 72, minHeight: TitlebarHover.size.height)
+                }
+            }
+            TitlebarGroup {
+                button(Self.presentSymbol, "Present PDF (⌥⌘P)") { store.presentPDF() }
+                button(Self.exportSymbol, "Export PDF… (⇧⌘E)") { store.exportPDF() }
+            }
         }
         .disabled(store.pdfURL == nil)
     }
 
     static let exportSymbol = "arrow.down.doc"
     static let presentSymbol = "rectangle.inset.filled.and.person.filled"
+    static let fitSymbol = "arrow.left.and.right"
 
     private func button(_ symbol: String, _ help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: symbol).frame(width: 28, height: 24) }
+        Button(action: action) { Image(systemName: symbol) }
             .buttonStyle(TitlebarButtonStyle())
             .help(help)
     }

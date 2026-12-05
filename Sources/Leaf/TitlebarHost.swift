@@ -14,15 +14,28 @@ import SwiftUI
 /// in the content.
 ///
 /// This view itself takes no clicks: the area around the controls still moves the window.
+///
+/// A `centrepiece` (the view switcher) takes just its controls' size, wherever the layout puts
+/// it, and the other panes' controls keep clear of it: those that would run under it stop short
+/// of it on their side.
 struct TitlebarHost<Content: View>: NSViewRepresentable {
     let content: Content
+    var centrepiece = false
 
-    init(@ViewBuilder content: () -> Content) { self.content = content() }
+    init(centrepiece: Bool = false, @ViewBuilder content: () -> Content) {
+        self.centrepiece = centrepiece
+        self.content = content()
+    }
 
     func makeNSView(context: Context) -> Anchor { Anchor() }
 
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView v: Anchor, context: Context) -> CGSize? {
+        centrepiece ? v.host.fittingSize : nil
+    }
+
     func updateNSView(_ v: Anchor, context: Context) {
         let host = v.host
+        host.isCentrepiece = centrepiece
         v.host.rootView = AnyView(content
             .environmentObject(host.pointer)
             .coordinateSpace(.named(TitlebarCells.space))
@@ -83,6 +96,10 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
                 [weak self] _ in MainActor.assumeIsolated { self?.menuClosed() }
             })
             // A divider or the sidebar moved: the panes, and this view with them, moved too.
+            // The centrepiece moved: keep clear of it.
+            tokens.append(nc.addObserver(forName: Anchor.centrepieceMoved, object: w, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { if self?.host.isCentrepiece == false { self?.place() } }
+            })
             tokens.append(nc.addObserver(forName: NSSplitView.didResizeSubviewsNotification, object: nil,
                                          queue: .main) { [weak self] n in
                 MainActor.assumeIsolated {
@@ -190,8 +207,10 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             host.pointerMoved()
         }
 
+        static let centrepieceMoved = Notification.Name("LeafTitlebarCentrepieceMoved")
+
         /// Moves the controls into the title bar view (or here, when there is none) over this
-        /// view's trailing end.
+        /// view's trailing end, clear of the centrepiece.
         func place() {
             guard window != nil, !isHiddenOrHasHiddenAncestor, bounds.width > 0 else {
                 host.removeFromSuperview(); return
@@ -206,13 +225,26 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
                 r = parent.convert(convert(mine, to: nil), from: nil)
                 r.origin.y = parent.bounds.midY - size.height / 2       // centred in the bar itself
             }
+            if !host.isCentrepiece,
+               let c = parent.subviews.first(where: { ($0 as? TitlebarLayer)?.isCentrepiece == true })?.frame {
+                let gap = TitlebarStrip<EmptyView>.spacing
+                if r.intersects(c.insetBy(dx: -gap, dy: 0)) {
+                    r.origin.x = r.midX < c.midX ? c.minX - gap - r.width : c.maxX + gap
+                }
+            }
             let rounded = r.integral
-            if host.frame != rounded { host.frame = rounded; host.pointerMoved() }   // moved under the pointer
+            guard host.frame != rounded else { return }
+            host.frame = rounded
+            host.pointerMoved()                                           // moved under the pointer
+            if host.isCentrepiece, let w = window {
+                NotificationCenter.default.post(name: Self.centrepieceMoved, object: w)
+            }
         }
     }
 
     final class Host: NSHostingView<AnyView>, TitlebarLayer {
         weak var anchor: Anchor?
+        var isCentrepiece = false
         /// Each control's whole highlighted area (see `TitlebarHover`), top-left origin.
         var cells: [CGRect] = []
         let pointer = TitlebarPointer()
@@ -286,14 +318,17 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
 }
 
 /// The views `TitlebarHost` puts into the title bar, whatever their content.
-protocol TitlebarLayer: NSView {}
+protocol TitlebarLayer: NSView {
+    /// The view switcher in the middle, which the other controls keep clear of.
+    var isCentrepiece: Bool { get }
+}
 
 /// A pane's part of the title bar: it moves the window, and carries `content`, the pane's
 /// controls in a row, at its trailing end (see `TitlebarHost`). Every pane's controls share
 /// this spacing and colour.
 struct TitlebarStrip<Content: View>: View {
-    /// Space between two controls' highlighted areas.
-    static var spacing: CGFloat { 12 }
+    /// Space between two groups of controls.
+    static var spacing: CGFloat { 10 }
     /// The title bar's height, toolbar included (see `TitlebarHeight`).
     let height: CGFloat
     @ViewBuilder let content: Content
@@ -312,8 +347,22 @@ struct TitlebarStrip<Content: View>: View {
     }
 }
 
-/// The title bar's buttons: a rounded highlight under the pointer and while pressed, as the
-/// system's title bar buttons have, so a click shows at once.
+/// Title bar controls that belong together, on one Liquid Glass capsule, as macOS 26 groups
+/// toolbar items (and as the system draws its own Show Sidebar button). Before macOS 26 the
+/// capsule is the regular material.
+struct TitlebarGroup<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        HStack(spacing: 0) { content }
+            .font(TitlebarHover.font)
+            .padding(2)
+            .floatingGlass(in: Capsule())
+    }
+}
+
+/// The title bar's buttons: a highlight under the pointer and while pressed, as the system's
+/// title bar buttons have, so a click shows at once.
 struct TitlebarButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         StyledLabel(configuration: configuration)
@@ -338,22 +387,26 @@ struct TitlebarCells: PreferenceKey {
     static func reduce(value: inout [CGRect], nextValue: () -> [CGRect]) { value += nextValue() }
 }
 
-/// The hit area and highlight of a title bar control: at least 28×24 points, the whole of which
-/// takes the click (not only the glyph's pixels; see `TitlebarHost.Host`), lit under the pointer
-/// and when pressed.
+/// The hit area and highlight of a title bar control: a capsule at least `size`, the whole
+/// of which takes the click (not only the glyph's pixels; see `TitlebarHost.Host`), lit under
+/// the pointer and when pressed.
 struct TitlebarHover: ViewModifier {
+    /// Every title bar control's size, and its glyphs' size (text stays at the body size).
+    static let size = CGSize(width: 34, height: 30)
+    static let font = Font.system(size: 15)
+
     var pressed = false
     @EnvironmentObject private var pointer: TitlebarPointer
     @Environment(\.isEnabled) private var isEnabled
 
     func body(content: Content) -> some View {
         content
-            .frame(minWidth: 28, minHeight: 24)
-            .contentShape(RoundedRectangle(cornerRadius: 6))
+            .frame(minWidth: Self.size.width, minHeight: Self.size.height)
+            .contentShape(Capsule())
             .background(GeometryReader { g in
                 let cell = g.frame(in: .named(TitlebarCells.space))
                 let lit = isEnabled && pointer.location.map { cell.contains($0) } == true
-                RoundedRectangle(cornerRadius: 6)
+                Capsule()
                     .fill(.primary.opacity(pressed ? 0.16 : lit ? 0.08 : 0))
                     .preference(key: TitlebarCells.self, value: [cell])
             })
