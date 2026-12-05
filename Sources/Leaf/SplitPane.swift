@@ -5,14 +5,11 @@ import SwiftUI
 /// real 12 pt strip that neither pane covers (so the resize cursor appears reliably over it; with
 /// SwiftUI's HSplitView the 1 pt divider shares its edge with the text view's and PDF view's own
 /// cursors), reaching `reach` further into each pane. Only while the pointer is over it, and
-/// while it is dragged, a line in the accent colour shows it, from under the title bar (one bar
-/// for the whole window, which the line doesn't cut; see `lineTop`) to the bottom.
+/// while it is dragged, a 3 pt line in the accent colour shows it, the window's full height.
 final class LeafSplitView: NSSplitView {
     override var dividerThickness: CGFloat { 12 }
     /// How far the grab area reaches into each pane.
     static let reach: CGFloat = 4
-    /// Where the line starts: below the title bar.
-    var lineTop: CGFloat = 0 { didSet { if lineTop != oldValue { needsDisplay = true } } }
 
     /// The pointer is over the divider, or the divider is being dragged.
     private var hovering = false { didSet { if hovering != oldValue { highlightChanged() } } }
@@ -36,8 +33,7 @@ final class LeafSplitView: NSSplitView {
         // with one pane there is none. Nothing behind the strip: the panes share one background.
         guard rect.width > 0, dividerRect != .zero, let alpha = highlight else { return }
         NSColor.controlAccentColor.withAlphaComponent(alpha).setFill()
-        let top = max(rect.minY, lineTop)
-        NSRect(x: rect.midX - 1, y: top, width: 2, height: rect.maxY - top).fill()
+        NSRect(x: rect.midX - 1.5, y: rect.minY, width: 3, height: rect.height).fill()
     }
 
     override func updateTrackingAreas() {
@@ -111,15 +107,12 @@ struct SplitPane<Left: View, Right: View>: NSViewRepresentable {
     var showRight = true
     var minLeft: CGFloat = 360
     var minRight: CGFloat = 320
-    /// The title bar's height: the divider's line starts below it.
-    var lineTop: CGFloat = 0
     private static var key: String { "LeafEditorPDFSplit" }
 
-    init(showLeft: Bool = true, showRight: Bool = true, lineTop: CGFloat = 0,
+    init(showLeft: Bool = true, showRight: Bool = true,
          @ViewBuilder left: () -> Left, @ViewBuilder right: () -> Right) {
         self.showLeft = showLeft
         self.showRight = showRight
-        self.lineTop = lineTop
         self.left = left()
         self.right = right()
     }
@@ -154,7 +147,6 @@ struct SplitPane<Left: View, Right: View>: NSViewRepresentable {
     func updateNSView(_ split: LeafSplitView, context: Context) {
         context.coordinator.minLeft = minLeft
         context.coordinator.minRight = minRight
-        split.lineTop = lineTop
         (split.arrangedSubviews.first as? NSHostingView<Left>)?.rootView = left
         (split.arrangedSubviews.last as? NSHostingView<Right>)?.rootView = right
         show(left: showLeft, right: showRight, in: split, context.coordinator)

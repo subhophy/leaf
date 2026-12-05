@@ -46,7 +46,7 @@ struct ContentView: View {
         } detail: {
             // Both panes always exist; the layout only hides one (see `SplitPane`), so switching
             // keeps the caret, scroll and undo in the editor and the page and zoom in the PDF.
-            SplitPane(showLeft: layout.showsEditor, showRight: layout.showsPDF, lineTop: bar) {
+            SplitPane(showLeft: layout.showsEditor, showRight: layout.showsPDF) {
                 VStack(spacing: 0) {
                     EditorView(text: store.text, revision: store.textRevision, document: store.selection,
                                onEdit: store.edited,
