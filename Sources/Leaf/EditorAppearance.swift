@@ -692,19 +692,26 @@ struct SettingsView: View {
             }
         }
         .frame(width: 460)
-        .background(NothingFocused())
+        .background(SettingsWindowStyle())
     }
 
-    /// The window opens with nothing focused, so no tab carries a focus ring. With keyboard
-    /// navigation on, AppKit otherwise focuses the first toolbar tab, and the ring, in the accent
-    /// colour, then stays on it whichever tab is shown. Tab and the arrow keys still move focus.
-    private struct NothingFocused: NSViewRepresentable {
+    /// The window as the system's own settings windows have it (Safari's, Mail's): a preferences
+    /// toolbar, whose tabs light up one at a time, rather than the unified style, which puts the
+    /// tabs on one glass background that lights up whole under the pointer. It opens with nothing
+    /// focused, so no tab carries a focus ring: with keyboard navigation on, AppKit otherwise
+    /// focuses the first tab, and its accent-coloured ring stays on it whichever tab is shown.
+    /// Tab and the arrow keys still move focus.
+    private struct SettingsWindowStyle: NSViewRepresentable {
         func makeNSView(context: Context) -> NSView { Hook() }
         func updateNSView(_ v: NSView, context: Context) {}
         final class Hook: NSView {
             override func viewDidMoveToWindow() {
                 super.viewDidMoveToWindow()
-                DispatchQueue.main.async { [weak self] in self?.window?.makeFirstResponder(nil) }
+                DispatchQueue.main.async { [weak self] in
+                    guard let w = self?.window else { return }
+                    w.toolbarStyle = .preference
+                    w.makeFirstResponder(nil)
+                }
             }
         }
     }
