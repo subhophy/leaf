@@ -239,13 +239,15 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
                     let text = min(title.attributedStringValue.size().width, t.width)
                     r.origin.x = t.minX + text + TitlebarStrip<EmptyView>.spacing / 2
                     r.origin.y = t.midY - size.height / 2
-                    // On the title's baseline, as text beside text sits in AppKit: the title field
-                    // is taller than its text, so their centres don't line up.
+                    // Centred on the title's text, not its field (which is taller than the text):
+                    // the middles of the two texts' lowercase letters (half their x-heights above
+                    // their baselines) on one line, as the status is set smaller than the title.
                     let own = host.firstBaselineOffsetFromTop
                     if own > 0 {
                         let fb = title.firstBaselineOffsetFromTop
                         let b = parent.convert(NSPoint(x: 0, y: title.isFlipped ? fb : title.bounds.height - fb), from: title).y
-                        r.origin.y = parent.isFlipped ? b - own : b - (size.height - own)
+                        let up = ((title.font?.xHeight ?? 0) - TitlebarHover.statusFont.xHeight) / 2
+                        r.origin.y = parent.isFlipped ? b - up - own : b + up - (size.height - own)
                     }
                 }
             }
@@ -436,8 +438,10 @@ struct TitlebarHover: ViewModifier {
     /// them alike.
     static let glyphScale: CGFloat = 1.07
     static let glyph = CGSize(width: (36 * glyphScale).rounded() / 2, height: (26 * glyphScale).rounded() / 2)
-    /// The bar's labels (the sync status, the page, Typeset).
+    /// The bar's labels (the page, Typeset).
     static let font = Font.system(size: 15.5)
+    /// The status beside the title (`SyncBadge`), set as body text.
+    static var statusFont: NSFont { .preferredFont(forTextStyle: .body) }
     /// Space either side of a control's text, as on a toolbar's text button.
     static let textInset: CGFloat = 14 * scale
 

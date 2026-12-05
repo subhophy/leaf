@@ -21,8 +21,10 @@ private struct SyncBadgeContent: View {
     /// The dot sits beside the menu, not in its label: a menu's label shows only text and images.
     /// The whole badge is one control: a click on the dot opens the menu too (see `TitlebarHost`).
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            // Centred on the label's lowercase letters, as a bullet is.
             Circle().fill(color).frame(width: 7, height: 7)
+                .alignmentGuide(.firstTextBaseline) { $0.height / 2 + TitlebarHover.statusFont.xHeight / 2 }
             menu
         }
         .padding(.horizontal, TitlebarHover.textInset)
@@ -46,7 +48,7 @@ private struct SyncBadgeContent: View {
             }
             ForEach(sync.notes, id: \.self) { Text($0) }
         } label: {
-            Text(label).font(.body)
+            Text(label).font(Font(TitlebarHover.statusFont))
         }
         .menuStyle(.button)
         .buttonStyle(.borderless)
