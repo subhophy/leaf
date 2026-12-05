@@ -158,15 +158,6 @@ enum PaneLayout: String, CaseIterable, Identifiable {
         case .windows: return "Separate Windows"
         }
     }
-    /// The view's glyph: the editor as an empty page, the PDF as a filled one.
-    var symbol: String {
-        switch self {
-        case .editor: return "rectangle"
-        case .split: return "rectangle.righthalf.filled"
-        case .pdf: return "rectangle.fill"
-        case .windows: return "rectangle.on.rectangle"
-        }
-    }
     /// The project window shows the editor (in Separate Windows, the PDF has its own window).
     var showsEditor: Bool { self != .pdf }
     var showsPDF: Bool { self == .split || self == .pdf }
@@ -197,7 +188,7 @@ struct LayoutItems: View {
 }
 
 /// The switcher in the middle of the title bar: Editor Only, Editor and PDF, PDF Only, as a
-/// segmented capsule with the window's view in a pill. (Separate Windows, in the View menu,
+/// segmented capsule with the window's view on a pill. (Separate Windows, in the View menu,
 /// selects none of them.)
 struct LayoutSwitcher: View {
     @ObservedObject var look: LookPrefs
@@ -208,13 +199,12 @@ struct LayoutSwitcher: View {
             ForEach([PaneLayout.editor, .split, .pdf]) { layout in
                 let on = look.layout == layout
                 Button { look.layout = layout } label: {
-                    Image(systemName: layout.symbol)
-                        .frame(width: TitlebarHover.size.width + 8)
+                    LayoutGlyph(layout: layout)
+                        .frame(width: TitlebarHover.size.width + 10, height: TitlebarHover.size.height)
                         .foregroundStyle(on ? .primary : .secondary)
                         .background {
                             if on {
                                 Capsule().fill(.primary.opacity(0.1))
-                                    .frame(height: TitlebarHover.size.height)
                                     .matchedGeometryEffect(id: "pill", in: pill)
                             }
                         }
@@ -223,8 +213,36 @@ struct LayoutSwitcher: View {
                 .help("\(layout.label) (⌥⌘\(PaneLayout.allCases.firstIndex(of: layout)! + 1))")
             }
         }
-        .foregroundStyle(.secondary)
         .animation(.snappy(duration: 0.25), value: look.layout)
+    }
+}
+
+/// Leaf's own glyphs for the views, one family: a sheet with the LaTeX source's braces, a sheet
+/// of typeset lines, and a sheet split between the two.
+struct LayoutGlyph: View {
+    let layout: PaneLayout
+
+    var body: some View {
+        let sheet = RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+        HStack(spacing: 0) {
+            if layout != .pdf { braces.frame(maxWidth: .infinity) }
+            if layout == .split { Rectangle().frame(width: 1.3) }
+            if layout != .editor { lines.frame(maxWidth: .infinity) }
+        }
+        .frame(width: layout == .split ? 24 : 17, height: 15)
+        .overlay { sheet.strokeBorder(lineWidth: 1.3) }
+        .clipShape(sheet)
+        .accessibilityLabel(layout.label)
+    }
+
+    private var braces: some View {
+        Text("{}").font(.system(size: 8.5, weight: .bold, design: .monospaced)).fixedSize()
+    }
+
+    private var lines: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(0..<3) { Capsule().frame(width: $0 == 2 ? 4.5 : 7, height: 1.3) }
+        }
     }
 }
 

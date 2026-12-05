@@ -15,9 +15,8 @@ import SwiftUI
 ///
 /// This view itself takes no clicks: the area around the controls still moves the window.
 ///
-/// A `centrepiece` (the view switcher) takes just its controls' size, wherever the layout puts
-/// it, and the other panes' controls keep clear of it: those that would run under it stop short
-/// of it on their side.
+/// A `centrepiece` (the view switcher) sits centred over this view, and the other panes'
+/// controls keep clear of it: those that would run under it stop short of it on their side.
 struct TitlebarHost<Content: View>: NSViewRepresentable {
     let content: Content
     var centrepiece = false
@@ -218,7 +217,9 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             let size = host.fittingSize
             let parent = titlebarView ?? self
             if host.superview !== parent || !isOnTop(in: parent) { lift(in: parent) }
-            let mine = NSRect(x: bounds.maxX - size.width, y: bounds.midY - size.height / 2,
+            // The centrepiece stays centred as it changes size (its pill grows and shrinks).
+            let x = host.isCentrepiece ? bounds.midX - size.width / 2 : bounds.maxX - size.width
+            let mine = NSRect(x: x, y: bounds.midY - size.height / 2,
                               width: size.width, height: size.height)
             var r = mine
             if parent !== self {
