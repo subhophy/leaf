@@ -396,7 +396,9 @@ struct TitlebarCells: PreferenceKey {
 /// the pointer and when pressed.
 struct TitlebarHover: ViewModifier {
     /// Every title bar control's size, and its glyphs' size (text stays at the body size).
-    static let size = CGSize(width: 34, height: 30)
+    /// With the group's 2 pt inset, a lone control is a 37 pt circle, as the system's own toolbar
+    /// buttons are (Show Sidebar) in the unified title bar.
+    static let size = CGSize(width: 33, height: 33)
     static let font = Font.system(size: 15)
     /// Space either side of a control's text, as on a toolbar's text button.
     static let textInset: CGFloat = 14
