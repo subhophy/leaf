@@ -1,15 +1,15 @@
 import AppKit
 import SwiftUI
 
-/// NSSplitView whose divider is invisible, just the gap between the panes, but easy to grab: a
-/// real 12 pt strip that neither pane covers (so the resize cursor appears reliably over it; with
-/// SwiftUI's HSplitView the 1 pt divider shares its edge with the text view's and PDF view's own
-/// cursors), reaching `reach` further into each pane. Only while the pointer is over it, and
-/// while it is dragged, a 3 pt line in the accent colour shows it, the window's full height.
+/// NSSplitView whose divider is the boundary itself: a 3 pt gap between the panes, invisible
+/// (the panes share one background) until the pointer is over it or it is dragged, when it fills
+/// with the accent colour, the window's full height. It can be grabbed `reach` into each pane
+/// too, like the system's thin dividers, and there the split view, not the pane, takes the click
+/// and sets the cursor.
 final class LeafSplitView: NSSplitView {
-    override var dividerThickness: CGFloat { 12 }
+    override var dividerThickness: CGFloat { 3 }
     /// How far the grab area reaches into each pane.
-    static let reach: CGFloat = 4
+    static let reach: CGFloat = 6
 
     /// The pointer is over the divider, or the divider is being dragged.
     private var hovering = false { didSet { if hovering != oldValue { highlightChanged() } } }
@@ -33,7 +33,13 @@ final class LeafSplitView: NSSplitView {
         // with one pane there is none. Nothing behind the strip: the panes share one background.
         guard rect.width > 0, dividerRect != .zero, let alpha = highlight else { return }
         NSColor.controlAccentColor.withAlphaComponent(alpha).setFill()
-        NSRect(x: rect.midX - 1.5, y: rect.minY, width: 3, height: rect.height).fill()
+        rect.fill()
+    }
+
+    /// The grab area takes the click, also where it reaches over a pane.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let p = superview.map { convert(point, from: $0) } ?? point
+        return dividerRect.contains(p) ? self : super.hitTest(point)
     }
 
     override func updateTrackingAreas() {
