@@ -109,9 +109,26 @@ final class LeafTextView: NSTextView {
     /// in view, clear of the title bar. AppKit animates this scroll, and a held arrow key restarted
     /// the animation on every repeat: the view lagged behind the caret, then sprang after it.
     override func scrollRangeToVisible(_ range: NSRange) {
-        guard let lm = layoutManager, let tc = textContainer, let sv = enclosingScrollView else {
-            return super.scrollRangeToVisible(range)
-        }
+        guard let r = rect(for: range), let sv = enclosingScrollView else { return super.scrollRangeToVisible(range) }
+        let b = sv.contentView.bounds
+        let top = b.minY + sv.contentInsets.top, bottom = b.maxY - sv.contentInsets.bottom
+        if r.maxY > bottom { scrollClip(by: min(r.maxY - bottom, r.minY - top)) }
+        else if r.minY < top { scrollClip(by: r.minY - top) }
+    }
+
+    /// Scroll so that `range` sits in the middle of the visible text (below the title bar), as
+    /// far as the document's ends allow: where a jump from the PDF or to an error lands, so the
+    /// lines around it are in view too.
+    func centre(_ range: NSRange) {
+        guard let r = rect(for: range), let sv = enclosingScrollView else { return scrollRangeToVisible(range) }
+        let b = sv.contentView.bounds
+        let middle = (b.minY + sv.contentInsets.top + b.maxY - sv.contentInsets.bottom) / 2
+        scrollClip(by: r.midY - middle)
+    }
+
+    /// The area `range` takes in this view: for a caret, its whole line.
+    private func rect(for range: NSRange) -> NSRect? {
+        guard let lm = layoutManager, let tc = textContainer else { return nil }
         let n = (string as NSString).length
         var r: NSRect
         if range.location >= n && !lm.extraLineFragmentRect.isEmpty {
@@ -123,13 +140,15 @@ final class LeafTextView: NSTextView {
                 r = lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: chars.location), effectiveRange: nil)
             }
         }
-        r = r.offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
+        return r.offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
+    }
+
+    /// Scroll at once (no animation) by `dy`, within the document's ends.
+    private func scrollClip(by dy: CGFloat) {
+        guard let sv = enclosingScrollView, abs(dy) > 0.5 else { return }
         let clip = sv.contentView
         var b = clip.bounds
-        let top = b.minY + sv.contentInsets.top, bottom = b.maxY - sv.contentInsets.bottom
-        if r.maxY > bottom { b.origin.y += min(r.maxY - bottom, r.minY - top) }
-        else if r.minY < top { b.origin.y -= top - r.minY }
-        else { return }
+        b.origin.y += dy
         clip.scroll(to: clip.constrainBoundsRect(b).origin)
         sv.reflectScrolledClipView(clip)
     }
@@ -363,7 +382,7 @@ struct EditorView: NSViewRepresentable {
             highlighter.highlight(storage)
         }
 
-        func select(line: Int, in tv: NSTextView) {
+        func select(line: Int, in tv: LeafTextView) {
             let ns = tv.string as NSString
             var current = 1, location = 0
             while current < line && location < ns.length {
@@ -373,7 +392,7 @@ struct EditorView: NSViewRepresentable {
             let range = ns.lineRange(for: NSRange(location: min(location, ns.length), length: 0))
             tv.window?.makeFirstResponder(tv)
             tv.setSelectedRange(range)
-            tv.scrollRangeToVisible(range)
+            tv.centre(range)
             tv.showFindIndicator(for: range)
         }
     }
