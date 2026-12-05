@@ -168,6 +168,7 @@ struct TitlebarToolbar: ToolbarContent {
                 Button { withAnimation { columns.wrappedValue = columns.wrappedValue == .detailOnly ? .all : .detailOnly } } label: {
                     TitlebarSymbol(name: "sidebar.left")
                 }
+                .modifier(TitlebarInk())
                 .help(columns.wrappedValue == .detailOnly ? "Show Sidebar" : "Hide Sidebar")
             } else {
                 Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
@@ -218,8 +219,8 @@ struct LayoutItems: View {
 }
 
 /// The switcher in the middle of the title bar: Editor Only, Editor and PDF, PDF Only, as a
-/// segmented capsule with the window's view on a pill. (Separate Windows, in the View menu,
-/// selects none of them.)
+/// segmented capsule with the window's view on a pill; every glyph has `TitlebarInk`'s colour.
+/// (Separate Windows, in the View menu, selects none of them.)
 struct LayoutSwitcher: View {
     @ObservedObject var look: LookPrefs
     @Namespace private var pill
@@ -231,7 +232,6 @@ struct LayoutSwitcher: View {
                 Button { look.layout = layout } label: {
                     LayoutGlyph(layout: layout)
                         .frame(width: TitlebarHover.size.width + 10, height: TitlebarHover.size.height)
-                        .foregroundStyle(on ? .primary : .secondary)
                         .background {
                             if on {
                                 Capsule().fill(.primary.opacity(0.1))

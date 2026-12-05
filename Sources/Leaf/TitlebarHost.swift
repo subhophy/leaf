@@ -381,13 +381,14 @@ struct TitlebarGroup<Content: View>: View {
     }
 }
 
-/// The title bar controls' colour: secondary, and dimmed with the title when the window is not
-/// the key window, as the system dims its own title bar.
+/// The title bar controls' colour: the label colour at full strength, as the system draws its own
+/// title bar buttons, and dimmed with the title when the window is not the key window. Every
+/// title bar control, the sidebar button in the toolbar included, takes its colour from here.
 struct TitlebarInk: ViewModifier {
     @Environment(\.controlActiveState) private var state
 
     func body(content: Content) -> some View {
-        content.foregroundStyle(.secondary).opacity(state == .inactive ? 0.55 : 1)
+        content.foregroundStyle(.primary).opacity(state == .inactive ? 0.55 : 1)
     }
 }
 
