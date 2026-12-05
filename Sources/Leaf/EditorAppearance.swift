@@ -637,10 +637,10 @@ extension View {
         }
     }
 
-    /// The toolbar's backing always shown (macOS 15+), as a settings window has it. Left to the
-    /// system, macOS 26 shows it only while the pointer is over the toolbar.
-    @ViewBuilder func solidToolbar() -> some View {
-        if #available(macOS 15.0, *) { self.toolbarBackgroundVisibility(.visible, for: .windowToolbar) } else { self }
+    /// No scroll edge effect under the toolbar (macOS 26+), for a view that never scrolls: the
+    /// system otherwise draws the effect's lighter band whenever the pointer is over the toolbar.
+    @ViewBuilder func withoutTopScrollEdge() -> some View {
+        if #available(macOS 26.0, *) { self.scrollEdgeEffectHidden(true, for: .top) } else { self }
     }
 
     /// Liquid Glass on macOS 26 and later, else the regular material, for floating controls.
@@ -701,7 +701,6 @@ struct SettingsView: View {
             }
         }
         .frame(width: 460)
-        .solidToolbar()
         .background(SettingsWindowStyle())
     }
 
@@ -737,6 +736,7 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .scrollDisabled(true)
+        .withoutTopScrollEdge()
         .fixedSize(horizontal: false, vertical: true)
         .tabItem { Label(title, systemImage: symbol) }
     }
