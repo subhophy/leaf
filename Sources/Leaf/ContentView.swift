@@ -252,12 +252,15 @@ struct LayoutSwitcher: View {
 struct LayoutGlyph: View {
     let layout: PaneLayout
 
-    /// One sheet's size, and the stroke of its border; the split glyph is two sheets sharing a
-    /// side, so each half keeps the same room around its contents as a single sheet. The shared
-    /// side is one point, a touch finer than the border: a line inside the sheet reads heavier
-    /// than its outline.
-    private static let sheetSize = TitlebarHover.glyph, k = TitlebarHover.glyph.height / 15,
-                       stroke = 1.3 * k, divider: CGFloat = 1
+    /// One sheet's size, a little larger than the other icons (`TitlebarHover.glyph`): the
+    /// switcher is the bar's centrepiece, and its sheets are outlines, which read smaller than solid
+    /// symbols. The split glyph is two sheets sharing a side, so each half keeps the same room
+    /// around its contents as a single sheet. The shared side is one point, a touch finer than the
+    /// border: a line inside the sheet reads heavier than its outline.
+    private static let sheetSize = CGSize(width: (TitlebarHover.glyph.width * 1.06 * 2).rounded() / 2,
+                                          height: (TitlebarHover.glyph.height * 1.06 * 2).rounded() / 2)
+    private static let k = sheetSize.height / 15
+    private static let stroke = 1.3 * k, divider: CGFloat = 1
 
     var body: some View {
         let sheet = RoundedRectangle(cornerRadius: 3.5, style: .continuous)
