@@ -433,11 +433,16 @@ struct TitlebarHover: ViewModifier {
     /// Every title bar control's size, in whole points so that it lands on the pixel grid.
     static let size = CGSize(width: (32 * scale).rounded(), height: (30 * scale).rounded())
     /// The box every icon on the bar is fitted into (`TitlebarSymbol`): a little taller than the
-    /// traffic lights (13 pt), and wider, for the wide symbols; in half points, the 2x pixel grid.
-    /// SF Symbols differ in shape, so one point size draws them at different sizes; one box draws
-    /// them alike.
-    static let glyphScale: CGFloat = 1.07
-    static let glyph = CGSize(width: (36 * glyphScale).rounded() / 2, height: (26 * glyphScale).rounded() / 2)
+    /// traffic lights, and wider, for the wide symbols. SF Symbols differ in shape, so one point
+    /// size draws them at different sizes; one box draws them alike.
+    static let glyph = box(1.10)
+    /// The sidebar button's box, 3% smaller: its symbol fills its frame, where the others are
+    /// open shapes, so at one size it reads larger.
+    static let sidebarGlyph = box(1.07)
+    /// 18 × 13 pt (the traffic lights' height) scaled, in half points: the 2x pixel grid.
+    private static func box(_ scale: CGFloat) -> CGSize {
+        CGSize(width: (36 * scale).rounded() / 2, height: (26 * scale).rounded() / 2)
+    }
     /// The bar's labels (the page, Typeset).
     static let font = Font.system(size: 15.5)
     /// The status beside the title (`SyncBadge`), set as body text.
@@ -466,9 +471,10 @@ struct TitlebarHover: ViewModifier {
 /// An icon on the title bar: its symbol fitted into `TitlebarHover.glyph`.
 struct TitlebarSymbol: View {
     let name: String
+    var box = TitlebarHover.glyph
     var body: some View {
         Image(systemName: name).resizable().scaledToFit()
-            .frame(width: TitlebarHover.glyph.width, height: TitlebarHover.glyph.height)
+            .frame(width: box.width, height: box.height)
     }
 }
 

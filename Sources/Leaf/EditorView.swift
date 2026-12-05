@@ -116,34 +116,43 @@ final class LeafTextView: NSTextView {
     /// A new width (a pane shown or hidden, the sidebar, a window resize) reflows every line:
     /// keep the same text at the top, as a change of margin or font does.
     override func setFrameSize(_ newSize: NSSize) {
-        let place = newSize.width != frame.width ? resizeAnchor ?? self.place() : nil
+        let place = newSize.width != frame.width ? self.place() : nil
         super.setFrameSize(newSize)
         fitMarginView()
         if let place { restore(place) }
     }
 
-    /// Where you were when a live resize (dragging the window's edge or the divider) began.
-    /// Every width it passes through is laid out from that one place, and so is the end, where
-    /// AppKit otherwise moves the view back to its own anchor. Taking the top line afresh at each
-    /// step instead let the text creep a little per step, then jump back when the drag ended.
-    private var resizeAnchor: Place?
+    /// The place the last reflow kept, and the scroll position it left. Until you scroll or
+    /// edit, every later reflow keeps that same place, rather than the top line it happened to
+    /// leave: that line, reflowed, starts a little higher or lower, so taking it afresh each time
+    /// let the text creep with every step of a drag (the divider's, a window edge's) and jump
+    /// when a last width or AppKit's own anchoring arrived after it. During a live resize AppKit
+    /// may move the view itself, so the place is kept whatever the scroll position.
+    private var kept: (place: Place, y: CGFloat)?
+    private var scrollY: CGFloat? { enclosingScrollView?.contentView.bounds.minY }
 
     override func viewWillStartLiveResize() {
         super.viewWillStartLiveResize()
-        resizeAnchor = place()
+        if kept?.y != scrollY { kept = visiblePlace().map { ($0, scrollY ?? 0) } }
     }
 
     override func viewDidEndLiveResize() {
         super.viewDidEndLiveResize()
-        if let resizeAnchor { restore(resizeAnchor) }
-        resizeAnchor = nil
+        if let kept { restore(kept.place) }
     }
 
     /// Where you are in the text: the character at the top of the visible area, and how far
     /// above the top its line starts. Survives reflowing, unlike a scroll offset in points.
     struct Place { let index: Int; let offset: CGFloat }
 
+    /// Where you are, to keep across a reflow: the place the last one kept, if you haven't moved
+    /// since (see `kept`), else what is at the top now.
     func place() -> Place? {
+        if let kept, inLiveResize || kept.y == scrollY { return kept.place }
+        return visiblePlace()
+    }
+
+    private func visiblePlace() -> Place? {
         guard let scroll = enclosingScrollView, let lm = layoutManager, let tc = textContainer,
               !string.isEmpty else { return nil }
         let top = scroll.contentView.bounds.minY + scroll.contentInsets.top
@@ -166,11 +175,13 @@ final class LeafTextView: NSTextView {
         let y = line.minY + textContainerOrigin.y + min(max(p.offset, 0), line.height) - scroll.contentInsets.top
         clip.scroll(to: NSPoint(x: clip.bounds.minX, y: min(max(y, minY), maxY)))
         scroll.reflectScrolledClipView(clip)
+        kept = (p, clip.bounds.minY)
     }
 
     /// The text changed (from any source), `edited` being the new text's range and `delta` the
     /// change in length: count lines again, move or open folds, and widen the column if needed.
     func textChanged(_ edited: NSRange, delta: Int) {
+        kept = nil
         lineStarts = nil
         blocks = nil
         headings = nil
