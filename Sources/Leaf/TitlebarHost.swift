@@ -398,6 +398,8 @@ struct TitlebarHover: ViewModifier {
     /// Every title bar control's size, and its glyphs' size (text stays at the body size).
     static let size = CGSize(width: 34, height: 30)
     static let font = Font.system(size: 15)
+    /// Space either side of a control's text, as on a toolbar's text button.
+    static let textInset: CGFloat = 14
 
     var pressed = false
     @EnvironmentObject private var pointer: TitlebarPointer

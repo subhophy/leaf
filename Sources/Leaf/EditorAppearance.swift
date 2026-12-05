@@ -407,33 +407,21 @@ enum EditorDefaults {
 
 /// Title bar with no backing of its own and no separator line or shadow under it, so the area
 /// under the traffic lights is exactly the editor's background at every transparency.
-/// With `toolbar` false the window's toolbar is taken off (and kept, to put back) so the window
-/// has the title bar of a window without one, like the PDF's own: same height, traffic lights
-/// and title. (Only hiding it keeps the taller bar of the toolbar's style.)
+/// Every Leaf window has a unified toolbar, an empty one where it has no toolbar items (the PDF's
+/// own window, PDF Only), so all title bars have the same height, with room for the title bar
+/// controls (see `TitlebarHover.size`).
 struct TitlebarClear: NSViewRepresentable {
-    var toolbar = true
-
-    func makeCoordinator() -> Stash { Stash() }
     func makeNSView(context: Context) -> NSView { NSView() }
     func updateNSView(_ v: NSView, context: Context) {
-        let toolbar = self.toolbar, stash = context.coordinator
         DispatchQueue.main.async {
             guard let w = v.window else { return }
             w.titlebarAppearsTransparent = true
             w.styleMask.insert(.fullSizeContentView)
-            if toolbar, w.toolbar == nil, let t = stash.toolbar {
-                w.toolbar = t
-                stash.toolbar = nil
-            } else if !toolbar, let t = w.toolbar {
-                stash.toolbar = t
-                w.toolbar = nil
-            }
-            // A window that has (or had) a toolbar would draw a line or shadow under it.
-            if w.toolbar != nil || stash.toolbar != nil { w.titlebarSeparatorStyle = .none }
+            if w.toolbar == nil { w.toolbar = NSToolbar() }
+            w.toolbarStyle = .unified
+            w.titlebarSeparatorStyle = .none        // no line or shadow under the toolbar
         }
     }
-
-    final class Stash { var toolbar: NSToolbar? }
 }
 
 /// Dims the panes' content under the title bar, as macOS 26's soft scroll edge does: text and
@@ -518,7 +506,7 @@ struct TitlebarHeight: NSViewRepresentable {
     final class Probe: NSView {
         var report: ((CGFloat) -> Void)?
         private var tokens: [NSObjectProtocol] = []
-        /// The bar also changes without the window resizing: when its toolbar is taken off or put back.
+        /// The bar also changes without the window resizing: when its toolbar changes.
         private var layoutRect: NSKeyValueObservation?
 
         override func viewDidMoveToWindow() {

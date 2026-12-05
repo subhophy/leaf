@@ -40,7 +40,6 @@ struct LeafApp: App {
             ProjectWindow(url: $url)
         }
         .defaultSize(width: 1280, height: 800)
-        .windowToolbarStyle(.unifiedCompact)
         .commands { LeafCommands() }
 
         // A project's PDF in its own window (View ▸ Separate Windows).

@@ -34,8 +34,8 @@ struct ContentView: View {
     private var workspace: some View {
         let look = settings.look
         let layout = settings.prefs.layout
-        // PDF Only looks exactly like the PDF's own window (see `PDFWindow`): no sidebar, no
-        // toolbar, the PDF's name as the title and only the PDF's controls in the title bar. The
+        // PDF Only looks like the PDF's own window (see `PDFWindow`): no sidebar or sidebar
+        // button, the PDF's name as the title and the PDF's controls in the title bar. The
         // sidebar is only kept out meanwhile: leaving PDF Only shows it again if it was shown.
         let pdfOnly = layout == .pdf
         let sidebar = Binding(get: { pdfOnly ? .detailOnly : columns },
@@ -119,7 +119,8 @@ struct ContentView: View {
                 .ignoresSafeArea(.container, edges: .top)
         }
         .transparentToolbar()
-        .background(TitlebarClear(toolbar: !pdfOnly))
+        .toolbar(removing: pdfOnly ? .sidebarToggle : nil)
+        .background(TitlebarClear())
         .background(TitlebarHeight(height: $bar))
         .navigationTitle(pdfOnly ? (store.pdfURL?.lastPathComponent ?? store.root?.lastPathComponent ?? "PDF")
                                  : (store.selection?.lastPathComponent ?? store.root?.lastPathComponent ?? "Leaf"))
@@ -316,7 +317,7 @@ struct PDFTitlebarControls: View {
                 TitlebarGroup {
                     Text("\(pdf.page) of \(pdf.pageCount)")
                         .font(.body.monospacedDigit())
-                        .padding(.horizontal, 10)
+                        .padding(.horizontal, TitlebarHover.textInset)
                         .frame(minWidth: 72, minHeight: TitlebarHover.size.height)
                 }
             }

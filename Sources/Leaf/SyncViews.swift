@@ -38,7 +38,7 @@ private struct SyncBadgeContent: View {
                 Circle().fill(color).frame(width: 7, height: 7)
                 Text(label).font(.body)
             }
-            .padding(.horizontal, 9)
+            .padding(.horizontal, TitlebarHover.textInset)
         }
         .menuStyle(.button)
         .buttonStyle(.borderless)
