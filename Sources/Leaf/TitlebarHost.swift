@@ -96,7 +96,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             })
             // A divider or the sidebar moved: the panes, and this view with them, moved too.
             // The centrepiece moved: keep clear of it.
-            tokens.append(nc.addObserver(forName: Anchor.centrepieceMoved, object: w, queue: .main) { [weak self] _ in
+            tokens.append(nc.addObserver(forName: .titlebarCentrepieceMoved, object: w, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { if self?.host.isCentrepiece == false { self?.place() } }
             })
             tokens.append(nc.addObserver(forName: NSSplitView.didResizeSubviewsNotification, object: nil,
@@ -206,8 +206,6 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             host.pointerMoved()
         }
 
-        static let centrepieceMoved = Notification.Name("LeafTitlebarCentrepieceMoved")
-
         /// Moves the controls into the title bar view (or here, when there is none) over this
         /// view's trailing end, clear of the centrepiece.
         func place() {
@@ -238,7 +236,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             host.frame = rounded
             host.pointerMoved()                                           // moved under the pointer
             if host.isCentrepiece, let w = window {
-                NotificationCenter.default.post(name: Self.centrepieceMoved, object: w)
+                NotificationCenter.default.post(name: .titlebarCentrepieceMoved, object: w)
             }
         }
     }
@@ -316,6 +314,11 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             DispatchQueue.main.async { [weak self] in self?.anchor?.place() }
         }
     }
+}
+
+extension Notification.Name {
+    /// A window's title bar centrepiece moved (see `TitlebarHost`); the object is the window.
+    static let titlebarCentrepieceMoved = Notification.Name("LeafTitlebarCentrepieceMoved")
 }
 
 /// The views `TitlebarHost` puts into the title bar, whatever their content.
