@@ -409,7 +409,7 @@ enum EditorDefaults {
 /// under the traffic lights is exactly the editor's background at every transparency.
 /// Every Leaf window has a unified toolbar, an empty one where it has no toolbar items (the PDF's
 /// own window, PDF Only), so all title bars have the same height, with room for the title bar
-/// controls (see `TitlebarHover.size`).
+/// controls (see `TitlebarHover.size`). Its buttons are plain, as those controls are.
 struct TitlebarClear: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView { NSView() }
     func updateNSView(_ v: NSView, context: Context) {
@@ -420,6 +420,8 @@ struct TitlebarClear: NSViewRepresentable {
             if w.toolbar == nil { w.toolbar = NSToolbar() }
             w.toolbarStyle = .unified
             w.titlebarSeparatorStyle = .none        // no line or shadow under the toolbar
+            // Plain toolbar buttons (Show Sidebar), like the title bar's own controls: no glass.
+            for item in w.toolbar?.items ?? [] where item.isBordered { item.isBordered = false }
         }
     }
 }

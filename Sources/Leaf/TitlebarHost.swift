@@ -43,6 +43,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         // At their ideal size: the host is sized to fit them, and nothing in a row may be squeezed.
         // When they change size (a page field appears, the sync status changes), place them again.
         v.host.rootView = AnyView(content.fixedSize()
+            .modifier(TitlebarInk())
             .onGeometryChange(for: CGSize.self, of: \.size) { [weak v] _ in
                 DispatchQueue.main.async { v?.place() }
             }
@@ -339,7 +340,7 @@ protocol TitlebarLayer: NSView {
 
 /// A pane's part of the title bar: it moves the window, and carries `content`, the pane's
 /// controls in a row, at its trailing end (see `TitlebarHost`). Every pane's controls share
-/// this spacing and colour.
+/// this spacing (and `TitlebarInk`).
 struct TitlebarStrip<Content: View>: View {
     /// Space between two groups of controls.
     static var spacing: CGFloat { 10 }
@@ -350,7 +351,6 @@ struct TitlebarStrip<Content: View>: View {
     var body: some View {
         TitlebarHost {
             HStack(spacing: Self.spacing) { content }
-                .foregroundStyle(.secondary)
                 .padding(.leading, 8)
                 .padding(.trailing, 10)
         }
@@ -368,6 +368,16 @@ struct TitlebarGroup<Content: View>: View {
     var body: some View {
         HStack(spacing: 0) { content }
             .font(TitlebarHover.font)
+    }
+}
+
+/// The title bar controls' colour: secondary, and dimmed with the title when the window is not
+/// the key window, as the system dims its own title bar.
+struct TitlebarInk: ViewModifier {
+    @Environment(\.controlActiveState) private var state
+
+    func body(content: Content) -> some View {
+        content.foregroundStyle(.secondary).opacity(state == .inactive ? 0.55 : 1)
     }
 }
 
