@@ -399,10 +399,10 @@ struct TitlebarInk: ViewModifier {
     }
 
     /// The tertiary label colour's strength over the label colour's, in the scheme's appearance.
-    private static func fade(_ scheme: ColorScheme) -> Double {
-        var fade = 1.0
+    private static func fade(_ scheme: ColorScheme) -> CGFloat {
+        var fade: CGFloat = 1
         NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
-            func alpha(_ c: NSColor) -> Double { c.usingColorSpace(.sRGB)?.alphaComponent ?? 1 }
+            func alpha(_ c: NSColor) -> CGFloat { c.usingColorSpace(.sRGB)?.alphaComponent ?? 1 }
             fade = alpha(.tertiaryLabelColor) / alpha(.labelColor)
         }
         return fade
