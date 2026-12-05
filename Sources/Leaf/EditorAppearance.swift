@@ -176,6 +176,11 @@ final class LookPrefs: ObservableObject {
         get { number(EditorDefaults.margin) ?? EditorMargin.regular.rawValue }
         set { set(newValue, EditorDefaults.margin) }
     }
+    /// Line numbers in the editor's left margin.
+    var lineNumbers: Bool {
+        get { flag(EditorDefaults.lineNumbers) ?? true }
+        set { set(newValue, EditorDefaults.lineNumbers) }
+    }
     /// What the window shows: editor and PDF side by side, one of them, or each in its own window.
     var layout: PaneLayout {
         get { PaneLayout(rawValue: value(EditorDefaults.layout) as? String ?? "") ?? .split }
@@ -186,6 +191,12 @@ final class LookPrefs: ObservableObject {
     private func number(_ key: String) -> Double? {
         let v = value(key)
         return (v as? NSNumber)?.doubleValue ?? (v as? String).flatMap(Double.init)
+    }
+
+    /// A switch, saved as one or passed as a launch argument (YES / NO).
+    private func flag(_ key: String) -> Bool? {
+        let v = value(key)
+        return (v as? NSNumber)?.boolValue ?? (v as? String).map { ["yes", "true", "1"].contains($0.lowercased()) }
     }
 
     private func value(_ key: String) -> Any? {
@@ -213,7 +224,7 @@ final class LookPrefs: ObservableObject {
     }
 
     private func snapshot() -> [String] {
-        [theme.rawValue, colors.rawValue, background.rawValue, font.rawValue, String(fontSize), String(margin), layout.rawValue]
+        [theme.rawValue, colors.rawValue, background.rawValue, font.rawValue, String(fontSize), String(margin), String(lineNumbers), layout.rawValue]
     }
 
     private func publish() {
@@ -249,6 +260,9 @@ struct LookSettings: DynamicProperty {
     }
     var fontSize: Binding<Double> {
         Binding(get: { prefs.fontSize }, set: { prefs.fontSize = $0 })
+    }
+    var lineNumbers: Binding<Bool> {
+        Binding(get: { prefs.lineNumbers }, set: { prefs.lineNumbers = $0 })
     }
     var margin: Binding<Double> {
         Binding(get: { prefs.margin }, set: { prefs.margin = $0 })
@@ -341,6 +355,7 @@ enum EditorDefaults {
     static let fontSize = "editorFontSize"
     /// The editor's side margins, in points (see `EditorMargin`).
     static let margin = "editorMargin"
+    static let lineNumbers = "editorLineNumbers"
     /// An `EditorBackground`: opaque, frosted, light or clear.
     static let background = "editorBackground"
     /// A `PaneLayout`: split, editor, pdf or windows.
@@ -645,6 +660,7 @@ struct SettingsView: View {
                 Text("\(Int(fontSize)) pt").monospacedDigit().frame(width: 44, alignment: .trailing)
             }
             LookControls.marginPicker(settings)
+            Toggle("Line Numbers", isOn: settings.lineNumbers)
             preview
             Text("Every window uses these unless you change a setting in the window itself (the sliders button in its title bar); then that window keeps its own.")
                 .font(.caption).foregroundStyle(.secondary)

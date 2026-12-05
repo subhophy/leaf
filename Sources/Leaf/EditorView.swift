@@ -58,6 +58,95 @@ final class LeafTextView: NSTextView {
     override func draw(_ dirtyRect: NSRect) {
         if !smoothsFonts { NSGraphicsContext.current?.cgContext.setShouldSmoothFonts(false) }
         super.draw(dirtyRect)
+        drawLineNumbers(in: dirtyRect)
+    }
+
+    // MARK: Margins and line numbers
+
+    /// Space between the text (with its line numbers) and the view's left and right edges.
+    var margin: CGFloat = 28 { didSet { if margin != oldValue { fitInsets() } } }
+    /// The line numbers' colour; nil hides them. Each line of the file gets one number, beside its
+    /// first row, so a line that wraps over several rows is still one line.
+    var lineNumberColor: NSColor? {
+        didSet { if lineNumberColor != oldValue { fitInsets(); needsDisplay = true } }
+    }
+    /// Width of the line numbers' column, the gap after it included.
+    private var gutter: CGFloat = 0
+    /// Where each line of the file starts (UTF-16 offsets); nil after a change, found again when needed.
+    private var lineStarts: [Int]?
+
+    /// The text sits right of the line numbers; the inset on each side is half the space they and
+    /// the margins take, so the text keeps `margin` on its right.
+    override var textContainerOrigin: NSPoint { NSPoint(x: margin + gutter, y: super.textContainerOrigin.y) }
+
+    /// The text changed (from any source): count lines again, and widen the column if needed.
+    func textChanged() {
+        lineStarts = nil
+        // Not while the text storage is still processing the edit: changing the inset relays it out.
+        // Lines below the edit may have moved, and AppKit redraws only the text's own column.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.fitInsets()
+            let v = self.visibleRect
+            self.setNeedsDisplay(NSRect(x: v.minX, y: v.minY, width: self.textContainerOrigin.x, height: v.height))
+        }
+    }
+
+    func fitInsets() {
+        var g: CGFloat = 0
+        if lineNumberColor != nil, let font {
+            let digits = max(2, String(starts().count).count)
+            let w = ("0" as NSString).size(withAttributes: [.font: numberFont(font)]).width
+            g = (CGFloat(digits) * w + font.pointSize).rounded(.up)
+        }
+        let side = margin + g / 2
+        guard g != gutter || textContainerInset.width != side else { return }
+        gutter = g
+        textContainerInset = NSSize(width: side, height: textContainerInset.height)
+    }
+
+    private func numberFont(_ font: NSFont) -> NSFont {
+        NSFont(descriptor: font.fontDescriptor, size: (font.pointSize * 0.85).rounded()) ?? font
+    }
+
+    private func starts() -> [Int] {
+        if let lineStarts { return lineStarts }
+        var s = [0], i = 0
+        for u in string.utf16 { i += 1; if u == 10 { s.append(i) } }
+        lineStarts = s
+        return s
+    }
+
+    private func drawLineNumbers(in rect: NSRect) {
+        guard let color = lineNumberColor, let font, let lm = layoutManager, let tc = textContainer else { return }
+        let starts = starts(), n = (string as NSString).length, origin = textContainerOrigin
+        let nf = numberFont(font)
+        let attrs: [NSAttributedString.Key: Any] = [.font: nf, .foregroundColor: color]
+        // The rows across the whole width: `rect` may cover only the margin, where no text is.
+        let rows = NSRect(x: 0, y: rect.minY - origin.y, width: tc.size.width, height: rect.height)
+        let glyphs = lm.glyphRange(forBoundingRect: rows, in: tc)
+        let chars = lm.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+        // The first line that starts at or before the drawn text.
+        var lo = 0, hi = starts.count - 1
+        while lo < hi { let mid = (lo + hi + 1) / 2; if starts[mid] <= chars.location { lo = mid } else { hi = mid - 1 } }
+        var baseline = font.ascender
+        for i in lo..<starts.count {
+            let s = starts[i]
+            guard s <= NSMaxRange(chars) else { break }
+            var frag: NSRect
+            if s < n {
+                let g = lm.glyphIndexForCharacter(at: s)
+                frag = lm.lineFragmentRect(forGlyphAt: g, effectiveRange: nil)
+                baseline = lm.location(forGlyphAt: g).y
+            } else {
+                frag = lm.extraLineFragmentRect                // the empty last line
+                if frag.isEmpty { break }
+            }
+            let label = String(i + 1) as NSString
+            let size = label.size(withAttributes: attrs)
+            let top = origin.y + frag.minY + baseline - nf.ascender
+            label.draw(at: NSPoint(x: origin.x - font.pointSize - size.width, y: top), withAttributes: attrs)
+        }
     }
 
     /// Edit ▸ Toggle Comment (⌘/): comment out the lines the selection touches (the caret's line
@@ -181,6 +270,7 @@ struct EditorView: NSViewRepresentable {
     var fontSize: CGFloat
     /// Space between the text and the editor's left and right edges; lines wrap within it.
     var margin = CGFloat(EditorMargin.regular.rawValue)
+    var lineNumbers = true
     /// Leave the background to the view behind (a material) instead of painting the theme colour.
     var translucent = false
     var onCommandClick: (Int) -> Void
@@ -227,6 +317,7 @@ struct EditorView: NSViewRepresentable {
         tv.enabledTextCheckingTypes = 0
         if #available(macOS 14.0, *) { tv.inlinePredictionType = .no }
         tv.textContainerInset = NSSize(width: margin, height: 12)     // the title bar's inset is on top of this
+        tv.margin = margin
         // Search: the standard macOS find bar (Edit ▸ Find: ⌘F find, ⌥⌘F find & replace, ⌘G / ⇧⌘G
         // next / previous, ⌘E use selection), with matches highlighted as you type.
         tv.usesFindBar = true
@@ -249,11 +340,14 @@ struct EditorView: NSViewRepresentable {
         context.coordinator.parent = self
         guard let tv = scroll.documentView as? LeafTextView else { return }
         tv.onCommandClick = onCommandClick
-        if tv.textContainerInset.width != margin {      // reflows every line: keep your place
+        let numbers = lineNumbers ? palette.comment : nil
+        if tv.margin != margin || (tv.lineNumberColor == nil) != (numbers == nil) {   // reflows: keep your place
             let place = context.coordinator.place(in: tv, scroll)
-            tv.textContainerInset.width = margin
+            tv.margin = margin
+            tv.lineNumberColor = numbers
             if let place { context.coordinator.restore(place, in: tv, scroll) }
         }
+        tv.lineNumberColor = numbers                     // a new theme
         let c = context.coordinator
         if revision != c.revision || document != c.document {   // another file, or new text (a pull…)
             let sameFile = document == c.document
@@ -296,6 +390,7 @@ struct EditorView: NSViewRepresentable {
         func textStorage(_ storage: NSTextStorage, didProcessEditing mask: NSTextStorageEditActions,
                          range edited: NSRange, changeInLength delta: Int) {
             guard mask.contains(.editedCharacters) else { return }
+            (storage.layoutManagers.first?.firstTextView as? LeafTextView)?.textChanged()
             guard let p = pending else { pending = edited; return }
             // Carry the earlier range across this edit: positions after the replaced text shift by
             // delta, positions inside it collapse to its end.
@@ -366,6 +461,7 @@ struct EditorView: NSViewRepresentable {
             (tv as? LeafTextView)?.smoothsFonts = !p.isDark
             tv.selectedTextAttributes = [.backgroundColor: p.selection]
             tv.font = highlighter.theme.font
+            (tv as? LeafTextView)?.fitInsets()            // the numbers' width follows the font
             tv.typingAttributes = [
                 .font: highlighter.theme.font,
                 .foregroundColor: p.text,

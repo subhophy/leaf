@@ -14,7 +14,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
         Bench.startIfRequested()
     }
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    /// As other Mac apps: closing the last window leaves Leaf running (the Dock icon or File ▸ Open
+    /// brings a window back).
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         Projects.quitting = true             // the windows still open are the ones to reopen next time
         return .terminateNow
@@ -77,6 +79,7 @@ struct ProjectWindow: View {
 struct LeafCommands: Commands {
     @FocusedObject private var store: ProjectStore?
     @Environment(\.openWindow) private var openWindow
+    @ObservedObject private var recent = RecentProjects.shared
     /// The front window's look; the defaults when no project window is in front.
     private var look: LookPrefs { store?.look ?? .defaults }
 
@@ -90,6 +93,13 @@ struct LeafCommands: Commands {
                 .disabled(store?.root == nil)
             Divider()
             Button("Open Project…") { ProjectStore.chooseFolder(from: store) }.keyboardShortcut("o")
+            Menu("Open Recent") {
+                ForEach(recent.urls, id: \.self) { url in
+                    Button(url.lastPathComponent) { Projects.open(url, from: store) }
+                }
+                Divider()
+                Button("Clear Menu") { recent.clear() }.disabled(recent.urls.isEmpty)
+            }
             Button("Open from Overleaf…") { store?.showOverleafPicker = true }
                 .keyboardShortcut("o", modifiers: [.command, .shift])
                 .disabled(store == nil)
@@ -107,6 +117,7 @@ struct LeafCommands: Commands {
             Button("Bigger Text") { look.fontSize += 1 }.keyboardShortcut("+")
             Button("Smaller Text") { look.fontSize -= 1 }.keyboardShortcut("-")
             Button("Actual Size") { look.fontSize = 14 }.keyboardShortcut("0")
+            Toggle("Line Numbers", isOn: Binding(get: { look.lineNumbers }, set: { look.lineNumbers = $0 }))
             Button("Toggle Light/Dark Editor") {
                 look.theme = look.theme == .dark ? .light : .dark
             }

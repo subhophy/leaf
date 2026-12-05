@@ -120,8 +120,7 @@ enum Projects {
         }
         let saved = savedWindows().map { URL(fileURLWithPath: $0) }.filter(isFolder)
         if !saved.isEmpty { return saved }
-        if remembersLast, let last = d.url(forKey: "lastProject"), isFolder(last) { return [last] }
-        return []
+        return RecentProjects.shared.urls.first.map { [$0] } ?? []
     }
 
     // MARK: Bookkeeping
@@ -129,7 +128,7 @@ enum Projects {
     static func didOpen(_ store: ProjectStore, _ url: URL, replacing old: URL?) {
         entries.removeAll { $0.entry.store == nil || $0.entry.store === store }
         entries.append((key(url), Entry(store)))
-        if remembersLast { UserDefaults.standard.set(url, forKey: "lastProject") }
+        if remembersLast { RecentProjects.shared.add(url) }
         persist()
     }
 
@@ -141,5 +140,32 @@ enum Projects {
     private static func persist() {
         guard !scripted, !quitting else { return }
         saveWindows(entries.map(\.key))
+    }
+}
+
+/// File ▸ Open Recent: the projects opened last, newest first (at most 10), that still exist.
+@MainActor
+final class RecentProjects: ObservableObject {
+    static let shared = RecentProjects()
+    private static let key = "recentProjects"
+
+    @Published private(set) var urls: [URL]
+
+    private init() {
+        let d = UserDefaults.standard
+        // Earlier builds kept only the last project.
+        let paths = d.stringArray(forKey: Self.key) ?? d.url(forKey: "lastProject").map { [$0.path] } ?? []
+        urls = paths.map { URL(fileURLWithPath: $0) }.filter {
+            var dir: ObjCBool = false
+            return FileManager.default.fileExists(atPath: $0.path, isDirectory: &dir) && dir.boolValue
+        }
+    }
+
+    func add(_ url: URL) { save(Array(([url] + urls.filter { Projects.key($0) != Projects.key(url) }).prefix(10))) }
+    func clear() { save([]) }
+
+    private func save(_ new: [URL]) {
+        urls = new
+        UserDefaults.standard.set(new.map(\.path), forKey: Self.key)
     }
 }
