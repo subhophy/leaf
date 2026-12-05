@@ -58,7 +58,6 @@ struct WindowHooks: NSViewRepresentable {
             guard let w, w !== window else { return }
             detach()
             window = w
-            w.isRestorable = false                 // Leaf reopens its windows itself, one per project
             store?.window = w
             closeToken = NotificationCenter.default.addObserver(
                 forName: NSWindow.willCloseNotification, object: w, queue: .main) { [weak self] _ in

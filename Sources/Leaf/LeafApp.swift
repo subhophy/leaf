@@ -25,6 +25,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 struct LeafApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
+    init() {
+        // Leaf reopens its windows itself, one per project (see `Projects`), so macOS's own window
+        // restoration is off. Marking each window unrestorable only took effect once it was on
+        // screen: after a force quit, macOS could restore a state with no window at all.
+        UserDefaults.standard.register(defaults: ["ApplePersistenceIgnoreState": true])
+    }
+
     var body: some Scene {
         // One window per project, each with its own store. Opening a project gives it a new window.
         WindowGroup(for: URL.self) { $url in

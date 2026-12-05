@@ -75,7 +75,6 @@ private struct PDFWindowHooks: NSViewRepresentable {
         DispatchQueue.main.async {
             guard let w = v.window, c.window !== w else { return }
             c.window = w
-            w.isRestorable = false                      // Leaf reopens it itself, from the layout
             store.pdfWindow = w
             // Leaf opened the window, or brought it back from the Dock: typing goes on in the
             // editor, with the PDF window in front of it, in view. (AppKit makes a new or
