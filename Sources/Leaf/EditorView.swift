@@ -56,6 +56,24 @@ final class LeafTextView: NSTextView {
     /// thickens strokes), so it doesn't bloom into a soft glow; dark text on light keeps it.
     var smoothsFonts = true { didSet { if smoothsFonts != oldValue { needsDisplay = true } } }
 
+    /// Characters per line before wrapping (0: the view's width). The text column is centred,
+    /// with at least the usual margin on each side; the margins follow the view's width and font.
+    var lineLength = 0 { didSet { if lineLength != oldValue { fitLineLength() } } }
+    static let margin: CGFloat = 28
+
+    func fitLineLength() {
+        let pad = textContainer?.lineFragmentPadding ?? 0
+        let column = CGFloat(lineLength) * (font.map { ("0" as NSString).size(withAttributes: [.font: $0]).width } ?? 0)
+        let side = lineLength > 0 ? max(Self.margin, ((bounds.width - column) / 2 - pad).rounded(.down)) : Self.margin
+        if textContainerInset.width != side { textContainerInset = NSSize(width: side, height: textContainerInset.height) }
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        let widthChanged = newSize.width != frame.width
+        super.setFrameSize(newSize)
+        if widthChanged { fitLineLength() }
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         if !smoothsFonts { NSGraphicsContext.current?.cgContext.setShouldSmoothFonts(false) }
         super.draw(dirtyRect)
@@ -161,6 +179,8 @@ struct EditorView: NSViewRepresentable {
     var palette: EditorPalette
     var font: EditorFontChoice
     var fontSize: CGFloat
+    /// See `LeafTextView.lineLength`.
+    var lineLength = 0
     /// Leave the background to the view behind (a material) instead of painting the theme colour.
     var translucent = false
     var onCommandClick: (Int) -> Void
@@ -206,7 +226,7 @@ struct EditorView: NSViewRepresentable {
         tv.isAutomaticTextCompletionEnabled = false
         tv.enabledTextCheckingTypes = 0
         if #available(macOS 14.0, *) { tv.inlinePredictionType = .no }
-        tv.textContainerInset = NSSize(width: 28, height: 12)     // the title bar's inset is on top of this
+        tv.textContainerInset = NSSize(width: LeafTextView.margin, height: 12)   // the title bar's inset is on top of this
         // Search: the standard macOS find bar (Edit ▸ Find: ⌘F find, ⌥⌘F find & replace, ⌘G / ⇧⌘G
         // next / previous, ⌘E use selection), with matches highlighted as you type.
         tv.usesFindBar = true
@@ -229,6 +249,11 @@ struct EditorView: NSViewRepresentable {
         context.coordinator.parent = self
         guard let tv = scroll.documentView as? LeafTextView else { return }
         tv.onCommandClick = onCommandClick
+        if tv.lineLength != lineLength {                 // reflows every line: keep your place
+            let place = context.coordinator.place(in: tv, scroll)
+            tv.lineLength = lineLength
+            if let place { context.coordinator.restore(place, in: tv, scroll) }
+        }
         let c = context.coordinator
         if revision != c.revision || document != c.document {   // another file, or new text (a pull…)
             let sameFile = document == c.document
@@ -341,6 +366,7 @@ struct EditorView: NSViewRepresentable {
             (tv as? LeafTextView)?.smoothsFonts = !p.isDark
             tv.selectedTextAttributes = [.backgroundColor: p.selection]
             tv.font = highlighter.theme.font
+            (tv as? LeafTextView)?.fitLineLength()        // a character's width depends on the font
             tv.typingAttributes = [
                 .font: highlighter.theme.font,
                 .foregroundColor: p.text,

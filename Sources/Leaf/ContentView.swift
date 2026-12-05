@@ -54,6 +54,7 @@ struct ContentView: View {
                                palette: look.palette,
                                font: settings.prefs.font,
                                fontSize: CGFloat(settings.prefs.fontSize),
+                               lineLength: settings.prefs.lineLength,
                                translucent: look.isClear,
                                onCommandClick: { store.forwardSearch(line: $0) })
                     if !store.issues.isEmpty { IssuesBar() }
@@ -206,6 +207,7 @@ struct TitlebarControls: View {
                 Picker("Font", selection: settings.font) {
                     ForEach(EditorFontChoice.allCases.filter(\.isAvailable)) { Text($0.family).tag($0) }
                 }
+                LookControls.lineLengthPicker(settings)
                 Divider()
                 Button("Show Log") { store.showLog = true }
             } label: {

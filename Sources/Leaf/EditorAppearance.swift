@@ -170,6 +170,12 @@ final class LookPrefs: ObservableObject {
         get { (value(EditorDefaults.fontSize) as? NSNumber)?.doubleValue ?? 14 }
         set { set(min(max(newValue, 10), 24), EditorDefaults.fontSize) }
     }
+    /// How many characters a line of the editor holds before it wraps; 0 = the editor's width.
+    /// Wrapping only, never a line break in the file.
+    var lineLength: Int {
+        get { (value(EditorDefaults.lineLength) as? NSNumber)?.intValue ?? 0 }
+        set { set(max(newValue, 0), EditorDefaults.lineLength) }
+    }
     /// What the window shows: editor and PDF side by side, one of them, or each in its own window.
     var layout: PaneLayout {
         get { PaneLayout(rawValue: value(EditorDefaults.layout) as? String ?? "") ?? .split }
@@ -201,7 +207,7 @@ final class LookPrefs: ObservableObject {
     }
 
     private func snapshot() -> [String] {
-        [theme.rawValue, colors.rawValue, background.rawValue, font.rawValue, String(fontSize), layout.rawValue]
+        [theme.rawValue, colors.rawValue, background.rawValue, font.rawValue, String(fontSize), String(lineLength), layout.rawValue]
     }
 
     private func publish() {
@@ -237,6 +243,9 @@ struct LookSettings: DynamicProperty {
     }
     var fontSize: Binding<Double> {
         Binding(get: { prefs.fontSize }, set: { prefs.fontSize = $0 })
+    }
+    var lineLength: Binding<Int> {
+        Binding(get: { prefs.lineLength }, set: { prefs.lineLength = $0 })
     }
     var look: Look {
         Look(theme: prefs.theme, colors: prefs.colors, background: prefs.background, scheme: scheme,
@@ -310,6 +319,8 @@ enum EditorDefaults {
     static let colors = "editorColors"
     static let font = "editorFont"
     static let fontSize = "editorFontSize"
+    /// Characters per editor line before wrapping; 0 = the editor's width.
+    static let lineLength = "editorLineLength"
     /// An `EditorBackground`: opaque, frosted, light or clear.
     static let background = "editorBackground"
     /// A `PaneLayout`: split, editor, pdf or windows.
@@ -613,6 +624,7 @@ struct SettingsView: View {
                 Slider(value: $fontSize, in: 10...24, step: 1) { Text("Size") }
                 Text("\(Int(fontSize)) pt").monospacedDigit().frame(width: 44, alignment: .trailing)
             }
+            LookControls.lineLengthPicker(settings)
             preview
             Text("Every window uses these unless you change a setting in the window itself (the sliders button in its title bar); then that window keeps its own.")
                 .font(.caption).foregroundStyle(.secondary)
@@ -639,6 +651,15 @@ enum LookControls {
     @ViewBuilder static func colorsPicker(_ settings: LookSettings) -> some View {
         Picker("Colors", selection: settings.colors) {
             ForEach(EditorColors.allCases) { Text($0.label).tag($0) }
+        }
+    }
+
+    /// Where editor lines wrap: at the editor's width, or after a number of characters, with the
+    /// text column centred in the editor.
+    static func lineLengthPicker(_ settings: LookSettings) -> some View {
+        Picker("Line Length", selection: settings.lineLength) {
+            Text("Fit to Editor").tag(0)
+            ForEach([60, 72, 80, 100, 120], id: \.self) { Text("\($0) Characters").tag($0) }
         }
     }
 
