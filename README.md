@@ -40,7 +40,8 @@
   lands beside your main `.tex` (never replacing a file of yours, never sent to Overleaf), and File ▸ Export
   PDF… saves it anywhere.
 - **Native and minimal.** AppKit editing with LaTeX and BibTeX highlighting, the standard find bar, and a PDF preview
-  that keeps your page and zoom across rebuilds.
+  that keeps your page and zoom across rebuilds. One quiet title bar holds everything: a switch between editor,
+  split and PDF in the middle, and the PDF's zoom, page and typeset button on the right.
 - **Your look.** Light or dark; opaque, frosted or see‑through windows; seven color schemes and a choice of
   fonts and margins. Optional reading aids: quiet line numbers, space between paragraphs, a line above each
   section and guides beside nested environments. Fold an environment or section out of sight by clicking
@@ -147,6 +148,7 @@ it becomes an ordinary file again.
 | ⌥⌘P | Present the PDF full screen: ← → turn pages, Esc ends |
 | ⌘‑click | Jump between source and PDF |
 | ⌘F · ⌘/ | Find & replace · comment lines |
+| ⌥⌘← ⌥⌘→ · ⇧⌥⌘→ | Fold · unfold the environment or section at the caret · unfold all |
 | ⇧⌘S | Sync now |
 | ⌘+ ⌘− ⌘0 · ⌥⌘T | Text size · light/dark for this window |
 | ⌥⌘1 – ⌥⌘4 | Editor and PDF · editor · PDF · separate windows |
@@ -178,7 +180,7 @@ let more of the desktop through, so they look best over a calm wallpaper in the 
 |---|---|
 | App, windows, menus | `LeafApp.swift`, `Projects.swift`, `WindowHooks.swift`, `ContentView.swift`, `TitlebarHost.swift`, `SplitPane.swift`, `Bench.swift` |
 | Look and colors | `EditorAppearance.swift`, `ColorSchemes.swift`, `Contrast.swift` |
-| Editor | `EditorView.swift`, `SyntaxHighlighter.swift` |
+| Editor | `EditorView.swift`, `Folds.swift`, `SyntaxHighlighter.swift` |
 | Typesetting, PDF | `Compiler.swift`, `PDFPreview.swift`, `PDFWindow.swift`, `Shell.swift` |
 | Source ⇄ PDF | `SyncTeX.swift`, `LayoutAlign.swift`, `LayoutPage.swift`, `PDFStreamOrder.swift` (benchmark: `scripts/syncbench`) |
 | Project state | `ProjectStore.swift`, `FileNode.swift` |
