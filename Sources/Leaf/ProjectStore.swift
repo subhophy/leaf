@@ -32,6 +32,10 @@ final class ProjectStore: ObservableObject {
     @Published var showConflicts = false
 
     let sync = SyncEngine()
+    /// The PDF beside the editor, and the PDF in its own window (Separate Windows).
+    let panePDF = PDFControls(), windowPDF = PDFControls()
+    /// The PDF this window's layout shows, for the View menu's zoom.
+    var shownPDF: PDFControls { look.layout == .windows ? windowPDF : panePDF }
     /// This window's look (theme, colors, background, font), kept with the project.
     let look = LookPrefs()
 

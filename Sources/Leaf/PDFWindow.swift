@@ -2,8 +2,9 @@ import AppKit
 import SwiftUI
 
 /// The PDF in a window of its own, for the Separate Windows layout: the project's PDF on the same
-/// background and look as its editor window, under a plain title bar. ⌘-click jumps to the source
-/// in the editor window, and the menus act on the project from here too. Closing this window keeps
+/// background and look as its editor window, with the same title bar controls as the PDF beside
+/// the editor. ⌘-click jumps to the source in the editor window, and the menus act on the project
+/// from here too. Closing this window keeps
 /// the layout: typesetting (⌘B) or choosing Separate Windows again brings it back. Closing the
 /// project window closes this one.
 struct PDFWindow: View {
@@ -34,7 +35,7 @@ private struct PDFWindowContent: View {
     var body: some View {
         let look = settings.look
         PDFPreview(url: store.pdfURL, revision: store.pdfRevision, highlight: store.pdfHighlight,
-                   underTitlebar: true,
+                   controls: store.windowPDF,
                    onCommandClick: { store.inverseSearch(pageIndex: $0, x: $1, y: $2); store.focus() })
             .padding(.bottom, 6)
             .overlay {
@@ -42,12 +43,9 @@ private struct PDFWindowContent: View {
             }
             .ignoresSafeArea(.container, edges: .top)
             .modifier(TitlebarFade())
-            // The title bar moves the window, as the editor's does.
+            // The same title bar controls as the PDF beside the editor.
             .overlay(alignment: .top) {
-                Color.clear
-                    .frame(height: max(bar, 28))
-                    .background(TitlebarDragArea())
-                    .ignoresSafeArea(.container, edges: .top)
+                TitlebarStrip(height: bar) { PDFTitlebarControls(pdf: store.windowPDF).environmentObject(store) }
             }
             .background { PaneBackground(look: look).ignoresSafeArea() }
             .frame(minWidth: 360, minHeight: 400)

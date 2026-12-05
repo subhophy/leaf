@@ -273,6 +273,22 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
     }
 }
 
+/// A pane's part of the title bar: it moves the window, and carries `content`, the pane's
+/// controls, at its trailing end (see `TitlebarHost`).
+struct TitlebarStrip<Content: View>: View {
+    /// The title bar's height, toolbar included (see `TitlebarHeight`).
+    let height: CGFloat
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        TitlebarHost { content }
+            .frame(maxWidth: .infinity)
+            .frame(height: max(height, 28))
+            .background(TitlebarDragArea())
+            .ignoresSafeArea(.container, edges: .top)
+    }
+}
+
 /// The title bar's buttons: a rounded highlight under the pointer and while pressed, as the
 /// system's title bar buttons have, so a click shows at once.
 struct TitlebarButtonStyle: ButtonStyle {

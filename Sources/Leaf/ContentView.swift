@@ -35,7 +35,7 @@ struct ContentView: View {
         let look = settings.look
         let layout = settings.prefs.layout
         // PDF Only looks exactly like the PDF's own window (see `PDFWindow`): no sidebar, no
-        // toolbar, the PDF's name as the title and a plain title bar with no controls. The
+        // toolbar, the PDF's name as the title and only the PDF's controls in the title bar. The
         // sidebar is only kept out meanwhile: leaving PDF Only shows it again if it was shown.
         let pdfOnly = layout == .pdf
         let sidebar = Binding(get: { pdfOnly ? .detailOnly : columns },
@@ -63,15 +63,21 @@ struct ContentView: View {
                 // so the title and controls stay clear.
                 .ignoresSafeArea(.container, edges: .top)
                 .modifier(TitlebarFade())
-                // The editor's side of the title bar: it moves the window, and carries the sync
-                // status, the settings menu and Typeset, plain, with no glass behind them.
-                .overlay(alignment: .top) { if layout != .pdf { titlebar } }
+                // The editor's side of the title bar: the sync status, the settings menu and
+                // Typeset, plain, with no glass behind them.
+                .overlay(alignment: .top) {
+                    if layout != .pdf {
+                        TitlebarStrip(height: bar) {
+                            TitlebarControls(settings: settings, showSyncSettings: $showSyncSettings)
+                                .environmentObject(store)
+                        }
+                    }
+                }
                 .environmentObject(store)       // each pane is its own hosting view
             } right: {
-                // Beside the editor there is no title bar on this side: the pages run to the
-                // window's top edge. Shown alone, the PDF takes the title bar and its controls.
+                // The PDF's side of the title bar, over pages that scroll under it as the text does.
                 PDFPreview(url: store.pdfURL, revision: store.pdfRevision, highlight: store.pdfHighlight,
-                           underTitlebar: layout == .pdf,
+                           controls: store.panePDF,
                            onCommandClick: { store.inverseSearch(pageIndex: $0, x: $1, y: $2) })
                     // Keep pages off the window's bottom edge: there the system draws a light rim
                     // that shows on the frosted surface but not on white paper, which made the edge
@@ -93,8 +99,10 @@ struct ContentView: View {
                     }
                     .animation(.easeInOut(duration: 0.2), value: store.statusMessage)
                     .ignoresSafeArea(.container, edges: .top)
-                    .modifier(TitlebarFade(enabled: layout == .pdf))
-                    .overlay(alignment: .top) { if layout == .pdf { plainTitlebar } }
+                    .modifier(TitlebarFade())
+                    .overlay(alignment: .top) {
+                        TitlebarStrip(height: bar) { PDFTitlebarControls(pdf: store.panePDF).environmentObject(store) }
+                    }
                     .environmentObject(store)
             }
             .ignoresSafeArea(.container, edges: .top)
@@ -128,27 +136,6 @@ struct ContentView: View {
         }
         .sheet(isPresented: $store.showLog) { LogView(log: store.log) }
         .sheet(isPresented: $store.showConflicts) { ConflictSheet(sync: store.sync).environmentObject(store) }
-    }
-
-    /// The title bar in PDF Only, as on the PDF's own window: it moves the window, nothing more.
-    private var plainTitlebar: some View {
-        Color.clear
-            .frame(height: max(bar, 28))
-            .background(TitlebarDragArea())
-            .ignoresSafeArea(.container, edges: .top)
-    }
-
-    /// The title bar's controls, over the editor. They live in the
-    /// window's title bar view itself (see `TitlebarHost`), so every click reaches them at once.
-    private var titlebar: some View {
-        TitlebarHost {
-            TitlebarControls(settings: settings, showSyncSettings: $showSyncSettings)
-                .environmentObject(store)
-        }
-        .frame(maxWidth: .infinity)
-        .frame(height: max(bar, 28))
-        .background(TitlebarDragArea())
-        .ignoresSafeArea(.container, edges: .top)
     }
 }
 
@@ -194,8 +181,8 @@ struct LayoutItems: View {
 }
 
 /// The controls on the editor's side of the title bar: sync status, the window's settings menu
-/// and Typeset, as plain icons on the bar itself (no toolbar glass), so the PDF side keeps no
-/// title bar at all. The settings menu changes this window's look only (see `LookPrefs`).
+/// and Typeset, as plain icons on the bar itself (no toolbar glass). The settings menu changes
+/// this window's look only (see `LookPrefs`).
 struct TitlebarControls: View {
     @EnvironmentObject var store: ProjectStore
     var settings: LookSettings
@@ -247,6 +234,36 @@ struct TitlebarControls: View {
         .foregroundStyle(.secondary)
         .padding(.leading, 8)
         .padding(.trailing, 10)
+    }
+}
+
+/// The controls on the PDF's side of the title bar (in the project window and in the PDF's own
+/// window): zoom out and in, the page in view, and Export PDF.
+struct PDFTitlebarControls: View {
+    @EnvironmentObject var store: ProjectStore
+    @ObservedObject var pdf: PDFControls
+
+    var body: some View {
+        HStack(spacing: 4) {
+            button("minus.magnifyingglass", "Zoom Out (⌥⌘−)") { pdf.zoom(in: false) }
+            button("plus.magnifyingglass", "Zoom In (⌥⌘+)") { pdf.zoom(in: true) }
+            Text(pdf.pageCount > 0 ? "\(pdf.page) of \(pdf.pageCount)" : "")
+                .monospacedDigit()
+                .frame(minWidth: 64)
+            button(PDFTitlebarControls.exportSymbol, "Export PDF… (⇧⌘E)") { store.exportPDF() }
+        }
+        .disabled(store.pdfURL == nil)
+        .foregroundStyle(.secondary)
+        .padding(.leading, 8)
+        .padding(.trailing, 10)
+    }
+
+    static let exportSymbol = "arrow.down.doc"
+
+    private func button(_ symbol: String, _ help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: symbol).frame(width: 28, height: 24) }
+            .buttonStyle(TitlebarButtonStyle())
+            .help(help)
     }
 }
 

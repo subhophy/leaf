@@ -373,12 +373,7 @@ struct TitlebarClear: NSViewRepresentable {
 struct TitlebarFade: ViewModifier {
     /// How much of the content shows under the controls.
     static let underBar = 0.22
-    /// Off where no title bar lies over the content (the PDF beside the editor); switching it
-    /// keeps the content's identity, so nothing is rebuilt.
-    var enabled = true
     @State private var bar: CGFloat = 0
-
-    init(enabled: Bool = true) { self.enabled = enabled }
 
     func body(content: Content) -> some View {
         content
@@ -388,7 +383,7 @@ struct TitlebarFade: ViewModifier {
                                            .init(color: .black.opacity(Self.underBar), location: 0.8),
                                            .init(color: .black, location: 1)],
                                    startPoint: .top, endPoint: .bottom)
-                        .frame(height: enabled ? bar : 0)
+                        .frame(height: bar)
                     Color.black
                 }
                 .ignoresSafeArea()
@@ -404,10 +399,9 @@ extension NSScrollView {
     /// so it holds for any window size, full screen, page size or zoom; call it on every layout.
     /// A view resting at the top stays at the top. (AppKit's automatic insets don't apply here:
     /// the panes run under a see-through title bar.)
-    /// With `underBar` false (the PDF beside the editor, which has no title bar) there is no inset.
-    func fitUnderTitlebar(_ area: NSView, underBar: Bool = true) {
+    func fitUnderTitlebar(_ area: NSView) {
         guard let w = area.window else { return }
-        let covered = underBar ? max(0, area.convert(area.bounds, to: nil).maxY - w.contentLayoutRect.maxY) : 0
+        let covered = max(0, area.convert(area.bounds, to: nil).maxY - w.contentLayoutRect.maxY)
         guard automaticallyAdjustsContentInsets || abs(contentInsets.top - covered) > 0.5 else { return }
         let wasAtTop = isAtTop
         automaticallyAdjustsContentInsets = false

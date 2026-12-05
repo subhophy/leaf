@@ -89,7 +89,7 @@ struct LeafCommands: Commands {
             Button("Put on Overleaf…") { store?.putOnOverleaf() }
                 .disabled(!(store?.canPutOnOverleaf ?? false))
             Divider()
-            Button("Export PDF…") { store?.exportPDF() }
+            Button("Export PDF…", systemImage: PDFTitlebarControls.exportSymbol) { store?.exportPDF() }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
                 .disabled(store?.typesetPDF == nil)
         }
@@ -104,6 +104,17 @@ struct LeafCommands: Commands {
                 look.theme = look.theme == .dark ? .light : .dark
             }
             .keyboardShortcut("t", modifiers: [.command, .option])
+            Divider()
+            // The PDF's zoom; ⌘+ and ⌘− size the editor's text.
+            Button("Zoom In PDF", systemImage: "plus.magnifyingglass") { store?.shownPDF.zoom(in: true) }
+                .keyboardShortcut("+", modifiers: [.command, .option])
+                .disabled(store?.pdfURL == nil)
+            Button("Zoom Out PDF", systemImage: "minus.magnifyingglass") { store?.shownPDF.zoom(in: false) }
+                .keyboardShortcut("-", modifiers: [.command, .option])
+                .disabled(store?.pdfURL == nil)
+            Button("Fit PDF to Width", systemImage: "arrow.left.and.right") { store?.shownPDF.fitToWidth() }
+                .keyboardShortcut("0", modifiers: [.command, .option])
+                .disabled(store?.pdfURL == nil)
             Divider()
             LayoutItems(store: store, look: look)
             Divider()

@@ -140,7 +140,7 @@ it becomes an ordinary file again.
 | ⌘N / ⌥⌘N | New project / new file |
 | ⌘O / ⇧⌘O | Open a folder / open from Overleaf |
 | ⌘B · ⇧⌘L | Typeset · show the LaTeX log |
-| ⇧⌘E | Export the PDF |
+| ⇧⌘E · ⌥⌘+ ⌥⌘− ⌥⌘0 | Export the PDF · zoom the PDF in, out, to the width |
 | ⌘‑click | Jump between source and PDF |
 | ⌘F · ⌘/ | Find & replace · comment lines |
 | ⇧⌘S | Sync now |

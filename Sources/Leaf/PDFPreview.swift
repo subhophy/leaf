@@ -6,9 +6,6 @@ final class LeafPDFView: PDFView {
     /// (page index, x, y) with x, y in SyncTeX convention:
     /// points from the page's TOP-left corner.
     var onCommandClick: ((Int, Double, Double) -> Void)?
-    /// A title bar lies over this view (PDF only, or the PDF's own window); otherwise the pages
-    /// run to the window's top edge.
-    var underTitlebar = false { didSet { if underTitlebar != oldValue { needsLayout = true } } }
 
     override func mouseDown(with event: NSEvent) {
         let wantsSync = event.modifierFlags.contains(.command) || event.clickCount == 2
@@ -42,15 +39,30 @@ final class LeafPDFView: PDFView {
         }
         guard window != nil else { return }
         gestureWatcher = NSEvent.addLocalMonitorForEvents(matching: [.magnify, .smartMagnify]) { [weak self] e in
-            if let self, self.autoScales, e.window === self.window, !self.isHiddenOrHasHiddenAncestor,
+            if let self, e.window === self.window, !self.isHiddenOrHasHiddenAncestor,
                self.visibleRect.contains(self.convert(e.locationInWindow, from: nil)) {
-                let s = self.scaleFactor
-                self.autoScales = false
-                self.scaleFactor = s
+                self.leaveFitToWidth()
             }
             return e                                   // PDFKit still handles the gesture itself
         }
     }
+
+    /// Keep the current scale, but no longer refit it to the width.
+    private func leaveFitToWidth() {
+        guard autoScales else { return }
+        let s = scaleFactor
+        autoScales = false
+        scaleFactor = s
+    }
+
+    /// Zoom In and Zoom Out: PDFKit's own steps, leaving fit-to-width as a pinch does.
+    func zoom(in bigger: Bool) {
+        leaveFitToWidth()
+        if bigger { zoomIn(nil) } else { zoomOut(nil) }
+    }
+
+    /// Back to the page fitted to the width, as a new PDF opens.
+    func fitToWidth() { keepingTop { autoScales = true } }
 
     deinit { if let gestureWatcher { NSEvent.removeMonitor(gestureWatcher) } }
 
@@ -68,7 +80,7 @@ final class LeafPDFView: PDFView {
         if holdingTop { scrollToTop() }
     }
 
-    func fitUnderTitlebar() { scrollView?.fitUnderTitlebar(self, underBar: underTitlebar) }
+    func fitUnderTitlebar() { scrollView?.fitUnderTitlebar(self) }
     func scrollToTop() { scrollView?.scrollToTop() }
 
     // MARK: Reading position
@@ -123,8 +135,8 @@ struct PDFPreview: NSViewRepresentable {
     let url: URL?
     let revision: Int
     var highlight: SyncTeXTarget?
-    /// See `LeafPDFView.underTitlebar`.
-    var underTitlebar = false
+    /// The title bar's zoom buttons and page counter for this view.
+    let controls: PDFControls
     var onCommandClick: (Int, Double, Double) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -135,12 +147,12 @@ struct PDFPreview: NSViewRepresentable {
         v.displayMode = .singlePageContinuous
         v.displaysPageBreaks = true
         v.backgroundColor = .clear          // the window's pane background shows around the pages
+        controls.view = v
         return v
     }
 
     func updateNSView(_ v: LeafPDFView, context: Context) {
         v.onCommandClick = onCommandClick
-        v.underTitlebar = underTitlebar
         reloadIfNeeded(v, context.coordinator)
         // PDFKit's own scroll view paints a grey backdrop even with a clear backgroundColor;
         // turn it off so the window's pane background shows around the pages.
@@ -224,4 +236,37 @@ struct PDFPreview: NSViewRepresentable {
         var shownHighlight: UUID?
         var marks: [PDFAnnotation] = []
     }
+}
+
+/// What the title bar and the View menu show and do for one PDF view: the page in view and the
+/// page count, and the zoom.
+@MainActor
+final class PDFControls: ObservableObject {
+    @Published private(set) var page = 0
+    @Published private(set) var pageCount = 0
+    private var tokens: [NSObjectProtocol] = []
+
+    weak var view: LeafPDFView? {
+        didSet {
+            tokens.forEach(NotificationCenter.default.removeObserver)
+            guard let view else { tokens = []; return }
+            let nc = NotificationCenter.default
+            tokens = [Notification.Name.PDFViewPageChanged, .PDFViewDocumentChanged].map { name in
+                nc.addObserver(forName: name, object: view, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.refresh() }
+                }
+            }
+        }
+    }
+
+    func zoom(in bigger: Bool) { view?.zoom(in: bigger) }
+    func fitToWidth() { view?.fitToWidth() }
+
+    private func refresh() {
+        let doc = view?.document
+        pageCount = doc?.pageCount ?? 0
+        page = view?.currentPage.flatMap { doc?.index(for: $0) }.map { $0 + 1 } ?? 0
+    }
+
+    deinit { tokens.forEach(NotificationCenter.default.removeObserver) }
 }
