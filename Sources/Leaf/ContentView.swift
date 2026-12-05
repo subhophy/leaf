@@ -252,15 +252,20 @@ struct LayoutSwitcher: View {
 struct LayoutGlyph: View {
     let layout: PaneLayout
 
+    /// One sheet's size, and the stroke of its border; the split glyph is two sheets sharing a
+    /// side, so each half keeps the same room around its contents as a single sheet.
+    private static let sheetSize = CGSize(width: 17, height: 15), stroke: CGFloat = 1.3
+
     var body: some View {
         let sheet = RoundedRectangle(cornerRadius: 3.5, style: .continuous)
         HStack(spacing: 0) {
             if layout != .pdf { braces.frame(maxWidth: .infinity) }
-            if layout == .split { Rectangle().frame(width: 1.3) }
+            if layout == .split { Rectangle().frame(width: Self.stroke) }
             if layout != .editor { lines.frame(maxWidth: .infinity) }
         }
-        .frame(width: layout == .split ? 24 : 17, height: 15)
-        .overlay { sheet.strokeBorder(lineWidth: 1.3) }
+        .frame(width: layout == .split ? 2 * Self.sheetSize.width - Self.stroke : Self.sheetSize.width,
+               height: Self.sheetSize.height)
+        .overlay { sheet.strokeBorder(lineWidth: Self.stroke) }
         .clipShape(sheet)
         .accessibilityLabel(layout.label)
     }
@@ -271,7 +276,7 @@ struct LayoutGlyph: View {
 
     private var lines: some View {
         VStack(alignment: .leading, spacing: 2) {
-            ForEach(0..<3) { Capsule().frame(width: $0 == 2 ? 4.5 : 7, height: 1.3) }
+            ForEach(0..<3) { Capsule().frame(width: $0 == 2 ? 4.5 : 7, height: Self.stroke) }
         }
     }
 }
