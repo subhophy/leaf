@@ -40,13 +40,11 @@
   lands beside your main `.tex` (never replacing a file of yours, never sent to Overleaf), and File ▸ Export
   PDF… saves it anywhere.
 - **Native and minimal.** AppKit editing with LaTeX and BibTeX highlighting, the standard find bar, and a PDF preview
-  that keeps your page and zoom across rebuilds. One quiet title bar holds everything: a switch between editor,
-  split and PDF in the middle, and the PDF's zoom, page and typeset button on the right.
+  that keeps your page and zoom across rebuilds, all from one quiet title bar.
 - **Your look.** Light or dark; opaque, frosted or see‑through windows; seven color schemes and a choice of
   fonts and margins. Optional reading aids: quiet line numbers, space between paragraphs, a line above each
-  section and guides beside nested environments. Fold an environment or section out of sight by clicking
-  its guide or the arrow beside its heading (or Edit ▸ Fold, ⌥⌘←); the file itself never changes.
-  Each project window can have its own look.
+  section and guides beside nested environments; click a guide to fold it. Each project window can have its
+  own look.
 - **One window per project**, each with its own editor, PDF and sync. Leaf reopens them next time.
 - **Private.** No account, no telemetry. For Overleaf, only the session cookie is kept, in your Keychain.
 
