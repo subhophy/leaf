@@ -35,7 +35,8 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
     func updateNSView(_ v: Anchor, context: Context) {
         let host = v.host
         host.isCentrepiece = centrepiece
-        v.host.rootView = AnyView(content
+        // At their ideal size: the host is sized to fit them, and nothing in a row may be squeezed.
+        v.host.rootView = AnyView(content.fixedSize()
             .environmentObject(host.pointer)
             .coordinateSpace(.named(TitlebarCells.space))
             .onPreferenceChange(TitlebarCells.self) { [weak host] cells in MainActor.assumeIsolated { host?.cells = cells } })
