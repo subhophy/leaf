@@ -18,7 +18,19 @@ private struct SyncBadgeContent: View {
     var onResolve: () -> Void
     var onPutOnOverleaf: (() -> Void)?
 
+    /// The dot sits beside the menu, not in its label: a menu's label shows only text and images.
+    /// The whole badge is one control: a click on the dot opens the menu too (see `TitlebarHost`).
     var body: some View {
+        HStack(spacing: 6) {
+            Circle().fill(color).frame(width: 7, height: 7)
+            menu
+        }
+        .padding(.horizontal, TitlebarHover.textInset)
+        .modifier(TitlebarHover())
+        .help(help)
+    }
+
+    private var menu: some View {
         Menu {
             Button("Sync Now") { Task { await sync.sync() } }
                 .disabled(sync.state == .notConfigured)
@@ -34,18 +46,12 @@ private struct SyncBadgeContent: View {
             }
             ForEach(sync.notes, id: \.self) { Text($0) }
         } label: {
-            HStack(spacing: 6) {
-                Circle().fill(color).frame(width: 7, height: 7)
-                Text(label).font(.body)
-            }
-            .padding(.horizontal, TitlebarHover.textInset)
+            Text(label).font(.body)
         }
         .menuStyle(.button)
         .buttonStyle(.borderless)
         .menuIndicator(.hidden)
         .fixedSize()
-        .modifier(TitlebarHover())
-        .help(help)
     }
 
     private var label: String {

@@ -119,8 +119,7 @@ struct ContentView: View {
         }
         .transparentToolbar()
         // The sidebar button: Leaf's own, plain like the other title bar controls (the system's
-        // has Liquid Glass), and none in PDF Only.
-        .toolbar(removing: .sidebarToggle)
+        // has Liquid Glass, and is taken off in `FileSidebar`), and none in PDF Only.
         .toolbar { if !pdfOnly { SidebarButton(columns: $columns) } }
         .background(TitlebarClear())
         .background(TitlebarHeight(height: $bar))
@@ -445,6 +444,7 @@ struct FileSidebar: View {
             }
         }
         .listStyle(.sidebar)
+        .toolbar(removing: .sidebarToggle)          // only works on the sidebar column; see `SidebarButton`
     }
 }
 
