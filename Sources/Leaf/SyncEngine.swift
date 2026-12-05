@@ -202,9 +202,9 @@ final class SyncEngine: ObservableObject {
             state = .error(error.localizedDescription); retryLater(error); return
         }
 
-        let R = await Self.manifest(remoteDir)
-        // A file Overleaf has is the project's, even where Leaf keeps its PDF: compare it as usual.
-        BuildOutputs.release(Set(R.keys), root: root)
+        // Leaf's build output (its PDF) is left out on both sides, whatever Overleaf holds there.
+        let outputs = BuildOutputs.paths(root)
+        let R = await Self.manifest(remoteDir).filter { !outputs.contains($0.key) }
         let L = await Self.manifest(root)
         guard epoch == self.epoch else { return }
         let oldBase = base
@@ -341,8 +341,8 @@ final class SyncEngine: ObservableObject {
 
     /// Files whose content differs from the last sync.
     nonisolated static func pendingCount(_ root: URL, _ base: Snapshot.Manifest) async -> Int {
-        let L = await manifest(root)
-        return Set(L.keys).union(base.keys).filter { L[$0] != base[$0] }.count
+        let L = await manifest(root), outputs = BuildOutputs.paths(root)
+        return Set(L.keys).union(base.keys).filter { L[$0] != base[$0] && !outputs.contains($0) }.count
     }
 
     private var refreshGeneration = 0

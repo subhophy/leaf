@@ -113,9 +113,8 @@ enum Compiler {
 /// Files Leaf itself writes into the project folder: the typeset PDF beside the main .tex, as
 /// other TeX editors keep it. Their paths are listed in `.leaf/outputs.json`.
 ///
-/// Leaf only claims a path that is free, so it never replaces a file of yours. A claimed path is
-/// not one of the project's files: sync neither uploads nor deletes it. If Overleaf ever has a
-/// file at that path, the claim ends and the two are compared like any other file.
+/// They are build output, not the project's files: sync never uploads, downloads or deletes them,
+/// here or on Overleaf, whatever either side holds at that path.
 enum BuildOutputs {
     private static func url(_ root: URL) -> URL { root.appendingPathComponent(".leaf/outputs.json") }
 
@@ -130,25 +129,17 @@ enum BuildOutputs {
         try? JSONEncoder().encode(paths.sorted()).write(to: url(root), options: .atomic)
     }
 
-    /// Copy `source` to `rel` in `root`, unless `rel` holds a file that isn't Leaf's. Returns
-    /// false when it was left alone. `taken` is true for paths the project already shares with
-    /// Overleaf (even if the file is missing here), which Leaf must not claim either.
-    static func place(_ source: URL, at rel: String, root: URL, taken: Bool) -> Bool {
+    /// Keep `rel` out of sync from now on.
+    static func claim(_ rel: String, root: URL) {
         var claimed = paths(root)
-        let dest = root.appendingPathComponent(rel)
-        if !claimed.contains(rel) {
-            guard !taken, !FileManager.default.fileExists(atPath: dest.path) else { return false }
-            claimed.insert(rel)
-            save(claimed, root)
-        }
-        guard let data = try? Data(contentsOf: source) else { return false }
-        if (try? Data(contentsOf: dest)) == data { return true }
-        return (try? data.write(to: dest, options: .atomic)) != nil
+        if claimed.insert(rel).inserted { save(claimed, root) }
     }
 
-    /// End Leaf's claim on these paths: the files there are now the project's own.
-    static func release(_ rels: Set<String>, root: URL) {
-        let claimed = paths(root)
-        if !claimed.isDisjoint(with: rels) { save(claimed.subtracting(rels), root) }
+    /// Copy `source` to `rel` in `root`, a claimed path.
+    static func place(_ source: URL, at rel: String, root: URL) {
+        claim(rel, root: root)
+        guard let data = try? Data(contentsOf: source) else { return }
+        let dest = root.appendingPathComponent(rel)
+        if (try? Data(contentsOf: dest)) != data { try? data.write(to: dest, options: .atomic) }
     }
 }

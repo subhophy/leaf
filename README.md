@@ -132,8 +132,8 @@ Let $B$ be the file hashes at the last sync, $L$ the local ones and $R$ Overleaf
 So the offline queue is just $\{p : L(p)\neq B(p)\}$, which survives quitting or crashing. Linking a new
 project starts from $B=\varnothing$, so the first sync never deletes. Merges are three‑way (`diff3`) against
 the last synced text; failures back off from 30 s to 30 min; each sync logs one line to `.leaf/sync.log`.
-The PDF Leaf writes beside the main `.tex` is not part of $L$; should Overleaf ever hold a file at that path,
-it becomes an ordinary file again.
+The PDF Leaf writes beside the main `.tex` is build output, not part of $L$ or $R$: it is never uploaded or
+downloaded, whatever Overleaf holds at that path.
 
 ## Shortcuts
 

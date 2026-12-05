@@ -19,7 +19,11 @@ final class ProjectStore: ObservableObject {
     @Published var jumpToLine: Int?
 
     @Published var config = ProjectConfig()
-    @Published private(set) var mainFile: URL?
+    /// The file Typeset runs on. The PDF beside it is Leaf's build output from the moment it is
+    /// chosen, so sync leaves that path alone even before the first typeset.
+    @Published private(set) var mainFile: URL? {
+        didSet { if let root, let copy = pdfCopy, let rel = relativePath(copy) { BuildOutputs.claim(rel, root: root) } }
+    }
     @Published private(set) var pdfURL: URL?
     @Published private(set) var pdfRevision = 0
     @Published private(set) var isCompiling = false
@@ -507,16 +511,10 @@ final class ProjectStore: ObservableObject {
     /// Where the project keeps a copy of the typeset PDF: beside the main .tex.
     private var pdfCopy: URL? { mainFile?.deletingPathExtension().appendingPathExtension("pdf") }
 
-    private var notedOwnPDF: URL?
-
-    /// Keep the copy beside the main .tex up to date. A file of yours already there is left alone.
+    /// Keep the copy beside the main .tex up to date.
     private func keepCopy(of pdf: URL) {
         guard let root, let copy = pdfCopy, let rel = relativePath(copy) else { return }
-        if BuildOutputs.place(pdf, at: rel, root: root, taken: sync.isSynced(rel)) { return }
-        if notedOwnPDF != copy {                                  // say so once, not on every typeset
-            notedOwnPDF = copy
-            flash("“\(rel)” is your own file, so Leaf left it as it is. File ▸ Export PDF… saves the typeset PDF.")
-        }
+        BuildOutputs.place(pdf, at: rel, root: root)
     }
 
     /// View ▸ Present PDF: full screen from the page in view; afterwards the PDF here shows the
