@@ -301,7 +301,8 @@ struct TitlebarControls: View {
 }
 
 /// The controls on the PDF's side of the title bar (in the project window and in the PDF's own
-/// window): zoom out, fit to width and zoom in, the page in view, then Present and Export PDF.
+/// window): zoom out, fit to width and zoom in, the page in view (a field to go to another),
+/// then Present and Export PDF.
 struct PDFTitlebarControls: View {
     @EnvironmentObject var store: ProjectStore
     @ObservedObject var pdf: PDFControls
@@ -313,14 +314,7 @@ struct PDFTitlebarControls: View {
                 button(Self.fitSymbol, "Fit to Width (⌥⌘0)") { pdf.fitToWidth() }
                 button("plus.magnifyingglass", "Zoom In (⌥⌘+)") { pdf.zoom(in: true) }
             }
-            if pdf.pageCount > 0 {
-                TitlebarGroup {
-                    Text("\(pdf.page) of \(pdf.pageCount)")
-                        .font(.body.monospacedDigit())
-                        .padding(.horizontal, TitlebarHover.textInset)
-                        .frame(minWidth: 72, minHeight: TitlebarHover.size.height)
-                }
-            }
+            if pdf.pageCount > 0 { PageField(pdf: pdf) }
             TitlebarGroup {
                 button(Self.presentSymbol, "Present PDF (⌥⌘P)") { store.presentPDF() }
                 button(Self.exportSymbol, "Export PDF… (⇧⌘E)") { store.exportPDF() }
@@ -337,6 +331,41 @@ struct PDFTitlebarControls: View {
         Button(action: action) { Image(systemName: symbol) }
             .buttonStyle(TitlebarButtonStyle())
             .help(help)
+    }
+}
+
+/// The page in view, as in Preview: its number is a field, and typing a number there (Return)
+/// goes to that page; Escape or clicking away puts back the page in view.
+private struct PageField: View {
+    @ObservedObject var pdf: PDFControls
+    @State private var text = ""
+    @FocusState private var editing: Bool
+
+    var body: some View {
+        HStack(spacing: 5) {
+            TextField("Page", text: $text)
+                .labelsHidden()
+                .textFieldStyle(.plain)
+                .multilineTextAlignment(.center)
+                .focused($editing)
+                .frame(width: CGFloat(max(2, String(pdf.pageCount).count)) * 9 + 4)
+                .padding(.vertical, 3)
+                .padding(.horizontal, 6)
+                .background(.primary.opacity(editing ? 0.12 : 0.06), in: RoundedRectangle(cornerRadius: 6))
+                .onSubmit {
+                    if let n = Int(text.trimmingCharacters(in: .whitespaces)) {
+                        pdf.show(pageIndex: min(max(n, 1), pdf.pageCount) - 1)
+                    }
+                    editing = false
+                }
+                .onExitCommand { editing = false }
+                .help("Go to page")
+            Text("of \(pdf.pageCount)")
+        }
+        .font(.body.monospacedDigit())
+        .onAppear { text = "\(pdf.page)" }
+        .onChange(of: pdf.page) { _, p in if !editing { text = "\(p)" } }
+        .onChange(of: editing) { _, on in if !on { text = "\(pdf.page)" } }
     }
 }
 
