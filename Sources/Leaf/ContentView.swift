@@ -166,7 +166,7 @@ struct TitlebarToolbar: ToolbarContent {
         ToolbarItem(placement: .navigation) {
             if let columns {
                 Button { withAnimation { columns.wrappedValue = columns.wrappedValue == .detailOnly ? .all : .detailOnly } } label: {
-                    Image(systemName: "sidebar.left").font(TitlebarHover.wideGlyphFont)
+                    Image(systemName: "sidebar.left").font(TitlebarHover.font)
                 }
                 .help(columns.wrappedValue == .detailOnly ? "Show Sidebar" : "Hide Sidebar")
             } else {
@@ -256,7 +256,7 @@ struct LayoutGlyph: View {
     /// side, so each half keeps the same room around its contents as a single sheet. The shared
     /// side is one point, a touch finer than the border: a line inside the sheet reads heavier
     /// than its outline.
-    private static let k = TitlebarHover.scale
+    private static let k = TitlebarHover.glyphScale
     private static let sheetSize = CGSize(width: (17 * k).rounded(), height: (15 * k).rounded()), stroke = 1.3 * k, divider: CGFloat = 1
 
     var body: some View {

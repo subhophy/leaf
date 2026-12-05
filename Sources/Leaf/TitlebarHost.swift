@@ -418,15 +418,12 @@ struct TitlebarCells: PreferenceKey {
 /// of which takes the click (not only the glyph's pixels; see `TitlebarHost.Host`), lit under
 /// the pointer and when pressed.
 struct TitlebarHover: ViewModifier {
-    /// One scale for everything on the title bar: the controls, their glyphs and text, and the
-    /// view switcher's sheets.
-    static let scale: CGFloat = 1.1
-    /// Every title bar control's size, and its glyphs' size.
-    static let size = CGSize(width: (32 * scale).rounded(), height: (30 * scale).rounded())   // whole points: crisp
-    static let font = Font.system(size: 15 * scale)
-    /// For a glyph much wider than it is tall (the sidebar's): at the same point size it covers
-    /// more area and reads larger than its neighbours, so it is set 5% smaller.
-    static let wideGlyphFont = Font.system(size: 15 * scale * 0.95)
+    /// The title bar's two scales: its controls' (their hover area), and the one size shared by
+    /// every glyph and label on it, the sidebar button's and the view switcher's sheets included.
+    static let scale: CGFloat = 1.1, glyphScale: CGFloat = 1.045
+    /// Every title bar control's size, in whole points so that it lands on the pixel grid.
+    static let size = CGSize(width: (32 * scale).rounded(), height: (30 * scale).rounded())
+    static let font = Font.system(size: 15 * glyphScale)
     /// Space either side of a control's text, as on a toolbar's text button.
     static let textInset: CGFloat = 14 * scale
 
