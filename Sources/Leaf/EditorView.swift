@@ -117,7 +117,7 @@ final class LeafTextView: NSTextView {
             let v = self.visibleRect
             // An environment that opened or closed changes the wash beyond the edited lines.
             self.marginView.setNeedsDisplay(self.marginView.visibleRect)
-            if self.structure != nil, self.structureBlocks() != oldBlocks ?? [] { self.setNeedsDisplay(v) }
+            if self.environmentColors != nil, self.structureBlocks() != oldBlocks ?? [] { self.setNeedsDisplay(v) }
         }
     }
 
@@ -150,12 +150,15 @@ final class LeafTextView: NSTextView {
 
     // MARK: Structure
 
-    /// Colours for showing the document's structure (display only); nil hides it. Each outermost
-    /// environment other than `document` gets a faint wash with a thin bar beside it, and each
-    /// sectioning command a hairline above it (its line is marked `.leafSection`).
-    struct StructureColors: Equatable { let wash, bar, rule: NSColor }
-    var structure: StructureColors? {
-        didSet { if structure != oldValue { blocks = nil; needsDisplay = true; marginView.needsDisplay = true } }
+    /// The environment tint (display only); nil hides it. Each outermost environment other than
+    /// `document` gets a faint wash with a thin bar beside it.
+    struct EnvironmentColors: Equatable { let wash, bar: NSColor }
+    var environmentColors: EnvironmentColors? {
+        didSet { if environmentColors != oldValue { blocks = nil; needsDisplay = true; marginView.needsDisplay = true } }
+    }
+    /// The hairline above each line the highlighter marks `.leafSection` (see `EditorAids.sectionLines`).
+    var sectionRuleColor: NSColor? {
+        didSet { if sectionRuleColor != oldValue { needsDisplay = true } }
     }
     /// The outermost environments, as character ranges from their \begin to their \end.
     private var blocks: [NSRange]?
@@ -201,7 +204,7 @@ final class LeafTextView: NSTextView {
 
     /// The outermost environments on the rows `rect` covers, as their top and bottom.
     private func shownBlocks(in rect: NSRect) -> [(top: CGFloat, bottom: CGFloat)] {
-        guard structure != nil, let shown = shownCharacters(in: rect) else { return [] }
+        guard environmentColors != nil, let shown = shownCharacters(in: rect) else { return [] }
         return structureBlocks()
             .filter { NSIntersectionRange($0, shown).length > 0 || NSLocationInRange(shown.location, $0) }
             .map { (row(of: $0.location).minY, row(of: NSMaxRange($0) - 1).maxY) }
@@ -210,15 +213,15 @@ final class LeafTextView: NSTextView {
     /// Behind the text: the environments' wash, and the rules above sections.
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
-        guard let colors = structure, let tc = textContainer, let storage = textStorage,
-              let shown = shownCharacters(in: rect) else { return }
+        guard let tc = textContainer, let storage = textStorage, let shown = shownCharacters(in: rect) else { return }
         let left = textContainerOrigin.x, width = tc.size.width
-        colors.wash.setFill()
+        environmentColors?.wash.setFill()
         for b in shownBlocks(in: rect) {
             NSBezierPath(roundedRect: NSRect(x: left, y: b.top, width: width, height: b.bottom - b.top),
                          xRadius: 4, yRadius: 4).fill()
         }
-        colors.rule.setFill()
+        guard let rule = sectionRuleColor else { return }
+        rule.setFill()
         let hairline = 1 / max(window?.backingScaleFactor ?? 2, 1)
         storage.enumerateAttribute(.leafSection, in: shown) { v, r, _ in
             guard v != nil else { return }
@@ -232,7 +235,7 @@ final class LeafTextView: NSTextView {
     /// before the text, on the baseline of each line's first row.
     fileprivate func drawMargin(in rect: NSRect) {
         let textLeft = textContainerOrigin.x
-        if let colors = structure {
+        if let colors = environmentColors {
             colors.bar.setFill()
             for b in shownBlocks(in: rect) { NSRect(x: textLeft - 5, y: b.top, width: 2, height: b.bottom - b.top).fill() }
         }
@@ -385,9 +388,7 @@ struct EditorView: NSViewRepresentable {
     var fontSize: CGFloat
     /// Space between the text and the editor's left and right edges; lines wrap within it.
     var margin = CGFloat(EditorMargin.regular.rawValue)
-    var lineNumbers = true
-    /// See `LeafTextView.structure` and `SyntaxHighlighter.structure`.
-    var structure = true
+    var aids: EditorAids = []
     /// Leave the background to the view behind (a material) instead of painting the theme colour.
     var translucent = false
     var onCommandClick: (Int) -> Void
@@ -457,7 +458,7 @@ struct EditorView: NSViewRepresentable {
         context.coordinator.parent = self
         guard let tv = scroll.documentView as? LeafTextView else { return }
         tv.onCommandClick = onCommandClick
-        let numbers = lineNumbers ? palette.comment : nil
+        let numbers = aids.contains(.lineNumbers) ? palette.comment : nil
         if tv.margin != margin || (tv.lineNumberColor == nil) != (numbers == nil) {   // reflows: keep your place
             let place = context.coordinator.place(in: tv, scroll)
             tv.margin = margin
@@ -465,9 +466,9 @@ struct EditorView: NSViewRepresentable {
             if let place { context.coordinator.restore(place, in: tv, scroll) }
         }
         tv.lineNumberColor = numbers                     // a new theme
-        tv.structure = structure ? .init(wash: palette.environment.withAlphaComponent(0.06),
-                                         bar: palette.environment.withAlphaComponent(0.5),
-                                         rule: palette.brace.withAlphaComponent(0.45)) : nil
+        tv.environmentColors = aids.contains(.environmentTint)
+            ? .init(wash: palette.environment.withAlphaComponent(0.06), bar: palette.environment.withAlphaComponent(0.5)) : nil
+        tv.sectionRuleColor = aids.contains(.sectionLines) ? palette.brace.withAlphaComponent(0.45) : nil
         let c = context.coordinator
         if revision != c.revision || document != c.document {   // another file, or new text (a pull…)
             let sameFile = document == c.document
@@ -562,14 +563,14 @@ struct EditorView: NSViewRepresentable {
         /// Re-theme only when theme, font or size actually changed, keeping your place: a new
         /// font size reflows every line, and the same offset would show other text.
         func applyAppearance(to tv: NSTextView, scroll: NSScrollView) {
-            let key = "\(parent.palette.name)|\(parent.font.rawValue)|\(parent.fontSize)|\(parent.translucent)|\(parent.structure)"
+            let key = "\(parent.palette.name)|\(parent.font.rawValue)|\(parent.fontSize)|\(parent.translucent)|\(parent.aids.intersection(SyntaxHighlighter.aids).rawValue)"
             guard key != appliedKey else { return }
             let place = appliedKey.isEmpty ? nil : self.place(in: tv, scroll)
             defer { if let place { restore(place, in: tv, scroll) } }
             appliedKey = key
             let p = parent.palette
             highlighter.theme = .init(palette: p, font: parent.font, size: parent.fontSize)
-            highlighter.structure = parent.structure
+            highlighter.aids = parent.aids
 
             tv.appearance = NSAppearance(named: p.isDark ? .darkAqua : .aqua)
             scroll.appearance = tv.appearance             // overlay scroller contrasts with the background

@@ -10,7 +10,10 @@ struct OverleafProjectsView: View {
     @State private var projects: [OverleafProject] = []
     @State private var query = ""
     @State private var selection: OverleafProject.ID?
-    @AppStorage("overleafParentFolder") private var parentPath = NSHomeDirectory() + "/Overleaf"
+    @AppStorage(Self.folderKey) private var parentPath = Self.defaultFolder
+    /// Where downloaded projects go (also in Settings ▸ General).
+    static let folderKey = "overleafParentFolder"
+    static let defaultFolder = NSHomeDirectory() + "/Overleaf"
 
     private var filtered: [OverleafProject] {
         query.isEmpty ? projects : projects.filter { $0.name.localizedCaseInsensitiveContains(query) }
@@ -24,7 +27,7 @@ struct OverleafProjectsView: View {
             HStack {
                 Text("Saves to \((parentPath as NSString).abbreviatingWithTildeInPath)")
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                Button("Change…") { chooseParent() }.controlSize(.small)
+                Button("Change…") { Self.chooseFolder().map { parentPath = $0 } }.controlSize(.small)
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Open") { openSelected() }
@@ -98,13 +101,13 @@ struct OverleafProjectsView: View {
         }
     }
 
-    private func chooseParent() {
+    static func chooseFolder() -> String? {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
         panel.prompt = "Choose"
-        if panel.runModal() == .OK, let url = panel.url { parentPath = url.path }
+        return panel.runModal() == .OK ? panel.url?.path : nil
     }
 }
 

@@ -176,15 +176,14 @@ final class LookPrefs: ObservableObject {
         get { number(EditorDefaults.margin) ?? EditorMargin.regular.rawValue }
         set { set(newValue, EditorDefaults.margin) }
     }
-    /// Line numbers in the editor's left margin.
-    var lineNumbers: Bool {
-        get { flag(EditorDefaults.lineNumbers) ?? true }
-        set { set(newValue, EditorDefaults.lineNumbers) }
-    }
-    /// Show the document's structure in the editor (display only; see `LeafTextView.structure`).
-    var structure: Bool {
-        get { flag(EditorDefaults.structure) ?? true }
-        set { set(newValue, EditorDefaults.structure) }
+    /// The editor aids that are on; each is its own setting, on unless turned off.
+    var aids: EditorAids {
+        get { EditorAids(EditorAids.items.filter { flag($0.key) ?? true }.map(\.aid)) }
+        set {
+            for item in EditorAids.items where newValue.contains(item.aid) != aids.contains(item.aid) {
+                set(newValue.contains(item.aid), item.key)
+            }
+        }
     }
     /// What the window shows: editor and PDF side by side, one of them, or each in its own window.
     var layout: PaneLayout {
@@ -229,7 +228,7 @@ final class LookPrefs: ObservableObject {
     }
 
     private func snapshot() -> [String] {
-        [theme.rawValue, colors.rawValue, background.rawValue, font.rawValue, String(fontSize), String(margin), String(lineNumbers), String(structure), layout.rawValue]
+        [theme.rawValue, colors.rawValue, background.rawValue, font.rawValue, String(fontSize), String(margin), String(aids.rawValue), layout.rawValue]
     }
 
     private func publish() {
@@ -265,12 +264,6 @@ struct LookSettings: DynamicProperty {
     }
     var fontSize: Binding<Double> {
         Binding(get: { prefs.fontSize }, set: { prefs.fontSize = $0 })
-    }
-    var lineNumbers: Binding<Bool> {
-        Binding(get: { prefs.lineNumbers }, set: { prefs.lineNumbers = $0 })
-    }
-    var structure: Binding<Bool> {
-        Binding(get: { prefs.structure }, set: { prefs.structure = $0 })
     }
     var margin: Binding<Double> {
         Binding(get: { prefs.margin }, set: { prefs.margin = $0 })
@@ -353,6 +346,32 @@ enum EditorMargin: Double, CaseIterable, Identifiable {
     }
 }
 
+/// Display-only aids in the editor, each turned on or off in Settings, the View menu or a
+/// window's own settings menu. None changes the text; the structure aids apply to LaTeX files.
+struct EditorAids: OptionSet, Hashable {
+    let rawValue: Int
+    /// A number beside each line (one per line, however many rows it wraps to).
+    static let lineNumbers = EditorAids(rawValue: 1 << 0)
+    /// A little air after blank lines, so paragraphs stand apart.
+    static let paragraphSpacing = EditorAids(rawValue: 1 << 1)
+    /// Room and a hairline above each \part, \chapter, \section and \subsection.
+    static let sectionLines = EditorAids(rawValue: 1 << 2)
+    /// A faint tint, with a bar beside it, behind each outermost environment.
+    static let environmentTint = EditorAids(rawValue: 1 << 3)
+
+    struct Item: Identifiable {
+        let aid: EditorAids, label: String, key: String
+        var id: String { key }
+    }
+    /// Each aid with its name and its stored setting (also a launch argument, e.g. -editorLineNumbers NO).
+    static let items = [
+        Item(aid: .lineNumbers, label: "Line Numbers", key: "editorLineNumbers"),
+        Item(aid: .paragraphSpacing, label: "Paragraph Spacing", key: "editorParagraphSpacing"),
+        Item(aid: .sectionLines, label: "Section Lines", key: "editorSectionLines"),
+        Item(aid: .environmentTint, label: "Environment Tint", key: "editorEnvironmentTint"),
+    ]
+}
+
 // MARK: - Stored settings
 
 enum EditorDefaults {
@@ -363,8 +382,6 @@ enum EditorDefaults {
     static let fontSize = "editorFontSize"
     /// The editor's side margins, in points (see `EditorMargin`).
     static let margin = "editorMargin"
-    static let lineNumbers = "editorLineNumbers"
-    static let structure = "editorStructure"
     /// An `EditorBackground`: opaque, frosted, light or clear.
     static let background = "editorBackground"
     /// A `PaneLayout`: split, editor, pdf or windows.
@@ -642,41 +659,69 @@ extension View {
     }
 }
 
-/// Settings window (⌘,): the look every window starts with. A window's own settings menu (in its
-/// title bar) changes that window only; what it never changed follows these.
+/// Settings window (⌘,), in the standard tabs: the look every window starts with. A window's own
+/// settings menu (in its title bar) changes that window only; what it never changed follows these.
 struct SettingsView: View {
     private var settings = LookSettings()
     @AppStorage(EditorDefaults.font) private var font = EditorFontChoice.ibmPlexMono.rawValue
     @AppStorage(EditorDefaults.fontSize) private var fontSize = 14.0
+    @AppStorage(OverleafProjectsView.folderKey) private var overleafFolder = OverleafProjectsView.defaultFolder
 
     var body: some View {
-        Form {
-            Picker("Theme", selection: settings.theme) {
-                ForEach(EditorThemeChoice.allCases) { Text($0.label).tag($0) }
-            }
-            LookControls.colorsPicker(settings)
-            LookControls.backgroundPicker(settings, explained: true)
-            Picker("View", selection: settings.layout) {
-                ForEach(PaneLayout.allCases) { Text($0.label).tag($0) }
-            }
-            Picker("Font", selection: $font) {
-                ForEach(EditorFontChoice.allCases.filter(\.isAvailable)) { f in
-                    Text(f.family).font(Font(f.font(size: 13) as CTFont)).tag(f.rawValue)
+        TabView {
+            tab("General", "gearshape") {
+                Picker("View", selection: settings.layout) {
+                    ForEach(PaneLayout.allCases) { Text($0.label).tag($0) }
+                }
+                LabeledContent("Overleaf projects") {
+                    HStack {
+                        Text((overleafFolder as NSString).abbreviatingWithTildeInPath)
+                            .lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+                        Button("Change…") { OverleafProjectsView.chooseFolder().map { overleafFolder = $0 } }
+                    }
                 }
             }
-            HStack {
-                Slider(value: $fontSize, in: 10...24, step: 1) { Text("Size") }
-                Text("\(Int(fontSize)) pt").monospacedDigit().frame(width: 44, alignment: .trailing)
+            tab("Appearance", "paintpalette") {
+                Picker("Theme", selection: settings.theme) {
+                    ForEach(EditorThemeChoice.allCases) { Text($0.label).tag($0) }
+                }
+                LookControls.colorsPicker(settings)
+                LookControls.backgroundPicker(settings, explained: true)
+                Picker("Font", selection: $font) {
+                    ForEach(EditorFontChoice.allCases.filter(\.isAvailable)) { f in
+                        Text(f.family).font(Font(f.font(size: 13) as CTFont)).tag(f.rawValue)
+                    }
+                }
+                HStack {
+                    Slider(value: $fontSize, in: 10...24, step: 1) { Text("Size") }
+                    Text("\(Int(fontSize)) pt").monospacedDigit().frame(width: 44, alignment: .trailing)
+                }
+                preview
             }
-            LookControls.marginPicker(settings)
-            Toggle("Line Numbers", isOn: settings.lineNumbers)
-            Toggle("Show Structure", isOn: settings.structure)
-            preview
+            tab("Editor", "text.alignleft") {
+                LookControls.marginPicker(settings)
+                Section {
+                    LookControls.aidToggles(settings.prefs)
+                } footer: {
+                    Text("Display only: none of these changes the file.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .frame(width: 460)
+    }
+
+    /// One tab: a grouped form, with the note on how windows follow these settings.
+    private func tab<C: View>(_ title: String, _ symbol: String, @ViewBuilder _ content: () -> C) -> some View {
+        Form {
+            content()
             Text("Every window uses these unless you change a setting in the window itself (the sliders button in its title bar); then that window keeps its own.")
                 .font(.caption).foregroundStyle(.secondary)
         }
         .formStyle(.grouped)
-        .frame(width: 460)
+        .scrollDisabled(true)
+        .fixedSize(horizontal: false, vertical: true)
+        .tabItem { Label(title, systemImage: symbol) }
     }
 
     private var preview: some View {
@@ -697,6 +742,16 @@ enum LookControls {
     @ViewBuilder static func colorsPicker(_ settings: LookSettings) -> some View {
         Picker("Colors", selection: settings.colors) {
             ForEach(EditorColors.allCases) { Text($0.label).tag($0) }
+        }
+    }
+
+    /// A switch for each editor aid.
+    static func aidToggles(_ prefs: LookPrefs) -> some View {
+        ForEach(EditorAids.items) { item in
+            Toggle(item.label, isOn: Binding(get: { prefs.aids.contains(item.aid) },
+                                             set: { on in
+                                                 if on { prefs.aids.insert(item.aid) } else { prefs.aids.remove(item.aid) }
+                                             }))
         }
     }
 

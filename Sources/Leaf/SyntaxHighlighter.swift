@@ -100,10 +100,11 @@ final class SyntaxHighlighter {
 
     /// Paragraph style applied to all text (line spacing).
     var paragraphStyle: NSParagraphStyle = .default
-    /// Show the document's structure (display only): a little air after blank lines, and room
-    /// above sectioning commands, which `NSAttributedString.Key.leafSection` marks for the view
-    /// to draw a rule over.
-    var structure = false
+    /// The editor aids drawn by the highlighter, in LaTeX files (display only): a little air after
+    /// blank lines, and room above sectioning commands, which `NSAttributedString.Key.leafSection`
+    /// marks for the view to draw a rule over.
+    static let aids: EditorAids = [.paragraphSpacing, .sectionLines]
+    var aids: EditorAids = []
 
     private static let blankLine = re(#"^[ \t]*\n"#, [.anchorsMatchLines])
     private static let sectionLine = re(#"^[ \t]*\\(?:part|chapter|section|subsection)\*?[\[{].*\n?"#, [.anchorsMatchLines])
@@ -164,15 +165,17 @@ final class SyntaxHighlighter {
             }
         }
         for rule in syntax == .bibtex ? Self.bibtex : Self.latex { paint(rule.regex, rule.group, rule.attributes(theme)) }
-        if structure && syntax == .latex {
-            paint(Self.blankLine, 0, [.paragraphStyle: spaced(after: 0.4)])
-            paint(Self.sectionLine, 0, [.paragraphStyle: spaced(before: 1.0), .leafSection: true])
+        if syntax == .latex {
+            if aids.contains(.paragraphSpacing) { paint(Self.blankLine, 0, [.paragraphStyle: spaced(after: 0.4)]) }
+            if aids.contains(.sectionLines) {
+                paint(Self.sectionLine, 0, [.paragraphStyle: spaced(before: 1.0), .leafSection: true])
+            }
         }
         storage.endEditing()
     }
 }
 
 extension NSAttributedString.Key {
-    /// A sectioning command's line (see `SyntaxHighlighter.structure`).
+    /// A sectioning command's line (see `EditorAids.sectionLines`).
     static let leafSection = NSAttributedString.Key("LeafSection")
 }
