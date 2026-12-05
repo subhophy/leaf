@@ -162,6 +162,7 @@ struct SplitPane<Left: View, Right: View>: NSViewRepresentable {
             if l.frame.width > 1, room > 1 { c.share = l.frame.width / room }
             split.autosaveName = nil
         }
+        if split.window != nil { crossfade(split) }
         l.isHidden = !left
         r.isHidden = !right
         split.adjustSubviews()
@@ -180,6 +181,17 @@ struct SplitPane<Left: View, Right: View>: NSViewRepresentable {
                 split.layoutSubtreeIfNeeded()
             }
         }
+    }
+
+    /// A brief crossfade from the old layout to the new, so a pane appearing or going (and the
+    /// other reflowing to the new width) reads as one change rather than a jump.
+    private func crossfade(_ split: NSView) {
+        split.wantsLayer = true
+        let fade = CATransition()
+        fade.type = .fade
+        fade.duration = 0.18
+        fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        split.layer?.add(fade, forKey: "panes")
     }
 
     final class Coordinator: NSObject, NSSplitViewDelegate {

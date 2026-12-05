@@ -99,9 +99,42 @@ final class LeafTextView: NSTextView {
         if marginView.frame != f { marginView.frame = f }
     }
 
+    /// A new width (a pane shown or hidden, the sidebar, a window resize) reflows every line:
+    /// keep the same text at the top, as a change of margin or font does.
     override func setFrameSize(_ newSize: NSSize) {
+        let place = newSize.width != frame.width ? self.place() : nil
         super.setFrameSize(newSize)
         fitMarginView()
+        if let place { restore(place) }
+    }
+
+    /// Where you are in the text: the character at the top of the visible area, and how far
+    /// above the top its line starts. Survives reflowing, unlike a scroll offset in points.
+    struct Place { let index: Int; let offset: CGFloat }
+
+    func place() -> Place? {
+        guard let scroll = enclosingScrollView, let lm = layoutManager, let tc = textContainer,
+              !string.isEmpty else { return nil }
+        let top = scroll.contentView.bounds.minY + scroll.contentInsets.top
+        let origin = textContainerOrigin
+        let glyph = lm.glyphIndex(for: NSPoint(x: 0, y: max(0, top - origin.y)), in: tc)
+        let line = lm.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        return Place(index: lm.characterIndexForGlyph(at: glyph), offset: top - (line.minY + origin.y))
+    }
+
+    func restore(_ p: Place) {
+        guard let scroll = enclosingScrollView, let lm = layoutManager else { return }
+        let n = (string as NSString).length
+        guard n > 0 else { return }
+        let i = min(p.index, n - 1)
+        lm.ensureLayout(forCharacterRange: NSRange(location: 0, length: i + 1))
+        let line = lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: i), effectiveRange: nil)
+        let clip = scroll.contentView
+        let minY = -scroll.contentInsets.top
+        let maxY = max(minY, frame.height - clip.bounds.height + scroll.contentInsets.bottom)
+        let y = line.minY + textContainerOrigin.y + min(max(p.offset, 0), line.height) - scroll.contentInsets.top
+        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: min(max(y, minY), maxY)))
+        scroll.reflectScrolledClipView(clip)
     }
 
     /// The text changed (from any source): count lines again, and widen the column if needed.
@@ -493,11 +526,11 @@ struct EditorView: NSViewRepresentable {
         // A change in the margin's width reflows the text: keep your place.
         if tv.margin != margin || (tv.lineNumberColor == nil) != (numbers == nil)
             || (tv.guideColors == nil) != (guides == nil) {
-            let place = context.coordinator.place(in: tv, scroll)
+            let place = tv.place()
             tv.margin = margin
             tv.lineNumberColor = numbers
             tv.guideColors = guides
-            if let place { context.coordinator.restore(place, in: tv, scroll) }
+            if let place { tv.restore(place) }
         }
         tv.lineNumberColor = numbers                     // a new theme
         tv.guideColors = guides
@@ -505,7 +538,7 @@ struct EditorView: NSViewRepresentable {
         let c = context.coordinator
         if revision != c.revision || document != c.document {   // another file, or new text (a pull…)
             let sameFile = document == c.document
-            let place = sameFile ? c.place(in: tv, scroll) : nil
+            let place = sameFile ? tv.place() : nil
             let caret = tv.selectedRange()
             tv.string = text
             c.revision = revision
@@ -515,7 +548,7 @@ struct EditorView: NSViewRepresentable {
             if let place {                             // the same file, changed: stay where you were
                 let n = (text as NSString).length
                 tv.setSelectedRange(NSRange(location: min(caret.location, n), length: 0))
-                c.restore(place, in: tv, scroll)
+                tv.restore(place)
             } else {
                 tv.scroll(.zero)
                 scroll.flashScrollers()                // show where you are in the new file
@@ -565,41 +598,13 @@ struct EditorView: NSViewRepresentable {
             parent.onEdit(tv.string)
         }
 
-        /// Where you are in the text: the character at the top of the visible area, and how far
-        /// above the top its line starts. Survives reflowing, unlike a scroll offset in points.
-        struct Place { let index: Int; let offset: CGFloat }
-
-        func place(in tv: NSTextView, _ scroll: NSScrollView) -> Place? {
-            guard let lm = tv.layoutManager, let tc = tv.textContainer, !tv.string.isEmpty else { return nil }
-            let top = scroll.contentView.bounds.minY + scroll.contentInsets.top
-            let origin = tv.textContainerOrigin
-            let glyph = lm.glyphIndex(for: NSPoint(x: 0, y: max(0, top - origin.y)), in: tc)
-            let line = lm.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
-            return Place(index: lm.characterIndexForGlyph(at: glyph), offset: top - (line.minY + origin.y))
-        }
-
-        func restore(_ p: Place, in tv: NSTextView, _ scroll: NSScrollView) {
-            guard let lm = tv.layoutManager else { return }
-            let n = (tv.string as NSString).length
-            guard n > 0 else { return }
-            let i = min(p.index, n - 1)
-            lm.ensureLayout(forCharacterRange: NSRange(location: 0, length: i + 1))
-            let line = lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: i), effectiveRange: nil)
-            let clip = scroll.contentView
-            let minY = -scroll.contentInsets.top
-            let maxY = max(minY, tv.frame.height - clip.bounds.height + scroll.contentInsets.bottom)
-            let y = line.minY + tv.textContainerOrigin.y + min(max(p.offset, 0), line.height) - scroll.contentInsets.top
-            clip.scroll(to: NSPoint(x: clip.bounds.minX, y: min(max(y, minY), maxY)))
-            scroll.reflectScrolledClipView(clip)
-        }
-
         /// Re-theme only when theme, font or size actually changed, keeping your place: a new
         /// font size reflows every line, and the same offset would show other text.
-        func applyAppearance(to tv: NSTextView, scroll: NSScrollView) {
+        func applyAppearance(to tv: LeafTextView, scroll: NSScrollView) {
             let key = "\(parent.palette.name)|\(parent.font.rawValue)|\(parent.fontSize)|\(parent.translucent)|\(parent.aids.intersection(SyntaxHighlighter.aids).rawValue)"
             guard key != appliedKey else { return }
-            let place = appliedKey.isEmpty ? nil : self.place(in: tv, scroll)
-            defer { if let place { restore(place, in: tv, scroll) } }
+            let place = appliedKey.isEmpty ? nil : tv.place()
+            defer { if let place { tv.restore(place) } }
             appliedKey = key
             let p = parent.palette
             highlighter.theme = .init(palette: p, font: parent.font, size: parent.fontSize)
@@ -613,10 +618,10 @@ struct EditorView: NSViewRepresentable {
             scroll.backgroundColor = p.background
             scroll.scrollerKnobStyle = p.isDark ? .light : .dark
             tv.insertionPointColor = p.cursor
-            (tv as? LeafTextView)?.smoothsFonts = !p.isDark
+            tv.smoothsFonts = !p.isDark
             tv.selectedTextAttributes = [.backgroundColor: p.selection]
             tv.font = highlighter.theme.font
-            (tv as? LeafTextView)?.fitInsets()            // the numbers' width follows the font
+            tv.fitInsets()            // the numbers' width follows the font
             tv.typingAttributes = [
                 .font: highlighter.theme.font,
                 .foregroundColor: p.text,
