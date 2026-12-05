@@ -713,6 +713,8 @@ struct SettingsView: View {
                 DispatchQueue.main.async { [weak self] in
                     guard let w = self?.window else { return }
                     w.toolbarStyle = .preference
+                    // Unbordered, a tab lights up only when chosen, not under the pointer.
+                    w.toolbar?.items.forEach { $0.isBordered = false }
                     w.makeFirstResponder(nil)
                 }
             }
