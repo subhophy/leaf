@@ -713,6 +713,10 @@ struct SettingsView: View {
                 DispatchQueue.main.async { [weak self] in
                     guard let w = self?.window else { return }
                     w.toolbarStyle = .preference
+                    // One shade from top to bottom: macOS 26 otherwise lays a lighter backing
+                    // under the tabs whenever the pointer is over them.
+                    w.titlebarAppearsTransparent = true
+                    w.titlebarSeparatorStyle = .none
                     w.makeFirstResponder(nil)
                 }
             }
