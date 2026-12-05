@@ -36,7 +36,11 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         let host = v.host
         host.isCentrepiece = centrepiece
         // At their ideal size: the host is sized to fit them, and nothing in a row may be squeezed.
+        // When they change size (a page field appears, the sync status changes), place them again.
         v.host.rootView = AnyView(content.fixedSize()
+            .onGeometryChange(for: CGSize.self, of: \.size) { [weak v] _ in
+                DispatchQueue.main.async { v?.place() }
+            }
             .environmentObject(host.pointer)
             .coordinateSpace(.named(TitlebarCells.space))
             .onPreferenceChange(TitlebarCells.self) { [weak host] cells in MainActor.assumeIsolated { host?.cells = cells } })
@@ -232,7 +236,8 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
                     r.origin.x = r.midX < c.midX ? c.minX - gap - r.width : c.maxX + gap
                 }
             }
-            let rounded = r.integral
+            // On whole device pixels, as the system's own buttons are (a half point on Retina).
+            let rounded = parent.backingAlignedRect(r, options: .alignAllEdgesNearest)
             guard host.frame != rounded else { return }
             host.frame = rounded
             host.pointerMoved()                                           // moved under the pointer
@@ -307,12 +312,6 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         }
         private func controls(in v: NSView) -> [NSControl] {
             v.subviews.flatMap { s in (s as? NSControl).map { [$0] } ?? controls(in: s) }
-        }
-
-        /// The controls changed size (e.g. the sync status text): place them again.
-        override func invalidateIntrinsicContentSize() {
-            super.invalidateIntrinsicContentSize()
-            DispatchQueue.main.async { [weak self] in self?.anchor?.place() }
         }
     }
 }
