@@ -233,7 +233,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             if parent !== self {
                 r = parent.convert(convert(mine, to: nil), from: nil)
                 r.origin.y = parent.bounds.midY - size.height / 2       // centred in the bar itself
-                if placement == .afterTitle, let w = window, let title = WindowHooks.titleField(in: w) {
+                if placement == .afterTitle, let w = window, let title = TitleMenu.titleField(in: w) {
                     let t = parent.convert(title.bounds, from: title)
                     let text = min(title.attributedStringValue.size().width, t.width)
                     r.origin.x = t.minX + text + TitlebarStrip<EmptyView>.spacing / 2
