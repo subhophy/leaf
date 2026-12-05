@@ -389,9 +389,10 @@ struct TitlebarCells: PreferenceKey {
 /// the pointer and when pressed.
 struct TitlebarHover: ViewModifier {
     /// Every title bar control's size, and its glyphs' size (text stays at the body size).
-    /// With the group's 2 pt inset, a lone control is a 37 pt circle, as the system's own toolbar
-    /// buttons are (Show Sidebar) in the unified title bar.
-    static let size = CGSize(width: 33, height: 33)
+    /// With the group's 2 pt inset, a lone control is a 36 pt circle; Liquid Glass draws its rim
+    /// half a point outside, so it shows at 37 pt, as the system's own toolbar buttons (Show
+    /// Sidebar) do in the unified title bar.
+    static let size = CGSize(width: 32, height: 32)
     static let font = Font.system(size: 15)
     /// Space either side of a control's text, as on a toolbar's text button.
     static let textInset: CGFloat = 14
