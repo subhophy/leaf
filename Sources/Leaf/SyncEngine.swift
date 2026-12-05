@@ -292,9 +292,6 @@ final class SyncEngine: ObservableObject {
         else if !conflicts.isEmpty { state = .conflict(conflicts.map(\.path)) } else { refreshState() }
     }
 
-    /// The path was in the project on both sides at the last sync.
-    func isSynced(_ path: String) -> Bool { base[path] != nil }
-
     // MARK: Conflicts
 
     /// Hold `c.path` until you choose a version, and show it.
@@ -370,14 +367,24 @@ final class SyncEngine: ObservableObject {
     }
 
     /// One line per sync event in .leaf/sync.log (never credentials), so failures can be diagnosed.
+    /// Each line is appended; past 200 kB the log keeps its last 100 kB of whole lines.
     private func log(_ root: URL, _ line: String) {
         let url = root.appendingPathComponent(".leaf/sync.log")
-        let stamp = ISO8601DateFormatter().string(from: Date())
-        var text = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
-        if text.utf8.count > 200_000 { text = String(text.suffix(100_000)) }
-        text += "\(stamp) \(line)\n"
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? text.write(to: url, atomically: true, encoding: .utf8)
+        let entry = Data("\(Date().ISO8601Format()) \(line)\n".utf8)
+        guard let file = try? FileHandle(forWritingTo: url) else {         // the first line
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? entry.write(to: url, options: .atomic)
+            return
+        }
+        defer { try? file.close() }
+        guard let size = try? file.seekToEnd() else { return }
+        if size > 200_000, let old = try? Data(contentsOf: url) {
+            let tail = old.suffix(100_000)
+            let start = tail.firstIndex(of: 10).map { $0 + 1 } ?? tail.startIndex
+            try? (tail[start...] + entry).write(to: url, options: .atomic)
+        } else {
+            try? file.write(contentsOf: entry)
+        }
     }
 
     // MARK: Persistence
@@ -514,13 +521,18 @@ struct ProjectConfig: Codable {
         if let d = try? enc.encode(self) { try? d.write(to: Self.url(root), options: .atomic) }
     }
 
+    /// The folder a `.folder` project mirrors to, if one is set.
+    private var mirrorURL: URL? {
+        guard let f = mirrorFolder, !f.isEmpty else { return nil }
+        return URL(fileURLWithPath: (f as NSString).expandingTildeInPath)
+    }
+
     /// Which online copy the folder is linked to, e.g. "overleaf:<id>"; nil when not linked.
     var link: String? {
         switch kind {
         case .none: return nil
         case .folder:
-            guard let f = mirrorFolder, !f.isEmpty else { return nil }
-            return "folder:" + URL(fileURLWithPath: (f as NSString).expandingTildeInPath).standardizedFileURL.path
+            return mirrorURL.map { "folder:" + $0.standardizedFileURL.path }
         case .overleaf:
             guard let id = overleafProjectId, !id.isEmpty else { return nil }
             return "overleaf:" + id
@@ -531,8 +543,8 @@ struct ProjectConfig: Codable {
         switch kind {
         case .none: return nil
         case .folder:
-            guard let f = mirrorFolder, !f.isEmpty else { return nil }
-            return FolderBackend(remoteRoot: URL(fileURLWithPath: (f as NSString).expandingTildeInPath))
+            guard let url = mirrorURL else { return nil }
+            return FolderBackend(remoteRoot: url)
         case .overleaf:
             guard let id = overleafProjectId, !id.isEmpty,
                   let cookie = Keychain.load(account: Self.cookieAccount), !cookie.isEmpty else { return nil }

@@ -176,10 +176,10 @@ let more of the desktop through, so they look best over a calm wallpaper in the 
 
 | Area | Files |
 |---|---|
-| App, windows, menus | `LeafApp.swift`, `Projects.swift`, `WindowHooks.swift`, `ContentView.swift`, `TitlebarHost.swift`, `SplitPane.swift`, `Bench.swift` |
-| Look and colors | `EditorAppearance.swift`, `ColorSchemes.swift`, `Contrast.swift` |
+| App, windows, menus | `LeafApp.swift`, `Projects.swift`, `WindowHooks.swift`, `ContentView.swift`, `TitlebarHost.swift`, `WindowChrome.swift`, `SplitPane.swift`, `Observers.swift`, `Bench.swift` |
+| Look and colors | `EditorAppearance.swift`, `SettingsView.swift`, `ColorSchemes.swift`, `Contrast.swift` |
 | Editor | `EditorView.swift`, `Folds.swift`, `SyntaxHighlighter.swift` |
-| Typesetting, PDF | `Compiler.swift`, `PDFPreview.swift`, `PDFWindow.swift`, `Shell.swift` |
+| Typesetting, PDF | `Compiler.swift`, `PDFPreview.swift`, `PDFWindow.swift`, `PDFPresentation.swift`, `Shell.swift` |
 | Source ⇄ PDF | `SyncTeX.swift`, `LayoutAlign.swift`, `LayoutPage.swift`, `PDFStreamOrder.swift` (benchmark: `scripts/syncbench`) |
 | Project state | `ProjectStore.swift`, `FileNode.swift` |
 | Sync | `SyncEngine.swift`, `Conflicts.swift`, `SyncBackend.swift`, `OverleafWebBackend.swift`, `SyncViews.swift` |

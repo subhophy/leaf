@@ -6,20 +6,18 @@ import SwiftUI
 /// "Show scroll bars: Always" or a mouse is connected.
 final class OverlayScrollView: NSScrollView {
     private var tracking: NSTrackingArea?
-    private var styleObserver: NSObjectProtocol?
+    private let observers = Observers()
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         scrollerStyle = .overlay
         // macOS resets the style when the user plugs in a mouse or changes the setting.
-        styleObserver = NotificationCenter.default.addObserver(
-            forName: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil, queue: .main
-        ) { [weak self] _ in self?.scrollerStyle = .overlay }
+        observers.observe(NSScroller.preferredScrollerStyleDidChangeNotification) { [weak self] _ in
+            MainActor.assumeIsolated { self?.scrollerStyle = .overlay }
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-    deinit { if let styleObserver { NotificationCenter.default.removeObserver(styleObserver) } }
 
     // The text scrolls up under the title bar, but at rest the first line sits below it.
     override func layout() {
@@ -755,7 +753,7 @@ struct EditorView: NSViewRepresentable {
         tv.isAutomaticDataDetectionEnabled = false
         tv.isAutomaticTextCompletionEnabled = false
         tv.enabledTextCheckingTypes = 0
-        if #available(macOS 14.0, *) { tv.inlinePredictionType = .no }
+        tv.inlinePredictionType = .no
         tv.textContainerInset = NSSize(width: margin, height: 12)     // the title bar's inset is on top of this
         tv.margin = margin
         // Search: the standard macOS find bar (Edit ▸ Find: ⌘F find, ⌥⌘F find & replace, ⌘G / ⇧⌘G

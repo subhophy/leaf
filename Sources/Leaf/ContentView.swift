@@ -311,7 +311,7 @@ struct WindowTitlebarControls: View {
             PDFActions()
             PDFActions.menu("slider.horizontal.3", "Settings for this window") {
                 Menu("View") { LayoutItems(store: store, look: store.look) }
-                Picker("Engine", selection: Binding(get: { store.engine }, set: { store.engine = $0 })) {
+                Picker("Engine", selection: $store.engine) {
                     ForEach(TeXEngine.allCases) { Text($0.rawValue).tag($0) }
                 }
                 Divider()

@@ -105,7 +105,7 @@ enum Projects {
     }
 
     private static func launchList() -> [URL] {
-        let d = UserDefaults.standard, fm = FileManager.default
+        let d = UserDefaults.standard
         if let path = d.string(forKey: "LeafOpenProject") {
             let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
             afterOpen[key(url)] = { s in
@@ -114,18 +114,14 @@ enum Projects {
             }
             return [url]
         }
-        func isFolder(_ u: URL) -> Bool {
-            var dir: ObjCBool = false
-            return fm.fileExists(atPath: u.path, isDirectory: &dir) && dir.boolValue
-        }
-        let saved = savedWindows().map { URL(fileURLWithPath: $0) }.filter(isFolder)
+        let saved = savedWindows().map { URL(fileURLWithPath: $0) }.filter { $0.isFolderOnDisk == true }
         if !saved.isEmpty { return saved }
         return RecentProjects.shared.urls.first.map { [$0] } ?? []
     }
 
     // MARK: Bookkeeping
 
-    static func didOpen(_ store: ProjectStore, _ url: URL, replacing old: URL?) {
+    static func didOpen(_ store: ProjectStore, _ url: URL) {
         entries.removeAll { $0.entry.store == nil || $0.entry.store === store }
         entries.append((key(url), Entry(store)))
         if remembersLast { RecentProjects.shared.add(url) }
@@ -152,13 +148,8 @@ final class RecentProjects: ObservableObject {
     @Published private(set) var urls: [URL]
 
     private init() {
-        let d = UserDefaults.standard
-        // Earlier builds kept only the last project.
-        let paths = d.stringArray(forKey: Self.key) ?? d.url(forKey: "lastProject").map { [$0.path] } ?? []
-        urls = paths.map { URL(fileURLWithPath: $0) }.filter {
-            var dir: ObjCBool = false
-            return FileManager.default.fileExists(atPath: $0.path, isDirectory: &dir) && dir.boolValue
-        }
+        let paths = UserDefaults.standard.stringArray(forKey: Self.key) ?? []
+        urls = paths.map { URL(fileURLWithPath: $0) }.filter { $0.isFolderOnDisk == true }
     }
 
     func add(_ url: URL) { save(Array(([url] + urls.filter { Projects.key($0) != Projects.key(url) }).prefix(10))) }

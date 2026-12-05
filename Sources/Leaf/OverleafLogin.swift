@@ -18,6 +18,7 @@ final class OverleafLogin: NSObject, WKNavigationDelegate, WKUIDelegate {
     private let completion: (Bool) -> Void
     private var finished = false
     private var urlObservation: NSKeyValueObservation?
+    private let observers = Observers()
 
     static let loginURL = URL(string: "https://www.overleaf.com/login")!
 
@@ -64,8 +65,7 @@ final class OverleafLogin: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
         web.load(URLRequest(url: Self.loginURL))
         window.makeKeyAndOrderFront(nil)
-        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window,
-                                               queue: .main) { _ in
+        observers.observe(NSWindow.willCloseNotification, object: window) { _ in
             Task { @MainActor in OverleafLogin.current?.finish(false) }
         }
     }

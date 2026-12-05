@@ -51,16 +51,14 @@ struct WindowHooks: NSViewRepresentable {
         var document: URL?
         private weak var window: NSWindow?
         private var monitor: Any?
-        private var closeToken: NSObjectProtocol?
-        private var keyToken: NSObjectProtocol?
+        private let observers = Observers()
 
         func attach(_ w: NSWindow?) {
             guard let w, w !== window else { return }
             detach()
             window = w
             store?.window = w
-            closeToken = NotificationCenter.default.addObserver(
-                forName: NSWindow.willCloseNotification, object: w, queue: .main) { [weak self] _ in
+            observers.observe(NSWindow.willCloseNotification, object: w) { [weak self] _ in
                 MainActor.assumeIsolated {
                     self?.store?.close()
                     self?.detach()
@@ -68,8 +66,7 @@ struct WindowHooks: NSViewRepresentable {
             }
             // Back from another window (the PDF's, say, closed) with nothing focused: the editor
             // takes the keys again, so typing goes on where it left off.
-            keyToken = NotificationCenter.default.addObserver(
-                forName: NSWindow.didBecomeKeyNotification, object: w, queue: .main) { [weak w] _ in
+            observers.observe(NSWindow.didBecomeKeyNotification, object: w) { [weak w] _ in
                 MainActor.assumeIsolated {
                     guard let w, w.firstResponder === w, let text = w.contentView?.firstSubview(LeafTextView.self),
                           !text.isHiddenOrHasHiddenAncestor else { return }
@@ -106,11 +103,8 @@ struct WindowHooks: NSViewRepresentable {
 
         func detach() {
             if let monitor { NSEvent.removeMonitor(monitor) }
-            if let closeToken { NotificationCenter.default.removeObserver(closeToken) }
-            if let keyToken { NotificationCenter.default.removeObserver(keyToken) }
             monitor = nil
-            closeToken = nil
-            keyToken = nil
+            observers.removeAll()
         }
 
         /// Shows the title's menu for a right-click (or control-click) on the title; true if it did.
@@ -122,10 +116,7 @@ struct WindowHooks: NSViewRepresentable {
             return true
         }
 
-        deinit {
-            if let monitor { NSEvent.removeMonitor(monitor) }
-            if let closeToken { NotificationCenter.default.removeObserver(closeToken) }
-        }
+        deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
     }
 }
 

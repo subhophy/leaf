@@ -36,12 +36,8 @@ struct FileNode: Identifiable, Hashable {
 
     /// Recursively scan `url`. Directories first, then files, each alphabetical.
     static func scan(_ url: URL) -> FileNode {
-        let fm = FileManager.default
-        var isDir: ObjCBool = false
-        guard fm.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue else {
-            return FileNode(url: url, children: nil)
-        }
-        let items = (try? fm.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isDirectoryKey],
+        guard url.isFolderOnDisk == true else { return FileNode(url: url, children: nil) }
+        let items = (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isDirectoryKey],
                                                  options: [.skipsHiddenFiles])) ?? []
         let kids = items
             .filter { !isHidden($0) }
@@ -55,6 +51,12 @@ struct FileNode: Identifiable, Hashable {
 }
 
 extension URL {
+    /// What is on disk here: nil if nothing, else whether it is a folder.
+    var isFolderOnDisk: Bool? {
+        var dir: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &dir) ? dir.boolValue : nil
+    }
+
     /// This file's "/"-separated path inside `root`, or nil if it lies outside. Both sides are
     /// compared with symlinks resolved, so a project opened as /tmp/p and a file listed as
     /// /private/tmp/p/main.tex still match. A file that doesn't exist yet is placed by its folder.

@@ -61,7 +61,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
     final class Anchor: NSView {
         let host = Host(rootView: AnyView(EmptyView()))
         var placement = Placement.trailing
-        private var tokens: [NSObjectProtocol] = []
+        private let observers = Observers()
         private var monitor: Any?
         /// The control last clicked (its area; see `Host.cell(at:)`), nil after a click elsewhere.
         private var pressed: CGRect?
@@ -90,32 +90,28 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
                 return e
             }
             host.keyState.watch(w)
-            let nc = NotificationCenter.default
             for name in [NSWindow.didResizeNotification, NSWindow.didEnterFullScreenNotification,
                          NSWindow.didExitFullScreenNotification] {
-                tokens.append(nc.addObserver(forName: name, object: w, queue: .main) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.place() }
-                })
+                observers.observe(name, object: w) { [weak self] _ in MainActor.assumeIsolated { self?.place() } }
             }
-            tokens.append(nc.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) {
-                [weak self] n in MainActor.assumeIsolated { (n.object as? NSMenu).map { self?.menuOpened($0) } }
-            })
+            observers.observe(NSMenu.didBeginTrackingNotification, queue: nil) { [weak self] n in
+                MainActor.assumeIsolated { (n.object as? NSMenu).map { self?.menuOpened($0) } }
+            }
             // At once (no queue), while the click that closed the menu is still the current one.
-            tokens.append(nc.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: nil) {
-                [weak self] _ in MainActor.assumeIsolated { self?.menuClosed() }
-            })
-            // A divider or the sidebar moved: the panes, and this view with them, moved too.
+            observers.observe(NSMenu.didEndTrackingNotification, queue: nil) { [weak self] _ in
+                MainActor.assumeIsolated { self?.menuClosed() }
+            }
             // The centrepiece moved: keep clear of it.
-            tokens.append(nc.addObserver(forName: .titlebarCentrepieceMoved, object: w, queue: .main) { [weak self] _ in
+            observers.observe(.titlebarCentrepieceMoved, object: w) { [weak self] _ in
                 MainActor.assumeIsolated { if self?.host.isCentrepiece == false { self?.place() } }
-            })
-            tokens.append(nc.addObserver(forName: NSSplitView.didResizeSubviewsNotification, object: nil,
-                                         queue: .main) { [weak self] n in
+            }
+            // A divider or the sidebar moved: the panes, and this view with them, moved too.
+            observers.observe(NSSplitView.didResizeSubviewsNotification) { [weak self] n in
                 MainActor.assumeIsolated {
                     guard let self, (n.object as? NSView)?.window === self.window else { return }
                     self.place()
                 }
-            })
+            }
             place()
         }
 
@@ -126,8 +122,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         private func stopObserving() {
             watch?.invalidate()
             watch = nil
-            tokens.forEach(NotificationCenter.default.removeObserver)
-            tokens = []
+            observers.removeAll()
             if let monitor { NSEvent.removeMonitor(monitor) }
             monitor = nil
         }
@@ -543,13 +538,13 @@ struct TitlebarSymbol: View {
 /// reports them inactive while their window is key. So the window is watched here instead.
 @MainActor final class TitlebarWindow: ObservableObject {
     @Published private(set) var state = ControlActiveState.key
-    private var tokens: [NSObjectProtocol] = []
+    private let observers = Observers()
 
     func watch(_ w: NSWindow) {
-        tokens.forEach(NotificationCenter.default.removeObserver)
-        tokens = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
-                  NSWindow.didBecomeMainNotification, NSWindow.didResignMainNotification].map {
-            NotificationCenter.default.addObserver(forName: $0, object: w, queue: .main) { [weak self, weak w] _ in
+        observers.removeAll()
+        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
+                     NSWindow.didBecomeMainNotification, NSWindow.didResignMainNotification] {
+            observers.observe(name, object: w) { [weak self, weak w] _ in
                 MainActor.assumeIsolated { self?.update(w) }
             }
         }
@@ -560,8 +555,6 @@ struct TitlebarSymbol: View {
         let s: ControlActiveState = w?.isKeyWindow == true ? .key : w?.isMainWindow == true ? .active : .inactive
         if s != state { state = s }
     }
-
-    deinit { tokens.forEach(NotificationCenter.default.removeObserver) }
 }
 
 /// Gives title bar controls their window's `controlActiveState` (see `TitlebarWindow`).

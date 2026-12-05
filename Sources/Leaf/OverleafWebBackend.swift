@@ -90,38 +90,46 @@ struct OverleafWebBackend: SyncBackend {
 
     func upload(relativePath: String, data: Data) async throws {
         let folder = try await rootFolder()
-        let csrf = try await csrfToken()
         let name = (relativePath as NSString).lastPathComponent
-        let boundary = "LeafBoundary-\(UUID().uuidString)"
+        var fields = [("name", name)]
+        if relativePath.contains("/") { fields.append(("relativePath", relativePath)) }
+        // The editor's uploader answers {"success":true,"entity_id":…}.
+        _ = try await postForm("/project/\(projectId)/upload?folder_id=\(folder)", fields: fields,
+                               file: (name, "application/octet-stream", data),
+                               failure: "Overleaf did not accept \(relativePath)")
+    }
 
+    // MARK: Helpers
+
+    /// POST a multipart form as Overleaf's own uploader sends it: `fields`, then one file as
+    /// "qqfile", with the CSRF token of `csrfPage` (the project's page by default). Overleaf
+    /// answers JSON with "success": true; anything else throws `failure` with the answer's start.
+    private func postForm(_ path: String, fields: [(String, String)], file: (name: String, type: String, data: Data),
+                          csrfPage: String? = nil, failure: String) async throws -> [String: Any] {
+        let csrf = try await csrfToken(page: csrfPage)
+        let boundary = "LeafBoundary-\(UUID().uuidString)"
         var body = Data()
         func append(_ s: String) { body.append(Data(s.utf8)) }
-        func field(_ k: String, _ v: String) {
+        for (k, v) in fields {
             append("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(k)\"\r\n\r\n\(v)\r\n")
         }
-        field("name", name)
-        if relativePath.contains("/") { field("relativePath", relativePath) }
-        append("--\(boundary)\r\nContent-Disposition: form-data; name=\"qqfile\"; filename=\"\(name)\"\r\n")
-        append("Content-Type: application/octet-stream\r\n\r\n")
-        body.append(data)
+        append("--\(boundary)\r\nContent-Disposition: form-data; name=\"qqfile\"; filename=\"\(file.name)\"\r\n")
+        append("Content-Type: \(file.type)\r\n\r\n")
+        body.append(file.data)
         append("\r\n--\(boundary)--\r\n")
 
-        var r = request("/project/\(projectId)/upload?folder_id=\(folder)", method: "POST")
+        var r = request(path, method: "POST")
         r.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         r.setValue(csrf, forHTTPHeaderField: "X-Csrf-Token")
         r.setValue("application/json", forHTTPHeaderField: "Accept")
         r.httpBody = body
-
         let resp = try await send(r)
-        // The editor's uploader answers {"success":true,"entity_id":…}; anything else is a failure.
         guard let json = try? JSONSerialization.jsonObject(with: resp) as? [String: Any],
               json["success"] as? Bool == true else {
-            let text = String(decoding: resp.prefix(200), as: UTF8.self)
-            throw SyncError.remote("Overleaf did not accept \(relativePath): \(text)")
+            throw SyncError.remote("\(failure): \(String(decoding: resp.prefix(200), as: UTF8.self))")
         }
+        return json
     }
-
-    // MARK: Helpers
 
     /// The token Overleaf's pages carry in <meta name="ol-csrfToken">, required on every POST.
     private func csrfToken(page: String? = nil) async throws -> String {
@@ -393,27 +401,12 @@ extension OverleafWebBackend {
     /// and picks the main document itself. Returns the new project's id.
     static func createProject(name: String, zip: URL, cookie: String) async throws -> String {
         let b = OverleafWebBackend(projectId: "", sessionCookie: cookie, rootFolderId: nil)
-        let csrf = try await b.csrfToken(page: "/project")
-        let boundary = "LeafBoundary-\(UUID().uuidString)"
         let file = name.replacingOccurrences(of: "\"", with: "'") + ".zip"
-        var body = Data()
-        func append(_ s: String) { body.append(Data(s.utf8)) }
-        append("--\(boundary)\r\nContent-Disposition: form-data; name=\"name\"\r\n\r\n\(file)\r\n")
-        append("--\(boundary)\r\nContent-Disposition: form-data; name=\"qqfile\"; filename=\"\(file)\"\r\n")
-        append("Content-Type: application/zip\r\n\r\n")
-        body.append(try Data(contentsOf: zip))
-        append("\r\n--\(boundary)--\r\n")
-
-        var r = b.request("/project/new/upload", method: "POST")
-        r.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-        r.setValue(csrf, forHTTPHeaderField: "X-Csrf-Token")
-        r.setValue("application/json", forHTTPHeaderField: "Accept")
-        r.httpBody = body
-        let resp = try await b.send(r)
-        guard let json = try? JSONSerialization.jsonObject(with: resp) as? [String: Any],
-              json["success"] as? Bool == true, let id = json["project_id"] as? String, !id.isEmpty else {
-            let text = String(decoding: resp.prefix(200), as: UTF8.self)
-            throw SyncError.remote("Overleaf did not create the project: \(text)")
+        let json = try await b.postForm("/project/new/upload", fields: [("name", file)],
+                                        file: (file, "application/zip", try Data(contentsOf: zip)),
+                                        csrfPage: "/project", failure: "Overleaf did not create the project")
+        guard let id = json["project_id"] as? String, !id.isEmpty else {
+            throw SyncError.remote("Overleaf did not create the project: it named no project.")
         }
         return id
     }

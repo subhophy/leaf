@@ -50,7 +50,7 @@ final class ProjectStore: ObservableObject {
 
     var engine: TeXEngine {
         get { TeXEngine(rawValue: config.engine) ?? .pdflatex }
-        set { config.engine = newValue.rawValue; persistConfig() }
+        set { config.engine = newValue.rawValue; saveConfig() }
     }
 
     /// The first window's store, for scripted runs (`Bench`).
@@ -140,10 +140,9 @@ final class ProjectStore: ObservableObject {
         load("")
         savedText = ""
         dirty = false
-        let old = root
         look.project = Projects.key(url)
         root = url
-        Projects.didOpen(self, url, replacing: old)
+        Projects.didOpen(self, url)
         config = ProjectConfig.load(root: url)
         refreshTree()
         mainFile = config.mainFile.map { url.appendingPathComponent($0) }
@@ -196,8 +195,6 @@ final class ProjectStore: ObservableObject {
             at: parent, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles])) ?? []
         return folders.sorted { $0.path < $1.path }.first { linked(ProjectConfig.load(root: $0)) }
     }
-
-    func newProject() { Self.newProject(from: self) }
 
     /// File ▸ New Project…: a new folder holding a minimal `main.tex`, opened at once (in the
     /// front window if it has no project yet, else in a new one).
@@ -355,8 +352,7 @@ final class ProjectStore: ObservableObject {
     }
 
     func select(_ url: URL) {
-        var isDir: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), !isDir.boolValue else { return }
+        guard url.isFolderOnDisk == false else { return }
         guard Self.isTextFile(url) else {
             // Leaf's copy beside the main .tex shows as the typeset PDF, so ⌘-click still jumps.
             if url.pathExtension.lowercased() == "pdf" { pdfURL = url == pdfCopy ? typesetPDF : url; pdfRevision += 1 }
@@ -398,12 +394,16 @@ final class ProjectStore: ObservableObject {
         guard let root else { return }
         mainFile = url
         config.mainFile = url.path(inside: root)
-        persistConfig()
+        saveConfig()
     }
 
+    private func saveConfig() {
+        if let root { config.save(root: root) }
+    }
+
+    /// Save a new link (Sync Settings) and sync with it.
     func persistConfig() {
-        guard let root else { return }
-        config.save(root: root)
+        saveConfig()
         sync.reconfigure()
     }
 
@@ -484,7 +484,6 @@ final class ProjectStore: ObservableObject {
             if text != s { load(s) }
             savedText = s
             dirty = false
-            autosaveTask?.cancel()
             if content == nil { selection = nil }
         }
         refreshTree()
@@ -541,45 +540,40 @@ final class ProjectStore: ObservableObject {
         guard let root else { return }
         saveNow()
         let name = root.lastPathComponent
-        let panel = NSSavePanel()
-        panel.title = "Export Project"
-        panel.prompt = "Export"
-        panel.nameFieldStringValue = name + ".zip"
-        panel.allowedContentTypes = [.zip]
-        panel.canCreateDirectories = true
-        let save = { (response: NSApplication.ModalResponse) in
-            guard response == .OK, let url = panel.url else { return }
-            Task { @MainActor in
-                let fm = FileManager.default
-                let tmp = fm.temporaryDirectory.appendingPathComponent("leaf-export-\(UUID().uuidString)")
-                defer { try? fm.removeItem(at: tmp) }
-                do {
-                    let zip = try await Self.zipSources(Snapshot.listFiles(root), of: root, named: name, in: tmp).zip
-                    try? fm.removeItem(at: url)                  // the save panel asked to replace it
-                    try fm.moveItem(at: zip, to: url)
-                } catch {
-                    Self.alert("Couldn't export “\(url.lastPathComponent)”.", error.localizedDescription)
-                }
-            }
+        export("Export Project", name: name + ".zip", type: .zip) { url in
+            let fm = FileManager.default
+            let tmp = fm.temporaryDirectory.appendingPathComponent("leaf-export-\(UUID().uuidString)")
+            defer { try? fm.removeItem(at: tmp) }
+            let zip = try await Self.zipSources(Snapshot.listFiles(root), of: root, named: name, in: tmp).zip
+            try? fm.removeItem(at: url)                  // the save panel asked to replace it
+            try fm.moveItem(at: zip, to: url)
         }
-        if let window { panel.beginSheetModal(for: window, completionHandler: save) } else { save(panel.runModal()) }
     }
 
     /// File ▸ Export PDF…: save a copy of the typeset PDF wherever you choose.
     func exportPDF() {
         guard let pdf = typesetPDF else { return }
-        let panel = NSSavePanel()
-        panel.title = "Export PDF"
-        panel.prompt = "Export"
-        panel.nameFieldStringValue = pdf.lastPathComponent
-        panel.allowedContentTypes = [.pdf]
-        panel.canCreateDirectories = true
-        let save = { (response: NSApplication.ModalResponse) in
-            guard response == .OK, let url = panel.url else { return }
-            do { try Data(contentsOf: pdf).write(to: url, options: .atomic) }
-            catch { Self.alert("Couldn't export “\(url.lastPathComponent)”.", error.localizedDescription) }
+        export("Export PDF", name: pdf.lastPathComponent, type: .pdf) { url in
+            try Data(contentsOf: pdf).write(to: url, options: .atomic)
         }
-        if let window { panel.beginSheetModal(for: window, completionHandler: save) } else { save(panel.runModal()) }
+    }
+
+    /// Asks where to export (a sheet on the window), then `write`s there; a failure is shown.
+    private func export(_ title: String, name: String, type: UTType, write: @escaping (URL) async throws -> Void) {
+        let panel = NSSavePanel()
+        panel.title = title
+        panel.prompt = "Export"
+        panel.nameFieldStringValue = name
+        panel.allowedContentTypes = [type]
+        panel.canCreateDirectories = true
+        let chosen = { (response: NSApplication.ModalResponse) in
+            guard response == .OK, let url = panel.url else { return }
+            Task { @MainActor in
+                do { try await write(url) }
+                catch { Self.alert("Couldn't export “\(url.lastPathComponent)”.", error.localizedDescription) }
+            }
+        }
+        if let window { panel.beginSheetModal(for: window, completionHandler: chosen) } else { chosen(panel.runModal()) }
     }
 
     // MARK: SyncTeX
@@ -646,10 +640,9 @@ final class ProjectStore: ObservableObject {
     // MARK: Page text alignment
 
     private var layoutCache: [Int: LayoutPage] = [:]
+    private var layoutCacheKey = ""
     private var pageRanges: [Int: ClosedRange<Int>] = [:]
     private var pageRangesKey = ""
-
-    private var layoutCacheKey = ""
 
     /// The aligned model of a page, built once per PDF revision and source text.
     /// The source range is every line SyncTeX records on the page, widened to

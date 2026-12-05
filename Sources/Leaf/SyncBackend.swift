@@ -27,7 +27,7 @@ enum SyncError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .offline: return "No connection to Overleaf."
-        case .authExpired: return "Your Overleaf session has expired. Paste a fresh session cookie in Sync Settings."
+        case .authExpired: return "Your Overleaf session has expired. Sign in again in Sync Settings."
         case .rateLimited: return "Overleaf is rate-limiting requests. Sync paused; try Sync Now later."
         case .remote(let msg): return msg
         }

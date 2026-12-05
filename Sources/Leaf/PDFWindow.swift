@@ -101,30 +101,24 @@ private struct PDFWindowHooks: NSViewRepresentable {
                 }
                 w.setFrameAutosaveName(name)
             }
-            let nc = NotificationCenter.default
-            c.tokens = [
-                nc.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { [weak store, weak w] _ in
-                    MainActor.assumeIsolated {
-                        guard let store, let w else { return }
-                        if store.pdfWindow === w { store.pdfWindow = nil }
-                    }
-                },
-                nc.addObserver(forName: NSWindow.didDeminiaturizeNotification, object: w, queue: .main) { _ in
-                    MainActor.assumeIsolated { shown() }
-                },
-            ]
+            c.observers.removeAll()
+            c.observers.observe(NSWindow.willCloseNotification, object: w) { [weak store, weak w] _ in
+                MainActor.assumeIsolated {
+                    guard let store, let w else { return }
+                    if store.pdfWindow === w { store.pdfWindow = nil }
+                }
+            }
+            c.observers.observe(NSWindow.didDeminiaturizeNotification, object: w) { _ in
+                MainActor.assumeIsolated { shown() }
+            }
         }
     }
 
-    static func dismantleNSView(_ v: NSView, coordinator: Coordinator) {
-        coordinator.tokens.forEach(NotificationCenter.default.removeObserver)
-        coordinator.tokens = []
-    }
+    static func dismantleNSView(_ v: NSView, coordinator: Coordinator) { coordinator.observers.removeAll() }
 
     final class Coordinator {
         weak var window: NSWindow?
-        var tokens: [NSObjectProtocol] = []
-        deinit { tokens.forEach(NotificationCenter.default.removeObserver) }
+        let observers = Observers()
     }
 }
 

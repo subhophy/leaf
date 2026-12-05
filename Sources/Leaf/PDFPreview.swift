@@ -248,15 +248,14 @@ struct PDFPreview: NSViewRepresentable {
 final class PDFControls: ObservableObject {
     @Published private(set) var page = 0
     @Published private(set) var pageCount = 0
-    private var tokens: [NSObjectProtocol] = []
+    private let observers = Observers()
 
     weak var view: LeafPDFView? {
         didSet {
-            tokens.forEach(NotificationCenter.default.removeObserver)
-            guard let view else { tokens = []; return }
-            let nc = NotificationCenter.default
-            tokens = [Notification.Name.PDFViewPageChanged, .PDFViewDocumentChanged].map { name in
-                nc.addObserver(forName: name, object: view, queue: .main) { [weak self] _ in
+            observers.removeAll()
+            guard let view else { return }
+            for name in [Notification.Name.PDFViewPageChanged, .PDFViewDocumentChanged] {
+                observers.observe(name, object: view) { [weak self] _ in
                     MainActor.assumeIsolated { self?.refresh() }
                 }
             }
@@ -275,6 +274,4 @@ final class PDFControls: ObservableObject {
         if pageCount != count { pageCount = count }
         if page != now { page = now }
     }
-
-    deinit { tokens.forEach(NotificationCenter.default.removeObserver) }
 }
