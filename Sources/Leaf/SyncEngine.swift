@@ -58,7 +58,7 @@ enum Snapshot {
 final class SyncEngine: ObservableObject {
     /// Older builds saved Overleaf's side of a conflict as `name.overleaf-conflict.ext`; such
     /// leftover copies are still never uploaded.
-    static let conflictMarker = ".overleaf-conflict."
+    nonisolated static let conflictMarker = ".overleaf-conflict."
 
     enum State: Equatable {
         case notConfigured

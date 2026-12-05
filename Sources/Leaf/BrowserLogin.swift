@@ -51,7 +51,7 @@ enum BrowserLogin {
         do { try p.run() } catch { return false }
         defer {
             if p.isRunning { p.terminate() }
-            DispatchQueue.global().asyncAfter(deadline: .now() + 2) { try? fm.removeItem(at: profile) }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 2) { try? FileManager.default.removeItem(at: profile) }
         }
 
         // 1. Wait for the DevTools endpoint.
