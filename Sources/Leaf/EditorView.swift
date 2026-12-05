@@ -213,7 +213,7 @@ final class LeafTextView: NSTextView {
     /// Levels of nesting that get a bar; deeper environments go without.
     private static let barLevels = 4
     /// Distance between the bars of successive levels.
-    private static let barStep: CGFloat = 3
+    private static let barStep: CGFloat = 5
     /// Room the bars need left of the text beyond the first.
     private var barsWidth: CGFloat { guideColors == nil ? 0 : Self.barStep * CGFloat(Self.barLevels - 1) }
     /// The hairline above each line the highlighter marks `.leafSection` (see `EditorAids.sectionLines`).
