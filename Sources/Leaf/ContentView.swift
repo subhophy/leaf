@@ -218,8 +218,8 @@ struct LayoutItems: View {
 }
 
 /// The switcher in the middle of the title bar: Editor Only, Editor and PDF, PDF Only, as a
-/// segmented capsule with the window's view on a pill. (Separate Windows, in the View menu,
-/// selects none of them.)
+/// segmented capsule with the window's view on a pill; every glyph has `TitlebarInk`'s colour.
+/// (Separate Windows, in the View menu, selects none of them.)
 struct LayoutSwitcher: View {
     @ObservedObject var look: LookPrefs
     @Namespace private var pill
@@ -231,7 +231,6 @@ struct LayoutSwitcher: View {
                 Button { look.layout = layout } label: {
                     LayoutGlyph(layout: layout)
                         .frame(width: TitlebarHover.size.width + 10, height: TitlebarHover.size.height)
-                        .foregroundStyle(on ? .primary : .secondary)
                         .background {
                             if on {
                                 Capsule().fill(.primary.opacity(0.1))
@@ -262,9 +261,17 @@ struct LayoutGlyph: View {
     private static let k = sheetSize.height / 15
     private static let stroke = 1.3 * k, divider: CGFloat = 1
 
+    /// The shapes are a mask for one fill: drawn each in the translucent label colour, the
+    /// split's divider and the border would stack where they meet, brighter than the other icons.
     var body: some View {
+        shapes.hidden()
+            .overlay { Rectangle().mask { shapes } }
+            .accessibilityLabel(layout.label)
+    }
+
+    private var shapes: some View {
         let sheet = RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-        HStack(spacing: 0) {
+        return HStack(spacing: 0) {
             if layout != .pdf { braces.frame(maxWidth: .infinity) }
             if layout == .split { Rectangle().frame(width: Self.divider) }
             if layout != .editor { lines.frame(maxWidth: .infinity) }
@@ -274,7 +281,6 @@ struct LayoutGlyph: View {
                height: Self.sheetSize.height)
         .overlay { sheet.strokeBorder(lineWidth: Self.stroke) }
         .clipShape(sheet)
-        .accessibilityLabel(layout.label)
     }
 
     private var braces: some View {
