@@ -376,7 +376,7 @@ final class Bench: NSObject {
         }
         func state() -> [Double] {
             let place = (tv as? LeafTextView)?.place()
-            return [tv.frame.width, sv.contentView.bounds.minY, Double(place?.index ?? -1), place?.offset ?? 0, first.frame.width]
+            return [tv.frame.width, sv.contentView.bounds.minY, Double(place?.index ?? -1), Double(place?.offset ?? 0), first.frame.width]
         }
         var during: [[Double]] = [], after: [[Double]] = []
         post(.leftMouseDown)
