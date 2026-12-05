@@ -172,7 +172,22 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         func ensureOnTop() {
             let parent = titlebarView ?? self
             guard host.superview === parent else { place(); return }
-            if parent.subviews.last !== host { parent.addSubview(host, positioned: .above, relativeTo: nil) }
+            if !isOnTop(in: parent) { lift(in: parent) }
+        }
+
+        /// Nothing lies over the controls but other panes' title bar controls, which never
+        /// overlap them. (Lifting one pane's controls over another's would take turns forever.)
+        private func isOnTop(in parent: NSView) -> Bool {
+            guard let i = parent.subviews.firstIndex(of: host) else { return false }
+            return parent.subviews[(i + 1)...].allSatisfy { $0 is TitlebarLayer }
+        }
+
+        /// Put the controls on top. Moving a view drops its tracking area's idea of whether the
+        /// pointer is inside, so the hover is taken afresh from where the pointer is.
+        private func lift(in parent: NSView) {
+            host.removeFromSuperview()
+            parent.addSubview(host, positioned: .above, relativeTo: nil)
+            host.pointerMoved()
         }
 
         /// Moves the controls into the title bar view (or here, when there is none) over this
@@ -183,10 +198,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             }
             let size = host.fittingSize
             let parent = titlebarView ?? self
-            if host.superview !== parent || parent.subviews.last !== host {
-                host.removeFromSuperview()
-                parent.addSubview(host, positioned: .above, relativeTo: nil)
-            }
+            if host.superview !== parent || !isOnTop(in: parent) { lift(in: parent) }
             let mine = NSRect(x: bounds.maxX - size.width, y: bounds.midY - size.height / 2,
                               width: size.width, height: size.height)
             var r = mine
@@ -195,11 +207,11 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
                 r.origin.y = parent.bounds.midY - size.height / 2       // centred in the bar itself
             }
             let rounded = r.integral
-            if host.frame != rounded { host.frame = rounded }
+            if host.frame != rounded { host.frame = rounded; host.pointerMoved() }   // moved under the pointer
         }
     }
 
-    final class Host: NSHostingView<AnyView> {
+    final class Host: NSHostingView<AnyView>, TitlebarLayer {
         weak var anchor: Anchor?
         /// Each control's whole highlighted area (see `TitlebarHover`), top-left origin.
         var cells: [CGRect] = []
@@ -272,6 +284,9 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         }
     }
 }
+
+/// The views `TitlebarHost` puts into the title bar, whatever their content.
+protocol TitlebarLayer: NSView {}
 
 /// A pane's part of the title bar: it moves the window, and carries `content`, the pane's
 /// controls, at its trailing end (see `TitlebarHost`).

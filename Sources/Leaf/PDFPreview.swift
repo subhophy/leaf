@@ -263,10 +263,13 @@ final class PDFControls: ObservableObject {
     func fitToWidth() { view?.fitToWidth() }
     func show(pageIndex: Int) { if let p = view?.document?.page(at: pageIndex) { view?.go(to: p) } }
 
+    /// Publishes only a real change, so scrolling within a page redraws nothing in the title bar.
     private func refresh() {
         let doc = view?.document
-        pageCount = doc?.pageCount ?? 0
-        page = view?.currentPage.flatMap { doc?.index(for: $0) }.map { $0 + 1 } ?? 0
+        let count = doc?.pageCount ?? 0
+        let now = view?.currentPage.flatMap { doc?.index(for: $0) }.map { $0 + 1 } ?? 0
+        if pageCount != count { pageCount = count }
+        if page != now { page = now }
     }
 
     deinit { tokens.forEach(NotificationCenter.default.removeObserver) }
