@@ -118,7 +118,10 @@ struct ContentView: View {
             .ignoresSafeArea(.container, edges: .top)
         }
         .transparentToolbar()
-        .toolbar(removing: pdfOnly ? .sidebarToggle : nil)
+        // The sidebar button: Leaf's own, plain like the other title bar controls (the system's
+        // has Liquid Glass), and none in PDF Only.
+        .toolbar(removing: .sidebarToggle)
+        .toolbar { if !pdfOnly { SidebarButton(columns: $columns) } }
         .background(TitlebarClear())
         .background(TitlebarHeight(height: $bar))
         .navigationTitle(pdfOnly ? (store.pdfURL?.lastPathComponent ?? store.root?.lastPathComponent ?? "PDF")
@@ -143,6 +146,24 @@ struct ContentView: View {
         }
         .sheet(isPresented: $store.showLog) { LogView(log: store.log) }
         .sheet(isPresented: $store.showConflicts) { ConflictSheet(sync: store.sync).environmentObject(store) }
+    }
+}
+
+/// Shows or hides the sidebar, as the system's Show Sidebar button, but plain: no glass behind it.
+struct SidebarButton: ToolbarContent {
+    @Binding var columns: NavigationSplitViewVisibility
+
+    var body: some ToolbarContent {
+        if #available(macOS 26.0, *) { item.sharedBackgroundVisibility(.hidden) } else { item }
+    }
+
+    private var item: some ToolbarContent {
+        ToolbarItem(placement: .navigation) {
+            Button { withAnimation { columns = columns == .detailOnly ? .all : .detailOnly } } label: {
+                Image(systemName: "sidebar.left")
+            }
+            .help(columns == .detailOnly ? "Show Sidebar" : "Hide Sidebar")
+        }
     }
 }
 
