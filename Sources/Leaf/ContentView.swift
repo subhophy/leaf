@@ -120,7 +120,7 @@ struct ContentView: View {
         .transparentToolbar()
         // The sidebar button: Leaf's own, plain like the other title bar controls (the system's
         // has Liquid Glass, and is taken off in `FileSidebar`), and none in PDF Only.
-        .toolbar { if !pdfOnly { SidebarButton(columns: $columns) } }
+        .toolbar { TitlebarToolbar(columns: pdfOnly ? nil : $columns) }
         .background(TitlebarClear())
         .background(TitlebarHeight(height: $bar))
         .navigationTitle(pdfOnly ? (store.pdfURL?.lastPathComponent ?? store.root?.lastPathComponent ?? "PDF")
@@ -149,8 +149,14 @@ struct ContentView: View {
 }
 
 /// Shows or hides the sidebar, as the system's Show Sidebar button, but plain: no glass behind it.
-struct SidebarButton: ToolbarContent {
-    @Binding var columns: NavigationSplitViewVisibility
+/// Every Leaf window's toolbar: one item, the sidebar button where the window has a sidebar
+/// (`columns`), else an invisible placeholder. The toolbar gives every title bar the same
+/// (unified) height, and keeping its one item through every change of view means SwiftUI never
+/// takes its toolbar off or puts it back; nothing but SwiftUI may set a window's toolbar.
+/// The button is Leaf's own, plain like the other title bar controls (the system's has Liquid
+/// Glass, and is taken off in `FileSidebar`).
+struct TitlebarToolbar: ToolbarContent {
+    var columns: Binding<NavigationSplitViewVisibility>?
 
     var body: some ToolbarContent {
         if #available(macOS 26.0, *) { item.sharedBackgroundVisibility(.hidden) } else { item }
@@ -158,10 +164,14 @@ struct SidebarButton: ToolbarContent {
 
     private var item: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
-            Button { withAnimation { columns = columns == .detailOnly ? .all : .detailOnly } } label: {
-                Image(systemName: "sidebar.left")
+            if let columns {
+                Button { withAnimation { columns.wrappedValue = columns.wrappedValue == .detailOnly ? .all : .detailOnly } } label: {
+                    Image(systemName: "sidebar.left")
+                }
+                .help(columns.wrappedValue == .detailOnly ? "Show Sidebar" : "Hide Sidebar")
+            } else {
+                Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
             }
-            .help(columns == .detailOnly ? "Show Sidebar" : "Hide Sidebar")
         }
     }
 }
@@ -444,7 +454,7 @@ struct FileSidebar: View {
             }
         }
         .listStyle(.sidebar)
-        .toolbar(removing: .sidebarToggle)          // only works on the sidebar column; see `SidebarButton`
+        .toolbar(removing: .sidebarToggle)          // only works on the sidebar column; see `TitlebarToolbar`
     }
 }
 

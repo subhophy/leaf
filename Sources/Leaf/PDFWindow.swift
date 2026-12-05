@@ -53,6 +53,7 @@ private struct PDFWindowContent: View {
             .background(PDFWindowHooks(store: store))
             // As on the project window: without it SwiftUI keeps this title bar solid.
             .transparentToolbar()
+            .toolbar { TitlebarToolbar() }
             .background(TitlebarClear())
             .background(TitlebarHeight(height: $bar))
             .preferredColorScheme(look.colorScheme)

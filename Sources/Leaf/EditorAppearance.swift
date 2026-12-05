@@ -407,9 +407,7 @@ enum EditorDefaults {
 
 /// Title bar with no backing of its own and no separator line or shadow under it, so the area
 /// under the traffic lights is exactly the editor's background at every transparency.
-/// Every Leaf window has a unified toolbar, an empty one where it has no toolbar items (the PDF's
-/// own window, PDF Only), so all title bars have the same height, with room for the title bar
-/// controls (see `TitlebarHover.size`).
+/// (Every window's toolbar, which sets the bar's height, is `TitlebarToolbar`.)
 struct TitlebarClear: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView { NSView() }
     func updateNSView(_ v: NSView, context: Context) {
@@ -417,8 +415,6 @@ struct TitlebarClear: NSViewRepresentable {
             guard let w = v.window else { return }
             w.titlebarAppearsTransparent = true
             w.styleMask.insert(.fullSizeContentView)
-            if w.toolbar == nil { w.toolbar = NSToolbar() }
-            w.toolbarStyle = .unified
             w.titlebarSeparatorStyle = .none        // no line or shadow under the toolbar
         }
     }
