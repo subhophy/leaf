@@ -118,6 +118,7 @@ struct LeafCommands: Commands {
             Button("Smaller Text") { look.fontSize -= 1 }.keyboardShortcut("-")
             Button("Actual Size") { look.fontSize = 14 }.keyboardShortcut("0")
             Toggle("Line Numbers", isOn: Binding(get: { look.lineNumbers }, set: { look.lineNumbers = $0 }))
+            Toggle("Show Structure", isOn: Binding(get: { look.structure }, set: { look.structure = $0 }))
             Button("Toggle Light/Dark Editor") {
                 look.theme = look.theme == .dark ? .light : .dark
             }

@@ -56,6 +56,7 @@ struct ContentView: View {
                                fontSize: CGFloat(settings.prefs.fontSize),
                                margin: CGFloat(settings.prefs.margin),
                                lineNumbers: settings.prefs.lineNumbers,
+                               structure: settings.prefs.structure,
                                translucent: look.isClear,
                                onCommandClick: { store.forwardSearch(line: $0) })
                     if !store.issues.isEmpty { IssuesBar() }
@@ -210,6 +211,7 @@ struct TitlebarControls: View {
                 }
                 LookControls.marginPicker(settings)
                 Toggle("Line Numbers", isOn: settings.lineNumbers)
+                Toggle("Show Structure", isOn: settings.structure)
                 Divider()
                 Button("Show Log") { store.showLog = true }
             } label: {

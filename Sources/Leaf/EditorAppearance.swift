@@ -181,6 +181,11 @@ final class LookPrefs: ObservableObject {
         get { flag(EditorDefaults.lineNumbers) ?? true }
         set { set(newValue, EditorDefaults.lineNumbers) }
     }
+    /// Show the document's structure in the editor (display only; see `LeafTextView.structure`).
+    var structure: Bool {
+        get { flag(EditorDefaults.structure) ?? true }
+        set { set(newValue, EditorDefaults.structure) }
+    }
     /// What the window shows: editor and PDF side by side, one of them, or each in its own window.
     var layout: PaneLayout {
         get { PaneLayout(rawValue: value(EditorDefaults.layout) as? String ?? "") ?? .split }
@@ -224,7 +229,7 @@ final class LookPrefs: ObservableObject {
     }
 
     private func snapshot() -> [String] {
-        [theme.rawValue, colors.rawValue, background.rawValue, font.rawValue, String(fontSize), String(margin), String(lineNumbers), layout.rawValue]
+        [theme.rawValue, colors.rawValue, background.rawValue, font.rawValue, String(fontSize), String(margin), String(lineNumbers), String(structure), layout.rawValue]
     }
 
     private func publish() {
@@ -263,6 +268,9 @@ struct LookSettings: DynamicProperty {
     }
     var lineNumbers: Binding<Bool> {
         Binding(get: { prefs.lineNumbers }, set: { prefs.lineNumbers = $0 })
+    }
+    var structure: Binding<Bool> {
+        Binding(get: { prefs.structure }, set: { prefs.structure = $0 })
     }
     var margin: Binding<Double> {
         Binding(get: { prefs.margin }, set: { prefs.margin = $0 })
@@ -356,6 +364,7 @@ enum EditorDefaults {
     /// The editor's side margins, in points (see `EditorMargin`).
     static let margin = "editorMargin"
     static let lineNumbers = "editorLineNumbers"
+    static let structure = "editorStructure"
     /// An `EditorBackground`: opaque, frosted, light or clear.
     static let background = "editorBackground"
     /// A `PaneLayout`: split, editor, pdf or windows.
@@ -661,6 +670,7 @@ struct SettingsView: View {
             }
             LookControls.marginPicker(settings)
             Toggle("Line Numbers", isOn: settings.lineNumbers)
+            Toggle("Show Structure", isOn: settings.structure)
             preview
             Text("Every window uses these unless you change a setting in the window itself (the sliders button in its title bar); then that window keeps its own.")
                 .font(.caption).foregroundStyle(.secondary)

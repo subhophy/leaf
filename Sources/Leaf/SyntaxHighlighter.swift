@@ -100,6 +100,20 @@ final class SyntaxHighlighter {
 
     /// Paragraph style applied to all text (line spacing).
     var paragraphStyle: NSParagraphStyle = .default
+    /// Show the document's structure (display only): a little air after blank lines, and room
+    /// above sectioning commands, which `NSAttributedString.Key.leafSection` marks for the view
+    /// to draw a rule over.
+    var structure = false
+
+    private static let blankLine = re(#"^[ \t]*\n"#, [.anchorsMatchLines])
+    private static let sectionLine = re(#"^[ \t]*\\(?:part|chapter|section|subsection)\*?[\[{].*\n?"#, [.anchorsMatchLines])
+
+    private func spaced(before: CGFloat = 0, after: CGFloat = 0) -> NSParagraphStyle {
+        let p = paragraphStyle.mutableCopy() as! NSMutableParagraphStyle
+        p.paragraphSpacingBefore = before * theme.font.pointSize
+        p.paragraphSpacing = after * theme.font.pointSize
+        return p
+    }
 
     /// Re-highlight the whole storage (on load and when the theme changes).
     func highlight(_ storage: NSTextStorage) {
@@ -143,14 +157,22 @@ final class SyntaxHighlighter {
         storage.beginEditing()
         storage.setAttributes([.font: theme.font, .foregroundColor: theme.text, .paragraphStyle: paragraphStyle],
                               range: range)
-        for rule in syntax == .bibtex ? Self.bibtex : Self.latex {
-            let attrs = rule.attributes(theme)
-            rule.regex.enumerateMatches(in: string, range: range) { match, _, _ in
-                guard let m = match else { return }
-                let r = m.range(at: rule.group)
-                if r.location != NSNotFound, r.length > 0 { storage.addAttributes(attrs, range: r) }
+        func paint(_ regex: NSRegularExpression, _ group: Int, _ attrs: [NSAttributedString.Key: Any]) {
+            regex.enumerateMatches(in: string, range: range) { match, _, _ in
+                guard let r = match?.range(at: group), r.location != NSNotFound, r.length > 0 else { return }
+                storage.addAttributes(attrs, range: r)
             }
+        }
+        for rule in syntax == .bibtex ? Self.bibtex : Self.latex { paint(rule.regex, rule.group, rule.attributes(theme)) }
+        if structure && syntax == .latex {
+            paint(Self.blankLine, 0, [.paragraphStyle: spaced(after: 0.4)])
+            paint(Self.sectionLine, 0, [.paragraphStyle: spaced(before: 1.0), .leafSection: true])
         }
         storage.endEditing()
     }
+}
+
+extension NSAttributedString.Key {
+    /// A sectioning command's line (see `SyntaxHighlighter.structure`).
+    static let leafSection = NSAttributedString.Key("LeafSection")
 }

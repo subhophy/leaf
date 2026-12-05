@@ -82,12 +82,16 @@ final class LeafTextView: NSTextView {
     /// The text changed (from any source): count lines again, and widen the column if needed.
     func textChanged() {
         lineStarts = nil
+        let oldBlocks = blocks
+        blocks = nil
         // Not while the text storage is still processing the edit: changing the inset relays it out.
         // Lines below the edit may have moved, and AppKit redraws only the text's own column.
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.fitInsets()
             let v = self.visibleRect
+            // An environment that opened or closed changes the wash beyond the edited lines.
+            if self.structure != nil, self.structureBlocks() != oldBlocks ?? [] { self.setNeedsDisplay(v); return }
             self.setNeedsDisplay(NSRect(x: v.minX, y: v.minY, width: self.textContainerOrigin.x, height: v.height))
         }
     }
@@ -115,6 +119,71 @@ final class LeafTextView: NSTextView {
         for u in string.utf16 { i += 1; if u == 10 { s.append(i) } }
         lineStarts = s
         return s
+    }
+
+    // MARK: Structure
+
+    /// Colours for showing the document's structure (display only); nil hides it. Each outermost
+    /// environment other than `document` gets a faint wash with a thin bar beside it, and each
+    /// sectioning command a hairline above it (its line is marked `.leafSection`).
+    struct StructureColors: Equatable { let wash, bar, rule: NSColor }
+    var structure: StructureColors? { didSet { if structure != oldValue { blocks = nil; needsDisplay = true } } }
+    /// The outermost environments, as character ranges from their \begin to their \end.
+    private var blocks: [NSRange]?
+    private static let environment = try! NSRegularExpression(pattern: #"(?<!\\)\\(begin|end)\{([^}\n]*)\}"#)
+
+    private func structureBlocks() -> [NSRange] {
+        if let blocks { return blocks }
+        let ns = string as NSString
+        var open: [(name: String, at: Int)] = [], found: [NSRange] = []
+        Self.environment.enumerateMatches(in: string, range: NSRange(location: 0, length: ns.length)) { m, _, _ in
+            guard let m else { return }
+            // Not inside a comment: no unescaped % earlier on the line.
+            let line = ns.lineRange(for: NSRange(location: m.range.location, length: 0))
+            let before = ns.substring(with: NSRange(location: line.location, length: m.range.location - line.location))
+            if before.range(of: #"(?<!\\)%"#, options: .regularExpression) != nil { return }
+            let name = ns.substring(with: m.range(at: 2))
+            if name == "document" { return }
+            if ns.substring(with: m.range(at: 1)) == "begin" {
+                open.append((name, m.range.location))
+            } else if let i = open.lastIndex(where: { $0.name == name }) {
+                let start = open[i].at
+                open.removeSubrange(i...)
+                if open.isEmpty { found.append(NSRange(location: start, length: NSMaxRange(m.range) - start)) }
+            }
+        }
+        blocks = found
+        return found
+    }
+
+    /// Behind the text: the environments' wash and bar, and the rules above sections.
+    override func drawBackground(in rect: NSRect) {
+        super.drawBackground(in: rect)
+        guard let colors = structure, let lm = layoutManager, let tc = textContainer, let storage = textStorage else { return }
+        let origin = textContainerOrigin
+        let rows = NSRect(x: 0, y: rect.minY - origin.y, width: tc.size.width, height: rect.height)
+        let shown = lm.characterRange(forGlyphRange: lm.glyphRange(forBoundingRect: rows, in: tc), actualGlyphRange: nil)
+        let left = origin.x - 6, right = origin.x + tc.size.width + 6
+        func lineRect(_ char: Int) -> NSRect {
+            lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: char), effectiveRange: nil)
+                .offsetBy(dx: origin.x, dy: origin.y)
+        }
+        for b in structureBlocks() where NSIntersectionRange(b, shown).length > 0 || NSLocationInRange(shown.location, b) {
+            let top = lineRect(b.location).minY, bottom = lineRect(NSMaxRange(b) - 1).maxY
+            colors.wash.setFill()
+            NSBezierPath(roundedRect: NSRect(x: left, y: top, width: right - left, height: bottom - top),
+                         xRadius: 4, yRadius: 4).fill()
+            colors.bar.setFill()
+            NSRect(x: left - 1, y: top, width: 2, height: bottom - top).fill()
+        }
+        storage.enumerateAttribute(.leafSection, in: shown) { v, r, _ in
+            guard v != nil else { return }
+            let line = lineRect(r.location)
+            let space = (storage.attribute(.paragraphStyle, at: r.location, effectiveRange: nil) as? NSParagraphStyle)?
+                .paragraphSpacingBefore ?? 0
+            colors.rule.setFill()
+            NSRect(x: left, y: (line.minY + space / 2).rounded(), width: right - left, height: 1 / max(window?.backingScaleFactor ?? 2, 1)).fill()
+        }
     }
 
     private func drawLineNumbers(in rect: NSRect) {
@@ -271,6 +340,8 @@ struct EditorView: NSViewRepresentable {
     /// Space between the text and the editor's left and right edges; lines wrap within it.
     var margin = CGFloat(EditorMargin.regular.rawValue)
     var lineNumbers = true
+    /// See `LeafTextView.structure` and `SyntaxHighlighter.structure`.
+    var structure = true
     /// Leave the background to the view behind (a material) instead of painting the theme colour.
     var translucent = false
     var onCommandClick: (Int) -> Void
@@ -348,6 +419,9 @@ struct EditorView: NSViewRepresentable {
             if let place { context.coordinator.restore(place, in: tv, scroll) }
         }
         tv.lineNumberColor = numbers                     // a new theme
+        tv.structure = structure ? .init(wash: palette.environment.withAlphaComponent(palette.isDark ? 0.08 : 0.06),
+                                         bar: palette.environment.withAlphaComponent(0.5),
+                                         rule: palette.brace.withAlphaComponent(0.45)) : nil
         let c = context.coordinator
         if revision != c.revision || document != c.document {   // another file, or new text (a pull…)
             let sameFile = document == c.document
@@ -442,13 +516,14 @@ struct EditorView: NSViewRepresentable {
         /// Re-theme only when theme, font or size actually changed, keeping your place: a new
         /// font size reflows every line, and the same offset would show other text.
         func applyAppearance(to tv: NSTextView, scroll: NSScrollView) {
-            let key = "\(parent.palette.name)|\(parent.font.rawValue)|\(parent.fontSize)|\(parent.translucent)"
+            let key = "\(parent.palette.name)|\(parent.font.rawValue)|\(parent.fontSize)|\(parent.translucent)|\(parent.structure)"
             guard key != appliedKey else { return }
             let place = appliedKey.isEmpty ? nil : self.place(in: tv, scroll)
             defer { if let place { restore(place, in: tv, scroll) } }
             appliedKey = key
             let p = parent.palette
             highlighter.theme = .init(palette: p, font: parent.font, size: parent.fontSize)
+            highlighter.structure = parent.structure
 
             tv.appearance = NSAppearance(named: p.isDark ? .darkAqua : .aqua)
             scroll.appearance = tv.appearance             // overlay scroller contrasts with the background
