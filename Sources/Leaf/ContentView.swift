@@ -168,7 +168,6 @@ struct TitlebarToolbar: ToolbarContent {
                 Button { withAnimation { columns.wrappedValue = columns.wrappedValue == .detailOnly ? .all : .detailOnly } } label: {
                     TitlebarSymbol(name: "sidebar.left")
                 }
-                .modifier(TitlebarInk())
                 .help(columns.wrappedValue == .detailOnly ? "Show Sidebar" : "Hide Sidebar")
             } else {
                 Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
