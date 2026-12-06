@@ -322,7 +322,8 @@ enum EditorMargin: Double, CaseIterable, Identifiable {
     }
 }
 
-/// Display-only aids in the editor, each turned on or off in Settings or the View menu. None changes the text; the structure aids apply to LaTeX files.
+/// Display-only aids in the editor, each turned on or off in Settings or the View menu. None
+/// changes the text; the structure aids apply to LaTeX files.
 struct EditorAids: OptionSet, Hashable {
     let rawValue: Int
     /// A number beside each line (one per line, however many rows it wraps to).
