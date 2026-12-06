@@ -15,16 +15,16 @@ import SwiftUI
 ///
 /// This view itself takes no clicks: the area around the controls still moves the window.
 ///
-/// Where the controls go (`Placement`): at this view's trailing end, centred over it (the view
-/// switcher, a centrepiece the other controls keep clear of: those that would run under it stop
-/// short of it on their side), or just after the window's title, on its line.
+/// Where the controls go (`TitlebarPlacement`): at this view's trailing end, just after the
+/// window's title, on its line, or centred over this view (the view switcher, centred over the
+/// panes it switches, so it moves with the sidebar's edge). The centrepiece yields to the others,
+/// as a toolbar's centred item does: it stays between what follows the title and the controls at
+/// the end, and leaves the middle when there is no room there.
 struct TitlebarHost<Content: View>: NSViewRepresentable {
-    enum Placement { case trailing, centre, afterTitle }
-
     let content: Content
-    var placement: Placement
+    var placement: TitlebarPlacement
 
-    init(_ placement: Placement = .trailing, @ViewBuilder content: () -> Content) {
+    init(_ placement: TitlebarPlacement = .trailing, @ViewBuilder content: () -> Content) {
         self.placement = placement
         self.content = content()
     }
@@ -38,8 +38,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
 
     func updateNSView(_ v: Anchor, context: Context) {
         let host = v.host
-        v.placement = placement
-        host.isCentrepiece = placement == .centre
+        host.placement = placement
         // At their ideal size: the host is sized to fit them, and nothing in a row may be squeezed.
         // When they change size (a page field appears, the sync status changes), place them again.
         v.host.rootView = AnyView(content.fixedSize()
@@ -60,7 +59,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
 
     final class Anchor: NSView {
         let host = Host(rootView: AnyView(EmptyView()))
-        var placement = Placement.trailing
+        private var placement: TitlebarPlacement { host.placement }
         private let observers = Observers()
         private var monitor: Any?
         /// The control last clicked (its area; see `Host.cell(at:)`), nil after a click elsewhere.
@@ -101,9 +100,9 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             observers.observe(NSMenu.didEndTrackingNotification, queue: nil) { [weak self] _ in
                 self?.menuClosed()
             }
-            // The centrepiece moved: keep clear of it.
-            observers.observe(.titlebarCentrepieceMoved, object: w) { [weak self] _ in
-                if self?.host.isCentrepiece == false { self?.place() }
+            // The controls it keeps clear of moved (they never move for it, so this ends).
+            observers.observe(.titlebarControlsMoved, object: w) { [weak self] _ in
+                if self?.placement == .centre { self?.place() }
             }
             // A divider or the sidebar moved: the panes, and this view with them, moved too.
             observers.observe(NSSplitView.didResizeSubviewsNotification) { [weak self] n in
@@ -209,8 +208,30 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             host.pointerMoved()
         }
 
+        /// The window title's text (not its field, which is wider), in `parent`'s coordinates.
+        private func titleText(in parent: NSView) -> (field: NSTextField, rect: NSRect)? {
+            guard let w = window, let title = TitleMenu.titleField(in: w) else { return nil }
+            var t = parent.convert(title.bounds, from: title)
+            t.size.width = min(title.attributedStringValue.size().width, t.width)
+            return (title, t)
+        }
+
+        /// Where the centrepiece goes from `x`, its centred place: as near it as there is room
+        /// for, after the title and what follows it, before the trailing controls (which win).
+        private func clear(_ x: CGFloat, width: CGFloat, in parent: NSView) -> CGFloat {
+            let gap = TitlebarStrip<EmptyView>.spacing
+            let others = parent.subviews.compactMap { $0 as? TitlebarLayer }.filter { $0 !== host }
+            let lead = (others.filter { $0.placement == .afterTitle }.map(\.frame.maxX)
+                        + [titleText(in: parent)?.rect.maxX].compactMap { $0 }).max()
+            let trail = others.filter { $0.placement == .trailing }.map(\.frame.minX).min()
+            var x = x
+            if let lead { x = max(x, lead + gap) }
+            if let trail { x = min(x, trail - gap - width) }
+            return x
+        }
+
         /// Moves the controls into the title bar view (or here, when there is none) at their
-        /// placement, clear of the centrepiece.
+        /// placement.
         func place() {
             guard window != nil, !isHiddenOrHasHiddenAncestor, bounds.width > 0 else {
                 host.removeFromSuperview(); return
@@ -229,10 +250,9 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             if parent !== self {
                 r = parent.convert(convert(mine, to: nil), from: nil)
                 r.origin.y = parent.bounds.midY - size.height / 2       // centred in the bar itself
-                if placement == .afterTitle, let w = window, let title = TitleMenu.titleField(in: w) {
-                    let t = parent.convert(title.bounds, from: title)
-                    let text = min(title.attributedStringValue.size().width, t.width)
-                    r.origin.x = t.minX + text + TitlebarStrip<EmptyView>.spacing / 2
+                if placement == .afterTitle, let text = titleText(in: parent) {
+                    let title = text.field, t = text.rect
+                    r.origin.x = t.maxX + TitlebarStrip<EmptyView>.spacing / 2
                     r.origin.y = t.midY - size.height / 2
                     // Centred on the title's text, not its field (which is taller than the text):
                     // the middles of the two texts' lowercase letters (half their x-heights above
@@ -245,27 +265,21 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
                         r.origin.y = parent.isFlipped ? b - up - own : b + up - (size.height - own)
                     }
                 }
-            }
-            if !host.isCentrepiece,
-               let c = parent.subviews.first(where: { ($0 as? TitlebarLayer)?.isCentrepiece == true })?.frame {
-                let gap = TitlebarStrip<EmptyView>.spacing
-                if r.intersects(c.insetBy(dx: -gap, dy: 0)) {
-                    r.origin.x = r.midX < c.midX ? c.minX - gap - r.width : c.maxX + gap
-                }
+                if placement == .centre { r.origin.x = clear(r.minX, width: r.width, in: parent) }
             }
             // On whole device pixels, as the system's own buttons are (a half point on Retina).
             let rounded = parent.backingAlignedRect(r, options: .alignAllEdgesNearest)
             guard host.frame != rounded else { return }
             host.frame = rounded
             host.pointerMoved()                                           // moved under the pointer
-            if host.isCentrepiece, let w = window {
-                NotificationCenter.default.post(name: .titlebarCentrepieceMoved, object: w)
+            if placement != .centre, let w = window {
+                NotificationCenter.default.post(name: .titlebarControlsMoved, object: w)
             }
         }
     }
 
     final class Host: NSHostingView<AnyView>, TitlebarLayer {
-        var isCentrepiece = false
+        var placement = TitlebarPlacement.trailing
         /// Each control's whole highlighted area (see `TitlebarHover`), top-left origin.
         var cells: [CGRect] = []
         let pointer = TitlebarPointer()
@@ -334,15 +348,18 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
     }
 }
 
+/// Where `TitlebarHost` puts its controls.
+enum TitlebarPlacement { case trailing, centre, afterTitle }
+
 extension Notification.Name {
-    /// A window's title bar centrepiece moved (see `TitlebarHost`); the object is the window.
-    static let titlebarCentrepieceMoved = Notification.Name("LeafTitlebarCentrepieceMoved")
+    /// Title bar controls other than the centrepiece moved (see `TitlebarHost`); the object is
+    /// the window.
+    static let titlebarControlsMoved = Notification.Name("LeafTitlebarControlsMoved")
 }
 
 /// The views `TitlebarHost` puts into the title bar, whatever their content.
 protocol TitlebarLayer: NSView {
-    /// The view switcher in the middle, which the other controls keep clear of.
-    var isCentrepiece: Bool { get }
+    var placement: TitlebarPlacement { get }
 }
 
 /// A pane's part of the title bar: it moves the window, and carries `content`, the pane's

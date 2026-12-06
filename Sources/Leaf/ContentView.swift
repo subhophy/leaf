@@ -86,24 +86,27 @@ struct ContentView: View {
                     .environmentObject(store)
             }
             .ignoresSafeArea(.container, edges: .top)
+            // The view switcher, centred over the panes it switches: it moves with the sidebar.
+            .overlay(alignment: .top) {
+                TitlebarHost(.centre) { LayoutSwitcher(look: settings.prefs) }
+                    .frame(height: max(bar, 28))
+                    .ignoresSafeArea(.container, edges: .top)
+            }
             // One surface behind both panes (the PDF's surround is see-through), so the window's
             // edge and corners are drawn over the same backing everywhere and the divider is just
             // a line on it.
             .background { PaneBackground(look: look).ignoresSafeArea() }
         }
         // One title bar for the window: the sync status after the file's name, the view switcher
-        // in the middle, and the actions at the end.
+        // over the panes (above), and the actions at the end.
         .overlay(alignment: .top) {
             TitlebarStrip(height: bar) {
                 WindowTitlebarControls(settings: settings, layout: layout).environmentObject(store)
             }
         }
         .overlay(alignment: .top) {
-            ZStack {
-                TitlebarHost(.afterTitle) {
-                    SyncBadge(onOpenSettings: { showSyncSettings = true }).environmentObject(store)
-                }
-                TitlebarHost(.centre) { LayoutSwitcher(look: settings.prefs) }
+            TitlebarHost(.afterTitle) {
+                SyncBadge(onOpenSettings: { showSyncSettings = true }).environmentObject(store)
             }
             .frame(height: max(bar, 28))
             .ignoresSafeArea(.container, edges: .top)
