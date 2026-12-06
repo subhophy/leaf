@@ -200,8 +200,14 @@ final class LookPrefs: ObservableObject {
         return (v as? NSNumber)?.boolValue ?? (v as? String).map { ["yes", "true", "1"].contains($0.lowercased()) }
     }
 
+    /// Settings that only Settings changes: every window follows them, whatever a project once kept.
+    private static let shared: Set<String> = [EditorDefaults.font, EditorDefaults.margin]
+
+    /// The project whose own value `key` is, if any.
+    private func owner(_ key: String) -> String? { Self.shared.contains(key) ? nil : project }
+
     private func value(_ key: String) -> Any? {
-        if let p = project, let v = own(p)[key] { return v }
+        if let p = owner(key), let v = own(p)[key] { return v }
         return UserDefaults.standard.object(forKey: key)
     }
 
@@ -211,7 +217,7 @@ final class LookPrefs: ObservableObject {
     }
 
     private func set(_ v: Any, _ key: String) {
-        guard let p = project else { UserDefaults.standard.set(v, forKey: key); return }
+        guard let p = owner(key) else { UserDefaults.standard.set(v, forKey: key); return }
         if Projects.remembersLast {
             var all = UserDefaults.standard.dictionary(forKey: Self.saved) ?? [:]
             var mine = all[p] as? [String: Any] ?? [:]
@@ -322,8 +328,8 @@ enum EditorMargin: Double, CaseIterable, Identifiable {
     }
 }
 
-/// Display-only aids in the editor, each turned on or off in Settings, the View menu or a
-/// window's own settings menu. None changes the text; the structure aids apply to LaTeX files.
+/// Display-only aids in the editor, each turned on or off in Settings (for every window) or the
+/// View menu (for the front window). None changes the text; the structure aids apply to LaTeX files.
 struct EditorAids: OptionSet, Hashable {
     let rawValue: Int
     /// A number beside each line (one per line, however many rows it wraps to).

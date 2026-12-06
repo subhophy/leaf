@@ -3,7 +3,8 @@ import CoreText
 import SwiftUI
 
 /// Settings window (⌘,), in the standard tabs: the look every window starts with. A window's own
-/// settings menu (in its title bar) changes that window only; what it never changed follows these.
+/// appearance menu (in its title bar) and the View menu change that window only; what it never
+/// changed follows these.
 struct SettingsView: View {
     private var settings = LookSettings()
     @AppStorage(OverleafProjectsView.folderKey) private var overleafFolder = OverleafProjectsView.defaultFolder
@@ -80,7 +81,7 @@ struct SettingsView: View {
     private func tab<C: View>(_ title: String, _ symbol: String, @ViewBuilder _ content: () -> C) -> some View {
         Form {
             content()
-            Text("Every window uses these unless you change a setting in the window itself (the sliders button in its title bar); then that window keeps its own.")
+            Text("Every window uses these unless you change a setting in the window itself (its title bar’s palette button or the View menu); then that window keeps its own.")
                 .font(.caption).foregroundStyle(.secondary)
         }
         .formStyle(.grouped)
@@ -100,8 +101,8 @@ struct SettingsView: View {
     }
 }
 
-/// The look's controls, the same in Settings, the title bar's menu and the View menu. Each is a
-/// view that observes the prefs it shows itself, so its value (a menu item's tick) is current
+/// The look's controls, the same in Settings, the title bar's appearance menu and the View menu.
+/// Each is a view that observes the prefs it shows itself, so its value (a menu item's tick) is current
 /// wherever the setting was last changed, in whichever menu or window. Only Settings explains
 /// why a background isn't in effect; the menus stay plain lists.
 struct ThemePicker: View {
@@ -132,16 +133,6 @@ struct BackgroundPicker: View {
         .disabled(settings.look.overridden)
         if explained, let note = settings.overrideNote {
             Text(note).font(.caption).foregroundStyle(.secondary)
-        }
-    }
-}
-
-/// The fonts installed, each named by its family.
-struct FontPicker: View {
-    var settings: LookSettings
-    var body: some View {
-        Picker("Font", selection: settings.$prefs.font) {
-            ForEach(EditorFontChoice.allCases.filter(\.isAvailable)) { Text($0.family).tag($0) }
         }
     }
 }
