@@ -126,26 +126,65 @@ final class ResidueProbe {
         let down = (UInt16(125), String(UnicodeScalar(0xF701)!)), right = (UInt16(124), String(UnicodeScalar(0xF703)!))
         func fail() { finish(["error": "capture", "trials": trials]) }
         NSApp.activate(ignoringOtherApps: true)
-        for top in [-sv.contentInsets.top, 300, 488.5, 700, 911.5] as [CGFloat] {
-            clip.setBoundsOrigin(NSPoint(x: 0, y: top))
-            sv.reflectScrolledClipView(clip)
-            tv.needsDisplay = true
-            await pause(0.4)
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(tv)
+        let split = sequence(first: tv as NSView, next: \.superview).first { $0 is NSSplitView } as? NSSplitView
+        /// A real divider drag: press on the divider, move by `dx` in ten steps, release.
+        func dragDivider(_ dx: CGFloat) async {
+            guard let split, let first = split.arrangedSubviews.first else { return }
+            var p = split.convert(NSPoint(x: first.frame.maxX + split.dividerThickness / 2, y: split.bounds.midY), to: nil)
+            func post(_ type: NSEvent.EventType) {
+                if let e = NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                              windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                                              pressure: type == .leftMouseUp ? 0 : 1) { NSApp.postEvent(e, atStart: false) }
+            }
+            post(.leftMouseDown)
+            for _ in 0..<10 { p.x += dx / 10; post(.leftMouseDragged) }
+            post(.leftMouseUp)
+            await pause(0.5)
+        }
+        var seed: UInt64 = 12345
+        func rand(_ n: Int) -> Int { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Int((seed >> 33) % UInt64(n)) }
+        let height = tv.frame.height
+        let rounds = UserDefaults.standard.integer(forKey: "LeafProbeRounds") > 0 ? UserDefaults.standard.integer(forKey: "LeafProbeRounds") : 60
+        for i in 0..<rounds {
+            if i % 6 == 0 {
+                let top = CGFloat(rand(Int(max(1, height - 2000)))) + [0, 0.5, 0.25, 0.75][rand(4)]
+                clip.setBoundsOrigin(NSPoint(x: 0, y: top))
+                sv.reflectScrolledClipView(clip)
+                tv.needsDisplay = true
+                await pause(0.4)
+            }
             let y0 = clip.bounds.minY + sv.contentInsets.top
             let x0 = tv.textContainerOrigin.x
-            for row in [1, 4, 8] as [CGFloat] {
-                let y = y0 + 20 + row * 27.5
-                guard await check("drag", { await mouse(NSPoint(x: x0 + 60, y: y), (1...6).map { NSPoint(x: x0 + 60 + CGFloat($0) * 20, y: y + CGFloat($0) * 12) }) })
-                else { return fail() }
-                guard await check("click_away", { await mouse(NSPoint(x: x0 + 200, y: y0 + 300 + row * 10), []) }) else { return fail() }
-                guard await check("shift_down", {
-                    await mouse(NSPoint(x: x0 + 40, y: y), [])
-                    for _ in 0..<3 { await key(down.0, down.1, .shift) }
-                }) else { return fail() }
-                guard await check("arrow_collapse", { await key(right.0, right.1) }) else { return fail() }
-                guard await check("double_click", { await mouse(NSPoint(x: x0 + 30, y: y), [], clicks: 2) }) else { return fail() }
-                guard await check("click_away", { await mouse(NSPoint(x: x0 + 250, y: y0 + 320), []) }) else { return fail() }
+            let w = max(200, tv.textContainer?.size.width ?? 400)
+            let y = y0 + 20 + CGFloat(rand(18)) * 27.5 + CGFloat(rand(20))
+            let x = x0 + CGFloat(rand(Int(w - 40)))
+            let ok: Bool
+            switch rand(9) {
+            case 0, 1:
+                let n = 2 + rand(6)
+                ok = await check("drag", { await mouse(NSPoint(x: x, y: y), (1...n).map { NSPoint(x: x0 + CGFloat(rand(Int(w))), y: y + CGFloat($0) * 23) }) })
+            case 2: ok = await check("double_click", { await mouse(NSPoint(x: x, y: y), [], clicks: 2) })
+            case 3: ok = await check("triple_click", { await mouse(NSPoint(x: x, y: y), [], clicks: 3) })
+            case 4:
+                ok = await check("shift_arrows", {
+                    await mouse(NSPoint(x: x, y: y), [])
+                    for _ in 0..<(1 + rand(5)) { await key(down.0, down.1, .shift) }
+                })
+            case 5: ok = await check("select_all", { tv.selectAll(nil) })
+            case 6: ok = await check("click", { await mouse(NSPoint(x: x, y: y), []) })
+            case 7: ok = await check("divider", { await dragDivider(CGFloat(rand(160)) - 80) })
+            default:
+                ok = await check("resize", {
+                    var f = window.frame
+                    f.size.width += [-37.5, 37.5, -20.5, 20.5][rand(4)]
+                    window.setFrame(f, display: true)
+                    await pause(0.3)
+                })
             }
+            if !ok { return fail() }
+            if rand(3) == 0 { guard await check("click_away", { await mouse(NSPoint(x: x0 + 100, y: y0 + 200), []) }) else { return fail() } }
         }
         finish(["trials": trials.filter { ($0["changed_pixels"] as? Int ?? 0) > 0 } + [["total_trials": trials.count]], "translucent": !tv.drawsBackground, "scale": window.backingScaleFactor])
     }
