@@ -2,38 +2,9 @@ import AppKit
 import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private let observers = Observers()
-    /// The popover being opened, whose first control must not take focus.
-    private weak var opening: NSPopover?
-
     func applicationWillFinishLaunching(_ notification: Notification) {
         BundledFonts.register()          // before any view asks for IBM Plex & co.
         Bench.restoreSettings()          // if a scripted run was cut short, undo its setting changes
-        // Leaf's popovers are read, not typed into, so like the system's own they open with nothing
-        // focused rather than a focus ring on their first control; Tab still moves into them. With
-        // keyboard navigation on, AppKit focuses that control as the popover's window becomes key,
-        // before its first frame, so focus is cleared at that moment (and once more when SwiftUI
-        // has settled) rather than after the opening animation. A text field keeps the caret.
-        observers.observe(NSPopover.willShowNotification, queue: nil) { [weak self] n in
-            MainActor.assumeIsolated { self?.opening = n.object as? NSPopover }
-        }
-        observers.observe(NSWindow.didBecomeKeyNotification, queue: nil) { [weak self] n in
-            MainActor.assumeIsolated { self?.unfocusOpening(in: n.object as? NSWindow) }
-        }
-        observers.observe(NSPopover.didShowNotification, queue: nil) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.unfocusOpening(in: nil)
-                self?.opening = nil
-            }
-        }
-    }
-
-    /// Clears the focus of the popover being opened, if `window` (when given) is its window.
-    @MainActor private func unfocusOpening(in window: NSWindow?) {
-        guard let popoverWindow = opening?.contentViewController?.view.window,
-              window == nil || window === popoverWindow,
-              !(popoverWindow.firstResponder is NSText) else { return }
-        popoverWindow.makeFirstResponder(nil)
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
