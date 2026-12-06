@@ -187,7 +187,7 @@ final class LeafTextView: NSTextView {
     func textChanged(_ edited: NSRange, delta: Int) {
         kept = nil
         lineStarts = nil
-        if !issueMarks.isEmpty { issueMarks = issueMarks.map { $0.moved(by: edited, delta: delta) } }
+        if !issueMarks.isEmpty { issueMarks = issueMarks.compactMap { $0.moved(by: edited, delta: delta) } }
         blocks = nil
         headings = nil
         // Not while the text storage is processing the edit: the layout manager hasn't taken it yet.

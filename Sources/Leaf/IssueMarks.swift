@@ -1,7 +1,8 @@
 import AppKit
 
 /// A compile issue at the characters of the open file it points at. The range follows edits
-/// until the next typeset replaces it.
+/// elsewhere; an edit that touches it takes the mark away (you are fixing it) until the next
+/// typeset says otherwise.
 struct IssueMark: Equatable {
     let issue: CompileIssue
     var range: NSRange
@@ -29,12 +30,11 @@ struct IssueMark: Equatable {
     }
 
     /// The mark after an edit that replaced `edited.length - delta` characters at `edited.location`
-    /// with `edited`: positions after it shift by `delta`, positions inside it move to its end.
-    func moved(by edited: NSRange, delta: Int) -> IssueMark {
+    /// with `edited`: shifted by `delta` if the edit came before it, nil if the edit touched it.
+    func moved(by edited: NSRange, delta: Int) -> IssueMark? {
         let oldEnd = NSMaxRange(edited) - delta
-        func map(_ x: Int) -> Int { x <= edited.location ? x : (x >= oldEnd ? x + delta : NSMaxRange(edited)) }
-        let a = map(range.location), b = max(map(NSMaxRange(range)), a)
-        return IssueMark(issue: issue, range: NSRange(location: a, length: b - a))
+        if oldEnd < range.location { return IssueMark(issue: issue, range: NSRange(location: range.location + delta, length: range.length)) }
+        return edited.location > NSMaxRange(range) ? self : nil
     }
 }
 
@@ -49,7 +49,7 @@ extension LeafTextView {
         let o = textContainerOrigin
         for mark in issueMarks where mark.underlined && !folds.hides(mark.range.location) {
             let glyphs = lm.glyphRange(forCharacterRange: mark.range, actualCharacterRange: nil)
-            mark.issue.severity.color.setFill()
+            mark.issue.severity.color.withAlphaComponent(0.8).setFill()
             lm.enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
                                        in: tc) { r, _ in
                 let line = r.offsetBy(dx: o.x, dy: o.y)
@@ -66,15 +66,23 @@ extension LeafTextView {
         }
     }
 
-    /// A dot in the margin beside each row with issues, in the colour of the most serious.
+    /// A small dot in the margin beside each row with issues, in the colour of the most serious;
+    /// a ring for layout issues, which are only advice.
     func drawIssueDots(in rect: NSRect) {
         guard let lm = layoutManager, let font else { return }
-        let d: CGFloat = 7
+        let d: CGFloat = 6
         for (row, char, mark) in issueRows() where row.intersects(rect) {
             let baseline = row.minY + lm.location(forGlyphAt: lm.glyphIndexForCharacter(at: char)).y
-            mark.issue.severity.color.setFill()
-            NSBezierPath(ovalIn: NSRect(x: dotX - d / 2, y: (baseline - font.xHeight / 2 - d / 2).rounded(),
-                                        width: d, height: d)).fill()
+            let dot = NSBezierPath(ovalIn: NSRect(x: dotX - d / 2, y: (baseline - font.xHeight / 2 - d / 2).rounded(),
+                                                  width: d, height: d).insetBy(dx: 0.5, dy: 0.5))
+            if mark.issue.severity == .layout {
+                mark.issue.severity.color.setStroke()
+                dot.lineWidth = 1
+                dot.stroke()
+            } else {
+                mark.issue.severity.color.setFill()
+                dot.fill()
+            }
         }
     }
 

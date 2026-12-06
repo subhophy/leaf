@@ -52,18 +52,25 @@ private struct SeverityIcon: View {
 
 // MARK: - Title bar
 
-/// Beside Typeset, after a typeset with issues: a count of each kind, which opens their list.
+/// Beside Typeset, after a typeset with issues: how many errors and warnings (or, with neither,
+/// layout issues) there are, which opens the list of all of them.
 struct IssuesButton: View {
     @EnvironmentObject var store: ProjectStore
     @State private var listShown = false
+
+    private var counts: [(CompileIssue.Severity, Int)] {
+        let all = CompileIssue.Severity.allCases.map { s in (s, store.issues.filter { $0.severity == s }.count) }
+            .filter { $0.1 > 0 }
+        let serious = all.filter { $0.0 != .layout }
+        return serious.isEmpty ? all : serious
+    }
 
     var body: some View {
         if !store.issues.isEmpty {
             Button { listShown.toggle() } label: {
                 HStack(spacing: 8) {
-                    ForEach(CompileIssue.Severity.allCases, id: \.self) { s in
-                        let n = store.issues.filter { $0.severity == s }.count
-                        if n > 0 { HStack(spacing: 3) { SeverityIcon(severity: s); Text("\(n)").monospacedDigit() } }
+                    ForEach(counts, id: \.0) { s, n in
+                        HStack(spacing: 3) { SeverityIcon(severity: s); Text("\(n)").monospacedDigit() }
                     }
                 }
                 .font(.body)
