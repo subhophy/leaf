@@ -219,9 +219,8 @@ enum NameFixes {
     }
 }
 
-/// Fixes for a missing or extra `$`, `{` or `}`: the edits of one delimiter that balance the
-/// paragraph TeX stopped in (or, where it is balanced, `$…$` around the spot), nearest the
-/// imbalance or the spot first. Balance is all they promise: the caller keeps those TeX accepts.
+/// Fixes for a missing or extra `$`, `{` or `}`: `$…$` around the spot TeX stopped at, and the
+/// edits of one delimiter that balance the paragraph it stopped in, nearest the imbalance first. Balance is all they promise: the caller keeps those TeX accepts.
 enum DelimiterFixes {
     /// `lines`: the issue's file as it is now, where its line is `number`.
     static func candidates(for issue: CompileIssue, lines: [String], number: Int, limit: Int = 8) -> [IssueFix] {
@@ -247,6 +246,12 @@ enum DelimiterFixes {
         // Each edit, with how far it is from what it pairs or removes (removing a `}` comes first:
         // an extra `}` is likelier than a missing `{`).
         var edits: [(distance: Int, text: [UInt16])] = []
+        // `$…$` around the spot, first: math typed as text. Its paragraph may be unbalanced
+        // elsewhere, so this one isn't held to balance.
+        var wrapped: [UInt16]?
+        if let wrap = scan.chunk(around: spot) {
+            wrapped = Array(text[..<wrap.lowerBound]) + [dollar] + text[wrap] + [dollar] + text[wrap.upperBound...]
+        }
         if let lone = scan.unmatched.first {
             let d = text[lone], partner = d == open ? close : d == close ? open : dollar
             // Its partner, hugging the text it closes or opens (never next to a space or another
@@ -265,9 +270,8 @@ enum DelimiterFixes {
             }
             edits.append((d == close ? -1 : Int.max, Array(text[..<lone]) + text[(lone + 1)...]))
             edits = edits.filter { Scan($0.text).balanced }
-        } else if let wrap = scan.chunk(around: spot) {
-            edits.append((0, Array(text[..<wrap.lowerBound]) + [dollar] + text[wrap] + [dollar] + text[wrap.upperBound...]))
         }
+        if let wrapped { edits.insert((-2, wrapped), at: 0) }
         // Back to lines: each edit changes one.
         let old = Array(lines[start...end])
         var fixes: [IssueFix] = []

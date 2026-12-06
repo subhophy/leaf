@@ -556,8 +556,8 @@ final class ProjectStore: ObservableObject {
     }
 
     /// Whether a copy of the project (which APFS clones, costing little room or time) with `fix`
-    /// passes TeX without `issue` and without any error not in `before`. The project itself, and
-    /// its build folder, are never touched.
+    /// passes TeX without `issue`, and without any error up to the fix that isn't in `before`. The
+    /// project itself, and its build folder, are never touched.
     nonisolated private static func typesets(_ fix: IssueFix, in root: URL, main: String, engine: TeXEngine,
                                              clearing issue: CompileIssue, before: Set<String>) async -> Bool {
         let fm = FileManager.default
@@ -570,8 +570,9 @@ final class ProjectStore: ObservableObject {
         lines[fix.number - 1] = fix.line
         guard (try? lines.joined(separator: "\n").write(to: file, atomically: true, encoding: .utf8)) != nil,
               !Task.isCancelled else { return false }
+        // An error after the fix may be new: one that TeX, thrown off by the mistake, never reached.
         let after = await Compiler.errors(main: copy.appendingPathComponent(main), root: copy, engine: engine)
-        return after.allSatisfy { $0.id != issue.id && before.contains($0.id) }
+        return after.allSatisfy { $0.id != issue.id && (before.contains($0.id) || $0.file != issue.file || $0.line > fix.number) }
     }
 
     /// The PDF of the last typeset, if there is one.
