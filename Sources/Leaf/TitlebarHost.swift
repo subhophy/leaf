@@ -92,25 +92,23 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             host.keyState.watch(w)
             for name in [NSWindow.didResizeNotification, NSWindow.didEnterFullScreenNotification,
                          NSWindow.didExitFullScreenNotification] {
-                observers.observe(name, object: w) { [weak self] _ in MainActor.assumeIsolated { self?.place() } }
+                observers.observe(name, object: w) { [weak self] _ in self?.place() }
             }
             observers.observe(NSMenu.didBeginTrackingNotification, queue: nil) { [weak self] n in
-                MainActor.assumeIsolated { (n.object as? NSMenu).map { self?.menuOpened($0) } }
+                if let menu = n.object as? NSMenu { self?.menuOpened(menu) }
             }
             // At once (no queue), while the click that closed the menu is still the current one.
             observers.observe(NSMenu.didEndTrackingNotification, queue: nil) { [weak self] _ in
-                MainActor.assumeIsolated { self?.menuClosed() }
+                self?.menuClosed()
             }
             // The centrepiece moved: keep clear of it.
             observers.observe(.titlebarCentrepieceMoved, object: w) { [weak self] _ in
-                MainActor.assumeIsolated { if self?.host.isCentrepiece == false { self?.place() } }
+                if self?.host.isCentrepiece == false { self?.place() }
             }
             // A divider or the sidebar moved: the panes, and this view with them, moved too.
             observers.observe(NSSplitView.didResizeSubviewsNotification) { [weak self] n in
-                MainActor.assumeIsolated {
-                    guard let self, (n.object as? NSView)?.window === self.window else { return }
-                    self.place()
-                }
+                guard let self, (n.object as? NSView)?.window === self.window else { return }
+                self.place()
             }
             place()
         }
@@ -545,7 +543,7 @@ struct TitlebarSymbol: View {
         for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
                      NSWindow.didBecomeMainNotification, NSWindow.didResignMainNotification] {
             observers.observe(name, object: w) { [weak self, weak w] _ in
-                MainActor.assumeIsolated { self?.update(w) }
+                self?.update(w)
             }
         }
         update(w)

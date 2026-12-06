@@ -82,9 +82,7 @@ struct OverleafWebBackend: SyncBackend {
         guard r.ok else { throw SyncError.remote("Could not unzip Overleaf snapshot: \(r.stderr)") }
         // Text docs: replace the zip's stored copies with the live ones (see liveDocs).
         for (path, text) in try await liveDocs() {
-            let url = dir.appendingPathComponent(path)
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try Data(text.utf8).write(to: url, options: .atomic)
+            try Data(text.utf8).write(creatingFolderTo: dir.appendingPathComponent(path))
         }
     }
 

@@ -21,9 +21,8 @@ enum Merge3 {
         if mine == base || mine == theirs { return theirs }
         if theirs == base { return mine }
         let fm = FileManager.default
-        let dir = fm.temporaryDirectory.appendingPathComponent("leaf-merge-\(UUID().uuidString)")
+        let dir = fm.scratchFolder("merge")
         defer { try? fm.removeItem(at: dir) }
-        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         let m = dir.appendingPathComponent("mine"), b = dir.appendingPathComponent("base"),
             t = dir.appendingPathComponent("theirs")
         guard (try? mine.write(to: m, atomically: true, encoding: .utf8)) != nil,

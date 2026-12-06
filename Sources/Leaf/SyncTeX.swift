@@ -182,3 +182,15 @@ extension SyncTeX {
         return out
     }
 }
+
+/// Page heights of a PDF, read once per search (SyncTeX needs them to flip the y axis).
+struct PDFPageHeights {
+    private let heights: [CGFloat]
+    init(url: URL) {
+        guard let doc = CGPDFDocument(url as CFURL) else { heights = []; return }
+        heights = (0..<doc.numberOfPages).map { i in
+            doc.page(at: i + 1)?.getBoxRect(.mediaBox).height ?? 0      // CGPDF pages are 1-based
+        }
+    }
+    func height(of index: Int) -> CGFloat? { heights.indices.contains(index) ? heights[index] : nil }
+}

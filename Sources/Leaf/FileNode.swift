@@ -1,3 +1,4 @@
+import CoreServices
 import Foundation
 
 /// A node in the project's file tree. Directories have `children`, files have `nil`.
@@ -67,5 +68,85 @@ extension URL {
             : real(deletingLastPathComponent()) + [lastPathComponent]
         guard me.count > base.count, Array(me.prefix(base.count)) == base else { return nil }
         return me.dropFirst(base.count).joined(separator: "/")
+    }
+}
+
+extension Data {
+    /// Write to `url` in one step (never half written), making its folder first if need be.
+    func write(creatingFolderTo url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try write(to: url, options: .atomic)
+    }
+}
+
+extension FileManager {
+    /// A new, empty folder for scratch work (`leaf-<purpose>-<unique>`); the caller removes it.
+    /// Should it fail to be made, the first write into it says so.
+    func scratchFolder(_ purpose: String) -> URL {
+        let url = temporaryDirectory.appendingPathComponent("leaf-\(purpose)-\(UUID().uuidString)")
+        try? createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    /// Copy the files `paths` (relative, "/"-separated) of `source` to the same places in `destination`.
+    func copy(_ paths: [String], from source: URL, to destination: URL) throws {
+        for p in paths {
+            let dst = destination.appendingPathComponent(p)
+            try createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try copyItem(at: source.appendingPathComponent(p), to: dst)
+        }
+    }
+}
+
+/// Leaf's own files in a project folder, under `.leaf/` (never synced): settings, sync state,
+/// build output, the sync log.
+enum LeafFolder {
+    static func url(_ root: URL, _ name: String) -> URL { root.appendingPathComponent(".leaf").appendingPathComponent(name) }
+
+    /// A JSON file's value; nil if it is missing or unreadable.
+    static func load<T: Decodable>(_ type: T.Type, _ name: String, root: URL) -> T? {
+        guard let d = try? Data(contentsOf: url(root, name)) else { return nil }
+        return try? JSONDecoder().decode(type, from: d)
+    }
+
+    /// Save `value` as a JSON file (sorted and indented if `readable`).
+    static func save<T: Encodable>(_ value: T, _ name: String, root: URL, readable: Bool = false) {
+        let enc = JSONEncoder()
+        if readable { enc.outputFormatting = [.prettyPrinted, .sortedKeys] }
+        try? enc.encode(value).write(creatingFolderTo: url(root, name))
+    }
+
+    static func remove(_ name: String, root: URL) { try? FileManager.default.removeItem(at: url(root, name)) }
+}
+
+/// Re-scans the tree when files are added/removed (FSEvents, coalesced).
+final class DirectoryWatcher {
+    private var stream: FSEventStreamRef?
+    private let callback: @MainActor () -> Void
+
+    init(url: URL, onChange: @escaping @MainActor () -> Void) {
+        callback = onChange
+        var ctx = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(),
+                                       retain: nil, release: nil, copyDescription: nil)
+        let cb: FSEventStreamCallback = { _, info, _, _, _, _ in
+            guard let info else { return }
+            let w = Unmanaged<DirectoryWatcher>.fromOpaque(info).takeUnretainedValue()
+            Task { @MainActor in w.callback() }
+        }
+        stream = FSEventStreamCreate(nil, cb, &ctx, [url.path] as CFArray,
+                                     FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.5,
+                                     FSEventStreamCreateFlags(kFSEventStreamCreateFlagNone))
+        if let stream {
+            FSEventStreamSetDispatchQueue(stream, .main)
+            FSEventStreamStart(stream)
+        }
+    }
+
+    deinit {
+        if let stream {
+            FSEventStreamStop(stream)
+            FSEventStreamInvalidate(stream)
+            FSEventStreamRelease(stream)
+        }
     }
 }

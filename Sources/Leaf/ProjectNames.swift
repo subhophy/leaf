@@ -93,7 +93,7 @@ struct ProjectNames: Sendable {
     static func typeset(build: URL, main: String) async -> ProjectNames {
         var known = ProjectNames()
         let stem = (main as NSString).deletingPathExtension
-        let fls = read(build.appendingPathComponent(stem + ".fls").path) ?? ""
+        let fls = String(textFile: build.appendingPathComponent(stem + ".fls")) ?? ""
         let root = build.deletingLastPathComponent().deletingLastPathComponent()      // build is <root>/.leaf/build
 
         // Everything TeX read, and the LaTeX kernel, which comes preloaded in its format.
@@ -117,7 +117,7 @@ struct ProjectNames: Sendable {
         for (name, about) in commands where commands["end" + name] != nil { known.add(name, .environment, about) }
 
         let aux = (try? FileManager.default.contentsOfDirectory(atPath: build.path))?.filter { $0.hasSuffix(".aux") } ?? []
-        for file in aux.sorted() { known.addLabels(fromAux: read(build.appendingPathComponent(file).path) ?? "") }
+        for file in aux.sorted() { known.addLabels(fromAux: String(textFile: build.appendingPathComponent(file)) ?? "") }
 
         let installed = await installation()
         for name in installed.packages { known.add(name, .package) }
@@ -155,7 +155,7 @@ struct ProjectNames: Sendable {
         known.add((file as NSString).deletingPathExtension, .file)
         switch (file as NSString).pathExtension.lowercased() {
         case "bib": known.addEntries(fromBib: text)
-        case "tex", "sty", "cls", "ltx": known.addDefinitions(fromTeX: Self.uncommented(text), file: file)
+        case "tex", "sty", "cls", "ltx": known.addDefinitions(fromTeX: TeXChar.uncommented(text), file: file)
         default: break
         }
         return known
@@ -241,12 +241,12 @@ struct ProjectNames: Sendable {
     /// The brace groups that follow one another from `start` (a `{`), their contents without the braces.
     private static func groups(in ns: NSString, from start: Int) -> [String] {
         var out: [String] = [], i = start
-        while i < ns.length, ns.character(at: i) == 123 {
+        while i < ns.length, ns.character(at: i) == TeXChar.openBrace {
             var depth = 0, j = i
             repeat {
                 let c = ns.character(at: j)
-                if c == 92 { j += 2; continue }
-                if c == 123 { depth += 1 } else if c == 125 { depth -= 1 }
+                if c == TeXChar.backslash { j += 2; continue }
+                if c == TeXChar.openBrace { depth += 1 } else if c == TeXChar.closeBrace { depth -= 1 }
                 j += 1
             } while j < ns.length && depth > 0
             guard depth == 0 else { break }
@@ -272,22 +272,6 @@ struct ProjectNames: Sendable {
         return plain(lines.first { !$0.allSatisfy(\.isWhitespace) } ?? "")
     }
 
-    /// The text with each comment blanked out (same length, so positions hold).
-    static func uncommented(_ text: String) -> String {
-        guard text.contains("%") else { return text }
-        var u = Array(text.utf16), i = 0
-        while i < u.count {
-            if u[i] == 92 { i += 2; continue }
-            if u[i] == 37 { while i < u.count, u[i] != 10 { u[i] = 32; i += 1 }; continue }
-            i += 1
-        }
-        return String(decoding: u, as: UTF16.self)
-    }
-
-    static func read(_ path: String) -> String? {
-        (try? String(contentsOfFile: path, encoding: .utf8)) ?? (try? String(contentsOfFile: path, encoding: .isoLatin1))
-    }
-
     /// The project's files, relative to it, without Leaf's own (or any hidden ones), with when each last changed.
     static func files(in root: URL) -> [(path: String, modified: Date)] {
         let fm = FileManager.default
@@ -308,7 +292,7 @@ struct ProjectNames: Sendable {
     private static func definitions(in path: String) -> (commands: [String], environments: [String]) {
         let modified = (try? FileManager.default.attributesOfItem(atPath: path)[.modificationDate]) as? Date ?? .distantPast
         if let hit = cache.withLock({ cache in cache.defined[path] }), hit.modified == modified { return hit.names }
-        let text = read(path) ?? ""
+        let text = String(textFile: URL(fileURLWithPath: path)) ?? ""
         let names = (commands: captures(commandDefinition, in: text), environments: captures(environmentDefinition, in: text))
         cache.withLock { $0.defined[path] = (modified: modified, names: names) }
         return names
@@ -332,7 +316,7 @@ struct ProjectNames: Sendable {
         if let hit = cache.withLock({ $0.installed }) { return hit }
         var found: (packages: Set<String>, classes: Set<String>) = ([], [])
         for tree in await kpsewhich(["-var-value=TEXMFDIST"]) {
-            for line in read(tree + "/ls-R")?.split(separator: "\n") ?? [] {
+            for line in String(textFile: URL(fileURLWithPath: tree + "/ls-R"))?.split(separator: "\n") ?? [] {
                 if line.hasSuffix(".sty") { found.packages.insert(String(line.dropLast(4))) }
                 else if line.hasSuffix(".cls") { found.classes.insert(String(line.dropLast(4))) }
             }
@@ -489,7 +473,7 @@ final class NameIndex {
             for file in now where sources[file.path]?.modified != file.modified {
                 let ext = (file.path as NSString).pathExtension.lowercased()
                 let text = ["tex", "bib", "sty", "cls", "ltx"].contains(ext)
-                    ? ProjectNames.read(root.appendingPathComponent(file.path).path) ?? "" : ""
+                    ? String(textFile: root.appendingPathComponent(file.path)) ?? "" : ""
                 sources[file.path] = (file.modified, ProjectNames.source(text, file: file.path))
             }
         }

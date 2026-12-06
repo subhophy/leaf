@@ -72,19 +72,7 @@ struct ContentView: View {
                 .modifier(TitlebarFade())
                 .environmentObject(store)       // each pane is its own hosting view
             } right: {
-                // The PDF's side of the title bar, over pages that scroll under it as the text does.
-                PDFPreview(url: store.pdfURL, revision: store.pdfRevision, highlight: store.pdfHighlight,
-                           controls: store.panePDF,
-                           onCommandClick: { store.inverseSearch(pageIndex: $0, x: $1, y: $2) })
-                    // Keep pages off the window's bottom edge: there the system draws a light rim
-                    // that shows on the frosted surface but not on white paper, which made the edge
-                    // look notched where a page met it. Pages now end on the same glass as the rest.
-                    .padding(.bottom, 6)
-                    .overlay {
-                        if store.pdfURL == nil {
-                            Text("Press ⌘B to typeset").foregroundStyle(.tertiary)
-                        }
-                    }
+                PDFPane(store: store, controls: store.panePDF) { store.inverseSearch(pageIndex: $0, x: $1, y: $2) }
                     .overlay(alignment: .bottom) {
                         if let msg = store.statusMessage {
                             Text(msg).font(.callout)
@@ -95,8 +83,6 @@ struct ContentView: View {
                         }
                     }
                     .animation(.easeInOut(duration: 0.2), value: store.statusMessage)
-                    .ignoresSafeArea(.container, edges: .top)
-                    .modifier(TitlebarFade())
                     .environmentObject(store)
             }
             .ignoresSafeArea(.container, edges: .top)
@@ -153,7 +139,6 @@ struct ContentView: View {
     }
 }
 
-/// Shows or hides the sidebar, as the system's Show Sidebar button, but plain: no glass behind it.
 /// Every Leaf window's toolbar: one item, the sidebar button where the window has a sidebar
 /// (`columns`), else an invisible placeholder. The toolbar gives every title bar the same
 /// (unified) height, and keeping its one item through every change of view means SwiftUI never
@@ -196,11 +181,9 @@ enum PaneLayout: String, CaseIterable, Identifiable {
     /// The project window shows the editor (in Separate Windows, the PDF has its own window).
     var showsEditor: Bool { self != .pdf }
     var showsPDF: Bool { self == .split || self == .pdf }
-    /// ⌥⌘1 – ⌥⌘4, in menu order.
-    var shortcut: KeyboardShortcut {
-        KeyboardShortcut(KeyEquivalent(Character(String(Self.allCases.firstIndex(of: self)! + 1))),
-                         modifiers: [.command, .option])
-    }
+    /// Its place in the menu, from 1: its shortcut is ⌥⌘ and that number.
+    var number: Int { Self.allCases.firstIndex(of: self)! + 1 }
+    var shortcut: KeyboardShortcut { KeyboardShortcut(KeyEquivalent(Character(String(number))), modifiers: [.command, .option]) }
 }
 
 /// The views to choose from, with their shortcuts: the same items in the View menu and in the
@@ -244,7 +227,7 @@ struct LayoutSwitcher: View {
                         }
                 }
                 .buttonStyle(TitlebarButtonStyle())
-                .help("\(layout.label) (⌥⌘\(PaneLayout.allCases.firstIndex(of: layout)! + 1))")
+                .help("\(layout.label) (⌥⌘\(layout.number))")
             }
         }
         .animation(.snappy(duration: 0.25), value: look.layout)
@@ -296,6 +279,29 @@ struct LayoutGlyph: View {
         VStack(alignment: .leading, spacing: 2 * Self.k) {
             ForEach(0..<3) { Capsule().frame(width: ($0 == 2 ? 4.5 : 7) * Self.k, height: Self.stroke) }
         }
+    }
+}
+
+/// A project's PDF, as a pane: beside the editor, or alone in its own window (`PDFWindow`). Its
+/// pages scroll up under the title bar, as the text does, dimmed there.
+struct PDFPane: View {
+    @ObservedObject var store: ProjectStore
+    /// This view's zoom and page, for its title bar controls.
+    let controls: PDFControls
+    var onCommandClick: (Int, Double, Double) -> Void
+
+    var body: some View {
+        PDFPreview(url: store.pdfURL, revision: store.pdfRevision, highlight: store.pdfHighlight,
+                   controls: controls, onCommandClick: onCommandClick)
+            // Keep pages off the window's bottom edge: there the system draws a light rim
+            // that shows on the frosted surface but not on white paper, which made the edge
+            // look notched where a page met it. Pages now end on the same glass as the rest.
+            .padding(.bottom, 6)
+            .overlay {
+                if store.pdfURL == nil { Text("Press ⌘B to typeset").foregroundStyle(.tertiary) }
+            }
+            .ignoresSafeArea(.container, edges: .top)
+            .modifier(TitlebarFade())
     }
 }
 

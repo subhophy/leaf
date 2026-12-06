@@ -187,12 +187,9 @@ final class SyncEngine: ObservableObject {
         notes = []
 
         let fm = FileManager.default
-        let tmp = fm.temporaryDirectory.appendingPathComponent("leaf-\(UUID().uuidString)")
-        let remoteDir = tmp.appendingPathComponent("remote")
-        defer { try? fm.removeItem(at: tmp) }
-
+        let remoteDir = fm.scratchFolder("sync")
+        defer { try? fm.removeItem(at: remoteDir) }
         do {
-            try fm.createDirectory(at: remoteDir, withIntermediateDirectories: true)
             try await backend.downloadSnapshot(into: remoteDir)
         } catch SyncError.offline {
             log(root, "offline: could not reach Overleaf")
@@ -233,11 +230,7 @@ final class SyncEngine: ObservableObject {
                     log(root, "left \(p) for the next sync: it changed here while this one ran"); continue
                 }
                 if r == nil { try? fm.removeItem(at: local) }
-                else {
-                    try? fm.createDirectory(at: local.deletingLastPathComponent(), withIntermediateDirectories: true)
-                    // Replaced in one step, never missing in between.
-                    if let d = try? Data(contentsOf: remoteDir.appendingPathComponent(p)) { try? d.write(to: local, options: .atomic) }
-                }
+                else { try? Data(contentsOf: remoteDir.appendingPathComponent(p)).write(creatingFolderTo: local) }
                 newBase[p] = r; pulled = true; pulls += 1
                 if restore {
                     log(root, "restored \(p) from Overleaf: Leaf doesn't delete files there")
@@ -261,8 +254,10 @@ final class SyncEngine: ObservableObject {
                 } catch let e as SyncError {
                     log(root, "upload of \(p) failed: \(e.localizedDescription)")
                     notes.append(e.localizedDescription)       // leave newBase[p] = b so it retries
-                    if case .rateLimited = e { stop = e; break paths }   // stop uploading at once
-                    if case .authExpired = e { stop = e; break paths }
+                    switch e {                                 // stop uploading at once
+                    case .rateLimited, .authExpired: stop = e; break paths
+                    default: break
+                    }
                 } catch {
                     log(root, "upload of \(p) failed: \(error.localizedDescription)")
                     notes.append(error.localizedDescription)
@@ -277,7 +272,7 @@ final class SyncEngine: ObservableObject {
         guard epoch == self.epoch else { return }
         // Held paths keep their base; one resolved while this sync ran has already set its own.
         for p in held.union(conflicts.map(\.path)) { newBase[p] = base[p] }
-        let backfill = !fm.fileExists(atPath: Self.baseCopiesURL(root).path)
+        let backfill = !fm.fileExists(atPath: LeafFolder.url(root, Self.baseCopies).path)
         Self.storeBaseCopies(newBase, changedFrom: oldBase, all: backfill, remote: R, remoteDir: remoteDir, root: root)
         base = newBase
         Self.saveBase(base, root)
@@ -310,14 +305,8 @@ final class SyncEngine: ObservableObject {
     /// If Overleaf changed the file again meanwhile, that sync raises a fresh conflict.
     func resolve(_ c: SyncConflict, with content: Data?) {
         guard let root else { return }
-        let fm = FileManager.default
         let url = root.appendingPathComponent(c.path)
-        if let content {
-            try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? content.write(to: url, options: .atomic)
-        } else {
-            try? fm.removeItem(at: url)
-        }
+        if let content { try? content.write(creatingFolderTo: url) } else { try? FileManager.default.removeItem(at: url) }
         base[c.path] = c.theirs.map(Snapshot.hash)
         Self.saveBase(base, root)
         Self.storeBaseCopy(c.theirs, for: c.path, root: root)
@@ -369,13 +358,9 @@ final class SyncEngine: ObservableObject {
     /// One line per sync event in .leaf/sync.log (never credentials), so failures can be diagnosed.
     /// Each line is appended; past 200 kB the log keeps its last 100 kB of whole lines.
     private func log(_ root: URL, _ line: String) {
-        let url = root.appendingPathComponent(".leaf/sync.log")
+        let url = LeafFolder.url(root, "sync.log")
         let entry = Data("\(Date().ISO8601Format()) \(line)\n".utf8)
-        guard let file = try? FileHandle(forWritingTo: url) else {         // the first line
-            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? entry.write(to: url, options: .atomic)
-            return
-        }
+        guard let file = try? FileHandle(forWritingTo: url) else { try? entry.write(creatingFolderTo: url); return }   // the first line
         defer { try? file.close() }
         guard let size = try? file.seekToEnd() else { return }
         if size > 200_000, let old = try? Data(contentsOf: url) {
@@ -389,48 +374,41 @@ final class SyncEngine: ObservableObject {
 
     // MARK: Persistence
 
-    private static func conflictsURL(_ root: URL) -> URL { root.appendingPathComponent(".leaf/conflicts.json") }
+    private static let conflictsFile = "conflicts.json"
 
     private static func loadConflicts(_ root: URL) -> [SyncConflict] {
-        guard let d = try? Data(contentsOf: conflictsURL(root)),
-              let c = try? JSONDecoder().decode([SyncConflict].self, from: d) else { return [] }
-        return c
+        LeafFolder.load([SyncConflict].self, conflictsFile, root: root) ?? []
     }
 
     private static func saveConflicts(_ c: [SyncConflict], _ root: URL) {
-        let url = conflictsURL(root)
-        if c.isEmpty { try? FileManager.default.removeItem(at: url); return }
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if let d = try? JSONEncoder().encode(c) { try? d.write(to: url, options: .atomic) }
+        if c.isEmpty { LeafFolder.remove(conflictsFile, root: root) } else { LeafFolder.save(c, conflictsFile, root: root) }
     }
 
     // Copies of the last-synced text, the common ancestor for merges. Text only (binary files
     // can't be merged anyway), so images don't double the project's size on disk.
 
-    static func baseCopiesURL(_ root: URL) -> URL { root.appendingPathComponent(".leaf/base") }
+    private static let baseCopies = "base"
 
     /// The last-synced content of `p`, if a copy exists and still matches the base hash.
     static func baseCopy(_ p: String, hash: String?, root: URL) -> Data? {
-        guard let hash, let d = try? Data(contentsOf: baseCopiesURL(root).appendingPathComponent(p)),
+        guard let hash, let d = try? Data(contentsOf: LeafFolder.url(root, baseCopies).appendingPathComponent(p)),
               Snapshot.hash(d) == hash else { return nil }
         return d
     }
 
     static func storeBaseCopy(_ data: Data?, for p: String, root: URL) {
-        let url = baseCopiesURL(root).appendingPathComponent(p)
-        let fm = FileManager.default
+        let url = LeafFolder.url(root, baseCopies).appendingPathComponent(p)
         guard let data, data.count <= 8_000_000, String(data: data, encoding: .utf8) != nil else {
-            try? fm.removeItem(at: url); return
+            try? FileManager.default.removeItem(at: url); return
         }
-        try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: url, options: .atomic)
+        try? data.write(creatingFolderTo: url)
     }
 
     /// Refresh the copies of paths whose base changed (or of all paths, the first time),
     /// taking each from whichever side holds exactly the new base version.
     private static func storeBaseCopies(_ newBase: Snapshot.Manifest, changedFrom old: Snapshot.Manifest, all: Bool,
                                         remote: Snapshot.Manifest, remoteDir: URL, root: URL) {
-        try? FileManager.default.createDirectory(at: baseCopiesURL(root), withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: LeafFolder.url(root, baseCopies), withIntermediateDirectories: true)
         for p in Set(newBase.keys).union(old.keys) where all || newBase[p] != old[p] {
             guard let h = newBase[p] else { storeBaseCopy(nil, for: p, root: root); continue }
             let src = remote[p] == h ? remoteDir.appendingPathComponent(p) : root.appendingPathComponent(p)
@@ -439,14 +417,12 @@ final class SyncEngine: ObservableObject {
         }
     }
 
-    private static func baseURL(_ root: URL) -> URL { root.appendingPathComponent(".leaf/base.json") }
+    private static let baseFile = "base.json"
 
     private static func hashOfFile(_ url: URL) -> String? { (try? Data(contentsOf: url)).map(Snapshot.hash) }
 
     private static func loadBase(_ root: URL) -> Snapshot.Manifest {
-        guard let d = try? Data(contentsOf: baseURL(root)),
-              let m = try? JSONDecoder().decode(Snapshot.Manifest.self, from: d) else { return [:] }
-        return m
+        LeafFolder.load(Snapshot.Manifest.self, baseFile, root: root) ?? [:]
     }
 
     /// Record `source` (by default the folder itself) as the last state both sides shared with
@@ -457,11 +433,11 @@ final class SyncEngine: ObservableObject {
         let src = source ?? root
         var m = Snapshot.manifest(src)
         if let only { m = m.filter { only.contains($0.key) } }
-        try? FileManager.default.removeItem(at: baseCopiesURL(root))
+        LeafFolder.remove(baseCopies, root: root)
         saveBase(m, root)
         for p in m.keys { storeBaseCopy(try? Data(contentsOf: src.appendingPathComponent(p)), for: p, root: root) }
         saveConflicts([], root)
-        try? link.write(to: linkURL(root), atomically: true, encoding: .utf8)
+        saveLink(link, root)
     }
 
     // The sync state (base, base copies, held conflicts) is only valid for the online copy it was
@@ -469,30 +445,27 @@ final class SyncEngine: ObservableObject {
     // there, and remove it here. So the state records its link, and a new link starts afresh:
     // with B = ∅ a sync can only pull, upload or ask, never delete.
 
-    private static func linkURL(_ root: URL) -> URL { root.appendingPathComponent(".leaf/link") }
+    private static let linkFile = "link"
+
+    private static func saveLink(_ link: String, _ root: URL) {
+        try? Data(link.utf8).write(creatingFolderTo: LeafFolder.url(root, linkFile))
+    }
 
     private static func adoptLink(_ link: String, root: URL, log: (String) -> Void) {
-        let fm = FileManager.default
-        let stored = (try? String(contentsOf: linkURL(root), encoding: .utf8))?
+        let stored = (try? String(contentsOf: LeafFolder.url(root, linkFile), encoding: .utf8))?
             .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard stored != link else { return }
         // State from builds that didn't record the link belongs to the current one.
-        if let stored, stored != link {
-            try? fm.removeItem(at: baseURL(root))
-            try? fm.removeItem(at: baseCopiesURL(root))
+        if stored != nil {
+            LeafFolder.remove(baseFile, root: root)
+            LeafFolder.remove(baseCopies, root: root)
             saveConflicts([], root)
             log("linked to a different online copy: starting afresh (nothing is deleted on a first sync)")
         }
-        if stored != link {
-            try? fm.createDirectory(at: linkURL(root).deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? link.write(to: linkURL(root), atomically: true, encoding: .utf8)
-        }
+        saveLink(link, root)
     }
 
-    private static func saveBase(_ m: Snapshot.Manifest, _ root: URL) {
-        try? FileManager.default.createDirectory(at: root.appendingPathComponent(".leaf"),
-                                                 withIntermediateDirectories: true)
-        if let d = try? JSONEncoder().encode(m) { try? d.write(to: baseURL(root), options: .atomic) }
-    }
+    private static func saveBase(_ m: Snapshot.Manifest, _ root: URL) { LeafFolder.save(m, baseFile, root: root) }
 }
 
 /// Per-project settings in `.leaf/config.json`. The Overleaf session cookie lives in the Keychain.
@@ -506,20 +479,9 @@ struct ProjectConfig: Codable {
     var engine: String = TeXEngine.pdflatex.rawValue
     var mainFile: String?
 
-    static func url(_ root: URL) -> URL { root.appendingPathComponent(".leaf/config.json") }
+    static func load(root: URL) -> ProjectConfig { LeafFolder.load(Self.self, "config.json", root: root) ?? ProjectConfig() }
 
-    static func load(root: URL) -> ProjectConfig {
-        guard let d = try? Data(contentsOf: url(root)),
-              let c = try? JSONDecoder().decode(ProjectConfig.self, from: d) else { return ProjectConfig() }
-        return c
-    }
-
-    func save(root: URL) {
-        try? FileManager.default.createDirectory(at: root.appendingPathComponent(".leaf"),
-                                                 withIntermediateDirectories: true)
-        let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        if let d = try? enc.encode(self) { try? d.write(to: Self.url(root), options: .atomic) }
-    }
+    func save(root: URL) { LeafFolder.save(self, "config.json", root: root, readable: true) }
 
     /// The folder a `.folder` project mirrors to, if one is set.
     private var mirrorURL: URL? {

@@ -111,7 +111,7 @@ enum DelimiterFixes {
         return fixes
     }
 
-    private static let dollar = UInt16(UInt8(ascii: "$")), open = UInt16(UInt8(ascii: "{")), close = UInt16(UInt8(ascii: "}"))
+    private static let dollar = TeXChar.dollar, open = TeXChar.openBrace, close = TeXChar.closeBrace
 
     /// The changed part of a line, with a little around it.
     private static func excerpt(of new: String, from old: String) -> String {
@@ -134,17 +134,16 @@ enum DelimiterFixes {
         init(_ text: [UInt16]) {
             self.text = text
             var i = 0, opens: [Int] = [], math: Int?
-            func isLetter(_ c: UInt16) -> Bool { (65...90).contains(c) || (97...122).contains(c) || c == 64 }
             while i < text.count {
                 boundaries.append(i)
                 let c = text[i]
                 switch c {
-                case 92:                                                    // \: a command
+                case TeXChar.backslash:                                     // a command
                     i += 1
-                    if i < text.count, isLetter(text[i]) { while i < text.count, isLetter(text[i]) { i += 1 } } else { i += 1 }
+                    if i < text.count, TeXChar.isLetter(text[i]) { while i < text.count, TeXChar.isLetter(text[i]) { i += 1 } } else { i += 1 }
                     continue
-                case 37:                                                    // %: to the end of the line
-                    while i < text.count, text[i] != 10 { i += 1 }
+                case TeXChar.percent:                                       // a comment: to the end of the line
+                    while i < text.count, text[i] != TeXChar.newline { i += 1 }
                     continue
                 case DelimiterFixes.dollar:
                     math = math == nil ? i : nil
@@ -160,7 +159,7 @@ enum DelimiterFixes {
             unmatched += opens + (math.map { [$0] } ?? [])
         }
 
-        static func space(_ c: UInt16) -> Bool { c == 32 || c == 9 || c == 10 }
+        static func space(_ c: UInt16) -> Bool { c == TeXChar.space || c == TeXChar.tab || c == TeXChar.newline }
 
         /// How many words of two or more letters, not commands, are in math.
         static func proseInMath(_ text: [UInt16]) -> Int {
@@ -168,8 +167,8 @@ enum DelimiterFixes {
             func isLetter(_ c: UInt16) -> Bool { (65...90).contains(c) || (97...122).contains(c) }
             while i < text.count {
                 let c = text[i]
-                if c == 92 { i += 2; while i < text.count, isLetter(text[i]) { i += 1 }; continue }
-                if c == 37 { while i < text.count, text[i] != 10 { i += 1 }; continue }
+                if c == TeXChar.backslash { i += 2; while i < text.count, isLetter(text[i]) { i += 1 }; continue }
+                if c == TeXChar.percent { while i < text.count, text[i] != TeXChar.newline { i += 1 }; continue }
                 if c == DelimiterFixes.dollar { math.toggle() }
                 if isLetter(c) {
                     let from = i

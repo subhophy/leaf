@@ -64,9 +64,9 @@ enum Compiler {
 
         let pdf = Self.pdf(for: main, in: root)
         let build = outDir.appendingPathComponent(main.deletingPathExtension().lastPathComponent)
-        let log = read(build.appendingPathExtension("log")) ?? result.combined
+        let log = String(textFile: build.appendingPathExtension("log")) ?? result.combined
         var issues = TeXLog.issues(in: log)
-            + (read(build.appendingPathExtension("blg")).map(TeXLog.bibliographyIssues) ?? [])
+            + (String(textFile: build.appendingPathExtension("blg")).map(TeXLog.bibliographyIssues) ?? [])
         // TeX looks in the project folder before the build folder, so a leftover <main>.bbl
         // next to the .tex silently replaces the bibliography Leaf just built.
         let strayBbl = main.deletingPathExtension().appendingPathExtension("bbl")
@@ -89,13 +89,9 @@ enum Compiler {
         _ = await Shell.run(engine.rawValue, [engine == .xelatex ? "-no-pdf" : "-draftmode", "-interaction=nonstopmode",
                                               "-file-line-error", "-output-directory=\(buildDirName)", rel],
                             cwd: root, env: TeXLog.environment, background: true)
-        let log = read(root.appendingPathComponent(buildDirName)
+        let log = String(textFile: root.appendingPathComponent(buildDirName)
             .appendingPathComponent(main.deletingPathExtension().lastPathComponent + ".log")) ?? ""
         return locate(TeXLog.issues(in: log).filter { $0.severity == .error }, root: root, main: rel)
-    }
-
-    private static func read(_ url: URL) -> String? {
-        (try? String(contentsOf: url, encoding: .utf8)) ?? (try? String(contentsOf: url, encoding: .isoLatin1))
     }
 
     /// Pin each issue to the characters it is about, in its file as it is now. A path TeX printed
@@ -107,8 +103,8 @@ enum Compiler {
             var issue = issue
             if issue.file.hasPrefix("/"), let rel = URL(fileURLWithPath: issue.file).path(inside: root) { issue.file = rel }
             if issue.file.isEmpty, issue.runaway != nil { issue.file = main }
-            guard !issue.file.isEmpty, !issue.file.hasPrefix("/") else { return issue }
-            if texts[issue.file] == nil { texts[issue.file] = read(root.appendingPathComponent(issue.file)) }
+            guard issue.isInProject else { return issue }
+            if texts[issue.file] == nil { texts[issue.file] = String(textFile: root.appendingPathComponent(issue.file)) }
             return texts[issue.file].map { TeXLog.locate(issue, in: $0) } ?? issue
         }
     }
@@ -120,23 +116,14 @@ enum Compiler {
 /// They are build output, not the project's files: sync never uploads, downloads or deletes them,
 /// here or on Overleaf, whatever either side holds at that path.
 enum BuildOutputs {
-    private static func url(_ root: URL) -> URL { root.appendingPathComponent(".leaf/outputs.json") }
+    private static let file = "outputs.json"
 
-    static func paths(_ root: URL) -> Set<String> {
-        guard let d = try? Data(contentsOf: url(root)) else { return [] }
-        return Set((try? JSONDecoder().decode([String].self, from: d)) ?? [])
-    }
-
-    private static func save(_ paths: Set<String>, _ root: URL) {
-        try? FileManager.default.createDirectory(at: url(root).deletingLastPathComponent(),
-                                                 withIntermediateDirectories: true)
-        try? JSONEncoder().encode(paths.sorted()).write(to: url(root), options: .atomic)
-    }
+    static func paths(_ root: URL) -> Set<String> { Set(LeafFolder.load([String].self, file, root: root) ?? []) }
 
     /// Keep `rel` out of sync from now on.
     static func claim(_ rel: String, root: URL) {
         var claimed = paths(root)
-        if claimed.insert(rel).inserted { save(claimed, root) }
+        if claimed.insert(rel).inserted { LeafFolder.save(claimed.sorted(), file, root: root) }
     }
 
     /// Copy `source` to `rel` in `root`, a claimed path.

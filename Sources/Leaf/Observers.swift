@@ -5,11 +5,14 @@ import Foundation
 final class Observers {
     private var tokens: [NSObjectProtocol] = []
 
-    /// Runs `block` for each `name` posted by `object` (any object if nil), on `queue`: the main
-    /// queue by default, or at once on the posting thread when nil.
+    /// Runs `block` on the main thread for each `name` posted by `object` (any object if nil):
+    /// through the main queue by default, or at once when `queue` is nil, for notifications that
+    /// are posted on the main thread and must be handled before it goes on.
     func observe(_ name: Notification.Name, object: Any? = nil, queue: OperationQueue? = .main,
-                 _ block: @escaping @Sendable (Notification) -> Void) {
-        tokens.append(NotificationCenter.default.addObserver(forName: name, object: object, queue: queue, using: block))
+                 _ block: @escaping @MainActor (Notification) -> Void) {
+        tokens.append(NotificationCenter.default.addObserver(forName: name, object: object, queue: queue) { n in
+            MainActor.assumeIsolated { block(n) }
+        })
     }
 
     func removeAll() {

@@ -34,15 +34,7 @@ private struct PDFWindowContent: View {
 
     var body: some View {
         let look = settings.look
-        PDFPreview(url: store.pdfURL, revision: store.pdfRevision, highlight: store.pdfHighlight,
-                   controls: store.windowPDF,
-                   onCommandClick: { store.inverseSearch(pageIndex: $0, x: $1, y: $2); store.focus() })
-            .padding(.bottom, 6)
-            .overlay {
-                if store.pdfURL == nil { Text("Press ⌘B to typeset").foregroundStyle(.tertiary) }
-            }
-            .ignoresSafeArea(.container, edges: .top)
-            .modifier(TitlebarFade())
+        PDFPane(store: store, controls: store.windowPDF) { store.inverseSearch(pageIndex: $0, x: $1, y: $2); store.focus() }
             // The same title bar controls as the PDF beside the editor.
             .overlay(alignment: .top) {
                 TitlebarStrip(height: bar) { PDFTitlebarControls(pdf: store.windowPDF).environmentObject(store) }
@@ -103,13 +95,11 @@ private struct PDFWindowHooks: NSViewRepresentable {
             }
             c.observers.removeAll()
             c.observers.observe(NSWindow.willCloseNotification, object: w) { [weak store, weak w] _ in
-                MainActor.assumeIsolated {
-                    guard let store, let w else { return }
-                    if store.pdfWindow === w { store.pdfWindow = nil }
-                }
+                guard let store, let w else { return }
+                if store.pdfWindow === w { store.pdfWindow = nil }
             }
             c.observers.observe(NSWindow.didDeminiaturizeNotification, object: w) { _ in
-                MainActor.assumeIsolated { shown() }
+                shown()
             }
         }
     }

@@ -48,57 +48,57 @@ struct CompletionContext: Equatable {
     static func at(_ caret: Int, in text: NSString) -> CompletionContext? {
         guard caret <= text.length else { return nil }
         func c(_ i: Int) -> UInt16 { text.character(at: i) }
-        func isLetter(_ u: UInt16) -> Bool { (65...90).contains(u) || (97...122).contains(u) || u == 64 }   // A–Z a–z @
         let lineStart = text.lineRange(for: NSRange(location: caret, length: 0)).location
         var i = lineStart
         while i < caret {
-            if c(i) == 92 { i += 2; continue }
-            if c(i) == 37 { return nil }                                     // %
+            if c(i) == TeXChar.backslash { i += 2; continue }
+            if c(i) == TeXChar.percent { return nil }
             i += 1
         }
         /// Whether a backslash at `at` starts a command (it isn't the second of `\\`).
         func command(at: Int) -> Bool {
             var n = 0, k = at
-            while k >= lineStart, c(k) == 92 { n += 1; k -= 1 }
+            while k >= lineStart, c(k) == TeXChar.backslash { n += 1; k -= 1 }
             return n % 2 == 1
         }
         func string(_ from: Int, _ to: Int) -> String { text.substring(with: NSRange(location: from, length: to - from)) }
 
         // A command's name: a backslash and letters.
         var start = caret
-        while start > lineStart, isLetter(c(start - 1)) { start -= 1 }
-        if start > lineStart, c(start - 1) == 92, command(at: start - 1) {
+        while start > lineStart, TeXChar.isLetter(c(start - 1)) { start -= 1 }
+        if start > lineStart, c(start - 1) == TeXChar.backslash, command(at: start - 1) {
             var end = caret
-            while end < text.length, isLetter(c(end)) { end += 1 }
+            while end < text.length, TeXChar.isLetter(c(end)) { end += 1 }
             return CompletionContext(slot: .names(.command), command: string(start, end), inArgument: false,
                                      typed: string(start, caret), range: NSRange(location: start, length: end - start))
         }
 
         // A name in an argument: back over it, and over the names before it in a list, to the `{`.
-        let stops: Set<UInt16> = [123, 125, 92, 37, 10, 13, 44, 32, 9]       // { } \ % newlines , space tab
+        let stops: Set<UInt16> = [TeXChar.openBrace, TeXChar.closeBrace, TeXChar.backslash, TeXChar.percent,
+                                  TeXChar.newline, 13, TeXChar.comma, TeXChar.space, TeXChar.tab]
         start = caret
         while start > lineStart, !stops.contains(c(start - 1)) { start -= 1 }
         var open = start
-        while open > lineStart, c(open - 1) != 123 {
-            if [125, 92, 37].contains(c(open - 1)) { return nil }
+        while open > lineStart, c(open - 1) != TeXChar.openBrace {
+            if [TeXChar.closeBrace, TeXChar.backslash, TeXChar.percent].contains(c(open - 1)) { return nil }
             open -= 1
         }
         guard open > lineStart else { return nil }
         // Back over options ([…], any number) and a star, to the command's name.
         var k = open - 1
-        while k > lineStart, c(k - 1) == 93 {                                 // ]
+        while k > lineStart, c(k - 1) == TeXChar.closeBracket {
             var depth = 0, j = k - 1
             repeat {
-                if c(j) == 93 { depth += 1 } else if c(j) == 91 { depth -= 1 }
+                if c(j) == TeXChar.closeBracket { depth += 1 } else if c(j) == TeXChar.openBracket { depth -= 1 }
                 j -= 1
             } while j >= lineStart && depth > 0
             guard depth == 0 else { return nil }
             k = j + 1
         }
-        if k > lineStart, c(k - 1) == 42 { k -= 1 }                           // *
+        if k > lineStart, c(k - 1) == TeXChar.star { k -= 1 }
         var name = k
-        while name > lineStart, isLetter(c(name - 1)) { name -= 1 }
-        guard name < k, name > lineStart, c(name - 1) == 92, command(at: name - 1) else { return nil }
+        while name > lineStart, TeXChar.isLetter(c(name - 1)) { name -= 1 }
+        guard name < k, name > lineStart, c(name - 1) == TeXChar.backslash, command(at: name - 1) else { return nil }
         let cmd = string(name, k)
         guard let slot = Self.slot(for: cmd) else { return nil }
         var end = caret

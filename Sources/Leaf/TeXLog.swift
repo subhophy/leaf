@@ -33,6 +33,8 @@ struct CompileIssue: Identifiable, Hashable {
 
     var id: String { "\(severity.rawValue)|\(file)|\(line)|\(message)" }
     var column: Int? { span.map { $0.location + 1 } }
+    /// Whether `file` is one of the project's (a path inside it), not one outside it or none.
+    var isInProject: Bool { !file.isEmpty && !file.hasPrefix("/") }
 }
 
 /// Reads TeX's log (and BibTeX's or Biber's) into issues, and pins each to the exact characters

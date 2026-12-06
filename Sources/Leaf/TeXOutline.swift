@@ -232,7 +232,7 @@ private struct Parser {
     private func contents(_ path: String) -> String? {
         if path == open?.path { return open?.text }
         guard let url = root?.appendingPathComponent(path) else { return nil }
-        return (try? String(contentsOf: url, encoding: .utf8)) ?? (try? String(contentsOf: url, encoding: .isoLatin1))
+        return String(textFile: url)
     }
 
     /// The project file `name` stands for, as TeX looks for it: with `.ext` added, then as given.
@@ -283,33 +283,21 @@ private struct File {
     let text: [UInt16]
     let path: String
     private var i = 0
-    /// Where each line starts.
-    private let lineStarts: [Int]
+    private let lines: LineIndex
     /// The open environments, innermost last, each with the outline items it began.
     private var stack: [(name: String, items: [Int], body: Int)] = []
 
     init(text: [UInt16], path: String) {
         self.text = text
         self.path = path
-        var starts = [0]
-        for (k, c) in text.enumerated() where c == 10 { starts.append(k + 1) }
-        lineStarts = starts
+        lines = LineIndex(text)
     }
 
     /// A new outline item, starting at `start`.
     private func item(_ kind: OutlineItem.Kind, _ title: String, strength: Int, at start: Int,
                       into p: inout Parser, nest: Int) -> Int {
-        let n = line(start)
-        return p.add(kind, title, strength: strength, file: path, line: n, lineStart: lineStarts[n - 1], at: start, nest: nest)
-    }
-
-    private func line(_ location: Int) -> Int {
-        var lo = 0, hi = lineStarts.count - 1
-        while lo < hi {
-            let mid = (lo + hi + 1) / 2
-            if lineStarts[mid] <= location { lo = mid } else { hi = mid - 1 }
-        }
-        return lo + 1
+        let n = lines.line(at: start)
+        return p.add(kind, title, strength: strength, file: path, line: n, lineStart: lines.starts[n - 1], at: start, nest: nest)
     }
 
     /// How many items, other than frames, the environments below `level` began: how far a new
@@ -321,16 +309,16 @@ private struct File {
     mutating func scan(into p: inout Parser) {
         while i < text.count {
             let c = text[i]
-            if c == 37 { skipLine(); continue }                         // %
-            guard c == 92, i + 1 < text.count else { i += 1; continue } // \
+            if c == TeXChar.percent { skipLine(); continue }
+            guard c == TeXChar.backslash, i + 1 < text.count else { i += 1; continue }
             let start = i
             i += 1
-            guard isLetter(text[i]) else { i += 1; continue }            // \\, \%, \{ …
+            guard TeXChar.isLetter(text[i]) else { i += 1; continue }            // \\, \%, \{ …
             var j = i
-            while j < text.count, isLetter(text[j]) { j += 1 }
+            while j < text.count, TeXChar.isLetter(text[j]) { j += 1 }
             let name = string(i, j)
             i = j
-            if i < text.count, text[i] == 42 { i += 1 }                  // *
+            if i < text.count, text[i] == TeXChar.star { i += 1 }
             if !command(name, at: start, into: &p) { break }
         }
         for entry in stack { for k in entry.items { p.end(k, at: text.count) } }
@@ -418,7 +406,7 @@ private struct File {
             guard i < text.count else { return true }
             let delimiter = text[i]
             i += 1
-            while i < text.count, text[i] != delimiter, text[i] != 10 { i += 1 }
+            while i < text.count, text[i] != delimiter, text[i] != TeXChar.newline { i += 1 }
             i += 1
         default:
             break
@@ -440,7 +428,9 @@ private struct File {
             made.append(item(kind, "", strength: 0, at: start, into: &p, nest: nest))
         } else if env == "frame" {
             // \begin{frame}<overlay>[options]{title}
-            while let next = peek(), next == 60 || next == 91, (next == 60 ? enclosed(60, 62) : optional()) != nil {}
+            let angle = UInt16(UInt8(ascii: "<"))
+            while let next = peek(), next == angle || next == TeXChar.openBracket,
+                  (next == angle ? enclosed(angle, UInt16(UInt8(ascii: ">"))) : optional()) != nil {}
             let title = group().map(TeXOutline.plain) ?? ""
             made.append(item(.heading(TeXOutline.frameRank), title, strength: 3, at: start, into: &p, nest: 0))
         }
@@ -451,22 +441,22 @@ private struct File {
     /// the display's body starts) to the next one or the display's end.
     private func row(around at: Int, from body: Int) -> String {
         var a = at, b = at
-        while a > body, !(text[a - 1] == 92 && a >= 2 && text[a - 2] == 92) { a -= 1 }
-        while b + 1 < text.count, !(text[b] == 92 && (text[b + 1] == 92 || string(b, min(b + 5, text.count)) == "\\end{")) { b += 1 }
+        while a > body, !(text[a - 1] == TeXChar.backslash && a >= 2 && text[a - 2] == TeXChar.backslash) { a -= 1 }
+        while b + 1 < text.count, !(text[b] == TeXChar.backslash && (text[b + 1] == TeXChar.backslash || string(b, min(b + 5, text.count)) == "\\end{")) { b += 1 }
         return TeXOutline.plain(string(a, b).replacingOccurrences(of: "&", with: " "))
     }
 
     /// Past a definition: the name being defined (`\foo`, `{\foo}` or `{name}`), then `\def`'s
     /// parameter text and body, or the `[…]` and `groups` brace groups that follow.
     private mutating func skipDefinition(_ groups: Int) {
-        if peek() == 123 {
-            _ = enclosed(123, 125)
-        } else if i < text.count, text[i] == 92 {
+        if peek() == TeXChar.openBrace {
+            _ = enclosed(TeXChar.openBrace, TeXChar.closeBrace)
+        } else if i < text.count, text[i] == TeXChar.backslash {
             i += 1
-            if i < text.count, isLetter(text[i]) { while i < text.count, isLetter(text[i]) { i += 1 } } else { i += 1 }
+            if i < text.count, TeXChar.isLetter(text[i]) { while i < text.count, TeXChar.isLetter(text[i]) { i += 1 } } else { i += 1 }
         }
         if groups == 0 {
-            while i < text.count, text[i] != 123, text[i] != 10 { i += 1 }
+            while i < text.count, text[i] != TeXChar.openBrace, text[i] != TeXChar.newline { i += 1 }
             _ = group()
             return
         }
@@ -480,11 +470,9 @@ private struct File {
 
     // MARK: Reading
 
-    private func isLetter(_ c: UInt16) -> Bool { (65...90).contains(c) || (97...122).contains(c) || c == 64 }
-
     private func string(_ a: Int, _ b: Int) -> String { String(decoding: text[a..<b], as: UTF16.self) }
 
-    private mutating func skipLine() { while i < text.count, text[i] != 10 { i += 1 } }
+    private mutating func skipLine() { while i < text.count, text[i] != TeXChar.newline { i += 1 } }
 
     private mutating func skip(to marker: String) {
         let m = Array(marker.utf16)
@@ -500,17 +488,17 @@ private struct File {
         var breaks = 0
         while i < text.count {
             switch text[i] {
-            case 32, 9: i += 1
-            case 10 where breaks == 0: breaks += 1; i += 1
-            case 37 where breaks == 0: skipLine()               // a comment ends the line
-            default: return text[i] == 10 ? nil : text[i]
+            case TeXChar.space, TeXChar.tab: i += 1
+            case TeXChar.newline where breaks == 0: breaks += 1; i += 1
+            case TeXChar.percent where breaks == 0: skipLine()  // a comment ends the line
+            default: return text[i] == TeXChar.newline ? nil : text[i]
             }
         }
         return nil
     }
 
-    private mutating func group() -> String? { peek() == 123 ? enclosed(123, 125) : nil }
-    private mutating func optional() -> String? { peek() == 91 ? enclosed(91, 93) : nil }
+    private mutating func group() -> String? { peek() == TeXChar.openBrace ? enclosed(TeXChar.openBrace, TeXChar.closeBrace) : nil }
+    private mutating func optional() -> String? { peek() == TeXChar.openBracket ? enclosed(TeXChar.openBracket, TeXChar.closeBracket) : nil }
 
     /// The text between `open` at `i` and its partner; braces inside nest, escapes are skipped.
     private mutating func enclosed(_ open: UInt16, _ close: UInt16) -> String? {
@@ -518,9 +506,9 @@ private struct File {
         var level = 0, braces = 0, k = i
         while k < text.count {
             let c = text[k]
-            if c == 92 { k += 2; continue }
-            if c == 37 { while k < text.count, text[k] != 10 { k += 1 }; continue }
-            if open != 123 { if c == 123 { braces += 1 } else if c == 125 { braces -= 1 } }
+            if c == TeXChar.backslash { k += 2; continue }
+            if c == TeXChar.percent { while k < text.count, text[k] != TeXChar.newline { k += 1 }; continue }
+            if open != TeXChar.openBrace { if c == TeXChar.openBrace { braces += 1 } else if c == TeXChar.closeBrace { braces -= 1 } }
             if braces == 0 {
                 if c == open { level += 1 } else if c == close { level -= 1 }
                 if level == 0 { i = k + 1; return string(start, k) }

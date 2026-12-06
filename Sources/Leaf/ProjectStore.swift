@@ -78,7 +78,7 @@ final class ProjectStore: ObservableObject {
 
     init() {
         if Self.current == nil { Self.current = self }
-        sync.onRemoteChange = { [weak self] in self?.reloadAfterRemoteChange() }
+        sync.onRemoteChange = { [weak self] in self?.applyRemoteChange() }
         sync.willSync = { [weak self] in self?.saveNow() }
         sync.onConflict = { [weak self] in self?.showConflicts = true }
     }
@@ -300,7 +300,7 @@ final class ProjectStore: ObservableObject {
         let start = config
         Task {
             let fm = FileManager.default
-            let tmp = fm.temporaryDirectory.appendingPathComponent("leaf-new-\(UUID().uuidString)")
+            let tmp = fm.scratchFolder("new")
             defer { try? fm.removeItem(at: tmp) }
             do {
                 // Overleaf descends into the zip's lone top-level folder, so the project gets
@@ -336,13 +336,8 @@ final class ProjectStore: ObservableObject {
     /// unzipping gives one folder with the project's layout.
     private static func zipSources(_ files: [String], of root: URL, named name: String,
                                    in tmp: URL) async throws -> (stage: URL, zip: URL) {
-        let fm = FileManager.default
         let stage = tmp.appendingPathComponent("files").appendingPathComponent(name)
-        for p in files {
-            let dst = stage.appendingPathComponent(p)
-            try fm.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try fm.copyItem(at: root.appendingPathComponent(p), to: dst)
-        }
+        try FileManager.default.copy(files, from: root, to: stage)
         let zip = tmp.appendingPathComponent(name + ".zip")
         let z = await Shell.run("zip", ["-q", "-r", "-X", zip.path, name], cwd: stage.deletingLastPathComponent())
         guard z.ok else { throw SyncError.remote("Couldn't zip the project: \(z.stderr)") }
@@ -392,8 +387,7 @@ final class ProjectStore: ObservableObject {
         if url == selection { return }
         saveNow()
         selection = url
-        let s = (try? String(contentsOf: url, encoding: .utf8))
-            ?? (try? String(contentsOf: url, encoding: .isoLatin1)) ?? ""
+        let s = String(textFile: url) ?? ""
         load(s)
         savedText = s
         dirty = false
@@ -466,13 +460,9 @@ final class ProjectStore: ObservableObject {
     /// nothing is replaced: it becomes a conflict (base = what was last on disk, yours = the
     /// editor, Overleaf's = the file just pulled) and the conflict sheet asks which to keep,
     /// offering a merge when the two changed different lines.
-    private func reloadAfterRemoteChange() {
-        refreshTree()
-        applyRemoteChange()
-    }
-
     private func applyRemoteChange() {
-        defer { if pdfURL != nil, !isCompiling { compile() } }
+        refreshTree()
+        defer { retypesetIfShown() }
         guard let url = selection, let path = relativePath(url),
               let theirs = try? String(contentsOf: url, encoding: .utf8), theirs != savedText else { return }
         let mine = text, base = savedText
@@ -516,6 +506,11 @@ final class ProjectStore: ObservableObject {
             if content == nil { selection = nil }
         }
         refreshTree()
+        retypesetIfShown()
+    }
+
+    /// The files changed under a PDF on show: typeset again, so it matches them.
+    private func retypesetIfShown() {
         if pdfURL != nil, !isCompiling { compile() }
     }
 
@@ -627,7 +622,7 @@ final class ProjectStore: ObservableObject {
         let name = root.lastPathComponent
         export("Export Project", name: name + ".zip", type: .zip) { url in
             let fm = FileManager.default
-            let tmp = fm.temporaryDirectory.appendingPathComponent("leaf-export-\(UUID().uuidString)")
+            let tmp = fm.scratchFolder("export")
             defer { try? fm.removeItem(at: tmp) }
             let zip = try await Self.zipSources(Snapshot.listFiles(root), of: root, named: name, in: tmp).zip
             try? fm.removeItem(at: url)                  // the save panel asked to replace it
@@ -714,8 +709,7 @@ final class ProjectStore: ObservableObject {
                let doc = PDFDocument(url: pdf), let page = doc.page(at: pageIndex) {
                 let box = page.bounds(for: .mediaBox)
                 let p = CGPoint(x: box.minX + x, y: box.maxY - y)
-                let l = model.line(at: p, on: page)
-                if let l { jumpToLine = l; return }
+                if let l = model.line(at: p, on: page) { jumpToLine = l; return }
             }
             // No alignment for this page: SyncTeX's own answer, or the start of the frame/display it names.
             jumpToLine = SyncTeX.refinementRange(forResultLine: line, in: text)?.lowerBound ?? line
@@ -802,7 +796,7 @@ final class ProjectStore: ObservableObject {
     /// Open the issue's file at its exact place, with its card. One that names a file but no line
     /// shows the file in Finder; one in no file of the project, the log.
     func reveal(_ issue: CompileIssue) {
-        guard let root, !issue.file.isEmpty, !issue.file.hasPrefix("/") else { showLog = true; return }
+        guard let root, issue.isInProject else { showLog = true; return }
         let url = root.appendingPathComponent(issue.file)
         guard issue.line > 0 else { NSWorkspace.shared.activateFileViewerSelecting([url]); return }
         if url != selection { select(url) }
@@ -813,53 +807,9 @@ final class ProjectStore: ObservableObject {
     /// Typeset ▸ Next Issue (`step` 1) and Previous Issue (-1): the issues that have a place in
     /// the project, in the list's order, round and round.
     func revealIssue(step: Int) {
-        let placed = issues.filter { $0.line > 0 && !$0.file.isEmpty && !$0.file.hasPrefix("/") }
+        let placed = issues.filter { $0.isInProject && $0.line > 0 }
         guard !placed.isEmpty else { return NSSound.beep() }
         let i = placed.firstIndex { $0.id == revealedIssue }
         reveal(placed[i.map { ($0 + step + placed.count) % placed.count } ?? (step > 0 ? 0 : placed.count - 1)])
     }
-}
-
-/// Re-scans the tree when files are added/removed (FSEvents, coalesced).
-final class DirectoryWatcher {
-    private var stream: FSEventStreamRef?
-    private let callback: @MainActor () -> Void
-
-    init(url: URL, onChange: @escaping @MainActor () -> Void) {
-        callback = onChange
-        var ctx = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(),
-                                       retain: nil, release: nil, copyDescription: nil)
-        let cb: FSEventStreamCallback = { _, info, _, _, _, _ in
-            guard let info else { return }
-            let w = Unmanaged<DirectoryWatcher>.fromOpaque(info).takeUnretainedValue()
-            Task { @MainActor in w.callback() }
-        }
-        stream = FSEventStreamCreate(nil, cb, &ctx, [url.path] as CFArray,
-                                     FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.5,
-                                     FSEventStreamCreateFlags(kFSEventStreamCreateFlagNone))
-        if let stream {
-            FSEventStreamSetDispatchQueue(stream, .main)
-            FSEventStreamStart(stream)
-        }
-    }
-
-    deinit {
-        if let stream {
-            FSEventStreamStop(stream)
-            FSEventStreamInvalidate(stream)
-            FSEventStreamRelease(stream)
-        }
-    }
-}
-
-/// Page heights of a PDF, read once per search (SyncTeX needs them to flip the y axis).
-struct PDFPageHeights {
-    private let heights: [CGFloat]
-    init(url: URL) {
-        guard let doc = CGPDFDocument(url as CFURL) else { heights = []; return }
-        heights = (0..<doc.numberOfPages).map { i in
-            doc.page(at: i + 1)?.getBoxRect(.mediaBox).height ?? 0      // CGPDF pages are 1-based
-        }
-    }
-    func height(of index: Int) -> CGFloat? { heights.indices.contains(index) ? heights[index] : nil }
 }

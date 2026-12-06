@@ -52,14 +52,7 @@ struct EditorPalette: Equatable {
 enum EditorBackground: String, CaseIterable, Identifiable {
     case opaque, frosted, light, clear
     var id: String { rawValue }
-    var label: String {
-        switch self {
-        case .opaque: return "Opaque"
-        case .frosted: return "Frosted"
-        case .light: return "Light"
-        case .clear: return "Clear"
-        }
-    }
+    var label: String { rawValue.capitalized }
     /// 0 … 1: how see-through the panes are; nil when opaque.
     var transparency: Double? {
         switch self {
@@ -148,19 +141,19 @@ final class LookPrefs: ObservableObject {
     }
 
     var theme: EditorThemeChoice {
-        get { EditorThemeChoice(rawValue: value(EditorDefaults.theme) as? String ?? "") ?? .system }
+        get { choice(EditorDefaults.theme) ?? .system }
         set { set(newValue.rawValue, EditorDefaults.theme) }
     }
     var colors: EditorColors {
-        get { EditorColors(rawValue: value(EditorDefaults.colors) as? String ?? "") ?? .seaside }
+        get { choice(EditorDefaults.colors) ?? .seaside }
         set { set(newValue.rawValue, EditorDefaults.colors) }
     }
     var background: EditorBackground {
-        get { EditorBackground(rawValue: value(EditorDefaults.background) as? String ?? "") ?? .light }
+        get { choice(EditorDefaults.background) ?? .light }
         set { set(newValue.rawValue, EditorDefaults.background) }
     }
     var font: EditorFontChoice {
-        get { EditorFontChoice(rawValue: value(EditorDefaults.font) as? String ?? "") ?? .ibmPlexMono }
+        get { choice(EditorDefaults.font) ?? .ibmPlexMono }
         set { set(newValue.rawValue, EditorDefaults.font) }
     }
     var fontSize: Double {
@@ -184,8 +177,13 @@ final class LookPrefs: ObservableObject {
     }
     /// What the window shows: editor and PDF side by side, one of them, or each in its own window.
     var layout: PaneLayout {
-        get { PaneLayout(rawValue: value(EditorDefaults.layout) as? String ?? "") ?? .split }
+        get { choice(EditorDefaults.layout) ?? .split }
         set { set(newValue.rawValue, EditorDefaults.layout) }
+    }
+
+    /// One of a setting's choices, saved by its name.
+    private func choice<T: RawRepresentable>(_ key: String) -> T? where T.RawValue == String {
+        (value(key) as? String).flatMap(T.init(rawValue:))
     }
 
     /// A number, saved as one or passed as a launch argument (which arrives as text).

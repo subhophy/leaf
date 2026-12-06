@@ -13,7 +13,7 @@ final class OverlayScrollView: NSScrollView {
         scrollerStyle = .overlay
         // macOS resets the style when the user plugs in a mouse or changes the setting.
         observers.observe(NSScroller.preferredScrollerStyleDidChangeNotification) { [weak self] _ in
-            MainActor.assumeIsolated { self?.scrollerStyle = .overlay }
+            self?.scrollerStyle = .overlay
         }
     }
 
@@ -78,8 +78,8 @@ final class LeafTextView: NSTextView {
     }
     /// Width of the line numbers' column and the environments' bars, the gap after them included.
     private var gutter: CGFloat = 0
-    /// Where each line of the file starts (UTF-16 offsets); nil after a change, found again when needed.
-    private var lineStarts: [Int]?
+    /// Where each line of the file starts; nil after a change, found again when needed.
+    private var lineIndex: LineIndex?
 
     /// The text sits right of the line numbers; the inset on each side is half the space they and
     /// the margins take, so the text keeps `margin` on its right.
@@ -195,7 +195,7 @@ final class LeafTextView: NSTextView {
     /// change in length: count lines again, move or open folds, and widen the column if needed.
     func textChanged(_ edited: NSRange, delta: Int) {
         kept = nil
-        lineStarts = nil
+        lineIndex = nil
         if !issueMarks.isEmpty { issueMarks = issueMarks.compactMap { $0.moved(by: edited, delta: delta) } }
         blocks = nil
         headings = nil
@@ -219,7 +219,7 @@ final class LeafTextView: NSTextView {
             : Self.barStep * CGFloat(min(structureBlocks().map(\.depth).max() ?? 0, Self.barLevels - 1))
         var g = barsWidth
         if lineNumberColor != nil, let font {
-            let digits = max(2, String(starts().count).count)
+            let digits = max(2, String(lines().count).count)
             let w = ("0" as NSString).size(withAttributes: [.font: numberFont(font)]).width
             g += (CGFloat(digits) * w + font.pointSize).rounded(.up)
         }
@@ -235,12 +235,12 @@ final class LeafTextView: NSTextView {
         NSFont(descriptor: font.fontDescriptor, size: (font.pointSize * 0.85).rounded()) ?? font
     }
 
-    private func starts() -> [Int] {
-        if let lineStarts { return lineStarts }
-        var s = [0], i = 0
-        for u in string.utf16 { i += 1; if u == 10 { s.append(i) } }
-        lineStarts = s
-        return s
+    /// The file's lines.
+    func lines() -> LineIndex {
+        if let lineIndex { return lineIndex }
+        let index = LineIndex(string.utf16)
+        lineIndex = index
+        return index
     }
 
     // MARK: Structure
@@ -270,31 +270,25 @@ final class LeafTextView: NSTextView {
     }
     /// An environment, from its \begin to its \end, and how deeply it is nested (0: outermost).
     private struct Block: Equatable { let range: NSRange, depth: Int }
-    /// The environments, in order of their \begin.
+    /// The environments that end, but `document`, in order of their \begin (see `Delimiters`).
     private var blocks: [Block]?
-    private static let environment = try! NSRegularExpression(pattern: #"(?<!\\)\\(begin|end)\{([^}\n]*)\}"#)
+
+    /// The file's delimiters and environments, read again after a change once needed.
+    func structure() -> Delimiters {
+        if let delimiters { return delimiters }
+        let found = Delimiters(string as NSString)
+        delimiters = found
+        return found
+    }
 
     private func structureBlocks() -> [Block] {
         if let blocks { return blocks }
-        let ns = string as NSString
-        var open: [(name: String, at: Int)] = [], found: [Block] = []
-        Self.environment.enumerateMatches(in: string, range: NSRange(location: 0, length: ns.length)) { m, _, _ in
-            guard let m else { return }
-            // Not inside a comment: no unescaped % earlier on the line.
-            let line = ns.lineRange(for: NSRange(location: m.range.location, length: 0))
-            let before = ns.substring(with: NSRange(location: line.location, length: m.range.location - line.location))
-            if before.range(of: #"(?<!\\)%"#, options: .regularExpression) != nil { return }
-            let name = ns.substring(with: m.range(at: 2))
-            if name == "document" { return }
-            if ns.substring(with: m.range(at: 1)) == "begin" {
-                open.append((name, m.range.location))
-            } else if let i = open.lastIndex(where: { $0.name == name }) {
-                let start = open[i].at
-                open.removeSubrange(i...)
-                found.append(Block(range: NSRange(location: start, length: NSMaxRange(m.range) - start), depth: open.count))
+        let found = structure().environments.compactMap { e in
+            e.end.flatMap { end in
+                e.name == "document" ? nil
+                    : Block(range: NSRange(location: e.begin.location, length: NSMaxRange(end) - e.begin.location), depth: e.depth)
             }
         }
-        found.sort { $0.range.location < $1.range.location }
         blocks = found
         return found
     }
@@ -334,6 +328,26 @@ final class LeafTextView: NSTextView {
         guard let lm = layoutManager else { return .zero }
         let o = textContainerOrigin
         return lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: char), effectiveRange: nil).offsetBy(dx: o.x, dy: o.y)
+    }
+
+    /// The baseline of a character's row, in this view.
+    func baseline(of char: Int) -> CGFloat {
+        guard let lm = layoutManager else { return 0 }
+        return row(of: char).minY + lm.location(forGlyphAt: lm.glyphIndexForCharacter(at: char)).y
+    }
+
+    /// The area `chars` takes on each row it covers, with that row's baseline, in this view.
+    func rowRects(_ chars: NSRange) -> [(rect: NSRect, baseline: CGFloat)] {
+        guard let lm = layoutManager, let tc = textContainer else { return [] }
+        let o = textContainerOrigin
+        var out: [(rect: NSRect, baseline: CGFloat)] = []
+        let glyphs = lm.glyphRange(forCharacterRange: chars, actualCharacterRange: nil)
+        lm.enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
+                                   in: tc) { r, _ in
+            let g = lm.glyphIndex(for: NSPoint(x: r.minX + 1, y: r.midY), in: tc)
+            out.append((r.offsetBy(dx: o.x, dy: o.y), self.baseline(of: lm.characterIndexForGlyph(at: g))))
+        }
+        return out
     }
 
     /// The environments with a guide on the rows `rect` covers, with their top and bottom.
@@ -393,15 +407,13 @@ final class LeafTextView: NSTextView {
         if lineNumberColor == nil { drawIssueDots(in: rect) }
         guard let color = lineNumberColor, let font, let lm = layoutManager,
               let chars = shownCharacters(in: rect) else { return }
-        let starts = starts(), n = (string as NSString).length
+        let starts = lines().starts, n = (string as NSString).length
         let nf = numberFont(font)
         let attrs: [NSAttributedString.Key: Any] = [.font: nf, .foregroundColor: color]
         let flagged = issueLines()
-        // The first line that starts at or before the drawn text.
-        var lo = 0, hi = starts.count - 1
-        while lo < hi { let mid = (lo + hi + 1) / 2; if starts[mid] <= chars.location { lo = mid } else { hi = mid - 1 } }
         var baseline = font.ascender
-        for i in lo..<starts.count {
+        // From the first line that starts at or before the drawn text.
+        for i in (lines().line(at: chars.location) - 1)..<starts.count {
             let s = starts[i]
             guard s <= NSMaxRange(chars) else { break }
             if folds.hides(s) { continue }
@@ -438,8 +450,8 @@ final class LeafTextView: NSTextView {
     /// The colour behind the delimiter the caret touches and its partner (see `Delimiters`);
     /// nil shows none. Shown and drawn in `Delimiters.swift`.
     var matchColor: NSColor? { didSet { if matchColor != oldValue { shownMatch = nil; needsDisplay = true; showMatch() } } }
-    /// The file's delimiters, found again after a change once needed, and the pair shown.
-    var delimiters: Delimiters?
+    /// The file's delimiters (see `structure()`), and the pair shown.
+    private var delimiters: Delimiters?
     var shownMatch: Delimiters.Mark?
 
     // MARK: Completion
@@ -550,14 +562,13 @@ final class LeafTextView: NSTextView {
     /// Beside each heading that folds: a chevron, pointing right while it is folded (always
     /// shown) or down while it is open (shown with the pointer over the margin), as in Xcode.
     private func drawChevrons(in rect: NSRect, target: NSRange?) {
-        guard let chars = shownCharacters(in: rect), let font, let lm = layoutManager else { return }
+        guard let chars = shownCharacters(in: rect), let font else { return }
         let x = chevronX, s: CGFloat = 3
         for h in sectionHeadings() where NSIntersectionRange(h.line, chars).length > 0 || NSLocationInRange(chars.location, h.line) {
             guard let fold = h.fold, !folds.hides(h.line.location) else { continue }
             let folded = folds.contains(fold)
             guard folded || hover != nil else { continue }
-            let g = lm.glyphIndexForCharacter(at: h.line.location)
-            let y = row(of: h.line.location).minY + lm.location(forGlyphAt: g).y - font.capHeight / 2
+            let y = baseline(of: h.line.location) - font.capHeight / 2
             let path = NSBezierPath()
             if folded {
                 path.move(to: NSPoint(x: x - s / 2, y: y - s)); path.line(to: NSPoint(x: x + s / 2, y: y))
@@ -582,7 +593,7 @@ final class LeafTextView: NSTextView {
         let end = f.location - 1                                 // the first line's line break
         let g = lm.glyphIndexForCharacter(at: end)
         let used = lm.lineFragmentUsedRect(forGlyphAt: g, effectiveRange: nil)
-        let baseline = row(of: end).minY + lm.location(forGlyphAt: g).y
+        let baseline = self.baseline(of: end)
         let h = (font.capHeight + 7).rounded(), w = (font.pointSize * 2).rounded()
         let left = textContainerOrigin.x
         let x = min(left + used.maxX + 6, left + tc.size.width - w)
@@ -676,10 +687,7 @@ final class LeafTextView: NSTextView {
             return String(l.prefix(column)) + "% " + l.dropFirst(column)
         }
         let replacement = out.joined(separator: "\n") + (trailingNewline ? "\n" : "")
-        guard shouldChangeText(in: range, replacementString: replacement) else { return }
-        textStorage?.replaceCharacters(in: range, with: replacement)
-        didChangeText()
-        undoManager?.setActionName("Toggle Comment")
+        guard replace(range, with: replacement, actionName: "Toggle Comment") else { return }
         let length = (replacement as NSString).length - (trailingNewline ? 1 : 0)
         if sel.length == 0 {
             // keep the caret on the same character: shift it by the change if it sat past the marker
@@ -690,6 +698,17 @@ final class LeafTextView: NSTextView {
         } else {
             setSelectedRange(NSRange(location: range.location, length: length))
         }
+    }
+
+    /// Replace `range` with `text` as one step of undo named `actionName`, as typing would (the
+    /// delegate may refuse it). False when it was refused.
+    @discardableResult
+    func replace(_ range: NSRange, with text: String, actionName: String) -> Bool {
+        guard shouldChangeText(in: range, replacementString: text) else { return false }
+        textStorage?.replaceCharacters(in: range, with: text)
+        didChangeText()
+        undoManager?.setActionName(actionName)
+        return true
     }
 
     /// Follows the caret (or a found match) at once, by the least scroll that puts its line fully
@@ -753,12 +772,9 @@ final class LeafTextView: NSTextView {
             if event.clickCount == 1, selectedRange().length == 0, let mark = issueMark(inTextAt: p) { onIssueClick?(mark) }
             return
         }
-        let idx = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
-        let ns = string as NSString
-        var line = 1
-        ns.substring(to: min(idx, ns.length)).utf16.forEach { if $0 == 10 { line += 1 } }   // count "\n"
-        setSelectedRange(NSRange(location: min(idx, ns.length), length: 0))
-        onCommandClick(line)
+        let idx = min(characterIndexForInsertion(at: p), (string as NSString).length)
+        setSelectedRange(NSRange(location: idx, length: 0))
+        onCommandClick(lines().line(at: idx))
     }
 }
 
@@ -864,16 +880,13 @@ struct EditorView: NSViewRepresentable {
             ? LeafTextView.GuideColors(line: palette.environment.withAlphaComponent(0.3),
                                        active: palette.environment.withAlphaComponent(0.75)) : nil
         // A change in the margin's width reflows the text: keep your place.
-        if tv.margin != margin || (tv.lineNumberColor == nil) != (numbers == nil)
-            || (tv.guideColors == nil) != (guides == nil) {
-            let place = tv.place()
-            tv.margin = margin
-            tv.lineNumberColor = numbers
-            tv.guideColors = guides
-            if let place { tv.restore(place) }
-        }
-        tv.lineNumberColor = numbers                     // a new theme
+        let reflows = tv.margin != margin || (tv.lineNumberColor == nil) != (numbers == nil)
+            || (tv.guideColors == nil) != (guides == nil)
+        let place = reflows ? tv.place() : nil
+        tv.margin = margin
+        tv.lineNumberColor = numbers
         tv.guideColors = guides
+        if let place { tv.restore(place) }
         tv.sectionRuleColor = aids.contains(.sectionLines) ? palette.brace.withAlphaComponent(0.45) : nil
         tv.matchColor = aids.contains(.matchingBrackets) ? palette.cursor.withAlphaComponent(0.25) : nil
         tv.completer.automatic = aids.contains(.autocomplete)
@@ -1030,41 +1043,22 @@ struct EditorView: NSViewRepresentable {
 
         /// The mark's line as it is now, the lines around it, and a way to replace it (one undo step).
         private func line(of mark: IssueMark, in tv: LeafTextView) -> IssueLine? {
-            let ns = tv.string as NSString
-            guard mark.range.location <= ns.length else { return nil }
-            var number = 1
-            ns.substring(to: mark.range.location).utf16.forEach { if $0 == 10 { number += 1 } }
+            guard mark.range.location <= (tv.string as NSString).length else { return nil }
             let lines = tv.string.components(separatedBy: "\n")
-            return IssueLine(number: number, lines: lines) { [weak tv] fix in
+            return IssueLine(number: tv.lines().line(at: mark.range.location), lines: lines) { [weak tv] fix in
                 // The line, if it still reads as it did.
-                guard let tv, lines.indices.contains(fix.number - 1) else { return }
-                let ns = tv.string as NSString
-                var start = 0, current = 1
-                while current < fix.number, start < ns.length {
-                    start = NSMaxRange(ns.lineRange(for: NSRange(location: start, length: 0)))
-                    current += 1
-                }
-                var end = 0
-                ns.getLineStart(nil, end: nil, contentsEnd: &end, for: NSRange(location: min(start, ns.length), length: 0))
-                let range = NSRange(location: start, length: end - start)
-                guard current == fix.number, ns.substring(with: range) == lines[fix.number - 1],
-                      tv.shouldChangeText(in: range, replacementString: fix.line) else { return NSSound.beep() }
-                tv.textStorage?.replaceCharacters(in: range, with: fix.line)
-                tv.didChangeText()
-                tv.undoManager?.setActionName("Apply Fix")
+                guard let tv, lines.indices.contains(fix.number - 1), let range = tv.lines().range(ofLine: fix.number),
+                      (tv.string as NSString).substring(with: range) == lines[fix.number - 1],
+                      tv.replace(range, with: fix.line, actionName: "Apply Fix") else { return NSSound.beep() }
                 tv.issueMarks.removeAll { $0.issue.id == mark.issue.id }
                 tv.setSelectedRange(NSRange(location: range.location + (fix.line as NSString).length, length: 0))
             }
         }
 
         func select(line: Int, in tv: LeafTextView) {
-            let ns = tv.string as NSString
-            var current = 1, location = 0
-            while current < line && location < ns.length {
-                location = NSMaxRange(ns.lineRange(for: NSRange(location: location, length: 0)))
-                current += 1
-            }
-            let range = ns.lineRange(for: NSRange(location: min(location, ns.length), length: 0))
+            let index = tv.lines()
+            let start = index.starts[min(max(line, 1), index.count) - 1]
+            let range = (tv.string as NSString).lineRange(for: NSRange(location: start, length: 0))
             tv.window?.makeFirstResponder(tv)
             tv.setSelectedRange(range)
             tv.centre(range)

@@ -256,7 +256,7 @@ final class PDFControls: ObservableObject {
             guard let view else { return }
             for name in [Notification.Name.PDFViewPageChanged, .PDFViewDocumentChanged] {
                 observers.observe(name, object: view) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.refresh() }
+                    self?.refresh()
                 }
             }
         }

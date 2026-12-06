@@ -12,13 +12,10 @@ struct IssueMark: Equatable {
     /// Marks for the issues of one file in `text`: each at its span, or at its line's text (its
     /// indentation and trailing spaces left out) when it has none, or the span no longer fits.
     static func marks(for issues: [CompileIssue], in text: NSString) -> [IssueMark] {
-        var starts = [0]
-        for i in 0..<text.length where text.character(at: i) == 10 { starts.append(i + 1) }
+        let index = LineIndex(text)
         return issues.compactMap { issue in
-            guard issue.line > 0, issue.line <= starts.count else { return nil }
-            let start = starts[issue.line - 1]
-            let end = issue.line < starts.count ? starts[issue.line] - 1 : text.length
-            let line = text.substring(with: NSRange(location: start, length: end - start)) as NSString
+            guard let range = index.range(ofLine: issue.line) else { return nil }
+            let start = range.location, line = text.substring(with: range) as NSString
             if let span = issue.span, NSMaxRange(span) <= line.length {
                 return IssueMark(issue: issue, range: NSRange(location: start + span.location, length: span.length))
             }
@@ -50,17 +47,10 @@ extension LeafTextView {
 
     /// A row of dots under each underlined issue, as macOS marks a misspelling, in its colour.
     func drawIssueUnderlines(in rect: NSRect) {
-        guard let lm = layoutManager, let tc = textContainer, let font else { return }
-        let o = textContainerOrigin
+        guard let font else { return }
         for mark in issueMarks where mark.underlined && !folds.hides(mark.range.location) {
-            let glyphs = lm.glyphRange(forCharacterRange: mark.range, actualCharacterRange: nil)
             mark.issue.severity.color.withAlphaComponent(0.8).setFill()
-            lm.enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
-                                       in: tc) { r, _ in
-                let line = r.offsetBy(dx: o.x, dy: o.y)
-                guard line.intersects(rect.insetBy(dx: 0, dy: -4)) else { return }
-                let g = lm.glyphIndex(for: NSPoint(x: r.minX + 1, y: r.midY), in: tc)
-                let baseline = lm.lineFragmentRect(forGlyphAt: g, effectiveRange: nil).minY + o.y + lm.location(forGlyphAt: g).y
+            for (line, baseline) in rowRects(mark.range) where line.intersects(rect.insetBy(dx: 0, dy: -4)) {
                 let y = baseline + max(2, -font.descender * 0.7), d: CGFloat = 2.2
                 var x = line.minX
                 while x + d <= line.maxX + 0.5 {
@@ -74,10 +64,10 @@ extension LeafTextView {
     /// Without line numbers, a small dot in the margin beside each row with issues, in the colour of the most serious;
     /// a ring for layout issues, which are only advice.
     func drawIssueDots(in rect: NSRect) {
-        guard let lm = layoutManager, let font else { return }
+        guard let font else { return }
         let d: CGFloat = 6
         for (row, char, mark) in issueRows() where row.intersects(rect) {
-            let baseline = row.minY + lm.location(forGlyphAt: lm.glyphIndexForCharacter(at: char)).y
+            let baseline = self.baseline(of: char)
             let dot = NSBezierPath(ovalIn: NSRect(x: dotX - d / 2, y: (baseline - font.xHeight / 2 - d / 2).rounded(),
                                                   width: d, height: d).insetBy(dx: 0.5, dy: 0.5))
             if mark.issue.severity == .layout {
@@ -123,12 +113,6 @@ extension LeafTextView {
 
     /// The rectangle of a mark's first row of text, for a popover to point at.
     func anchor(for mark: IssueMark) -> NSRect {
-        guard let lm = layoutManager, let tc = textContainer else { return .zero }
-        let glyphs = lm.glyphRange(forCharacterRange: NSRange(location: mark.range.location, length: max(mark.range.length, 1)),
-                                   actualCharacterRange: nil)
-        var first: NSRect?
-        lm.enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
-                                   in: tc) { r, stop in first = r; stop.pointee = true }
-        return (first ?? .zero).offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
+        rowRects(NSRange(location: mark.range.location, length: max(mark.range.length, 1))).first?.rect ?? .zero
     }
 }

@@ -114,7 +114,7 @@ struct TitlebarHeight: NSViewRepresentable {
             for name in [NSWindow.didResizeNotification, NSWindow.didEnterFullScreenNotification,
                          NSWindow.didExitFullScreenNotification] {
                 observers.observe(name, object: w) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.measure() }
+                    self?.measure()
                 }
             }
             measure()

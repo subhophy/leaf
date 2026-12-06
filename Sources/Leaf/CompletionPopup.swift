@@ -49,7 +49,7 @@ final class Completer {
         guard wanted else { return close() }
         guard found != context else { return }
         let ns = tv.string as NSString
-        let items = table.matches(for: found, first: found.command == "end" ? Self.innermostOpen(before: found.range.location, in: ns) : nil)
+        let items = table.matches(for: found, first: found.command == "end" ? tv.structure().environment(openAt: found.range.location)?.name : nil)
         // Nothing left to add to what is there; nothing matches a name being typed. An empty
         // argument (or Esc) with nothing to offer says so, so the list's silence isn't a mystery.
         let there = ns.substring(with: found.range)
@@ -115,8 +115,8 @@ final class Completer {
         var caret = range.location + insert.utf16.count
         if context.inArgument {
             let next = NSMaxRange(range) < ns.length ? ns.character(at: NSMaxRange(range)) : 0
-            if next != 44 {                                                  // not before a `,`: close the argument
-                if next == 125 { range.length += 1 }
+            if next != TeXChar.comma {                                                  // not before a `,`: close the argument
+                if next == TeXChar.closeBrace { range.length += 1 }
                 insert += "}"
                 caret += 1
             }
@@ -126,10 +126,7 @@ final class Completer {
             }
         }
         guard insert != ns.substring(with: range) else { return false }
-        guard tv.shouldChangeText(in: range, replacementString: insert) else { return true }
-        tv.textStorage?.replaceCharacters(in: range, with: insert)
-        tv.didChangeText()
-        tv.undoManager?.setActionName("Completion")
+        guard tv.replace(range, with: insert, actionName: "Completion") else { return true }
         tv.setSelectedRange(NSRange(location: caret, length: 0))
         tv.scrollRangeToVisible(tv.selectedRange())
         return true
@@ -150,20 +147,6 @@ final class Completer {
         return String(head.prefix { $0 == " " || $0 == "\t" })
     }
 
-    /// The innermost environment open at `location`: the first one an `\end{` closes.
-    private static func innermostOpen(before location: Int, in ns: NSString) -> String? {
-        let before = ProjectNames.uncommented(ns.substring(to: location))
-        var open: [String] = []
-        environment.enumerateMatches(in: before, range: NSRange(location: 0, length: (before as NSString).length)) { m, _, _ in
-            guard let m else { return }
-            let name = (before as NSString).substring(with: m.range(at: 2))
-            if (before as NSString).substring(with: m.range(at: 1)) == "begin" { open.append(name) }
-            else if let i = open.lastIndex(of: name) { open.removeSubrange(i...) }
-        }
-        return open.last
-    }
-    private static let environment = try! NSRegularExpression(pattern: #"\\(begin|end)\s*\{([^}\n]+)\}"#)
-
     /// The list under the start of the name (above it, near the screen's bottom edge), its names
     /// in line with the text.
     private func show(at start: NSRange, in tv: LeafTextView) {
@@ -182,11 +165,11 @@ final class Completer {
         // Gone once the text scrolls, the window loses the keyboard, or the editor does.
         if let clip = tv.enclosingScrollView?.contentView {
             observers.observe(NSView.boundsDidChangeNotification, object: clip) { [weak self] _ in
-                MainActor.assumeIsolated { self?.followScroll() }
+                self?.followScroll()
             }
         }
         observers.observe(NSWindow.didResignKeyNotification, object: window) { [weak self] _ in
-            MainActor.assumeIsolated { self?.close() }
+            self?.close()
         }
     }
 

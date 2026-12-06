@@ -46,18 +46,11 @@ struct FolderBackend: SyncBackend {
 
     func downloadSnapshot(into dir: URL) async throws {
         await wait()
-        let fm = FileManager.default
-        for rel in Snapshot.listFiles(remoteRoot) {
-            let dst = dir.appendingPathComponent(rel)
-            try fm.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try fm.copyItem(at: remoteRoot.appendingPathComponent(rel), to: dst)
-        }
+        try FileManager.default.copy(Snapshot.listFiles(remoteRoot), from: remoteRoot, to: dir)
     }
 
     func upload(relativePath: String, data: Data) async throws {
         await wait()
-        let dst = remoteRoot.appendingPathComponent(relativePath)
-        try FileManager.default.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try data.write(to: dst, options: .atomic)
+        try data.write(creatingFolderTo: remoteRoot.appendingPathComponent(relativePath))
     }
 }

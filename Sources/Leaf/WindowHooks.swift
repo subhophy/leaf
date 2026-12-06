@@ -59,19 +59,15 @@ struct WindowHooks: NSViewRepresentable {
             window = w
             store?.window = w
             observers.observe(NSWindow.willCloseNotification, object: w) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    self?.store?.close()
-                    self?.detach()
-                }
+                self?.store?.close()
+                self?.detach()
             }
             // Back from another window (the PDF's, say, closed) with nothing focused: the editor
             // takes the keys again, so typing goes on where it left off.
             observers.observe(NSWindow.didBecomeKeyNotification, object: w) { [weak w] _ in
-                MainActor.assumeIsolated {
-                    guard let w, w.firstResponder === w, let text = w.contentView?.firstSubview(LeafTextView.self),
-                          !text.isHiddenOrHasHiddenAncestor else { return }
-                    w.makeFirstResponder(text)
-                }
+                guard let w, w.firstResponder === w, let text = w.contentView?.firstSubview(LeafTextView.self),
+                      !text.isHiddenOrHasHiddenAncestor else { return }
+                w.makeFirstResponder(text)
             }
             monitor = NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown, .leftMouseDown]) { [weak self] e in
                 MainActor.assumeIsolated { self?.titleMenu(for: e) == true ? nil : e }
