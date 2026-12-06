@@ -105,6 +105,7 @@ struct IssueList: View {
             .padding(10)
         }
         .frame(width: 420)
+        .focusEffectDisabled()      // see IssueCard
     }
 
     private var rows: some View {
@@ -182,5 +183,8 @@ struct IssueCard: View {
         }
         .padding(14)
         .frame(width: 400, alignment: .leading)
+        // Opened by a click or ⌘', it is read rather than typed into. With keyboard navigation on,
+        // its window gives the first control focus as it opens, and the ring would flash there.
+        .focusEffectDisabled()
     }
 }
