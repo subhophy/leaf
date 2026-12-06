@@ -1,7 +1,8 @@
 import Foundation
 import Security
 
-/// Minimal generic-password Keychain wrapper (holds the Overleaf session cookie).
+/// Minimal generic-password Keychain wrapper: holds the Overleaf session cookie and the API keys
+/// for Claude or ChatGPT (see `IssueHelper`).
 ///
 /// Each read can make macOS ask for your password (until you choose "Always Allow" for a build
 /// it recognises), so an item is read from the Keychain at most once per launch and then served

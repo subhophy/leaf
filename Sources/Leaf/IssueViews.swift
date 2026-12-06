@@ -155,7 +155,9 @@ struct IssueCard: View {
 
     /// Layout issues come from line breaking, which the source line alone doesn't show.
     private var advisable: Bool { line != nil && issue.severity != .layout }
+    private var helper: IssueHelper { .current }
     private var state: IssueAdvisor.State? { line.flatMap { advisor.state(issue, $0) } }
+    private var failure: String? { if case .failed(let why) = state { return why }; return nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -185,11 +187,11 @@ struct IssueCard: View {
         case .working:
             HStack(spacing: 6) {
                 ProgressView().controlSize(.small)
-                Text("Looking into it on this Mac…").foregroundStyle(.secondary)
+                Text(helper.working).foregroundStyle(.secondary)
             }
         case .done(let a):
             VStack(alignment: .leading, spacing: 8) {
-                Label("Apple Intelligence", systemImage: "apple.intelligence").font(.caption).foregroundStyle(.secondary)
+                Label(helper.label, systemImage: helper.symbol).font(.caption).foregroundStyle(.secondary)
                 Text(a.explanation).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 if let fix = a.fixedLine, let line { FixPreview(old: line.text, new: fix) }
             }
@@ -198,7 +200,7 @@ struct IssueCard: View {
                 if !issue.help.isEmpty {
                     Text(issue.help).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
-                if advisable, let reason = state == .failed ? "Apple Intelligence couldn't explain this one." : IssueAdvisor.unavailable {
+                if advisable, let reason = failure ?? helper.unavailable {
                     Text(reason).font(.caption).foregroundStyle(.tertiary).fixedSize(horizontal: false, vertical: true)
                 }
             }
