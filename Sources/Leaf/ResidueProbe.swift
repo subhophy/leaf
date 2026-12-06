@@ -128,63 +128,49 @@ final class ResidueProbe {
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(tv)
-        let split = sequence(first: tv as NSView, next: \.superview).first { $0 is NSSplitView } as? NSSplitView
-        /// A real divider drag: press on the divider, move by `dx` in ten steps, release.
-        func dragDivider(_ dx: CGFloat) async {
-            guard let split, let first = split.arrangedSubviews.first else { return }
-            var p = split.convert(NSPoint(x: first.frame.maxX + split.dividerThickness / 2, y: split.bounds.midY), to: nil)
-            func post(_ type: NSEvent.EventType) {
-                if let e = NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                              windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
-                                              pressure: type == .leftMouseUp ? 0 : 1) { NSApp.postEvent(e, atStart: false) }
-            }
-            post(.leftMouseDown)
-            for _ in 0..<10 { p.x += dx / 10; post(.leftMouseDragged) }
-            post(.leftMouseUp)
-            await pause(0.5)
+        /// What the highlighter does as a big file opens: attribute-only edits that add or remove
+        /// the space after a blank line or above a heading (and its rule), moving the rows below.
+        guard let storage = tv.textStorage, let font = tv.font else { return fail() }
+        let base = tv.defaultParagraphStyle ?? .default
+        func style(before: CGFloat = 0, after: CGFloat = 0) -> NSParagraphStyle {
+            let p = base.mutableCopy() as! NSMutableParagraphStyle
+            p.paragraphSpacingBefore = before; p.paragraphSpacing = after
+            return p
         }
-        var seed: UInt64 = 12345
-        func rand(_ n: Int) -> Int { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Int((seed >> 33) % UInt64(n)) }
-        let height = tv.frame.height
-        let rounds = UserDefaults.standard.integer(forKey: "LeafProbeRounds") > 0 ? UserDefaults.standard.integer(forKey: "LeafProbeRounds") : 60
-        for i in 0..<rounds {
-            if i % 6 == 0 {
-                let top = CGFloat(rand(Int(max(1, height - 2000)))) + [0, 0.5, 0.25, 0.75][rand(4)]
-                clip.setBoundsOrigin(NSPoint(x: 0, y: top))
-                sv.reflectScrolledClipView(clip)
+        func attr(_ r: NSRange, _ attrs: [NSAttributedString.Key: Any], remove: [NSAttributedString.Key] = []) {
+            storage.beginEditing()
+            remove.forEach { storage.removeAttribute($0, range: r) }
+            storage.addAttributes(attrs, range: r)
+            storage.endEditing()
+        }
+        for top in [-sv.contentInsets.top, 400.5, 1200, 2000.25, 3100] as [CGFloat] {
+            clip.setBoundsOrigin(NSPoint(x: 0, y: top))
+            sv.reflectScrolledClipView(clip)
+            tv.setSelectedRange(NSRange(location: 0, length: 0))
+            tv.needsDisplay = true
+            await pause(0.5)
+            let ns = tv.string as NSString
+            let first = tv.characterIndexForInsertion(at: NSPoint(x: 0, y: clip.bounds.minY + sv.contentInsets.top + 10))
+            let last = tv.characterIndexForInsertion(at: NSPoint(x: 0, y: clip.bounds.maxY - 60))
+            var lines: [NSRange] = [], i = first
+            while i < last { let l = ns.lineRange(for: NSRange(location: i, length: 0)); lines.append(l); i = NSMaxRange(l) }
+            guard lines.count > 6 else { continue }
+            for l in [lines[2], lines[lines.count / 2]] {
+                let blank = ns.substring(with: l).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                let was = storage.attribute(.paragraphStyle, at: l.location, effectiveRange: nil) as? NSParagraphStyle ?? base
+                let hadRule = storage.attribute(.leafSection, at: l.location, effectiveRange: nil) != nil
+                if blank {
+                    guard await check("space_after_on", { attr(l, [.paragraphStyle: style(after: 0.4 * font.pointSize)]) }) else { return fail() }
+                    guard await check("space_after_off", { attr(l, [.paragraphStyle: base]) }) else { return fail() }
+                }
+                guard await check("heading_on", { attr(l, [.paragraphStyle: style(before: font.pointSize), .leafSection: true]) }) else { return fail() }
+                guard await check("heading_off", { attr(l, [.paragraphStyle: base], remove: [.leafSection]) }) else { return fail() }
+                // and back to how it was
+                attr(l, [.paragraphStyle: was], remove: hadRule ? [] : [.leafSection])
+                if hadRule { attr(l, [.leafSection: true]) }
                 tv.needsDisplay = true
-                await pause(0.4)
+                await pause(0.3)
             }
-            let y0 = clip.bounds.minY + sv.contentInsets.top
-            let x0 = tv.textContainerOrigin.x
-            let w = max(200, tv.textContainer?.size.width ?? 400)
-            let y = y0 + 20 + CGFloat(rand(18)) * 27.5 + CGFloat(rand(20))
-            let x = x0 + CGFloat(rand(Int(w - 40)))
-            let ok: Bool
-            switch rand(9) {
-            case 0, 1:
-                let n = 2 + rand(6)
-                ok = await check("drag", { await mouse(NSPoint(x: x, y: y), (1...n).map { NSPoint(x: x0 + CGFloat(rand(Int(w))), y: y + CGFloat($0) * 23) }) })
-            case 2: ok = await check("double_click", { await mouse(NSPoint(x: x, y: y), [], clicks: 2) })
-            case 3: ok = await check("triple_click", { await mouse(NSPoint(x: x, y: y), [], clicks: 3) })
-            case 4:
-                ok = await check("shift_arrows", {
-                    await mouse(NSPoint(x: x, y: y), [])
-                    for _ in 0..<(1 + rand(5)) { await key(down.0, down.1, .shift) }
-                })
-            case 5: ok = await check("select_all", { tv.selectAll(nil) })
-            case 6: ok = await check("click", { await mouse(NSPoint(x: x, y: y), []) })
-            case 7: ok = await check("divider", { await dragDivider(CGFloat(rand(160)) - 80) })
-            default:
-                ok = await check("resize", {
-                    var f = window.frame
-                    f.size.width += [-37.5, 37.5, -20.5, 20.5][rand(4)]
-                    window.setFrame(f, display: true)
-                    await pause(0.3)
-                })
-            }
-            if !ok { return fail() }
-            if rand(3) == 0 { guard await check("click_away", { await mouse(NSPoint(x: x0 + 100, y: y0 + 200), []) }) else { return fail() } }
         }
         finish(["trials": trials.filter { ($0["changed_pixels"] as? Int ?? 0) > 0 } + [["total_trials": trials.count]], "translucent": !tv.drawsBackground, "scale": window.backingScaleFactor])
     }
