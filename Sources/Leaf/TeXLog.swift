@@ -104,7 +104,13 @@ enum TeXLog {
                 i += 1
             }
         }
-        // TeX's own "giving up" is news only when nothing else says why.
+        // TeX's own "giving up" is news only when nothing else says why; it does say where TeX
+        // stopped, which an error just before it without a line (a file not found) lacks.
+        for (i, issue) in found.enumerated() where i > 0 && match(abort, issue.message) != nil && found[i - 1].line == 0 {
+            found[i - 1].file = issue.file
+            found[i - 1].line = issue.line
+            found[i - 1].readTo = issue.readTo
+        }
         if found.contains(where: { $0.severity == .error && match(abort, $0.message) == nil }) {
             found.removeAll { match(abort, $0.message) != nil }
         }
@@ -235,8 +241,7 @@ enum TeXLog {
             }
             return issue
         }
-        guard issue.severity != .layout, issue.line > 0 else { return issue }
-        guard issue.line <= lines.count else { return issue }
+        guard issue.severity != .layout, issue.line > 0, issue.line <= lines.count else { return issue }
         let line = lines[issue.line - 1] as NSString
         // How far TeX had read: the end of its context in the line (it may start with "...").
         var stop: Int?
@@ -252,6 +257,14 @@ enum TeXLog {
         }
         if let span = named.max(by: { $0.location < $1.location }) {
             issue.span = span
+        } else if let (at, span) = earlier(names(in: issue.message), before: issue.line, in: lines) {
+            // TeX reads on into the next line to look for optional arguments, so an error from
+            // \usepackage{tikz} can come with the next line as its context.
+            issue.line = at + 1
+            issue.readTo = nil
+            issue.span = span
+            issue.token = (lines[at] as NSString).substring(with: span)
+            return issue
         } else if let stop, stop > 0 {
             issue.span = token(endingAt: stop, in: line)
         }
@@ -259,12 +272,32 @@ enum TeXLog {
         return issue
     }
 
-    /// What a message names: quoted names (not punctuation) and control sequences.
+    /// What a message names: quoted names and control sequences.
     private static func terms(in message: String) -> [String] {
         let ns = message as NSString
-        return re(#"“([^”]*[\p{L}\p{N}][^”]*)”|(\\[A-Za-z@]+)"#).matches(in: message, range: whole(message)).map { m in
-            ns.substring(with: m.range(at: 1).location != NSNotFound ? m.range(at: 1) : m.range(at: 2))
+        return names(in: message) + re(#"\\[A-Za-z@]+"#).matches(in: message, range: whole(message)).map { ns.substring(with: $0.range) }
+    }
+
+    /// The quoted names in a message (not punctuation), and a file's also without its extension,
+    /// as the source writes it: “tikz.sty” is \usepackage{tikz}.
+    private static func names(in message: String) -> [String] {
+        let ns = message as NSString
+        return re(#"“([^”]*[\p{L}\p{N}][^”]*)”"#).matches(in: message, range: whole(message)).flatMap { m -> [String] in
+            let name = ns.substring(with: m.range(at: 1))
+            let base = (name as NSString).deletingPathExtension
+            return base.isEmpty || base == name ? [name] : [name, base]
         }
+    }
+
+    /// The nearest of the two lines before `line` (1-based) that has one of `names`, and where.
+    private static func earlier(_ names: [String], before line: Int, in lines: [String]) -> (Int, NSRange)? {
+        for at in stride(from: line - 2, through: max(0, line - 3), by: -1) {
+            for name in names {
+                let r = (lines[at] as NSString).range(of: name)
+                if r.location != NSNotFound { return (at, r) }
+            }
+        }
+        return nil
     }
 
     /// The token that ends at `end`: a control sequence, a single character, or a closing brace

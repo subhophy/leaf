@@ -39,9 +39,14 @@ struct IssueMark: Equatable {
 }
 
 extension LeafTextView {
-    /// Where the issue dots sit: at the inner end of the margin, just left of the line numbers
-    /// (or of the text, without them).
+    /// Where the issue dots sit, without line numbers: at the inner end of the margin.
     private var dotX: CGFloat { max(margin - 10, 5) }
+
+    /// The start of each line with issues, and the most serious: with line numbers shown, an
+    /// error's or a warning's number takes its colour instead of a dot beside it.
+    func issueLines() -> [Int: CompileIssue.Severity] {
+        Dictionary(uniqueKeysWithValues: issueRows().map { ($0.char, $0.mark.issue.severity) })
+    }
 
     /// A row of dots under each underlined issue, as macOS marks a misspelling, in its colour.
     func drawIssueUnderlines(in rect: NSRect) {
@@ -66,7 +71,7 @@ extension LeafTextView {
         }
     }
 
-    /// A small dot in the margin beside each row with issues, in the colour of the most serious;
+    /// Without line numbers, a small dot in the margin beside each row with issues, in the colour of the most serious;
     /// a ring for layout issues, which are only advice.
     func drawIssueDots(in rect: NSRect) {
         guard let lm = layoutManager, let font else { return }
@@ -86,21 +91,23 @@ extension LeafTextView {
         }
     }
 
-    /// Each row of text that has issues, the first character there, and its most serious issue.
+    /// The first row of each line that has issues (where its number is), the line's first
+    /// character, and its most serious issue.
     private func issueRows() -> [(row: NSRect, char: Int, mark: IssueMark)] {
-        let n = (string as NSString).length
-        var rows: [CGFloat: (row: NSRect, char: Int, mark: IssueMark)] = [:]
-        for mark in issueMarks where mark.range.location < n && !folds.hides(mark.range.location) {
-            let r = row(of: mark.range.location)
-            if let seen = rows[r.minY], seen.mark.issue.severity <= mark.issue.severity { continue }
-            rows[r.minY] = (r, mark.range.location, mark)
+        let ns = string as NSString
+        var rows: [Int: (row: NSRect, char: Int, mark: IssueMark)] = [:]
+        for mark in issueMarks where mark.range.location < ns.length {
+            let start = ns.lineRange(for: NSRange(location: mark.range.location, length: 0)).location
+            guard !folds.hides(start) else { continue }
+            if let seen = rows[start], seen.mark.issue.severity <= mark.issue.severity { continue }
+            rows[start] = (row(of: start), start, mark)
         }
         return Array(rows.values)
     }
 
-    /// The most serious issue whose margin dot is at `p`.
+    /// The most serious issue on the row at `p`, in the margin (its dot or line number).
     func issueMark(inMarginAt p: NSPoint) -> IssueMark? {
-        guard !issueMarks.isEmpty, p.x < textContainerOrigin.x, abs(p.x - dotX) <= 8 else { return nil }
+        guard !issueMarks.isEmpty, p.x < textContainerOrigin.x else { return nil }
         return issueRows().first { $0.row.minY <= p.y && p.y < $0.row.maxY }?.mark
     }
 

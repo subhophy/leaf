@@ -375,12 +375,13 @@ final class LeafTextView: NSTextView {
             }
         }
         drawChevrons(in: rect, target: target)
-        drawIssueDots(in: rect)
+        if lineNumberColor == nil { drawIssueDots(in: rect) }
         guard let color = lineNumberColor, let font, let lm = layoutManager,
               let chars = shownCharacters(in: rect) else { return }
         let starts = starts(), n = (string as NSString).length
         let nf = numberFont(font)
         let attrs: [NSAttributedString.Key: Any] = [.font: nf, .foregroundColor: color]
+        let flagged = issueLines()
         // The first line that starts at or before the drawn text.
         var lo = 0, hi = starts.count - 1
         while lo < hi { let mid = (lo + hi + 1) / 2; if starts[mid] <= chars.location { lo = mid } else { hi = mid - 1 } }
@@ -400,8 +401,10 @@ final class LeafTextView: NSTextView {
             }
             let label = String(i + 1) as NSString
             let size = label.size(withAttributes: attrs)
+            var a = attrs
+            if let severity = flagged[s], severity != .layout { a[.foregroundColor] = severity.color }   // see `issueLines`
             label.draw(at: NSPoint(x: textLeft - font.pointSize - barsWidth - size.width, y: frag.minY + baseline - nf.ascender),
-                       withAttributes: attrs)
+                       withAttributes: a)
         }
     }
 
@@ -696,11 +699,11 @@ final class LeafTextView: NSTextView {
 
     override func mouseDown(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
-        if let mark = issueMark(inMarginAt: p) { return onIssueClick?(mark) ?? () }
         if let f = folds.ranges.first(where: { placeholder(for: $0)?.contains(p) == true })
             ?? (p.x < textContainerOrigin.x ? foldTarget(at: p) : nil) {
             return toggleFold(f)
         }
+        if let mark = issueMark(inMarginAt: p) { return onIssueClick?(mark) ?? () }
         guard event.modifierFlags.contains(.command), let onCommandClick else {
             super.mouseDown(with: event)
             // A plain click (not a drag) on an issue's underline opens its card.
