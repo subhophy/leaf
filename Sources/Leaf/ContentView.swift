@@ -10,6 +10,7 @@ struct ContentView: View {
     @State private var sidebarBeforePDF: NavigationSplitViewVisibility?
     /// The title bar's height, toolbar included.
     @State private var bar: CGFloat = 0
+    @AppStorage(FocusMode.key) private var focus = false
     /// This window's own look (its project's), see `LookPrefs`.
     private var settings: LookSettings
 
@@ -88,9 +89,11 @@ struct ContentView: View {
             .ignoresSafeArea(.container, edges: .top)
             // The view switcher, centred over the panes it switches: it moves with the sidebar.
             .overlay(alignment: .top) {
-                TitlebarHost(.centre) { LayoutSwitcher(look: settings.prefs) }
-                    .frame(height: max(bar, 28))
-                    .ignoresSafeArea(.container, edges: .top)
+                if !focus {
+                    TitlebarHost(.centre) { LayoutSwitcher(look: settings.prefs) }
+                        .frame(height: max(bar, 28))
+                        .ignoresSafeArea(.container, edges: .top)
+                }
             }
             // One surface behind both panes (the PDF's surround is see-through), so the window's
             // edge and corners are drawn over the same backing everywhere and the divider is just
@@ -307,41 +310,47 @@ struct PDFPane: View {
     }
 }
 
+/// Focus Mode (View menu): the title bars keep only the title, the sync status, the sidebar button,
+/// and Typeset with its issues; the view switcher and the PDF's and window's controls step aside.
+/// Everything they do stays in the menu bar.
+enum FocusMode {
+    static let key = "titlebarFocus"
+}
+
 /// The project window's title bar actions, at its end: the PDF's zoom and page (when the window
-/// shows the PDF), Export and Present, the window's appearance, then Typeset. The appearance menu
-/// changes this window's look only (see `LookPrefs`); the rest is in the menu bar and Settings.
+/// shows the PDF), Export and Present, the window's appearance, then Typeset (only Typeset in
+/// `FocusMode`). The appearance menu changes this window's look only (see `LookPrefs`); the rest
+/// is in the menu bar and Settings.
 struct WindowTitlebarControls: View {
     @EnvironmentObject var store: ProjectStore
     var settings: LookSettings
     var layout: PaneLayout
+    @AppStorage(FocusMode.key) private var focus = false
 
     var body: some View {
-        if layout.showsPDF {
-            PDFNavigation(pdf: store.panePDF)
+        if !focus {
+            if layout.showsPDF {
+                PDFNavigation(pdf: store.panePDF)
+                TitlebarDivider()
+            }
+            TitlebarGroup {
+                PDFActions()
+                PDFActions.menu("paintpalette", "Appearance of this window") {
+                    ThemePicker(settings: settings)
+                    ColorsPicker(settings: settings)
+                    BackgroundPicker(settings: settings)
+                    FontPicker(settings: settings)
+                }
+            }
             TitlebarDivider()
         }
-        TitlebarGroup {
-            PDFActions()
-            PDFActions.menu("paintpalette", "Appearance of this window") {
-                ThemePicker(settings: settings)
-                ColorsPicker(settings: settings)
-                BackgroundPicker(settings: settings)
-                FontPicker(settings: settings)
-            }
-        }
-        TitlebarDivider()
         IssuesButton()
         Button { store.compile() } label: {
-            HStack(spacing: 6) {
-                // Same size typesetting or not, so nothing beside it shifts.
-                ZStack {
-                    Image(systemName: "play.fill").opacity(store.isCompiling ? 0 : 1)
-                    if store.isCompiling { ProgressView().controlSize(.small).scaleEffect(0.6) }
-                }
-                Text("Typeset")
+            // Same size typesetting or not, so nothing beside it shifts.
+            ZStack {
+                TitlebarSymbol(name: "play.fill").opacity(store.isCompiling ? 0 : 1)
+                if store.isCompiling { ProgressView().controlSize(.small).scaleEffect(0.6) }
             }
-            .font(.body)
-            .padding(.horizontal, TitlebarHover.textInset - 4)
         }
         .buttonStyle(TitlebarButtonStyle())
         .help("Typeset (⌘B)")
@@ -352,11 +361,14 @@ struct WindowTitlebarControls: View {
 /// The PDF's controls in the PDF's own window: zoom and page, then Export and Present.
 struct PDFTitlebarControls: View {
     @ObservedObject var pdf: PDFControls
+    @AppStorage(FocusMode.key) private var focus = false
 
     var body: some View {
-        PDFNavigation(pdf: pdf)
-        TitlebarDivider()
-        TitlebarGroup { PDFActions() }
+        if !focus {
+            PDFNavigation(pdf: pdf)
+            TitlebarDivider()
+            TitlebarGroup { PDFActions() }
+        }
     }
 }
 

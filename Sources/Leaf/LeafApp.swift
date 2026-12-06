@@ -80,6 +80,7 @@ struct LeafCommands: Commands {
     @FocusedObject private var store: ProjectStore?
     @Environment(\.openWindow) private var openWindow
     @ObservedObject private var recent = RecentProjects.shared
+    @AppStorage(FocusMode.key) private var focus = false
     /// The front window's look; the defaults when no project window is in front.
     private var look: LookPrefs { store?.look ?? .defaults }
 
@@ -142,6 +143,8 @@ struct LeafCommands: Commands {
                 .disabled(store?.pdfURL == nil)
             Divider()
             LayoutItems(store: store, look: look)
+            Divider()
+            Toggle("Focus Mode", isOn: $focus).keyboardShortcut("f", modifiers: [.command, .shift])
             Divider()
         }
         // Edit ▸ Find, wired explicitly to the text view's find bar (NSTextFinder). SwiftUI

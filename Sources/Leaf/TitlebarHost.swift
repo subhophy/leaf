@@ -488,7 +488,7 @@ struct TitlebarHover: ViewModifier {
     /// How much larger an outlined sheet (the view switcher's, the sidebar's) is drawn: a thin
     /// outline reads smaller than a solid symbol of the same size.
     static let outlineScale: CGFloat = 1.12
-    /// The bar's labels (the page, Typeset).
+    /// The bar's labels (the page).
     static let font = Font.system(size: 15.5)
     /// The status beside the title (`SyncBadge`), set as body text.
     static var statusFont: NSFont { .preferredFont(forTextStyle: .body) }
