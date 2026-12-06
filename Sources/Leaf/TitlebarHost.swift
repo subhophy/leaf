@@ -464,6 +464,9 @@ struct TitlebarHover: ViewModifier {
     /// little taller than the traffic lights. Other icons are drawn with the same area of ink
     /// (`TitlebarSymbol`), so a wide one is a little lower and a square one a little taller.
     static let glyph = CGSize(width: 16.5, height: 14.5)
+    /// How much larger an outlined sheet (the view switcher's, the sidebar's) is drawn: a thin
+    /// outline reads smaller than a solid symbol of the same size.
+    static let outlineScale: CGFloat = 1.12
     /// The bar's labels (the page, Typeset).
     static let font = Font.system(size: 15.5)
     /// The status beside the title (`SyncBadge`), set as body text.
@@ -495,18 +498,22 @@ struct TitlebarHover: ViewModifier {
 /// every icon the same size to the eye, centred.
 struct TitlebarSymbol: View {
     let name: String
+    /// An outlined sheet, drawn at `TitlebarHover.outlineScale`.
+    var outline = false
     var body: some View {
-        Image(nsImage: SymbolInk.image(name)).renderingMode(.template)
+        Image(nsImage: SymbolInk.image(name, scale: outline ? TitlebarHover.outlineScale : 1)).renderingMode(.template)
     }
 }
 
-/// A symbol cropped to its ink, at the area of `TitlebarHover.glyph`: the ink is found once by
-/// drawing the symbol, and the crop is drawn by the same image, so what is measured is what is shown.
+/// A symbol cropped to its ink, at the area of `TitlebarHover.glyph` (each side times `scale`):
+/// the ink is found once by drawing the symbol, and the crop is drawn by the same image, so what
+/// is measured is what is shown.
 @MainActor enum SymbolInk {
     private static var cache: [String: NSImage] = [:]
 
-    static func image(_ name: String) -> NSImage {
-        if let i = cache[name] { return i }
+    static func image(_ name: String, scale larger: CGFloat = 1) -> NSImage {
+        let key = "\(name)@\(larger)"
+        if let i = cache[key] { return i }
         let empty = NSImage(size: NSSize(width: 1, height: 1))
         let scale: CGFloat = 8                           // pixels per point, for a fine measure
         guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil),
@@ -534,7 +541,7 @@ struct TitlebarSymbol: View {
         let ink = NSRect(x: CGFloat(minX) / scale, y: full.height - CGFloat(maxY + 1) / scale,
                          width: CGFloat(maxX - minX + 1) / scale, height: CGFloat(maxY - minY + 1) / scale)
         // As big as it is shown, so that it is drawn at its size rather than scaled.
-        let g = TitlebarHover.glyph, k = (g.width * g.height / (ink.width * ink.height)).squareRoot()
+        let g = TitlebarHover.glyph, k = larger * (g.width * g.height / (ink.width * ink.height)).squareRoot()
         let shown = NSSize(width: (ink.width * k * 2).rounded() / 2, height: (ink.height * k * 2).rounded() / 2)
         let cropped = NSImage(size: shown, flipped: false) { r in
             let kx = r.width / ink.width, ky = r.height / ink.height
@@ -542,7 +549,7 @@ struct TitlebarSymbol: View {
             return true
         }
         cropped.isTemplate = true
-        cache[name] = cropped
+        cache[key] = cropped
         return cropped
     }
 }

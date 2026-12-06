@@ -159,7 +159,7 @@ struct TitlebarToolbar: ToolbarContent {
         ToolbarItem(placement: .navigation) {
             if let columns {
                 Button { withAnimation { columns.wrappedValue = columns.wrappedValue == .detailOnly ? .all : .detailOnly } } label: {
-                    TitlebarSymbol(name: "sidebar.left")
+                    TitlebarSymbol(name: "sidebar.left", outline: true)
                 }
                 .help(columns.wrappedValue == .detailOnly ? "Show Sidebar" : "Hide Sidebar")
             } else {
@@ -242,13 +242,12 @@ struct LayoutSwitcher: View {
 struct LayoutGlyph: View {
     let layout: PaneLayout
 
-    /// One sheet's size, a little larger than the other icons (`TitlebarHover.glyph`): the
-    /// switcher is the bar's centrepiece, and its sheets are outlines, which read smaller than solid
-    /// symbols. The split glyph is two sheets sharing a side, so each half keeps the same room
-    /// around its contents as a single sheet. The shared side is one point, a touch finer than the
+    /// One sheet's size, a little larger than the solid icons (`TitlebarHover.outlineScale`). The
+    /// split glyph is two sheets sharing a side, so each half keeps the same room around its
+    /// contents as a single sheet. The shared side is one point, a touch finer than the
     /// border: a line inside the sheet reads heavier than its outline.
-    private static let sheetSize = CGSize(width: (TitlebarHover.glyph.width * 1.12 * 2).rounded() / 2,
-                                          height: (TitlebarHover.glyph.height * 1.12 * 2).rounded() / 2)
+    private static let sheetSize = CGSize(width: (TitlebarHover.glyph.width * TitlebarHover.outlineScale * 2).rounded() / 2,
+                                          height: (TitlebarHover.glyph.height * TitlebarHover.outlineScale * 2).rounded() / 2)
     private static let k = sheetSize.height / 15
     private static let stroke = 1.3 * k, divider: CGFloat = 1
 
