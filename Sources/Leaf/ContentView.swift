@@ -60,7 +60,7 @@ struct ContentView: View {
                            issues: store.issues(in: store.selection),
                            shownIssue: $store.shownIssue,
                            issueCard: { issue, line, close in
-                               AnyView(IssueCard(issue: issue, line: line, advisor: store.advisor,
+                               AnyView(IssueCard(issue: issue, line: line, names: store.names,
                                                  showLog: { close(); store.showLog = true }, close: close))
                            })
                 // Run under the title bar, as macOS 26 windows do: the text scrolls beneath it (the

@@ -1,9 +1,7 @@
 import Foundation
 
-/// A fix for an issue: one line of its file rewritten.
+/// A fix for an issue: its line rewritten.
 struct IssueFix: Equatable {
-    /// 1-based.
-    let number: Int
     let line: String
     /// What it puts in, for a choice between several: the name, for a misspelt one.
     let label: String
@@ -53,7 +51,7 @@ struct ProjectNames {
 
     func contains(_ name: String, _ kind: Kind) -> Bool { names[kind]?.contains(name) == true }
 
-    /// The known names of `kind` closest to `name`, closest first: a typo or two away, depending
+    /// The known names of `kind` closest to `name`, all equally close: a typo or two away, depending
     /// on its length. Internal names (with @) only for an internal name.
     func nearest(_ name: String, _ kind: Kind) -> [String] {
         let allowed = name.count <= 4 ? 1 : name.count <= 10 ? 2 : 3
@@ -188,13 +186,13 @@ struct ProjectNames {
 /// Fixes for a name TeX couldn't find (a command, environment, label, citation key or file),
 /// from the names the project knows: each one a typo away.
 enum NameFixes {
-    static func fixes(for issue: CompileIssue, line: String, number: Int, names: ProjectNames) -> [IssueFix] {
+    static func fixes(for issue: CompileIssue, line: String, names: ProjectNames) -> [IssueFix] {
         guard let (name, kind) = missing(issue), let span = issue.span, !names.contains(name, kind),
               NSMaxRange(span) <= (line as NSString).length else { return [] }
         let ns = line as NSString, at = ns.range(of: name, range: span)
         guard at.location != NSNotFound else { return [] }
         return names.nearest(name, kind).prefix(3).map {
-            IssueFix(number: number, line: ns.replacingCharacters(in: at, with: $0), label: kind == .command ? "\\" + $0 : $0)
+            IssueFix(line: ns.replacingCharacters(in: at, with: $0), label: kind == .command ? "\\" + $0 : $0)
         }
     }
 

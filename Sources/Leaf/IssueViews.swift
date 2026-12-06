@@ -152,16 +152,25 @@ private struct IssueRow: View {
 
 // MARK: - The card
 
-/// An issue in full, beside its place in the text: TeX's message and the exact place, a fix that
-/// is known to work when one is found (`IssueAdvisor`), and TeX's own help, folded.
+/// An issue's line as the editor has it, and a way to replace it (one undoable edit).
+struct IssueLine {
+    let text: String
+    let replace: (String) -> Void
+}
+
+/// An issue in full, beside its place in the text: TeX's message and the exact place, the right
+/// name for a misspelt one (`NameFixes`), and TeX's own help, folded.
 struct IssueCard: View {
     let issue: CompileIssue
     let line: IssueLine?
-    @ObservedObject var advisor: IssueAdvisor
+    let names: ProjectNames?
     let showLog: () -> Void
     let close: () -> Void
 
-    private var state: IssueAdvisor.State? { line.flatMap { advisor.state(issue, $0) } }
+    private var fixes: [IssueFix] {
+        guard let line, let names else { return [] }
+        return NameFixes.fixes(for: issue, line: line.text, names: names)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -172,26 +181,15 @@ struct IssueCard: View {
                 }
                 Text(issue.place).font(.caption).foregroundStyle(.secondary)
             }
-            if case .found(let fixes, let byModel) = state, let line {
-                if byModel, let fix = fixes.first {
-                    FixPreview(old: line.text(at: fix.number) ?? "", new: fix.line)
-                    Text("\(Image(systemName: "apple.intelligence")) Apple Intelligence; typesets without this error")
-                        .font(.caption).foregroundStyle(.secondary)
-                } else {
-                    HStack(spacing: 6) {
-                        Text("Did you mean")
-                        ForEach(fixes, id: \.line) { fix in
-                            Button(fix.label) { apply(fix) }.font(.body.monospaced())
-                                .keyboardShortcut(fixes.count == 1 ? .defaultAction : nil)
-                        }
+            if !fixes.isEmpty {
+                HStack(spacing: 6) {
+                    Text("Did you mean")
+                    ForEach(fixes, id: \.line) { fix in
+                        Button(fix.label) { line?.replace(fix.line); close() }
+                            .font(.body.monospaced())
+                            .keyboardShortcut(fixes.count == 1 ? .defaultAction : nil)
                     }
                 }
-            } else if state == .working {
-                HStack(spacing: 6) {
-                    ProgressView().controlSize(.small)
-                    Text("Looking for a fix…").foregroundStyle(.secondary)
-                }
-                .font(.callout)
             }
             // TeX's help is written for its interactive prompt, so it stays folded away.
             if !issue.help.isEmpty {
@@ -205,9 +203,6 @@ struct IssueCard: View {
             HStack {
                 Spacer()
                 Button("Show Log", action: showLog)
-                if case .found(let fixes, true) = state, let fix = fixes.first {
-                    Button("Apply Fix") { apply(fix) }.keyboardShortcut(.defaultAction)
-                }
             }
         }
         .padding(14)
@@ -215,30 +210,5 @@ struct IssueCard: View {
         // Opened by a click or ⌘', it is read rather than typed into. With keyboard navigation on,
         // its window gives the first control focus as it opens, and the ring would flash there.
         .focusEffectDisabled()
-        .task { if let line { advisor.advise(issue, line: line) } }
-    }
-
-    private func apply(_ fix: IssueFix) {
-        line?.replace(fix.number, fix.line)
-        close()
-    }
-}
-
-/// A suggested fix: the line before and after.
-private struct FixPreview: View {
-    let old: String
-    let new: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("− " + old.trimmingCharacters(in: .whitespaces)).foregroundStyle(.secondary)
-            Text("+ " + new.trimmingCharacters(in: .whitespaces))
-        }
-        .font(.callout.monospaced())
-        .textSelection(.enabled)
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(8)
-        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
     }
 }

@@ -32,12 +32,8 @@ final class ProjectStore: ObservableObject {
     @Published var shownIssue: CompileIssue?
     /// The last issue revealed, where Next Issue goes on from.
     private var revealedIssue: String?
-    /// Fixes for the last typeset's issues.
-    private(set) lazy var advisor = IssueAdvisor(
-        names: { [weak self] in await self?.projectNames() },
-        typesets: { [weak self] fix, issue in await self?.typesets(fix, for: issue) ?? false })
-    /// The names the project knows, as of the last typeset; read when a fix is first looked for.
-    private var names: ProjectNames?
+    /// The names the project knows as of the last typeset, for fixing misspelt ones.
+    @Published private(set) var names: ProjectNames?
     @Published private(set) var log = ""
     @Published var showLog = false
     @Published private(set) var pdfHighlight: SyncTeXTarget?
@@ -512,40 +508,16 @@ final class ProjectStore: ObservableObject {
             isCompiling = false
             issues = out.issues
             names = nil
-            advisor.reset()
             log = out.log
             if let pdf = out.pdf { pdfURL = pdf; pdfRevision += 1 }
             if out.pdf == nil && out.issues.isEmpty { showLog = true }   // e.g. latexmk missing
             if out.succeeded, let pdf = out.pdf { keepCopy(of: pdf) }
+            // Last, as it reads every file TeX did: for the cards' fixes of misspelt names.
+            guard !out.issues.isEmpty else { return }
+            let names = await ProjectNames.scan(root: root, build: root.appendingPathComponent(Compiler.buildDirName),
+                                                main: main.lastPathComponent)
+            if issues == out.issues { self.names = names }
         }
-    }
-
-    private func projectNames() async -> ProjectNames? {
-        if let names { return names }
-        guard let root, let main = mainFile else { return nil }
-        names = await ProjectNames.scan(root: root, build: root.appendingPathComponent(Compiler.buildDirName),
-                                        main: main.lastPathComponent)
-        return names
-    }
-
-    /// Whether the project typesets without `issue`, and without any error it didn't have, once
-    /// `fix` is made. It typesets a copy (which APFS clones, so it costs little room or time to
-    /// make), so nothing of the project changes.
-    private func typesets(_ fix: IssueFix, for issue: CompileIssue) async -> Bool {
-        guard let root, let main = mainFile, let rel = main.path(inside: root) else { return false }
-        saveNow()
-        let fm = FileManager.default
-        let copy = fm.temporaryDirectory.appendingPathComponent("leaf-fix-" + UUID().uuidString)
-        defer { try? fm.removeItem(at: copy) }
-        let file = copy.appendingPathComponent(issue.file)
-        guard (try? fm.copyItem(at: root, to: copy)) != nil,
-              var lines = (try? String(contentsOf: file, encoding: .utf8))?.components(separatedBy: "\n"),
-              lines.indices.contains(fix.number - 1) else { return false }
-        lines[fix.number - 1] = fix.line
-        guard (try? lines.joined(separator: "\n").write(to: file, atomically: true, encoding: .utf8)) != nil else { return false }
-        let before = Set(issues.filter { $0.severity == .error }.map(\.id))
-        let after = await Compiler.compile(main: copy.appendingPathComponent(rel), root: copy, engine: engine).issues
-        return after.allSatisfy { $0.severity != .error || ($0.id != issue.id && before.contains($0.id)) }
     }
 
     /// The PDF of the last typeset, if there is one.

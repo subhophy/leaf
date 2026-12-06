@@ -988,26 +988,22 @@ struct EditorView: NSViewRepresentable {
 
         /// The mark's line as it is now, the lines around it, and a way to replace it (one undo step).
         private func line(of mark: IssueMark, in tv: LeafTextView) -> IssueLine? {
-            let lines = tv.string.components(separatedBy: "\n")
             let ns = tv.string as NSString
             guard mark.range.location <= ns.length else { return nil }
-            var number = 1
-            ns.substring(to: mark.range.location).utf16.forEach { if $0 == 10 { number += 1 } }
-            guard number <= lines.count else { return nil }
-            let first = max(1, number - 4), window = Array(lines[(first - 1)..<min(lines.count, number + 3)])
-            return IssueLine(number: number, first: first, lines: window) { [weak tv] n, fixed in
-                // The line, if it still reads as it did.
-                guard let tv, window.indices.contains(n - first) else { return }
+            var start = 0, end = 0
+            ns.getLineStart(&start, end: nil, contentsEnd: &end, for: NSRange(location: mark.range.location, length: 0))
+            let text = ns.substring(with: NSRange(location: start, length: end - start))
+            return IssueLine(text: text) { [weak tv] fixed in
+                // The issue's line, wherever edits have moved it, if it still reads as it did.
+                guard let tv else { return }
                 let ns = tv.string as NSString
-                var start = 0, end = 0, current = 1
-                while current < n, start < ns.length {
-                    start = NSMaxRange(ns.lineRange(for: NSRange(location: start, length: 0)))
-                    current += 1
-                }
-                ns.getLineStart(nil, end: nil, contentsEnd: &end, for: NSRange(location: min(start, ns.length), length: 0))
+                let at = tv.issueMarks.first { $0.issue.id == mark.issue.id }?.range.location ?? mark.range.location
+                var start = 0, end = 0
+                ns.getLineStart(&start, end: nil, contentsEnd: &end, for: NSRange(location: min(at, ns.length), length: 0))
                 let range = NSRange(location: start, length: end - start)
-                guard current == n, ns.substring(with: range) == window[n - first],
-                      tv.shouldChangeText(in: range, replacementString: fixed) else { return NSSound.beep() }
+                guard ns.substring(with: range) == text, tv.shouldChangeText(in: range, replacementString: fixed) else {
+                    return NSSound.beep()
+                }
                 tv.textStorage?.replaceCharacters(in: range, with: fixed)
                 tv.didChangeText()
                 tv.undoManager?.setActionName("Apply Fix")
