@@ -166,9 +166,14 @@ struct IssueCard: View {
                 }
                 Text(issue.place).font(.caption).foregroundStyle(.secondary)
             }
+            // TeX's help is written for its interactive prompt, so it stays folded away.
             if !issue.help.isEmpty {
-                Text(issue.help).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
+                DisclosureGroup("TeX's explanation") {
+                    Text(issue.help).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                        .padding(.top, 4)
+                }
+                .font(.callout)
             }
             HStack {
                 Spacer()

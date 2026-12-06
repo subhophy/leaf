@@ -36,7 +36,8 @@
 - **Sees live edits.** Changes still open in a collaborator's browser are pulled too, not just saved ones.
 - **Precise source ⇄ PDF jumps.** ⌘‑click either side to land on the exact line, even inside `align`
   environments and beamer frames, where SyncTeX alone only knows the `\end` line.
-- **Typesets locally** with `latexmk` (pdfLaTeX, XeLaTeX or LuaLaTeX); errors jump to their line. The PDF
+- **Typesets locally** with `latexmk` (pdfLaTeX, XeLaTeX or LuaLaTeX). Errors and warnings are marked at the
+  exact characters TeX stopped at, even inside `\input` files; a count beside Typeset lists them all. The PDF
   lands beside your main `.tex` (never replacing a file of yours, never sent to Overleaf). File ▸ Export
   PDF… saves it anywhere; File ▸ Export Project… saves the source files as a `.zip`, like Overleaf's Download Source.
 - **Native and minimal.** AppKit editing with LaTeX and BibTeX highlighting, the standard find bar, and a PDF preview
@@ -142,6 +143,7 @@ downloaded, whatever Overleaf holds at that path.
 | ⌘N / ⌥⌘N | New project / new file |
 | ⌘O / ⇧⌘O | Open a folder / open from Overleaf |
 | ⌘B · ⇧⌘L | Typeset · show the LaTeX log |
+| ⌘' · ⇧⌘' | Next · previous error or warning |
 | ⇧⌘E · ⌥⌘+ ⌥⌘− ⌥⌘0 | Export the PDF · zoom the PDF in, out, to the width |
 | ⌥⌘P | Present the PDF full screen: ← → turn pages, Esc ends |
 | ⌘‑click | Jump between source and PDF |
@@ -179,7 +181,7 @@ let more of the desktop through, so they look best over a calm wallpaper in the 
 | App, windows, menus | `LeafApp.swift`, `Projects.swift`, `WindowHooks.swift`, `ContentView.swift`, `TitlebarHost.swift`, `WindowChrome.swift`, `SplitPane.swift`, `Observers.swift`, `Bench.swift` |
 | Look and colors | `EditorAppearance.swift`, `SettingsView.swift`, `ColorSchemes.swift`, `Contrast.swift` |
 | Editor | `EditorView.swift`, `Folds.swift`, `SyntaxHighlighter.swift` |
-| Typesetting, PDF | `Compiler.swift`, `PDFPreview.swift`, `PDFWindow.swift`, `PDFPresentation.swift`, `Shell.swift` |
+| Typesetting, PDF | `Compiler.swift`, `TeXLog.swift`, `IssueMarks.swift`, `IssueViews.swift`, `PDFPreview.swift`, `PDFWindow.swift`, `PDFPresentation.swift`, `Shell.swift` |
 | Source ⇄ PDF | `SyncTeX.swift`, `LayoutAlign.swift`, `LayoutPage.swift`, `PDFStreamOrder.swift` (benchmark: `scripts/syncbench`) |
 | Project state | `ProjectStore.swift`, `FileNode.swift` |
 | Sync | `SyncEngine.swift`, `Conflicts.swift`, `SyncBackend.swift`, `OverleafWebBackend.swift`, `SyncViews.swift` |
