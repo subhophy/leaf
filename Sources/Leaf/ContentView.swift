@@ -116,8 +116,8 @@ struct ContentView: View {
         }
         .transparentToolbar()
         // The sidebar button: Leaf's own, plain like the other title bar controls (the system's
-        // has Liquid Glass, and is taken off in `Sidebar`), and none in PDF Only.
-        .toolbar { TitlebarToolbar(columns: pdfOnly ? nil : $columns) }
+        // has Liquid Glass, and is taken off in `Sidebar`), and none in PDF Only or Focus Mode.
+        .toolbar { TitlebarToolbar(columns: pdfOnly || focus ? nil : $columns) }
         .background(TitlebarClear())
         .background(TitlebarHeight(height: $bar))
         .navigationTitle(pdfOnly ? (store.pdfURL?.lastPathComponent ?? store.root?.lastPathComponent ?? "PDF")
@@ -310,9 +310,9 @@ struct PDFPane: View {
     }
 }
 
-/// Focus Mode (View menu): the title bars keep only the title, the sync status, the sidebar button,
-/// and Typeset with its issues; the view switcher and the PDF's and window's controls step aside.
-/// Everything they do stays in the menu bar.
+/// Focus Mode (View menu): the title bars keep only the title, its sync status, and Typeset with
+/// its issues; the sidebar button, the view switcher and the PDF's and window's controls step
+/// aside. Everything they do stays in the menu bar.
 enum FocusMode {
     static let key = "titlebarFocus"
 }
