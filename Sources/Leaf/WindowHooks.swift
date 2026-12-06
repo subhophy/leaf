@@ -70,7 +70,7 @@ struct WindowHooks: NSViewRepresentable {
                 w.makeFirstResponder(text)
             }
             monitor = NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown, .leftMouseDown]) { [weak self] e in
-                MainActor.assumeIsolated { self?.titleMenu(for: e) == true ? nil : e }
+                MainActor.assumeIsolated { self?.titleMenu(for: e) == true } ? nil : e
             }
         }
 

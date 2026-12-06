@@ -269,7 +269,7 @@ final class Bench: NSObject {
         var released = 0
         var closed: [() -> ProjectStore?] = []
         for u in opened {
-            weak var s = Projects.store(for: u)
+            weak let s = Projects.store(for: u)
             s?.window?.performClose(nil)
             closed.append { s }
             try? await Task.sleep(for: .seconds(1.5))

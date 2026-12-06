@@ -65,8 +65,8 @@ private struct PDFWindowHooks: NSViewRepresentable {
 
     func updateNSView(_ v: NSView, context: Context) {
         let store = self.store, c = context.coordinator
-        DispatchQueue.main.async {
-            guard let w = v.window, c.window !== w else { return }
+        DispatchQueue.main.async { [weak store] in
+            guard let store, let w = v.window, c.window !== w else { return }
             c.window = w
             store.pdfWindow = w
             // Leaf opened the window, or brought it back from the Dock: typing goes on in the
