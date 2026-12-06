@@ -486,8 +486,10 @@ struct TitlebarHover: ViewModifier {
     /// (`TitlebarSymbol`), so a wide one is a little lower and a square one a little taller.
     static let glyph = CGSize(width: 16.5, height: 14.5)
     /// How much larger an outlined sheet (the view switcher's, the sidebar's) is drawn: a thin
-    /// outline reads smaller than a solid symbol of the same size.
+    /// outline reads smaller than a line drawing of the same size.
     static let outlineScale: CGFloat = 1.12
+    /// How much smaller a filled shape (Typeset's ▶) is drawn: solid ink reads larger.
+    static let filledScale: CGFloat = 0.85
     /// The bar's labels (the page).
     static let font = Font.system(size: 15.5)
     /// The status beside the title (`SyncBadge`), set as body text.
@@ -519,10 +521,11 @@ struct TitlebarHover: ViewModifier {
 /// every icon the same size to the eye, centred.
 struct TitlebarSymbol: View {
     let name: String
-    /// An outlined sheet, drawn at `TitlebarHover.outlineScale`.
-    var outline = false
+    /// Each side's scale from the common area: `TitlebarHover.outlineScale` for an outlined
+    /// sheet, `filledScale` for a filled shape.
+    var scale: CGFloat = 1
     var body: some View {
-        Image(nsImage: SymbolInk.image(name, scale: outline ? TitlebarHover.outlineScale : 1)).renderingMode(.template)
+        Image(nsImage: SymbolInk.image(name, scale: scale)).renderingMode(.template)
     }
 }
 

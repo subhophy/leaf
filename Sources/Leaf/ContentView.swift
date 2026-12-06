@@ -162,7 +162,7 @@ struct TitlebarToolbar: ToolbarContent {
         ToolbarItem(placement: .navigation) {
             if let columns {
                 Button { withAnimation { columns.wrappedValue = columns.wrappedValue == .detailOnly ? .all : .detailOnly } } label: {
-                    TitlebarSymbol(name: "sidebar.left", outline: true)
+                    TitlebarSymbol(name: "sidebar.left", scale: TitlebarHover.outlineScale)
                 }
                 .help(columns.wrappedValue == .detailOnly ? "Show Sidebar" : "Hide Sidebar")
             } else {
@@ -348,7 +348,7 @@ struct WindowTitlebarControls: View {
         Button { store.compile() } label: {
             // Same size typesetting or not, so nothing beside it shifts.
             ZStack {
-                TitlebarSymbol(name: "play.fill").opacity(store.isCompiling ? 0 : 1)
+                TitlebarSymbol(name: "play.fill", scale: TitlebarHover.filledScale).opacity(store.isCompiling ? 0 : 1)
                 if store.isCompiling { ProgressView().controlSize(.small).scaleEffect(0.6) }
             }
         }
