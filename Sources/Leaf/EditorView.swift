@@ -58,13 +58,13 @@ final class LeafTextView: NSTextView {
         super.draw(dirtyRect)
     }
 
-    /// Every redraw of the text covers whole points. AppKit paints a selection out to whole
-    /// points but repaints only the exact rect it invalidates, and rows here are fractional
-    /// (27.5 pt at the default size), so clearing a selection left one pixel row of it behind
-    /// wherever an edge fell on a half point. All of a text view's invalidations (selection,
-    /// edits, marks, `setNeedsDisplay`) pass through this one method.
+    /// Every redraw of the text reaches a point beyond what was invalidated, on whole points.
+    /// AppKit paints a selection up to ¾ pt past the rect it invalidates for it, and rows here
+    /// are fractional (27.5 pt at the default size), so clearing a selection could leave one
+    /// pixel row of it behind. All of a text view's invalidations (selection, edits, marks,
+    /// `setNeedsDisplay`) pass through this one method.
     override func setNeedsDisplay(_ rect: NSRect, avoidAdditionalLayout flag: Bool) {
-        super.setNeedsDisplay(NSIntegralRect(rect), avoidAdditionalLayout: flag)
+        super.setNeedsDisplay(NSIntegralRect(rect.insetBy(dx: -1, dy: -1)), avoidAdditionalLayout: flag)
     }
 
     // MARK: Margins and line numbers
