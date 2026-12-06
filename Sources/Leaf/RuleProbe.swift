@@ -54,7 +54,9 @@ enum RuleProbe {
             guard rows.count >= 2 else { continue }
             wrapped += 1
             let whole = NSIntegralRect(NSRect(x: 0, y: rows[0].minY - 4, width: tv.bounds.width, height: rows[1].maxY - rows[0].minY + 8))
-            let strip = NSIntegralRect(NSRect(x: 0, y: rows[1].minY, width: tv.bounds.width, height: rows[1].height))
+            // Starts inside the second row (as a scroll strip can), so the first row is not in it.
+            let top = rows[1].minY.rounded(.up) + 2
+            let strip = NSRect(x: 0, y: top, width: tv.bounds.width, height: rows[1].maxY.rounded(.down) - top)
             guard let a = render(tv, whole), let b = render(tv, strip), let pa = a.bitmapData, let pb = b.bitmapData else { continue }
             let scale = CGFloat(a.pixelsWide) / whole.width
             let dy = Int(((strip.minY - whole.minY) * scale).rounded())
