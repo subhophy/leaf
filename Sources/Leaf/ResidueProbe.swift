@@ -108,11 +108,11 @@ final class ResidueProbe {
                                               windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: clicks,
                                               pressure: type == .leftMouseUp ? 0 : 1) { NSApp.postEvent(e, atStart: false) }
             }
+            // All queued before the press: the text view tracks the drag in its own event loop.
             post(.leftMouseDown, from)
-            for p in path { await pause(0.03); post(.leftMouseDragged, p) }
-            await pause(0.03)
+            for p in path { post(.leftMouseDragged, p) }
             post(.leftMouseUp, path.last ?? from)
-            await pause(0.3)
+            await pause(0.4)
         }
         func key(_ code: UInt16, _ chars: String, _ mods: NSEvent.ModifierFlags = []) async {
             for type in [NSEvent.EventType.keyDown, .keyUp] {
