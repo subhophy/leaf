@@ -45,22 +45,39 @@ enum Compiler {
         return tex.first(where: isRoot) ?? tex.first
     }
 
+    /// Typeset `main`: one pass of TeX when that is all it takes (`SinglePass`), else latexmk; with
+    /// the preamble's format when there is one, and making it, for next time, when there isn't.
     static func compile(main: URL, root: URL, engine: TeXEngine) async -> Output {
         let outDir = root.appendingPathComponent(buildDirName)
         try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
 
         let relMain = main.path(inside: root) ?? main.path
-        let result = await Shell.run("latexmk", [
-            engine.latexmkFlag,
-            "-interaction=nonstopmode",
-            "-file-line-error",
-            "-synctex=1",
-            "-outdir=\(buildDirName)",
-            // Run bibtex from the project folder, not from inside the build folder, so that
-            // relative paths such as \bibliography{../references} resolve as on Overleaf.
-            "-e", "$bibtex_fudge=0",
-            relMain,
-        ], cwd: root, env: TeXLog.environment)
+        let format = PreambleFormat.current(main: main, engine: engine, root: root)
+        let env = TeXLog.environment.merging(PreambleFormat.environment(root)) { $1 }
+        let fmt = format.map { ["-fmt=\($0)"] } ?? []
+        let flags = ["-interaction=nonstopmode", "-file-line-error", "-synctex=1"]
+        let pass = await SinglePass.run(main: main, engine: engine, root: root, env: env,
+                                        arguments: fmt + flags + ["-recorder", "-output-directory=\(buildDirName)", relMain])
+        let result: ShellResult
+        if let pass { result = pass } else {
+            result = await Shell.run("latexmk", [engine.latexmkFlag]
+                + (format == nil ? [] : ["-\(engine.rawValue)=\(([engine.rawValue] + fmt).joined(separator: " ")) %O %S"])
+                + flags + [
+                    "-outdir=\(buildDirName)",
+                    // Run bibtex from the project folder, not from inside the build folder, so that
+                    // relative paths such as \bibliography{../references} resolve as on Overleaf.
+                    "-e", "$bibtex_fudge=0",
+                    // TeX Live lets no program but TeX itself write into a hidden folder such as .leaf
+                    // (openout_any=p). BibTeX and makeindex write only their own output, beside the .aux
+                    // and .idx, so they are let through.
+                    "-e", "$bibtex='env openout_any=a bibtex %O %S'; $makeindex='env openout_any=a makeindex %O -o %D %S'",
+                    relMain,
+                ], cwd: root, env: env)
+            SinglePass.latexmkFinished(main: main, engine: engine, root: root, succeeded: result.ok)
+        }
+        if format == nil {
+            Task.detached(priority: .utility) { await PreambleFormat.shared.prepare(main: main, engine: engine, root: root) }
+        }
 
         let pdf = Self.pdf(for: main, in: root)
         let build = outDir.appendingPathComponent(main.deletingPathExtension().lastPathComponent)
