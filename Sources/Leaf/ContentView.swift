@@ -228,25 +228,17 @@ struct AppearanceItems: View {
 }
 
 /// The switcher in the middle of the title bar: Editor Only, Editor and PDF, PDF Only, as a
-/// segmented capsule with the window's view on a pill; every glyph has `TitlebarInk`'s colour.
+/// row of glyphs with the window's view filled; every glyph has `TitlebarInk`'s colour.
 /// (Separate Windows, in the View menu, selects none of them.)
 struct LayoutSwitcher: View {
     @ObservedObject var look: LookPrefs
-    @Namespace private var pill
 
     var body: some View {
         TitlebarGroup {
             ForEach([PaneLayout.editor, .split, .pdf]) { layout in
-                let on = look.layout == layout
                 Button { look.layout = layout } label: {
-                    LayoutGlyph(layout: layout)
+                    LayoutGlyph(layout: layout, filled: look.layout == layout)
                         .frame(width: TitlebarHover.size.width + 10, height: TitlebarHover.size.height)
-                        .background {
-                            if on {
-                                Capsule().fill(.primary.opacity(0.1))
-                                    .matchedGeometryEffect(id: "pill", in: pill)
-                            }
-                        }
                 }
                 .buttonStyle(TitlebarButtonStyle())
                 .help("\(layout.label) (⌥⌘\(layout.number))")
@@ -257,9 +249,11 @@ struct LayoutSwitcher: View {
 }
 
 /// Leaf's own glyphs for the views, one family: a sheet with the LaTeX source's braces, a sheet
-/// of typeset lines, and a sheet split between the two.
+/// of typeset lines, and a sheet split between the two. The window's view is `filled`, as an SF
+/// Symbol's fill variant: a solid sheet with its marks cut out.
 struct LayoutGlyph: View {
     let layout: PaneLayout
+    var filled = false
 
     /// One sheet's size, a little larger than the solid icons (`TitlebarHover.outlineScale`). The
     /// split glyph is two sheets sharing a side, so each half keeps the same room around its
@@ -280,15 +274,24 @@ struct LayoutGlyph: View {
 
     private var shapes: some View {
         let sheet = RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-        return HStack(spacing: 0) {
+        let marks = HStack(spacing: 0) {
             if layout != .pdf { braces.frame(maxWidth: .infinity) }
             if layout == .split { Rectangle().frame(width: Self.divider) }
             if layout != .editor { lines.frame(maxWidth: .infinity) }
         }
         .padding(.horizontal, Self.stroke)                // each half centred inside the border
+        return ZStack {
+            if filled {
+                sheet.fill()
+                marks.blendMode(.destinationOut)
+            } else {
+                marks
+                sheet.strokeBorder(lineWidth: Self.stroke)
+            }
+        }
+        .compositingGroup()
         .frame(width: layout == .split ? 2 * Self.sheetSize.width - Self.divider : Self.sheetSize.width,
                height: Self.sheetSize.height)
-        .overlay { sheet.strokeBorder(lineWidth: Self.stroke) }
         .clipShape(sheet)
     }
 
