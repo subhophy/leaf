@@ -2,9 +2,21 @@ import AppKit
 import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private let observers = Observers()
+
     func applicationWillFinishLaunching(_ notification: Notification) {
         BundledFonts.register()          // before any view asks for IBM Plex & co.
         Bench.restoreSettings()          // if a scripted run was cut short, undo its setting changes
+        // Leaf's popovers are read, not typed into, so like the system's own they open with nothing
+        // focused rather than a focus ring on their first control; Tab still moves into them. A
+        // popover that puts the caret in a text field keeps it.
+        observers.observe(NSPopover.didShowNotification) { n in
+            MainActor.assumeIsolated {
+                guard let window = (n.object as? NSPopover)?.contentViewController?.view.window,
+                      !(window.firstResponder is NSText) else { return }
+                window.makeFirstResponder(nil)
+            }
+        }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
