@@ -883,7 +883,7 @@ struct EditorView: NSViewRepresentable {
         }
     }
 
-    final class Coordinator: NSObject, NSTextViewDelegate, NSTextStorageDelegate, NSPopoverDelegate {
+    final class Coordinator: NSObject, NSTextViewDelegate, NSTextStorageDelegate {
         var parent: EditorView
         let highlighter = SyntaxHighlighter()
         private var appliedKey = ""
@@ -983,15 +983,8 @@ struct EditorView: NSViewRepresentable {
             })
             host.sizingOptions = .preferredContentSize
             popover.contentViewController = host
-            popover.delegate = self
             popover.show(relativeTo: tv.anchor(for: mark), of: tv, preferredEdge: .maxY)
             card = popover
-        }
-
-        /// A card is read, not typed into, so like AppKit's own informational popovers it opens with
-        /// nothing focused rather than a focus ring on its first control; Tab still moves into it.
-        func popoverDidShow(_ notification: Notification) {
-            (notification.object as? NSPopover)?.contentViewController?.view.window?.makeFirstResponder(nil)
         }
 
         func select(line: Int, in tv: LeafTextView) {
