@@ -70,6 +70,7 @@ final class LeafTextView: NSTextView {
     /// thickens strokes), so it doesn't bloom into a soft glow; dark text on light keeps it.
     var smoothsFonts = true { didSet { if smoothsFonts != oldValue { needsDisplay = true } } }
     override func draw(_ dirtyRect: NSRect) {
+        Self.drawLog?.append(dirtyRect)
         if !smoothsFonts { NSGraphicsContext.current?.cgContext.setShouldSmoothFonts(false) }
         super.draw(dirtyRect)
     }
@@ -79,8 +80,13 @@ final class LeafTextView: NSTextView {
     /// are fractional (27.5 pt at the default size), so clearing a selection could leave one
     /// pixel row of it behind. All of a text view's invalidations (selection, edits, marks,
     /// `setNeedsDisplay`) pass through this one method.
+    // PROBE ONLY
+    static var drawLog: [NSRect]?
+    static var invalidLog: [NSRect]?
+    static var probeRaw = UserDefaults.standard.bool(forKey: "LeafProbeRaw")
     override func setNeedsDisplay(_ rect: NSRect, avoidAdditionalLayout flag: Bool) {
-        super.setNeedsDisplay(NSIntegralRect(rect.insetBy(dx: -1, dy: -1)), avoidAdditionalLayout: flag)
+        Self.invalidLog?.append(rect)
+        super.setNeedsDisplay(Self.probeRaw ? rect : NSIntegralRect(rect.insetBy(dx: -1, dy: -1)), avoidAdditionalLayout: flag)
     }
 
     // MARK: Margins and line numbers

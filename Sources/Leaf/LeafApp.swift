@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         Bench.startIfRequested()
+        ResidueProbe.startIfRequested()
     }
     /// As other Mac apps: closing the last window leaves Leaf running (the Dock icon or File ▸ Open
     /// brings a window back).
