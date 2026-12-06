@@ -159,7 +159,8 @@ downloaded, whatever Overleaf holds at that path.
 | ⌘, | Settings: the look new windows start with |
 
 Right‑click a `.tex` file in the sidebar to make it the main file, or the title bar's file name for *Show in
-Finder* and *Copy Path*. A look chosen in a window's own settings (the sliders) stays with that project.
+Finder* and *Copy Path*. A look chosen in a window's own appearance menu (the palette) stays with that project; the engine is under
+Typeset ▸ Engine.
 
 ## Colors
 

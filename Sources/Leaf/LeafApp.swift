@@ -178,6 +178,11 @@ struct LeafCommands: Commands {
             Button("Previous Issue") { store?.revealIssue(step: -1) }.keyboardShortcut("'", modifiers: [.command, .shift])
                 .disabled(store?.issues.isEmpty != false)
             Divider()
+            Picker("Engine", selection: Binding(get: { store?.engine ?? .pdflatex }, set: { store?.engine = $0 })) {
+                ForEach(TeXEngine.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .disabled(store?.root == nil)
+            Divider()
             Button("Sync Now") { if let store { Task { await store.sync.sync() } } }
                 .keyboardShortcut("s", modifiers: [.command, .shift])
                 .disabled(store?.root == nil)

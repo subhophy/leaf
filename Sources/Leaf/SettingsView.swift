@@ -3,7 +3,7 @@ import CoreText
 import SwiftUI
 
 /// Settings window (⌘,), in the standard tabs: the look every window starts with. A window's own
-/// settings menu (in its title bar) changes that window only; what it never changed follows these.
+/// appearance menu (in its title bar) changes that window only; what it never changed follows these.
 struct SettingsView: View {
     private var settings = LookSettings()
     @AppStorage(OverleafProjectsView.folderKey) private var overleafFolder = OverleafProjectsView.defaultFolder

@@ -298,8 +298,8 @@ struct LayoutGlyph: View {
 }
 
 /// The project window's title bar actions, at its end: the PDF's zoom and page (when the window
-/// shows the PDF), Export and Present, the window's settings, then Typeset. The settings menu
-/// changes this window's look only (see `LookPrefs`).
+/// shows the PDF), Export and Present, the window's appearance, then Typeset. The appearance menu
+/// changes this window's look only (see `LookPrefs`); the rest is in the menu bar and Settings.
 struct WindowTitlebarControls: View {
     @EnvironmentObject var store: ProjectStore
     var settings: LookSettings
@@ -312,21 +312,11 @@ struct WindowTitlebarControls: View {
         }
         TitlebarGroup {
             PDFActions()
-            PDFActions.menu("slider.horizontal.3", "Settings for this window") {
-                Menu("View") { LayoutItems(store: store, look: store.look) }
-                Picker("Engine", selection: $store.engine) {
-                    ForEach(TeXEngine.allCases) { Text($0.rawValue).tag($0) }
-                }
-                Divider()
+            PDFActions.menu("paintpalette", "Appearance of this window") {
                 ThemePicker(settings: settings)
                 ColorsPicker(settings: settings)
                 BackgroundPicker(settings: settings)
                 FontPicker(settings: settings)
-                MarginPicker(settings: settings)
-                Divider()
-                AidToggles(prefs: settings.prefs)
-                Divider()
-                Button("Show Log") { store.showLog = true }
             }
         }
         TitlebarDivider()
