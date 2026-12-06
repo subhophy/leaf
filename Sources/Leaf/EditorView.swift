@@ -739,8 +739,8 @@ struct EditorView: NSViewRepresentable {
     var issues: [CompileIssue] = []
     /// An issue to go to and open the card of; reset to nil once handled.
     @Binding var shownIssue: CompileIssue?
-    /// The card for an issue, given its line in the editor and a way to close it.
-    var issueCard: (CompileIssue, IssueLine?, @escaping () -> Void) -> AnyView
+    /// An issue card's Show Log.
+    var showLog: () -> Void = {}
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -959,42 +959,14 @@ struct EditorView: NSViewRepresentable {
             card?.close()
             let popover = NSPopover()
             popover.behavior = .transient
-            let host = NSHostingController(rootView: parent.issueCard(mark.issue, line(of: mark, in: tv)) { [weak popover] in
+            let host = NSHostingController(rootView: IssueCard(issue: mark.issue) { [weak popover, parent] in
                 popover?.performClose(nil)
+                parent.showLog()
             })
             host.sizingOptions = .preferredContentSize
             popover.contentViewController = host
             popover.show(relativeTo: tv.anchor(for: mark), of: tv, preferredEdge: .maxY)
             card = popover
-        }
-
-        /// The mark's line as it is now, the lines around it, and a way to replace it (one undo step).
-        private func line(of mark: IssueMark, in tv: LeafTextView) -> IssueLine? {
-            let lines = tv.string.components(separatedBy: "\n")
-            let ns = tv.string as NSString
-            guard mark.range.location <= ns.length else { return nil }
-            var number = 1
-            ns.substring(to: mark.range.location).utf16.forEach { if $0 == 10 { number += 1 } }
-            guard number <= lines.count else { return nil }
-            let text = lines[number - 1]
-            return IssueLine(number: number, text: text,
-                             before: Array(lines[max(0, number - 5)..<(number - 1)]),
-                             after: Array(lines[number..<min(lines.count, number + 4)])) { [weak tv] fixed in
-                guard let tv else { return }
-                let ns = tv.string as NSString
-                let at = tv.issueMarks.first { $0.issue.id == mark.issue.id }?.range.location ?? mark.range.location
-                let full = ns.lineRange(for: NSRange(location: min(at, ns.length), length: 0))
-                let range = NSRange(location: full.location, length: (ns.substring(with: full) as NSString).length
-                                    - (ns.substring(with: full).hasSuffix("\n") ? 1 : 0))
-                guard ns.substring(with: range) == text, tv.shouldChangeText(in: range, replacementString: fixed) else {
-                    return NSSound.beep()
-                }
-                tv.textStorage?.replaceCharacters(in: range, with: fixed)
-                tv.didChangeText()
-                tv.undoManager?.setActionName("Apply Fix")
-                tv.issueMarks.removeAll { $0.issue.id == mark.issue.id }
-                tv.setSelectedRange(NSRange(location: range.location + (fixed as NSString).length, length: 0))
-            }
         }
 
         func select(line: Int, in tv: LeafTextView) {

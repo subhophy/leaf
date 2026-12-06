@@ -144,20 +144,11 @@ private struct IssueRow: View {
 
 // MARK: - The card
 
-/// An issue in full, beside its place in the text: TeX's message and the exact place, then Apple
-/// Intelligence's explanation and fix, or TeX's own help when that isn't available.
+/// An issue in full, beside its place in the text: TeX's message, the exact place, and TeX's own
+/// help for it.
 struct IssueCard: View {
     let issue: CompileIssue
-    let line: IssueLine?
-    @ObservedObject var advisor: IssueAdvisor
     let showLog: () -> Void
-    let close: () -> Void
-
-    /// Layout issues come from line breaking, which the source line alone doesn't show.
-    private var advisable: Bool { line != nil && issue.severity != .layout }
-    private var helper: IssueHelper { .current }
-    private var state: IssueAdvisor.State? { line.flatMap { advisor.state(issue, $0) } }
-    private var failure: String? { if case .failed(let why) = state { return why }; return nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -168,60 +159,16 @@ struct IssueCard: View {
                 }
                 Text(issue.place).font(.caption).foregroundStyle(.secondary)
             }
-            advice
+            if !issue.help.isEmpty {
+                Text(issue.help).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
             HStack {
                 Spacer()
                 Button("Show Log", action: showLog)
-                if case .done(let a) = state, let fix = a.fixedLine, let line {
-                    Button("Apply Fix") { line.replace(fix); close() }.keyboardShortcut(.defaultAction)
-                }
             }
         }
         .padding(14)
-        .frame(width: 420, alignment: .leading)
-        .task { if advisable, let line { advisor.advise(issue, line: line) } }
-    }
-
-    @ViewBuilder private var advice: some View {
-        switch state {
-        case .working:
-            HStack(spacing: 6) {
-                ProgressView().controlSize(.small)
-                Text(helper.working).foregroundStyle(.secondary)
-            }
-        case .done(let a):
-            VStack(alignment: .leading, spacing: 8) {
-                Label(helper.label, systemImage: helper.symbol).font(.caption).foregroundStyle(.secondary)
-                Text(a.explanation).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                if let fix = a.fixedLine, let line { FixPreview(old: line.text, new: fix) }
-            }
-        default:
-            VStack(alignment: .leading, spacing: 6) {
-                if !issue.help.isEmpty {
-                    Text(issue.help).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                }
-                if advisable, let reason = failure ?? helper.unavailable {
-                    Text(reason).font(.caption).foregroundStyle(.tertiary).fixedSize(horizontal: false, vertical: true)
-                }
-            }
-        }
-    }
-}
-
-/// The line before and after a fix, as a diff.
-private struct FixPreview: View {
-    let old: String
-    let new: String
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("− " + old.trimmingCharacters(in: .whitespaces)).foregroundStyle(Color(nsColor: .systemRed))
-            Text("+ " + new.trimmingCharacters(in: .whitespaces)).foregroundStyle(Color(nsColor: .systemGreen))
-        }
-        .font(.callout.monospaced())
-        .textSelection(.enabled)
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(8)
-        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+        .frame(width: 400, alignment: .leading)
     }
 }

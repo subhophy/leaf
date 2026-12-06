@@ -46,7 +46,6 @@ struct SettingsView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
-            tab("Issues", "exclamationmark.bubble", perWindow: false) { IssueHelperSettings() }
         }
         .frame(width: 460)
         .background(SettingsWindowStyle())
@@ -77,15 +76,12 @@ struct SettingsView: View {
         }
     }
 
-    /// One tab: a grouped form, with the note on how windows follow these settings where they do.
-    private func tab<C: View>(_ title: String, _ symbol: String, perWindow: Bool = true,
-                              @ViewBuilder _ content: () -> C) -> some View {
+    /// One tab: a grouped form, with the note on how windows follow these settings.
+    private func tab<C: View>(_ title: String, _ symbol: String, @ViewBuilder _ content: () -> C) -> some View {
         Form {
             content()
-            if perWindow {
-                Text("Every window uses these unless you change a setting in the window itself (the sliders button in its title bar); then that window keeps its own.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
+            Text("Every window uses these unless you change a setting in the window itself (the sliders button in its title bar); then that window keeps its own.")
+                .font(.caption).foregroundStyle(.secondary)
         }
         .formStyle(.grouped)
         .scrollDisabled(true)
@@ -167,40 +163,6 @@ struct AidToggles: View {
             Toggle(item.label, isOn: Binding(get: { prefs.aids.contains(item.aid) }, set: { on in
                 if on { prefs.aids.insert(item.aid) } else { prefs.aids.remove(item.aid) }
             }))
-        }
-    }
-}
-
-/// Who explains compile issues, with the API key and model of a cloud one. The key goes to the
-/// Keychain as it is typed, never to a file.
-struct IssueHelperSettings: View {
-    @AppStorage(IssueHelper.key) private var helper: IssueHelper = .appleIntelligence
-    @State private var apiKey = ""
-    @State private var model = ""
-
-    var body: some View {
-        Section {
-            Picker("Explain issues with", selection: $helper) {
-                ForEach(IssueHelper.allCases) { Text($0.label).tag($0) }
-            }
-            if let company = helper.company {
-                SecureField("\(company) API key", text: $apiKey)
-                    .onChange(of: apiKey) { _, key in
-                        let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if key != helper.apiKey ?? "" { Keychain.save(key, account: helper.keyAccount) }
-                    }
-                TextField("Model", text: $model, prompt: Text(helper.defaultModel))
-                    .onChange(of: model) { _, m in UserDefaults.standard.set(m, forKey: helper.modelKey) }
-            }
-        } footer: {
-            Text(helper.company.map { "Leaf sends \($0) the issue's message, TeX's help and the nine lines around it, "
-                    + "with your own API key, when you open an issue. Nothing else leaves this Mac." }
-                 ?? "Everything stays on this Mac. Without Apple Intelligence, an issue shows TeX's own help.")
-                .font(.caption).foregroundStyle(.secondary)
-        }
-        .task(id: helper) {
-            apiKey = helper.apiKey ?? ""
-            model = UserDefaults.standard.string(forKey: helper.modelKey) ?? ""
         }
     }
 }
