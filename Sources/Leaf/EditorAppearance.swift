@@ -335,6 +335,8 @@ struct EditorAids: OptionSet, Hashable {
     /// A thin bar beside every environment, one column per level of nesting (the one around the
     /// caret stronger).
     static let environmentGuides = EditorAids(rawValue: 1 << 3)
+    /// A soft box around the bracket, \left/\right or \begin/\end at the caret and its partner.
+    static let matchingBrackets = EditorAids(rawValue: 1 << 4)
 
     struct Item: Identifiable {
         let aid: EditorAids, label: String, key: String
@@ -346,6 +348,7 @@ struct EditorAids: OptionSet, Hashable {
         Item(aid: .paragraphSpacing, label: "Paragraph Spacing", key: "editorParagraphSpacing"),
         Item(aid: .sectionLines, label: "Section Lines", key: "editorSectionLines"),
         Item(aid: .environmentGuides, label: "Environment Guides", key: "editorEnvironmentGuides"),
+        Item(aid: .matchingBrackets, label: "Matching Brackets", key: "editorMatchingBrackets"),
     ]
 }
 

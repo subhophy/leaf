@@ -190,6 +190,8 @@ final class LeafTextView: NSTextView {
         if !issueMarks.isEmpty { issueMarks = issueMarks.compactMap { $0.moved(by: edited, delta: delta) } }
         blocks = nil
         headings = nil
+        delimiters = nil
+        if shownMatch != nil { shownMatch = nil; setNeedsDisplay(visibleRect) }   // it may have moved
         // Not while the text storage is processing the edit: the layout manager hasn't taken it yet.
         if let opened = folds.textEdited(edited, delta: delta) { DispatchQueue.main.async { self.relayout(opened) } }
         // Not while the text storage is still processing the edit: changing the inset relays it out.
@@ -197,6 +199,7 @@ final class LeafTextView: NSTextView {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.fitInsets()
+            self.showMatch()
             // An environment that opened or closed changes the guides beyond the edited lines.
             self.marginView.setNeedsDisplay(self.marginView.visibleRect)
         }
@@ -304,6 +307,7 @@ final class LeafTextView: NSTextView {
             relayout(opened.reduce(opened[0], NSUnionRange))
         }
         super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
+        showMatch()
         guard guideColors != nil, activeBlock() != shownActive else { return }
         marginView.setNeedsDisplay(marginView.visibleRect)
     }
@@ -334,6 +338,7 @@ final class LeafTextView: NSTextView {
     /// Behind the text: a placeholder after each fold's first line, and the rules above sections.
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
+        drawMatch(in: rect)
         drawIssueUnderlines(in: rect)
         for f in folds.ranges {
             guard let r = placeholder(for: f), r.intersects(rect) else { continue }
@@ -417,6 +422,15 @@ final class LeafTextView: NSTextView {
     }
     /// A click on an issue's underline or its dot in the margin.
     var onIssueClick: ((IssueMark) -> Void)?
+
+    // MARK: Matching delimiters
+
+    /// The colour behind the delimiter the caret touches and its partner (see `Delimiters`);
+    /// nil shows none. Shown and drawn in `Delimiters.swift`.
+    var matchColor: NSColor? { didSet { if matchColor != oldValue { shownMatch = nil; needsDisplay = true; showMatch() } } }
+    /// The file's delimiters, found again after a change once needed, and the pair shown.
+    var delimiters: Delimiters?
+    var shownMatch: Delimiters.Mark?
 
     // MARK: Folding
 
@@ -828,6 +842,7 @@ struct EditorView: NSViewRepresentable {
         tv.lineNumberColor = numbers                     // a new theme
         tv.guideColors = guides
         tv.sectionRuleColor = aids.contains(.sectionLines) ? palette.brace.withAlphaComponent(0.45) : nil
+        tv.matchColor = aids.contains(.matchingBrackets) ? palette.cursor.withAlphaComponent(0.25) : nil
         let c = context.coordinator
         let newText = revision != c.revision || document != c.document
         if newText {   // another file, or new text (a pull…)

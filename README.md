@@ -44,7 +44,8 @@
   that keeps your page and zoom across rebuilds, all from one quiet title bar.
 - **Your look.** Light or dark; opaque, frosted or see‑through windows; seven color schemes and a choice of
   fonts and margins. Optional reading aids: quiet line numbers, space between paragraphs, a line above each
-  section and guides beside nested environments; click a guide to fold it. Each project window can have its
+  section, guides beside nested environments (click one to fold it) and a soft mark on the bracket
+  that pairs with the one at the cursor. Each project window can have its
   own look.
 - **One window per project**, each with its own editor, PDF and sync. Leaf reopens them next time.
 - **Private.** No account, no telemetry. For Overleaf, only the session cookie is kept, in your Keychain.
