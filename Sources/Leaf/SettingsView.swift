@@ -80,7 +80,7 @@ struct SettingsView: View {
     private func tab<C: View>(_ title: String, _ symbol: String, @ViewBuilder _ content: () -> C) -> some View {
         Form {
             content()
-            Text("Every window uses these unless you change a setting in the window itself (the sliders button in its title bar); then that window keeps its own.")
+            Text("Every window uses these unless you change a setting in the window itself (its palette button in the title bar, or the View menu); then that window keeps its own.")
                 .font(.caption).foregroundStyle(.secondary)
         }
         .formStyle(.grouped)

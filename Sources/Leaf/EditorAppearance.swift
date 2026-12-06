@@ -200,8 +200,11 @@ final class LookPrefs: ObservableObject {
         return (v as? NSNumber)?.boolValue ?? (v as? String).map { ["yes", "true", "1"].contains($0.lowercased()) }
     }
 
+    /// Settings a window has no control of, so every window follows Settings for them.
+    private static let shared: Set<String> = [EditorDefaults.margin]
+
     private func value(_ key: String) -> Any? {
-        if let p = project, let v = own(p)[key] { return v }
+        if let p = project, !Self.shared.contains(key), let v = own(p)[key] { return v }
         return UserDefaults.standard.object(forKey: key)
     }
 
@@ -211,7 +214,7 @@ final class LookPrefs: ObservableObject {
     }
 
     private func set(_ v: Any, _ key: String) {
-        guard let p = project else { UserDefaults.standard.set(v, forKey: key); return }
+        guard let p = project, !Self.shared.contains(key) else { UserDefaults.standard.set(v, forKey: key); return }
         if Projects.remembersLast {
             var all = UserDefaults.standard.dictionary(forKey: Self.saved) ?? [:]
             var mine = all[p] as? [String: Any] ?? [:]
