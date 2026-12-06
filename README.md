@@ -50,6 +50,9 @@
   section, guides beside nested environments (click one to fold it) and a soft mark on the bracket
   that pairs with the one at the cursor. Each project window can have its
   own look.
+- **Outline beside the files.** The sidebar lists the project's files and, below them, the document's
+  sections, theorems, labelled equations and figures, across `\input` files, kept current as you type.
+  The part you are in stays highlighted; click any entry to go there.
 - **One window per project**, each with its own editor, PDF and sync. Leaf reopens them next time.
 - **Private.** No account, no telemetry. For Overleaf, only the session cookie is kept, in your Keychain.
 
@@ -185,7 +188,8 @@ let more of the desktop through, so they look best over a calm wallpaper in the 
 |---|---|
 | App, windows, menus | `LeafApp.swift`, `Projects.swift`, `WindowHooks.swift`, `ContentView.swift`, `TitlebarHost.swift`, `WindowChrome.swift`, `SplitPane.swift`, `Observers.swift`, `Bench.swift` |
 | Look and colors | `EditorAppearance.swift`, `SettingsView.swift`, `ColorSchemes.swift`, `Contrast.swift` |
-| Editor | `EditorView.swift`, `Folds.swift`, `SyntaxHighlighter.swift` |
+| Editor | `EditorView.swift`, `Folds.swift`, `Delimiters.swift`, `SyntaxHighlighter.swift`, `Completion.swift`, `CompletionPopup.swift` |
+| Document structure | `TeXOutline.swift` (outline and labels), `Sidebar.swift`, `ProjectNames.swift` (names for completion and fixes) |
 | Typesetting, PDF | `Compiler.swift`, `TeXLog.swift`, `IssueMarks.swift`, `IssueViews.swift`, `IssueFix.swift`, `PDFPreview.swift`, `PDFWindow.swift`, `PDFPresentation.swift`, `Shell.swift` |
 | Source ⇄ PDF | `SyncTeX.swift`, `LayoutAlign.swift`, `LayoutPage.swift`, `PDFStreamOrder.swift` (benchmark: `scripts/syncbench`) |
 | Project state | `ProjectStore.swift`, `FileNode.swift` |

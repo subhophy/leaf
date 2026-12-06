@@ -166,11 +166,6 @@ struct ProjectNames: Sendable {
         let origin = file
         for name in Self.captures(Self.commandDefinition, in: text) { add(name, .command, About(text: origin)) }
         for name in Self.captures(Self.environmentDefinition, in: text) { add(name, .environment, About(text: origin)) }
-        // \newtheorem{lemma}{Lemma}: its labels are lemmas.
-        var theorems: [String: String] = [:]
-        for m in Self.theorem.matches(in: text, range: all) {
-            theorems[ns.substring(with: m.range(at: 1))] = ns.substring(with: m.range(at: 2))
-        }
         // \usepackage{a,b} and \documentclass{c}: the packages and class the project loads itself.
         for m in Self.loads.matches(in: text, range: all) {
             let kind: Kind = ns.substring(with: m.range(at: 1)) == "documentclass" ? .documentClass : .package
@@ -179,48 +174,14 @@ struct ProjectNames: Sendable {
             }
         }
         for m in Self.commandUse.matches(in: text, range: all) { uses[.command, default: [:]][ns.substring(with: m.range(at: 1)), default: 0] += 1 }
+        for m in Self.environmentUse.matches(in: text, range: all) { uses[.environment, default: [:]][ns.substring(with: m.range(at: 1)), default: 0] += 1 }
         for m in Self.bibItem.matches(in: text, range: all) {
             add(ns.substring(with: m.range(at: 1)), .citation, About(text: Self.firstLine(ns, after: NSMaxRange(m.range))))
         }
 
-        // Labels, each on the last thing that stepped a counter around it: an open numbered
-        // environment (a display, a float with its caption, a theorem) or else the last heading.
-        struct Open { let name: String, at: Int; var note: String; var caption = "" }
-        var open: [Open] = [], heading: (level: String, title: String)?
-        for m in Self.structure.matches(in: text, range: all) {
-            let r = { (i: Int) in m.range(at: i).location == NSNotFound ? "" : ns.substring(with: m.range(at: i)) }
-            if !r(1).isEmpty {                                               // \begin, \end
-                let name = r(2)
-                if r(1) == "begin" {
-                    uses[.environment, default: [:]][name, default: 0] += 1
-                    let opt = r(3)
-                    open.append(Open(name: name, at: m.range.location, note: opt.isEmpty ? Self.firstLine(ns, after: NSMaxRange(m.range)) : Self.plain(opt)))
-                } else if let i = open.lastIndex(where: { $0.name == name }) {
-                    open.removeSubrange(i...)
-                }
-            } else if !r(4).isEmpty {                                        // a heading
-                heading = (level: r(4), title: Self.plain(Self.groups(in: ns, from: NSMaxRange(m.range) - 1).first ?? ""))
-            } else if m.range(at: 5).location != NSNotFound {               // \caption
-                if !open.isEmpty { open[open.count - 1].caption = Self.plain(Self.groups(in: ns, from: NSMaxRange(m.range) - 1).first ?? "") }
-            } else {                                                         // \label
-                let key = r(6)
-                let base = { (env: String) in env.hasSuffix("*") ? String(env.dropLast()) : env }
-                if let env = open.last(where: { Self.displays.contains(base($0.name)) || theorems[base($0.name)] != nil
-                                                 || Self.floats.contains(base($0.name)) }) {
-                    let name = base(env.name)
-                    let counter = Self.displays.contains(name) ? "equation" : theorems[name] ?? name
-                    // In a display, a label is on its own line's equation (an align has one per line).
-                    let line = ns.lineRange(for: m.range)
-                    let own = Self.displays.contains(name) && !NSLocationInRange(env.at, line)
-                        ? Self.plain(ns.substring(with: line).replacingOccurrences(of: ns.substring(with: m.range), with: "")
-                            .replacingOccurrences(of: "\\\\", with: "")) : ""
-                    add(key, .label, About(counter: counter, text: !own.isEmpty ? own : env.caption.isEmpty ? env.note : env.caption))
-                } else if let heading {
-                    add(key, .label, About(counter: heading.level, text: heading.title))
-                } else {
-                    add(key, .label)
-                }
-            }
+        // Labels, each on what it numbers: a display's row, a theorem, a float, else the heading before it.
+        for (key, item) in TeXOutline.labels(in: text, file: file) {
+            add(key, .label, item.map { About(counter: $0.counter, text: Self.plain($0.title)) } ?? About())
         }
     }
 
@@ -263,21 +224,14 @@ struct ProjectNames: Sendable {
     /// `\newenvironment{foo}`, `\newtheorem{foo}`, `\NewDocumentEnvironment{foo}`, …
     private static let environmentDefinition = re(
         #"\\(?:(?:re)?newenvironment|(?:New|Renew|Provide|Declare)DocumentEnvironment|newtheorem\*?|declaretheorem|newmdenv|newtcolorbox|newfloat|DeclareFloatingEnvironment)\s*(?:\[[^\]]*\])?\s*\{([A-Za-z@*]+)\}"#)
-    /// `\newtheorem{lemma}[theorem]{Lemma}`: the environment and what it is called.
-    private static let theorem = re(#"\\newtheorem\*?\s*\{([^}]+)\}\s*(?:\[[^\]]*\])?\s*\{([^}]+)\}"#)
     private static let commandUse = re(#"\\([A-Za-z@]+)"#)
+    private static let environmentUse = re(#"\\begin\s*\{([^}\n]+)\}"#)
     private static let loads = re(#"\\(usepackage|RequirePackage|documentclass)\s*(?:\[[^\]]*\])?\s*\{([^}]+)\}"#)
-    /// What a label belongs to: `\begin{x}[note]`/`\end{x}` (1–3), a heading (4), `\caption` (5), `\label{key}` (6).
-    private static let structure = re(
-        #"\\(begin|end)\s*\{([^}\n]+)\}(?:\[([^\]\n]*)\])?|\\(part|chapter|section|subsection|subsubsection|paragraph|subparagraph)\*?\s*(?:\[[^\]]*\])?\s*\{|\\(caption)\s*(?:\[[^\]]*\])?\s*\{|\\label\s*\{([^}]+)\}"#)
     private static let labelCommand = re(#"\\label\s*\{[^}]*\}"#)
     private static let newlabel = re(#"\\newlabel\{([^}]+)\}\{"#)
     private static let bibEntry = re(#"@(?!(?i:string|comment|preamble)\b)\w+\s*[{(]\s*([^,\s{}()]+)\s*,"#)
     private static let bibField = re(#"(?:^|[,\s])(\w+)\s*=\s*"#)
     private static let bibItem = re(#"\\bibitem\s*(?:\[[^\]]*\])?\s*\{([^}]+)\}"#)
-    /// The environments that number equations, and floats, whose labels go with their caption.
-    private static let displays: Set = ["equation", "align", "gather", "multline", "flalign", "alignat", "eqnarray", "subequations"]
-    private static let floats: Set = ["figure", "table", "algorithm", "listing", "wrapfigure", "wraptable", "subfigure", "subtable"]
 
     private static func captures(_ re: NSRegularExpression, in text: String) -> [String] {
         let ns = text as NSString

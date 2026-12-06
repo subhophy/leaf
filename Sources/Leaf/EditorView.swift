@@ -781,6 +781,8 @@ struct EditorView: NSViewRepresentable {
     /// Leave the background to the view behind (a material) instead of painting the theme colour.
     var translucent = false
     var onCommandClick: (Int) -> Void
+    /// The caret moved: where it is now (UTF-16 offset).
+    var onCaret: ((Int) -> Void)? = nil
     /// The last typeset's issues in this file, marked in the text.
     var issues: [CompileIssue] = []
     /// An issue to go to and open the card of; reset to nil once handled.
@@ -947,6 +949,11 @@ struct EditorView: NSViewRepresentable {
             }
             let a = map(p.location), b = max(map(NSMaxRange(p)), a)
             pending = NSUnionRange(NSRange(location: a, length: b - a), edited)
+        }
+
+        func textViewDidChangeSelection(_ note: Notification) {
+            guard let tv = note.object as? NSTextView else { return }
+            parent.onCaret?(tv.selectedRange().location)
         }
 
         func textDidChange(_ note: Notification) {

@@ -41,7 +41,7 @@ struct ContentView: View {
         let sidebar = Binding(get: { pdfOnly ? .detailOnly : columns },
                               set: { if !pdfOnly { columns = $0 } })
         return NavigationSplitView(columnVisibility: sidebar) {
-            FileSidebar()
+            Sidebar(outline: store.outline)
                 .navigationSplitViewColumnWidth(min: 180, ideal: 220, max: 320)
         } detail: {
             // Both panes always exist; the layout only hides one (see `SplitPane`), so switching
@@ -57,6 +57,7 @@ struct ContentView: View {
                            aids: settings.prefs.aids,
                            translucent: look.isClear,
                            onCommandClick: { store.forwardSearch(line: $0) },
+                           onCaret: store.outline.caretMoved,
                            issues: store.issues(in: store.selection),
                            shownIssue: $store.shownIssue,
                            issueCard: { issue, line, close in
@@ -123,7 +124,7 @@ struct ContentView: View {
         }
         .transparentToolbar()
         // The sidebar button: Leaf's own, plain like the other title bar controls (the system's
-        // has Liquid Glass, and is taken off in `FileSidebar`), and none in PDF Only.
+        // has Liquid Glass, and is taken off in `Sidebar`), and none in PDF Only.
         .toolbar { TitlebarToolbar(columns: pdfOnly ? nil : $columns) }
         .background(TitlebarClear())
         .background(TitlebarHeight(height: $bar))
@@ -158,7 +159,7 @@ struct ContentView: View {
 /// (unified) height, and keeping its one item through every change of view means SwiftUI never
 /// takes its toolbar off or puts it back; nothing but SwiftUI may set a window's toolbar.
 /// The button is Leaf's own, plain like the other title bar controls (the system's has Liquid
-/// Glass, and is taken off in `FileSidebar`).
+/// Glass, and is taken off in `Sidebar`).
 struct TitlebarToolbar: ToolbarContent {
     var columns: Binding<NavigationSplitViewVisibility>?
 
@@ -436,40 +437,6 @@ private struct PageField: View {
         .onAppear { text = "\(pdf.page)" }
         .onChange(of: pdf.page) { _, p in if !editing { text = "\(p)" } }
         .onChange(of: editing) { _, on in if !on { text = "\(pdf.page)" } }
-    }
-}
-
-// MARK: - Sidebar
-
-struct FileSidebar: View {
-    @EnvironmentObject var store: ProjectStore
-
-    var body: some View {
-        List(selection: Binding(get: { store.selection }, set: { if let u = $0 { store.select(u) } })) {
-            OutlineGroup(store.tree, children: \.children) { node in
-                HStack(spacing: 6) {
-                    Image(systemName: node.iconName)
-                        .foregroundStyle(.secondary)
-                        .frame(width: 16)
-                    Text(node.name).lineLimit(1)
-                    if node.url == store.mainFile {
-                        Spacer()
-                        Image(systemName: "star.fill").font(.caption2).foregroundStyle(.tertiary)
-                    }
-                }
-                .tag(node.url)
-                .contextMenu {
-                    if node.url.pathExtension == "tex" {
-                        Button("Set as Main File") { store.setMainFile(node.url) }
-                    }
-                    Button("New File…") { store.newFile(in: node.isDirectory ? node.url : node.url.deletingLastPathComponent()) }
-                    Divider()
-                    Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([node.url]) }
-                }
-            }
-        }
-        .listStyle(.sidebar)
-        .toolbar(removing: .sidebarToggle)          // only works on the sidebar column; see `TitlebarToolbar`
     }
 }
 

@@ -9,11 +9,11 @@ import UniformTypeIdentifiers
 final class ProjectStore: ObservableObject {
     @Published var root: URL?
     @Published var tree: [FileNode] = []
-    @Published var selection: URL?
+    @Published var selection: URL? { didSet { refreshOutline() } }
     /// The open file's text. Not published: the editor changes it on every keystroke, and that
     /// must not re-render the window. When Leaf itself replaces it (another file, a pull, a
     /// resolved conflict), `load` bumps `textRevision`, which tells the editor to show it.
-    private(set) var text = ""
+    private(set) var text = "" { didSet { refreshOutline() } }
     @Published private(set) var textRevision = 0
     @Published private(set) var dirty = false
     @Published var jumpToLine: Int?
@@ -22,7 +22,10 @@ final class ProjectStore: ObservableObject {
     /// The file Typeset runs on. The PDF beside it is Leaf's build output from the moment it is
     /// chosen, so sync leaves that path alone even before the first typeset.
     @Published private(set) var mainFile: URL? {
-        didSet { if let root, let copy = pdfCopy, let rel = relativePath(copy) { BuildOutputs.claim(rel, root: root) } }
+        didSet {
+            if let root, let copy = pdfCopy, let rel = relativePath(copy) { BuildOutputs.claim(rel, root: root) }
+            refreshOutline()
+        }
     }
     @Published private(set) var pdfURL: URL?
     @Published private(set) var pdfRevision = 0
@@ -40,6 +43,8 @@ final class ProjectStore: ObservableObject {
     @Published var statusMessage: String?
     @Published var showOverleafPicker = false
     @Published var showConflicts = false
+    /// The document's outline, read as you type.
+    let outline = Outline()
 
     let sync = SyncEngine()
     /// The PDF beside the editor, and the PDF in its own window (Separate Windows).
@@ -358,6 +363,20 @@ final class ProjectStore: ObservableObject {
     func refreshTree() {
         let t = root.map { FileNode.scan($0).children ?? [] } ?? []
         if t != tree { tree = t }
+        refreshOutline()                      // a file it reads in may have changed
+    }
+
+    /// Read the outline again: from the main file, with the open file as the editor has it.
+    private func refreshOutline() {
+        outline.refresh(root: root, main: mainFile.flatMap(relativePath),
+                        open: selection.flatMap { url in relativePath(url).map { ($0, text) } })
+    }
+
+    /// Go to an item of the outline: its file, at its line.
+    func goTo(_ item: OutlineItem) {
+        guard let root else { return }
+        select(root.appendingPathComponent(item.file))
+        jumpToLine = item.line
     }
 
     func select(_ url: URL) {
