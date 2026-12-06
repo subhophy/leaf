@@ -59,7 +59,10 @@ struct ContentView: View {
                            onCommandClick: { store.forwardSearch(line: $0) },
                            issues: store.issues(in: store.selection),
                            shownIssue: $store.shownIssue,
-                           showLog: { store.showLog = true })
+                           issueCard: { issue, line, close in
+                               AnyView(IssueCard(issue: issue, line: line, advisor: store.advisor,
+                                                 showLog: { close(); store.showLog = true }, close: close))
+                           })
                 // Run under the title bar, as macOS 26 windows do: the text scrolls beneath it (the
                 // scroll view makes room for it at the top, so nothing starts hidden), dimmed there
                 // so the title and controls stay clear.
