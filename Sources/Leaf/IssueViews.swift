@@ -161,26 +161,16 @@ struct IssueLine {
 }
 
 /// An issue in full, beside its place in the text: TeX's message and the exact place, fixes for
-/// it, and TeX's own help, folded. A misspelt name gets the right one at once (`NameFixes`); a
-/// missing or extra `$`, `{` or `}` gets the edits (`DelimiterFixes`) that TeX, run on a copy of
-/// the project, confirms.
+/// it (see `ProjectStore.fixes`), and TeX's own help, folded.
 struct IssueCard: View {
     let issue: CompileIssue
     let line: IssueLine?
-    let names: ProjectNames?
-    /// The fixes, of those given, that a copy of the project typesets without the issue.
-    let confirm: ([IssueFix], CompileIssue) async -> [IssueFix]
+    let find: (CompileIssue, IssueLine) async -> [IssueFix]
     let showLog: () -> Void
     let close: () -> Void
-    @State private var confirmed: [IssueFix]?
-
-    private var nameFixes: [IssueFix] {
-        guard let line, let names else { return [] }
-        return NameFixes.fixes(for: issue, lines: line.lines, number: line.number, names: names)
-    }
+    @State private var fixes: [IssueFix]?
 
     var body: some View {
-        let fixes = nameFixes.isEmpty ? confirmed ?? [] : nameFixes
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -189,7 +179,7 @@ struct IssueCard: View {
                 }
                 Text(issue.place).font(.caption).foregroundStyle(.secondary)
             }
-            if !fixes.isEmpty {
+            if let fixes, !fixes.isEmpty {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text("Did you mean")
                     VStack(alignment: .leading, spacing: 4) {
@@ -200,7 +190,7 @@ struct IssueCard: View {
                         }
                     }
                 }
-            } else if nameFixes.isEmpty, confirmed == nil, issue.severity == .error, line != nil {
+            } else if fixes == nil, line != nil, issue.severity != .layout {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.small)
                     Text("Checking for a fix…").foregroundStyle(.secondary)
@@ -226,10 +216,6 @@ struct IssueCard: View {
         // Opened by a click or ⌘', it is read rather than typed into. With keyboard navigation on,
         // its window gives the first control focus as it opens, and the ring would flash there.
         .focusEffectDisabled()
-        .task {
-            guard nameFixes.isEmpty, issue.severity == .error, let line else { return }
-            confirmed = Array(await confirm(DelimiterFixes.candidates(for: issue, lines: line.lines, number: line.number), issue)
-                .prefix(3))
-        }
+        .task { if let line { fixes = await find(issue, line) } }
     }
 }

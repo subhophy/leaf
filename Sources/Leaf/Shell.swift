@@ -34,54 +34,61 @@ enum Shell {
         return nil
     }
 
-    /// Run `tool args…` in `cwd`, off the main thread.
+    /// Run `tool args…` in `cwd`, off the main thread. `background`: at low priority, so it never
+    /// competes with typing or a typeset. Cancelling the task stops the process.
     static func run(_ tool: String,
                     _ args: [String],
                     cwd: URL,
-                    env: [String: String] = [:]) async -> ShellResult {
-        await withCheckedContinuation { cont in
-            DispatchQueue.global(qos: .userInitiated).async {
-                guard let exe = which(tool) else {
-                    cont.resume(returning: ShellResult(status: 127, stdout: "",
-                                                       stderr: "\(tool): not found on PATH (\(searchPath))"))
-                    return
+                    env: [String: String] = [:],
+                    background: Bool = false) async -> ShellResult {
+        let p = Process()
+        p.qualityOfService = background ? .utility : .userInitiated
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { cont in
+                DispatchQueue.global(qos: background ? .utility : .userInitiated).async {
+                    cont.resume(returning: run(p, tool, args, cwd: cwd, env: env))
                 }
-                let p = Process()
-                p.executableURL = exe
-                p.arguments = args
-                p.currentDirectoryURL = cwd
-                var environment = ProcessInfo.processInfo.environment
-                environment["PATH"] = searchPath
-                environment["GIT_TERMINAL_PROMPT"] = "0"   // never block on a password prompt
-                for (k, v) in env { environment[k] = v }
-                p.environment = environment
-
-                let out = Pipe(), err = Pipe()
-                p.standardOutput = out
-                p.standardError = err
-                // Drain pipes concurrently so a chatty process (latexmk!) cannot deadlock on a full buffer.
-                var outData = Data(), errData = Data()
-                let group = DispatchGroup()
-                group.enter()
-                DispatchQueue.global().async { outData = out.fileHandleForReading.readDataToEndOfFile(); group.leave() }
-                group.enter()
-                DispatchQueue.global().async { errData = err.fileHandleForReading.readDataToEndOfFile(); group.leave() }
-                do {
-                    try p.run()
-                } catch {
-                    try? out.fileHandleForWriting.close()
-                    try? err.fileHandleForWriting.close()
-                    group.wait()
-                    cont.resume(returning: ShellResult(status: -1, stdout: "", stderr: error.localizedDescription))
-                    return
-                }
-                p.waitUntilExit()
-                group.wait()
-                cont.resume(returning: ShellResult(
-                    status: p.terminationStatus,
-                    stdout: String(decoding: outData, as: UTF8.self),
-                    stderr: String(decoding: errData, as: UTF8.self)))
             }
+        } onCancel: {
+            if p.isRunning { p.terminate() }
         }
+    }
+
+    private static func run(_ p: Process, _ tool: String, _ args: [String], cwd: URL, env: [String: String]) -> ShellResult {
+        guard let exe = which(tool) else {
+            return ShellResult(status: 127, stdout: "", stderr: "\(tool): not found on PATH (\(searchPath))")
+        }
+        p.executableURL = exe
+        p.arguments = args
+        p.currentDirectoryURL = cwd
+        var environment = ProcessInfo.processInfo.environment
+        environment["PATH"] = searchPath
+        environment["GIT_TERMINAL_PROMPT"] = "0"   // never block on a password prompt
+        for (k, v) in env { environment[k] = v }
+        p.environment = environment
+
+        let out = Pipe(), err = Pipe()
+        p.standardOutput = out
+        p.standardError = err
+        // Drain pipes concurrently so a chatty process (latexmk!) cannot deadlock on a full buffer.
+        var outData = Data(), errData = Data()
+        let group = DispatchGroup()
+        group.enter()
+        DispatchQueue.global().async { outData = out.fileHandleForReading.readDataToEndOfFile(); group.leave() }
+        group.enter()
+        DispatchQueue.global().async { errData = err.fileHandleForReading.readDataToEndOfFile(); group.leave() }
+        do {
+            try p.run()
+        } catch {
+            try? out.fileHandleForWriting.close()
+            try? err.fileHandleForWriting.close()
+            group.wait()
+            return ShellResult(status: -1, stdout: "", stderr: error.localizedDescription)
+        }
+        p.waitUntilExit()
+        group.wait()
+        return ShellResult(status: p.terminationStatus,
+                           stdout: String(decoding: outData, as: UTF8.self),
+                           stderr: String(decoding: errData, as: UTF8.self))
     }
 }

@@ -88,7 +88,7 @@ enum Compiler {
         let rel = main.path(inside: root) ?? main.path
         _ = await Shell.run(engine.rawValue, [engine == .xelatex ? "-no-pdf" : "-draftmode", "-interaction=nonstopmode",
                                               "-file-line-error", "-output-directory=\(buildDirName)", rel],
-                            cwd: root, env: TeXLog.environment)
+                            cwd: root, env: TeXLog.environment, background: true)
         let log = read(root.appendingPathComponent(buildDirName)
             .appendingPathComponent(main.deletingPathExtension().lastPathComponent + ".log")) ?? ""
         return locate(TeXLog.issues(in: log).filter { $0.severity == .error }, root: root, main: rel)
