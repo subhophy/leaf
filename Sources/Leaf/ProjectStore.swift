@@ -32,6 +32,7 @@ final class ProjectStore: ObservableObject {
     @Published var shownIssue: CompileIssue?
     /// The last issue revealed, where Next Issue goes on from.
     private var revealedIssue: String?
+    let advisor = IssueAdvisor()
     @Published private(set) var log = ""
     @Published var showLog = false
     @Published private(set) var pdfHighlight: SyncTeXTarget?

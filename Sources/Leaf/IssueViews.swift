@@ -152,11 +152,17 @@ private struct IssueRow: View {
 
 // MARK: - The card
 
-/// An issue in full, beside its place in the text: TeX's message, the exact place, and TeX's own
-/// help for it.
+/// An issue in full, beside its place in the text: TeX's message and the exact place, then Apple
+/// Intelligence's explanation and suggested fix when it is available, and TeX's own help, folded.
 struct IssueCard: View {
     let issue: CompileIssue
+    let line: IssueLine?
+    @ObservedObject var advisor: IssueAdvisor
     let showLog: () -> Void
+    let close: () -> Void
+
+    private var state: IssueAdvisor.State? { line.flatMap { advisor.state(issue, $0) } }
+    private var advice: IssueAdvisor.Advice? { if case .done(let a) = state { return a }; return nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -166,6 +172,17 @@ struct IssueCard: View {
                     IssueHeadline(issue: issue).font(.headline).fixedSize(horizontal: false, vertical: true)
                 }
                 Text(issue.place).font(.caption).foregroundStyle(.secondary)
+            }
+            if let advice {
+                Text("\(Image(systemName: "apple.intelligence")) \(advice.explanation)")
+                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                if let fix = advice.fixedLine, let line { FixPreview(old: line.text, new: fix) }
+            } else if state == .working {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text("Apple Intelligence is looking at it…").foregroundStyle(.secondary)
+                }
+                .font(.callout)
             }
             // TeX's help is written for its interactive prompt, so it stays folded away.
             if !issue.help.isEmpty {
@@ -179,6 +196,9 @@ struct IssueCard: View {
             HStack {
                 Spacer()
                 Button("Show Log", action: showLog)
+                if let fix = advice?.fixedLine, let line {
+                    Button("Apply Fix") { line.replace(fix); close() }.keyboardShortcut(.defaultAction)
+                }
             }
         }
         .padding(14)
@@ -186,5 +206,26 @@ struct IssueCard: View {
         // Opened by a click or ⌘', it is read rather than typed into. With keyboard navigation on,
         // its window gives the first control focus as it opens, and the ring would flash there.
         .focusEffectDisabled()
+        // Layout issues come from line breaking, which the source line alone doesn't show.
+        .task { if issue.severity != .layout, let line { advisor.advise(issue, line: line) } }
+    }
+}
+
+/// A suggested fix: the line before and after.
+private struct FixPreview: View {
+    let old: String
+    let new: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("− " + old.trimmingCharacters(in: .whitespaces)).foregroundStyle(.secondary)
+            Text("+ " + new.trimmingCharacters(in: .whitespaces))
+        }
+        .font(.callout.monospaced())
+        .textSelection(.enabled)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(8)
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
     }
 }
