@@ -153,31 +153,24 @@ struct OutlineRows: View {
     }
 }
 
-/// A row as the paper prints it: a heading with its number in the margin, in the serif; an item
-/// by its kind in small capitals and its title in italics; a display by its label, in a
-/// monospaced font, as written in the source.
+/// A row in the sidebar's own font, as the files are: a heading with its number in the margin;
+/// an item by its kind, dimmed, then its title (a display by its label).
 struct OutlineRow: View {
     let item: OutlineItem
     /// The file it starts, if it starts one.
     let file: String?
 
-    private static let serif = Font.system(size: 14, design: .serif)
-
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             if item.isHeading {
                 Text(item.number ?? "")
-                    .font(.system(size: 11.5).monospacedDigit())
+                    .font(.callout.monospacedDigit())
                     .foregroundStyle(.tertiary)
                     .frame(width: 24, alignment: .leading)
-                Text(item.title.isEmpty ? "Untitled" : item.title).font(Self.serif)
+                Text(item.title.isEmpty ? "Untitled" : item.title)
             } else if let tag = item.tag {
-                Text(tag.full).font(Self.serif.smallCaps()).foregroundStyle(.secondary)
-                if item.kind == .equation {
-                    Text(item.name).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(.secondary)
-                } else if !item.name.isEmpty {
-                    Text(item.name).font(Self.serif.italic())
-                }
+                Text(tag.full).foregroundStyle(.secondary)
+                if !item.name.isEmpty { Text(item.name) }
             }
             if let file {
                 Spacer(minLength: 4)
