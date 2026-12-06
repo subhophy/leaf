@@ -27,6 +27,9 @@ struct OutlineItem: Identifiable, Hashable, Sendable {
     /// How far it is indented: headings by rank among those the document uses, everything else
     /// one step under its heading and one more for each item it sits inside.
     var depth: Int
+    /// A numbered heading's number as LaTeX's standard classes print it ("2", "2.1", "A.1"),
+    /// counted from the source; nil for starred headings, parts, frames and everything else.
+    var number: String?
 
     var id: String { "\(file):\(offset)" }
     var isHeading: Bool { if case .heading = kind { true } else { false } }
@@ -211,14 +214,40 @@ private struct Parser {
     }
 
     /// Indent: headings by their rank's place among the ranks used, the rest under their heading.
+    private var counters = [Int](repeating: 0, count: 5)
+    private var inAppendix = false
+    /// Each numbered heading's counters, from chapter down to its rank, and whether it is in the appendix.
+    private var numbers: [Int: (counts: [Int], appendix: Bool)] = [:]
+
+    /// Number heading `i`: step its rank's counter and reset the deeper ones, as LaTeX does.
+    mutating func number(_ i: Int) {
+        guard case .heading(let rank) = items[i].kind, rank > 0 else { return }
+        counters[rank] += 1
+        for r in rank + 1..<counters.count { counters[r] = 0 }
+        numbers[i] = (Array(counters[1...rank]), inAppendix)
+    }
+
+    /// `\appendix`: numbering starts again, the top level in capital letters.
+    mutating func appendix() {
+        inAppendix = true
+        counters = counters.map { _ in 0 }
+    }
+
     func finish() -> [OutlineItem] {
         let ranks = Set(items.compactMap { item -> Int? in
             if case .heading(let r) = item.kind { return r }
             return nil
         }).sorted()
+        // Numbers start at chapters if the document has any, else at sections.
+        let top = numbers.values.contains { $0.counts.count == 1 } ? 0 : 1
         var under = 0
-        return items.map { item in
-            var item = item
+        return items.indices.map { k in
+            var item = items[k]
+            if let n = numbers[k], n.counts.count > top {
+                let parts = n.counts.dropFirst(top).map { String($0) }
+                let first = n.appendix ? String(UnicodeScalar(UInt8(64 + min(max(n.counts[top], 1), 26)))) : parts[0]
+                item.number = ([first] + parts.dropFirst()).joined(separator: ".")
+            }
             if case .heading(let r) = item.kind {
                 item.depth = ranks.firstIndex(of: r)!
                 under = item.depth + 1
@@ -318,14 +347,15 @@ private struct File {
             while j < text.count, TeXChar.isLetter(text[j]) { j += 1 }
             let name = string(i, j)
             i = j
-            if i < text.count, text[i] == TeXChar.star { i += 1 }
-            if !command(name, at: start, into: &p) { break }
+            let starred = i < text.count && text[i] == TeXChar.star
+            if starred { i += 1 }
+            if !command(name, starred: starred, at: start, into: &p) { break }
         }
         for entry in stack { for k in entry.items { p.end(k, at: text.count) } }
     }
 
     /// Handle one command; false at `\end{document}`, where TeX stops reading.
-    private mutating func command(_ name: String, at start: Int, into p: inout Parser) -> Bool {
+    private mutating func command(_ name: String, starred: Bool, at start: Int, into p: inout Parser) -> Bool {
         if let groups = TeXOutline.definers[name] {
             skipDefinition(groups)
             return true
@@ -334,10 +364,13 @@ private struct File {
         if let rank = TeXOutline.headings[name] {
             _ = optional()
             guard let title = group() else { return true }
-            _ = item(.heading(rank), TeXOutline.plain(title), strength: 3, at: start, into: &p, nest: 0)
+            let made = item(.heading(rank), TeXOutline.plain(title), strength: 3, at: start, into: &p, nest: 0)
+            if !starred, rank > 0 { p.number(made) }
             return true
         }
         switch name {
+        case "appendix":
+            p.appendix()
         case "begin":
             guard let env = group() else { return true }
             begin(env, at: start, into: &p)

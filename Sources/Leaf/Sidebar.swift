@@ -1,45 +1,39 @@
 import SwiftUI
 
 /// The sidebar: the project's files above the document's outline, each under a header that
-/// folds it away, in one list. The open file and the outline item around the caret are both
-/// selected, so the sidebar always says where you are.
+/// folds it away, in one list. A thin accent bar marks the open file and the outline item around
+/// the caret, so the sidebar always says where you are; clicking a row opens or goes to it.
 struct Sidebar: View {
     @EnvironmentObject var store: ProjectStore
     @ObservedObject var outline: Outline
     @AppStorage("sidebarFiles") private var showsFiles = true
     @AppStorage("sidebarOutline") private var showsOutline = true
 
-    /// A row: a file or folder, or an outline item.
-    enum Row: Hashable {
-        case file(URL), item(OutlineItem.ID)
-    }
-
     var body: some View {
         ScrollViewReader { proxy in
-            List(selection: selection) {
+            List {
                 Section(isExpanded: $showsFiles) { FileRows() } header: { SidebarHeader(title: "Files") }
                 Section(isExpanded: $showsOutline) { OutlineRows(outline: outline) } header: { SidebarHeader(title: "Outline") }
             }
             .listStyle(.sidebar)
             .onChange(of: outline.current) { _, id in
-                if showsOutline, let id { proxy.scrollTo(Row.item(id)) }
+                if showsOutline, let id { proxy.scrollTo(id) }
             }
         }
         .toolbar(removing: .sidebarToggle)          // only works on the sidebar column; see `TitlebarToolbar`
     }
+}
 
-    /// Choosing a row opens the file or goes to the item; what shows as chosen is always the
-    /// open file and the item around the caret.
-    private var selection: Binding<Set<Row>> {
-        let shown = Set([store.selection.map(Row.file), outline.current.map(Row.item)].compactMap { $0 })
-        return Binding(get: { shown }, set: { rows in
-            let chosen = rows.subtracting(shown)
-            guard chosen.count == 1, let row = chosen.first else { return }
-            switch row {
-            case .file(let url): store.select(url)
-            case .item(let id): if let item = outline.items.first(where: { $0.id == id }) { store.goTo(item) }
+/// Where you are: a thin bar in the accent colour at the row's leading edge, fading into the row.
+struct HereMark: View {
+    let on: Bool
+    var body: some View {
+        if on {
+            HStack(spacing: 0) {
+                Rectangle().fill(Color.accentColor).frame(width: 2)
+                LinearGradient(colors: [Color.accentColor.opacity(0.14), .clear], startPoint: .leading, endPoint: .trailing)
             }
-        })
+        }
     }
 }
 
@@ -67,7 +61,10 @@ struct FileRows: View {
                     Image(systemName: "star.fill").font(.caption2).foregroundStyle(.tertiary)
                 }
             }
-            .tag(Sidebar.Row.file(node.url))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .onTapGesture { store.select(node.url) }
+            .listRowBackground(HereMark(on: node.url == store.selection))
             .contextMenu {
                 if node.url.pathExtension == "tex" {
                     Button("Set as Main File") { store.setMainFile(node.url) }
@@ -134,6 +131,7 @@ final class Outline: ObservableObject {
 
 /// The outline's rows, indented by depth.
 struct OutlineRows: View {
+    @EnvironmentObject var store: ProjectStore
     @ObservedObject var outline: Outline
 
     var body: some View {
@@ -141,41 +139,53 @@ struct OutlineRows: View {
         if items.isEmpty {
             Text("Sections, theorems, labelled equations and figures appear here.")
                 .font(.callout).foregroundStyle(.tertiary)
-                .selectionDisabled()
         }
         ForEach(Array(items.enumerated()), id: \.element.id) { k, item in
             // Where a file other than the main one begins, its name.
             OutlineRow(item: item, file: item.file != outline.main && (k == 0 || items[k - 1].file != item.file)
                                          ? item.file : nil)
-                .tag(Sidebar.Row.item(item.id))
-                .id(Sidebar.Row.item(item.id))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture { store.goTo(item) }
+                .listRowBackground(HereMark(on: item.id == outline.current))
+                .id(item.id)
         }
     }
 }
 
+/// A row as the paper prints it: a heading with its number in the margin, in the serif; an item
+/// by its kind in small capitals and its title in italics; a display by its label, in a
+/// monospaced font, as written in the source.
 struct OutlineRow: View {
     let item: OutlineItem
     /// The file it starts, if it starts one.
     let file: String?
 
+    private static let serif = Font.system(size: 14, design: .serif)
+
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            if let tag = item.tag {
-                Text(tag.short.uppercased())
-                    .font(.system(size: 9, weight: .semibold))
+            if item.isHeading {
+                Text(item.number ?? "")
+                    .font(.system(size: 11.5).monospacedDigit())
                     .foregroundStyle(.tertiary)
-                    .frame(width: 28, alignment: .leading)
-                    .help(tag.full)
+                    .frame(width: 24, alignment: .leading)
+                Text(item.title.isEmpty ? "Untitled" : item.title).font(Self.serif)
+            } else if let tag = item.tag {
+                Text(tag.full).font(Self.serif.smallCaps()).foregroundStyle(.secondary)
+                if item.kind == .equation {
+                    Text(item.name).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(.secondary)
+                } else if !item.name.isEmpty {
+                    Text(item.name).font(Self.serif.italic())
+                }
             }
-            // All rows in the list's own weight, as Finder's and Mail's are: indents show the levels.
-            Text(item.name.isEmpty ? item.tag?.full ?? "Untitled" : item.name)
-                .lineLimit(1)
             if let file {
                 Spacer(minLength: 4)
-                Text(file).font(.caption).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.head)
+                Text(file).font(.caption).foregroundStyle(.tertiary).truncationMode(.head)
             }
         }
-        .padding(.leading, CGFloat(item.depth) * 12)
+        .lineLimit(1)
+        .padding(.leading, CGFloat(item.depth) * 14 + (item.isHeading ? 0 : 30))
         .help(item.title)
     }
 }

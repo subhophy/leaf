@@ -42,7 +42,7 @@ struct ContentView: View {
                               set: { if !pdfOnly { columns = $0 } })
         return NavigationSplitView(columnVisibility: sidebar) {
             Sidebar(outline: store.outline)
-                .navigationSplitViewColumnWidth(min: 180, ideal: 220, max: 320)
+                .navigationSplitViewColumnWidth(min: 180, ideal: 240, max: 480)
         } detail: {
             // Both panes always exist; the layout only hides one (see `SplitPane`), so switching
             // keeps the caret, scroll and undo in the editor and the page and zoom in the PDF.
