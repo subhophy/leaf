@@ -325,8 +325,8 @@ enum EditorMargin: Double, CaseIterable, Identifiable {
     }
 }
 
-/// Display-only aids in the editor, each turned on or off in Settings or the View menu. None
-/// changes the text; the structure aids apply to LaTeX files.
+/// Aids in the editor, each turned on or off in Settings or the View menu. Only Autocomplete
+/// changes the text, and only when you take a name it offers; the structure aids apply to LaTeX files.
 struct EditorAids: OptionSet, Hashable {
     let rawValue: Int
     /// A number beside each line (one per line, however many rows it wraps to).
@@ -340,6 +340,9 @@ struct EditorAids: OptionSet, Hashable {
     static let environmentGuides = EditorAids(rawValue: 1 << 3)
     /// A soft box around the bracket, \left/\right or \begin/\end at the caret and its partner.
     static let matchingBrackets = EditorAids(rawValue: 1 << 4)
+    /// A list of the project's names (commands, environments, labels, citations, packages, files)
+    /// that opens as you type one.
+    static let autocomplete = EditorAids(rawValue: 1 << 5)
 
     struct Item: Identifiable {
         let aid: EditorAids, label: String, key: String
@@ -352,6 +355,7 @@ struct EditorAids: OptionSet, Hashable {
         Item(aid: .sectionLines, label: "Section Lines", key: "editorSectionLines"),
         Item(aid: .environmentGuides, label: "Environment Guides", key: "editorEnvironmentGuides"),
         Item(aid: .matchingBrackets, label: "Matching Brackets", key: "editorMatchingBrackets"),
+        Item(aid: .autocomplete, label: "Autocomplete", key: "editorAutocomplete"),
     ]
 }
 

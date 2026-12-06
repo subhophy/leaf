@@ -32,8 +32,8 @@ final class ProjectStore: ObservableObject {
     @Published var shownIssue: CompileIssue?
     /// The last issue revealed, where Next Issue goes on from.
     private var revealedIssue: String?
-    /// The names the project knows as of the last typeset, read when a card first needs them.
-    private var names: ProjectNames?
+    /// The names the project knows (for completion and for issue cards' fixes), kept current.
+    let names = NameIndex()
     @Published private(set) var log = ""
     @Published var showLog = false
     @Published private(set) var pdfHighlight: SyncTeXTarget?
@@ -120,6 +120,7 @@ final class ProjectStore: ObservableObject {
         saveNow()
         autosaveTask?.cancel()
         watcher = nil
+        names.open(nil)
         sync.close()
         Projects.didClose(self)
     }
@@ -153,12 +154,14 @@ final class ProjectStore: ObservableObject {
         refreshTree()
         mainFile = config.mainFile.map { url.appendingPathComponent($0) }
             ?? Compiler.detectMainFile(in: url)
+        names.open(url)
+        if let mainFile { names.typesetDone(main: mainFile.lastPathComponent) }
         pdfURL = typesetPDF
         pdfRevision += 1
         issues = []
         if let mainFile { select(mainFile) }
         sync.open(root: url)
-        watcher = DirectoryWatcher(url: url) { [weak self] in self?.refreshTree() }
+        watcher = DirectoryWatcher(url: url) { [weak self] in self?.refreshTree(); self?.names.filesChanged() }
     }
 
     /// Download an Overleaf project into `parent/<name>`, link it for sync and open it.
@@ -382,6 +385,7 @@ final class ProjectStore: ObservableObject {
         text = s
         if !dirty { dirty = true }
         scheduleAutosave()
+        if let selection { names.edited(selection, text: s) }
     }
 
     /// Replace the open file's text from outside the editor. The same text again is no change.
@@ -507,7 +511,7 @@ final class ProjectStore: ObservableObject {
             let out = await Compiler.compile(main: main, root: root, engine: engine)
             isCompiling = false
             issues = out.issues
-            names = nil
+            names.typesetDone(main: main.lastPathComponent)
             log = out.log
             if let pdf = out.pdf { pdfURL = pdf; pdfRevision += 1 }
             if out.pdf == nil && out.issues.isEmpty { showLog = true }   // e.g. latexmk missing
@@ -520,13 +524,8 @@ final class ProjectStore: ObservableObject {
     /// and closing it stops the search.
     func fixes(for issue: CompileIssue, in line: IssueLine) async -> [IssueFix] {
         guard let root, let main = mainFile, let rel = main.path(inside: root), issue.severity != .layout else { return [] }
-        if names == nil {
-            let typeset = issues
-            let scanned = await ProjectNames.scan(root: root, build: root.appendingPathComponent(Compiler.buildDirName),
-                                                  main: main.lastPathComponent)
-            if issues == typeset { names = scanned }
-        }
-        let (named, candidates) = await Self.candidates(for: issue, lines: line.lines, number: line.number, names: names)
+        await names.ready()
+        let (named, candidates) = await Self.candidates(for: issue, lines: line.lines, number: line.number, names: names.names)
         if !named.isEmpty || issue.severity != .error { return named }
         saveNow()
         let before = Set(issues.filter { $0.severity == .error }.map(\.id)), engine = engine
@@ -550,8 +549,8 @@ final class ProjectStore: ObservableObject {
 
     /// The fixes of a misspelt name, and the delimiter edits to try, worked out off the main thread.
     nonisolated private static func candidates(for issue: CompileIssue, lines: [String], number: Int,
-                                               names: ProjectNames?) async -> ([IssueFix], [IssueFix]) {
-        let named = names.map { NameFixes.fixes(for: issue, lines: lines, number: number, names: $0) } ?? []
+                                               names: ProjectNames) async -> ([IssueFix], [IssueFix]) {
+        let named = NameFixes.fixes(for: issue, lines: lines, number: number, names: names)
         return (named, named.isEmpty ? DelimiterFixes.candidates(for: issue, lines: lines, number: number) : [])
     }
 

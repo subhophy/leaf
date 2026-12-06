@@ -62,7 +62,8 @@ struct ContentView: View {
                            issueCard: { issue, line, close in
                                AnyView(IssueCard(issue: issue, line: line, find: store.fixes,
                                                  showLog: { close(); store.showLog = true }, close: close))
-                           })
+                           },
+                           names: store.names)
                 // Run under the title bar, as macOS 26 windows do: the text scrolls beneath it (the
                 // scroll view makes room for it at the top, so nothing starts hidden), dimmed there
                 // so the title and controls stay clear.

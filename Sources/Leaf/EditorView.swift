@@ -317,6 +317,7 @@ final class LeafTextView: NSTextView {
         }
         super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
         showMatch()
+        completer.update(opening: false)
         guard guideColors != nil, activeBlock() != shownActive else { return }
         marginView.setNeedsDisplay(marginView.visibleRect)
     }
@@ -440,6 +441,31 @@ final class LeafTextView: NSTextView {
     /// The file's delimiters, found again after a change once needed, and the pair shown.
     var delimiters: Delimiters?
     var shownMatch: Delimiters.Mark?
+
+    // MARK: Completion
+
+    /// Names offered as you type (see `Completer`).
+    lazy var completer = Completer(self)
+
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        super.insertText(string, replacementRange: replacementRange)
+        completer.update(opening: true)
+    }
+
+    /// While the list is open, ↑ ↓ Tab Return and Esc are its keys.
+    override func doCommand(by selector: Selector) {
+        if !completer.handle(selector) { super.doCommand(by: selector) }
+    }
+
+    /// Esc (or F5): the list of names for what is typed at the caret, else the system's word completion.
+    override func complete(_ sender: Any?) {
+        if !completer.toggle() { super.complete(sender) }
+    }
+
+    override func resignFirstResponder() -> Bool {
+        completer.close()
+        return super.resignFirstResponder()
+    }
 
     // MARK: Folding
 
@@ -761,6 +787,8 @@ struct EditorView: NSViewRepresentable {
     @Binding var shownIssue: CompileIssue?
     /// The card for an issue, given its line in the editor and a way to close it.
     var issueCard: (CompileIssue, IssueLine?, @escaping () -> Void) -> AnyView
+    /// The names completion offers.
+    var names: NameIndex?
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -846,6 +874,8 @@ struct EditorView: NSViewRepresentable {
         tv.guideColors = guides
         tv.sectionRuleColor = aids.contains(.sectionLines) ? palette.brace.withAlphaComponent(0.45) : nil
         tv.matchColor = aids.contains(.matchingBrackets) ? palette.cursor.withAlphaComponent(0.25) : nil
+        tv.completer.automatic = aids.contains(.autocomplete)
+        tv.completer.table = { [weak names] in names?.completions }
         let c = context.coordinator
         let newText = revision != c.revision || document != c.document
         if newText {   // another file, or new text (a pull…)
@@ -867,6 +897,8 @@ struct EditorView: NSViewRepresentable {
             }
         }
         context.coordinator.applyAppearance(to: tv, scroll: scroll)
+        tv.completer.style = .init(font: c.highlighter.theme.font, background: palette.background,
+                                   text: palette.text, detail: palette.comment, mark: palette.command, selection: palette.selection)
         if let line = jumpToLine {
             context.coordinator.select(line: line, in: tv)
             DispatchQueue.main.async { jumpToLine = nil }

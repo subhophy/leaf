@@ -10,21 +10,21 @@
 \begin{document}
 \maketitle
 
-\section{Ladder operators}
+\section{Ladder operators}\label{sec:ladder}
 On $L^2(\mathbb{R})$ the oscillator Hamiltonian is
-\begin{equation}
+\begin{equation}\label{eq:hamiltonian}
   H = \frac{p^2}{2m} + \frac{1}{2} m\omega^2 x^2,
   \qquad [x,p] = i\hbar .
 \end{equation}
 With $a = \sqrt{m\omega/2\hbar}\,\bigl(x + \tfrac{i}{m\omega}\,p\bigr)$ one finds
 \begin{align}
-  [a, a^\dagger] &= 1, \\
+  [a, a^\dagger] &= 1, \label{eq:ccr} \\
   H &= \hbar\omega\left(a^\dagger a + \tfrac{1}{2}\right).
 \end{align}
 
-\begin{theorem}[Spectrum]
+\begin{theorem}[Spectrum]\label{thm:spectrum}
 The eigenvalues of $H$ are $E_n = \hbar\omega\,(n + \tfrac12)$, $n \in \mathbb{N}_0$,
-with eigenvectors $\lvert n\rangle = (n!)^{-1/2} (a^\dagger)^n \lvert 0\rangle$.
+with eigenvectors $\lvert n\rangle = (n!)^{-1/2} (a^\dagger)^n \lvert 0\rangle$; see Figure~\ref{fig:levels}.
 \end{theorem}
 
 \begin{proof}
@@ -44,10 +44,11 @@ energy by $\hbar\omega$; positivity of $a^\dagger a$ forces $a\lvert 0\rangle = 
         node[right, black] {\small $E_{\n}$};
   \end{tikzpicture}
   \caption{The first four levels $E_n$ in the potential $V(x)=\tfrac12 m\omega^2x^2$.}
+  \label{fig:levels}
 \end{figure}
 
-\section{Coherent states}
-For $\alpha \in \mathbb{C}$, the state
+\section{Coherent states}\label{sec:coherent}
+Using \eqref{eq:ccr}, for $\alpha \in \mathbb{C}$ the state
 $\lvert\alpha\rangle = e^{-\lvert\alpha\rvert^2/2} \sum_{n\ge 0} \frac{\alpha^n}{\sqrt{n!}}\lvert n\rangle$
 satisfies $a\lvert\alpha\rangle = \alpha\lvert\alpha\rangle$ and saturates the
 uncertainty relation $\Delta x\,\Delta p = \hbar/2$; see \cite{glauber1963,sakurai}.
