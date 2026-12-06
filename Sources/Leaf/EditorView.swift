@@ -50,6 +50,22 @@ final class OverlayScrollView: NSScrollView {
 final class LeafTextView: NSTextView {
     var onCommandClick: ((Int) -> Void)?
 
+    /// The text, which tells the typesetter where LaTeX may wrap (see `TeXTextStorage`). A text
+    /// view made on a container of its own doesn't keep the text, so it is kept here.
+    private let texStorage = TeXTextStorage()
+
+    /// A TextKit 1 text view whose text container follows its width.
+    init(size: NSSize) {
+        let layout = NSLayoutManager()
+        let container = NSTextContainer(size: NSSize(width: size.width, height: .greatestFiniteMagnitude))
+        container.widthTracksTextView = true
+        texStorage.addLayoutManager(layout)
+        layout.addTextContainer(container)
+        super.init(frame: NSRect(origin: .zero, size: size), textContainer: container)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
     /// Light text on a dark or see-through pane is drawn without macOS's font smoothing (which
     /// thickens strokes), so it doesn't bloom into a soft glow; dark text on light keeps it.
     var smoothsFonts = true { didSet { if smoothsFonts != oldValue { needsDisplay = true } } }
@@ -822,15 +838,12 @@ struct EditorView: NSViewRepresentable {
         // the lines the caret moves (TextKit 2 estimates the lines it hasn't laid out yet, and
         // corrects them as they come into view, so holding ↓ made the text jump). Leaf also
         // measures lines through the layout manager, which would switch TextKit 2 off anyway.
-        let tv = LeafTextView(usingTextLayoutManager: false)
-        tv.frame = NSRect(origin: .zero, size: size)
+        let tv = LeafTextView(size: size)
         tv.minSize = .zero
         tv.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
         tv.isVerticallyResizable = true
         tv.isHorizontallyResizable = false
         tv.autoresizingMask = [.width]
-        tv.textContainer?.containerSize = NSSize(width: size.width, height: .greatestFiniteMagnitude)
-        tv.textContainer?.widthTracksTextView = true
 
         tv.delegate = context.coordinator
         tv.isRichText = false

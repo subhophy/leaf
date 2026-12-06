@@ -39,6 +39,10 @@ final class Bench: NSObject {
         Self.saveRestorePoint()
         let soak = UserDefaults.standard.double(forKey: "LeafSoak")
         if soak > 0 { return await self.soak(tv, seconds: soak) }
+        if UserDefaults.standard.bool(forKey: "LeafWrapProbe") {
+            results["wrap"] = await phase("wrap") { await self.wrap(tv, in: window) }
+            return finish(nil)
+        }
 
         results["idle"] = await phase("idle") { await self.idle(seconds: 10) }
         results["memory_mb_after_launch"] = Self.footprintMB()
@@ -95,6 +99,7 @@ final class Bench: NSObject {
 
     /// The settings a run changes as it zooms and switches themes and backgrounds.
     private static let touched = [EditorDefaults.theme, EditorDefaults.background, EditorDefaults.fontSize,
+                                  EditorDefaults.layout, "sidebarShown",                    // the wrap probe switches them
                                   "NSSplitView Subview Frames LeafEditorPDFSplit"]          // the divider phase moves it
     private static var restorePoint: URL {
         FileManager.default.temporaryDirectory.appendingPathComponent("leaf-bench-restore.plist")
@@ -403,6 +408,172 @@ final class Bench: NSObject {
         let firstChange = after.firstIndex { a in zip(a, last).contains { abs($0 - $1) > 0.01 } }
         return ["after_release": moved, "first_change_frame": firstChange ?? -1, "before": before,
                 "pane_width_start_end": [during.first?[4] ?? 0, last[4]], "last_during": last, "after": after.prefix(10).map { $0 }]
+    }
+
+    /// Soft wrapping across every change of the editor's width: each layout, the sidebar, the
+    /// divider and the window edge. For every frame from the change until it settles it records
+    /// the scroll view's width, the text view's, the text container's and the one the container
+    /// should have. Once settled it checks the visible rows against a fresh layout of the same
+    /// paragraphs at the container's width (`stale_rows` were broken for some other width), and
+    /// measures how full the wrapped rows are: `underfilled` rows broke before a word that would
+    /// still have fitted, `overflow` rows run past the container.
+    private func wrap(_ tv: NSTextView, in window: NSWindow) async -> [String: Any] {
+        guard let store = ProjectStore.current, let sv = tv.enclosingScrollView,
+              let lm = tv.layoutManager, let tc = tv.textContainer else { return ["error": "no editor"] }
+        window.makeFirstResponder(tv)
+        let ns = tv.string as NSString
+        // Somewhere with prose, so that rows wrap.
+        tv.scrollRangeToVisible(NSRange(location: ns.length / 3, length: 0))
+
+        func rows(_ lm: NSLayoutManager, _ glyphs: NSRange) -> [Int] {
+            var starts: [Int] = []
+            lm.enumerateLineFragments(forGlyphRange: glyphs) { _, _, _, g, _ in
+                starts.append(lm.characterIndexForGlyph(at: g.location))
+            }
+            return starts
+        }
+        func visibleGlyphs() -> NSRange {
+            let r = tv.visibleRect.offsetBy(dx: -tv.textContainerOrigin.x, dy: -tv.textContainerOrigin.y)
+            return lm.glyphRange(forBoundingRect: r, in: tc)
+        }
+        /// Visible rows whose breaks differ from a fresh layout at the container's width.
+        func staleRows() -> Int {
+            let chars = ns.paragraphRange(for: lm.characterRange(forGlyphRange: visibleGlyphs(), actualGlyphRange: nil))
+            guard chars.length > 0, let storage = tv.textStorage else { return 0 }
+            let s = TeXTextStorage()                                     // the editor's line breaking
+            s.setAttributedString(storage.attributedSubstring(from: chars))
+            let flm = NSLayoutManager(), ftc = NSTextContainer(size: NSSize(width: tc.size.width, height: .greatestFiniteMagnitude))
+            ftc.lineFragmentPadding = tc.lineFragmentPadding
+            flm.addTextContainer(ftc)
+            s.addLayoutManager(flm)
+            flm.ensureLayout(for: ftc)
+            let fresh = Set(rows(flm, NSRange(location: 0, length: flm.numberOfGlyphs)).map { $0 + chars.location })
+            let live = rows(lm, lm.glyphRange(forCharacterRange: chars, actualCharacterRange: nil))
+            return live.filter { !fresh.contains($0) }.count + max(0, fresh.count - live.count)
+        }
+        func width(_ chars: NSRange) -> CGFloat {
+            chars.length == 0 ? 0 : lm.boundingRect(forGlyphRange: lm.glyphRange(forCharacterRange: chars, actualCharacterRange: nil), in: tc).width
+        }
+        /// How well the visible wrapped rows use the width.
+        func fill() -> [String: Any] {
+            let usable = tc.size.width - 2 * tc.lineFragmentPadding
+            var wrapped = 0, underfilled = 0, overflow = 0, fills: [Double] = []
+            lm.enumerateLineFragments(forGlyphRange: visibleGlyphs()) { rect, used, _, g, _ in
+                if used.maxX > rect.maxX - tc.lineFragmentPadding + 0.5 { overflow += 1 }
+                let r = lm.characterRange(forGlyphRange: g, actualGlyphRange: nil)
+                let end = NSMaxRange(r)
+                guard end < ns.length, ns.character(at: end - 1) != 10 else { return }   // ends its line
+                wrapped += 1
+                var e = end
+                while e > r.location, ns.character(at: e - 1) == 32 { e -= 1 }
+                var w = end
+                while w < ns.length, ![32, 10].contains(ns.character(at: w)) { w += 1 }
+                let content = width(NSRange(location: r.location, length: e - r.location))
+                let gap = width(NSRange(location: e, length: min(end - e, 1)))
+                if content + gap + width(NSRange(location: end, length: w - end)) <= usable - 0.5 { underfilled += 1 }
+                fills.append(Double(content / usable))
+            }
+            return ["wrapped_rows": wrapped, "underfilled": underfilled, "overflow": overflow,
+                    "fill_mean": fills.isEmpty ? 0 : fills.reduce(0, +) / Double(fills.count),
+                    "usable_width": usable]
+        }
+        /// What laying the text out again at this width costs, once settled: all of it, and up to
+        /// the top of the view (what a reflow must do before it can keep your place).
+        func textLayout() -> [String: Double] {
+            let all = NSRange(location: 0, length: ns.length)
+            let top = lm.characterIndexForGlyph(at: visibleGlyphs().location)
+            func time(_ chars: NSRange) -> Double {
+                lm.invalidateLayout(forCharacterRange: all, actualCharacterRange: nil)
+                let t = CACurrentMediaTime()
+                lm.ensureLayout(forCharacterRange: chars)
+                return (CACurrentMediaTime() - t) * 1000
+            }
+            let r = ["to_top": time(NSRange(location: 0, length: top + 1)), "all": time(all)]
+            tv.needsDisplay = true
+            return r
+        }
+        func sample() -> [Double] {
+            [sv.contentView.bounds.width, tv.frame.width, tc.size.width,
+             tv.frame.width - 2 * tv.textContainerInset.width]
+        }
+        /// Every frame for `seconds` after `change`: the frames where something lagged, and when
+        /// it last did.
+        func watch(seconds: Double = 1.2, change: @escaping (Int) -> Bool) async -> [String: Any] {
+            var log: [[Double]] = [], intervals: [Double] = []
+            let t0 = CACurrentMediaTime()
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                let ticker = Ticker()
+                var n = 0, last: CFTimeInterval?, changing = true
+                ticker.onFrame = { link in
+                    if let last { intervals.append((link.timestamp - last) * 1000) }
+                    last = link.timestamp
+                    if changing { changing = change(n) }
+                    n += 1
+                    log.append([(CACurrentMediaTime() - t0) * 1000] + sample())
+                    if !changing && CACurrentMediaTime() - t0 > seconds { ticker.stop(); done.resume() }
+                }
+                ticker.start(on: window.contentView!)
+            }
+            func bad(_ s: [Double]) -> Bool { abs(s[1] - s[2]) > 0.5 || abs(s[3] - s[4]) > 0.5 }
+            let lagging = log.filter(bad)
+            var r: [String: Any] = ["frames": log.count, "lagging_frames": lagging.count,
+                                    "last_lag_ms": lagging.last?[0] ?? 0,
+                                    "stale_rows": staleRows(),
+                                    "frame_ms_max": intervals.max() ?? 0,
+                                    "frame_ms_p95": Self.percentile(intervals, 0.95),
+                                    "clip_min_max": [log.map { $0[1] }.min() ?? 0, log.map { $0[1] }.max() ?? 0],
+                                    "end": ["clip", "view", "container", "expected"].enumerated()
+                                        .reduce(into: [String: Double]()) { $0[$1.element] = log.last?[$1.offset + 1] ?? 0 }]
+            r["first_lagging"] = lagging.prefix(6).map { $0.map { ($0 * 10).rounded() / 10 } }
+            r["fill"] = fill()
+            r["text_layout_ms"] = textLayout()
+            return r
+        }
+
+        var r: [String: Any] = ["start": await watch(seconds: 0.2) { _ in false }]
+        let original = store.look.layout
+        for to in [PaneLayout.split, .editor, .split, .pdf, .split, .windows, .split] where to != store.look.layout {
+            r["\(store.look.layout.rawValue)->\(to.rawValue)"] = await watch { _ in store.look.layout = to; return false }
+            window.makeKeyAndOrderFront(nil)
+        }
+        for name in ["sidebar_toggle_1", "sidebar_toggle_2"] {
+            r[name] = await watch(seconds: 1.5) { _ in
+                // View ▸ Hide/Show Sidebar, as you would.
+                if let item = Self.menuItem("Hide Sidebar", in: NSApp.mainMenu) ?? Self.menuItem("Show Sidebar", in: NSApp.mainMenu) {
+                    item.menu?.performActionForItem(at: item.menu!.index(of: item))
+                }
+                return false
+            }
+        }
+        // The divider, dragged 4 pt a frame for 40 frames, through NSSplitView's own tracking.
+        if let split = sequence(first: tv as NSView, next: \.superview).first(where: { $0 is NSSplitView }) as? NSSplitView,
+           let first = split.arrangedSubviews.first {
+            var p = split.convert(NSPoint(x: first.frame.maxX + split.dividerThickness / 2, y: split.bounds.midY), to: nil)
+            func post(_ type: NSEvent.EventType) {
+                guard let e = NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                 windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                                                 pressure: type == .leftMouseUp ? 0 : 1) else { return }
+                NSApp.postEvent(e, atStart: false)
+            }
+            r["divider"] = await watch { n in
+                switch n {
+                case 0: post(.leftMouseDown); return true
+                case 1...40: p.x -= 4; post(.leftMouseDragged); return true
+                default: post(.leftMouseUp); return false
+                }
+            }
+        }
+        // The window's edge, 6 pt a frame for 30 frames, then back.
+        let frame = window.frame
+        r["window_edge"] = await watch { n in
+            guard n < 60 else { window.setFrame(frame, display: true); return false }
+            var f = window.frame
+            f.size.width += n < 30 ? -6 : 6
+            window.setFrame(f, display: true)
+            return true
+        }
+        store.look.layout = original
+        return r
     }
 
     /// Hold ↓ then ↑ (a key-repeat event each frame, through the window, as a held key sends
