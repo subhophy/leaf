@@ -150,7 +150,9 @@ struct LeafCommands: Commands {
             LayoutItems(store: store, look: look)
             Divider()
             Toggle("Focus Mode", isOn: $focus).keyboardShortcut("f", modifiers: [.command, .shift])
-            Divider()
+            // No divider after the last item: the system separates command groups itself (here
+            // from Show/Hide Sidebar and Enter Full Screen), and its own separator and a trailing
+            // one were only sometimes merged into one line.
         }
         // Edit ▸ Find, wired explicitly to the text view's find bar (NSTextFinder). SwiftUI
         // doesn't reliably add these items itself, and without a menu item ⌘F does nothing.
