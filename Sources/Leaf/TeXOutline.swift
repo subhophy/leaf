@@ -49,7 +49,10 @@ struct OutlineItem: Identifiable, Hashable, Sendable {
     var tag: (short: String, full: String)? {
         switch kind {
         case .heading: return nil
-        case .theorem(let name): return (TeXOutline.abbreviations[name] ?? String(name.prefix(4)), name)
+        case .theorem(let name):
+            // By what it prints, however the preamble capitalises it: "definition" is a Def.
+            let printed = name.prefix(1).uppercased() + name.dropFirst()
+            return (TeXOutline.abbreviations[printed] ?? String(printed.prefix(3)), printed)
         case .equation: return ("Eq", "Equation")
         case .figure: return ("Fig", "Figure")
         case .table: return ("Tab", "Table")
@@ -61,19 +64,38 @@ enum TeXOutline {
     /// The outline of `main` (a path inside `root`) and of every file it reads in, in reading
     /// order. `open` is one file's text as the editor has it, newer than the disk's.
     static func items(root: URL, main: String, open: (path: String, text: String)?) -> [OutlineItem] {
-        var parser = Parser(root: root, open: open)
-        parser.read(main)
-        return parser.finish()
+        parse(main, root: root, open: open).finish()
     }
 
     /// The labels of one file read on its own (no files it reads in), each with the item it is
     /// on: its display, theorem or float, else the heading before it.
     static func labels(in text: String, file: String) -> [(key: String, on: OutlineItem?)] {
-        var parser = Parser(root: nil, open: (file, text))
-        parser.read(file)
+        let parser = parse(file, root: nil, open: (file, text))
         let items = parser.finish()
         return parser.labels.map { ($0.key, $0.item.map { items[$0] }) }
     }
+
+    /// Read `main`: what comes after `\begin{document}`, or all of it if it has none (a chapter).
+    private static func parse(_ main: String, root: URL?, open: (path: String, text: String)?) -> Parser {
+        var parser = Parser(root: root, open: open, inBody: false)
+        parser.read(main)
+        if !parser.inBody {
+            parser = Parser(root: root, open: open, inBody: true)
+            parser.read(main)
+        }
+        return parser
+    }
+
+    /// Commands that define a macro or environment, and how many brace groups follow the name and
+    /// any `[…]` (0: `\def`'s parameter text, then its body). What they define is not the document.
+    static let definers: [String: Int] = [
+        "def": 0, "gdef": 0, "edef": 0, "xdef": 0,
+        "newcommand": 1, "renewcommand": 1, "providecommand": 1, "DeclareRobustCommand": 1, "DeclareMathOperator": 1,
+        "newenvironment": 2, "renewenvironment": 2,
+        "NewDocumentCommand": 2, "RenewDocumentCommand": 2, "ProvideDocumentCommand": 2, "DeclareDocumentCommand": 2,
+        "NewDocumentEnvironment": 3, "RenewDocumentEnvironment": 3, "ProvideDocumentEnvironment": 3,
+        "DeclareDocumentEnvironment": 3,
+    ]
 
     /// Sectioning commands by rank; a beamer frame ranks below them all.
     static let headings = ["part": 0, "chapter": 1, "section": 2, "subsection": 3, "subsubsection": 4]
@@ -173,9 +195,13 @@ private struct Parser {
     /// Theorem-like environments declared so far, with the names they print.
     private var theorems: [String: String] = [:]
 
-    init(root: URL?, open: (path: String, text: String)?) {
+    /// Past `\begin{document}`: only the body has an outline (the preamble declares).
+    var inBody: Bool
+
+    init(root: URL?, open: (path: String, text: String)?, inBody: Bool) {
         self.root = root
         self.open = open
+        self.inBody = inBody
     }
 
     mutating func read(_ path: String) {
@@ -312,6 +338,11 @@ private struct File {
 
     /// Handle one command; false at `\end{document}`, where TeX stops reading.
     private mutating func command(_ name: String, at start: Int, into p: inout Parser) -> Bool {
+        if let groups = TeXOutline.definers[name] {
+            skipDefinition(groups)
+            return true
+        }
+        if !p.inBody, TeXOutline.headings[name] != nil || ["label", "caption", "frametitle"].contains(name) { return true }
         if let rank = TeXOutline.headings[name] {
             _ = optional()
             guard let title = group() else { return true }
@@ -398,7 +429,9 @@ private struct File {
     private mutating func begin(_ env: String, at start: Int, into p: inout Parser) {
         let base = env.hasSuffix("*") ? String(env.dropLast()) : env
         if TeXOutline.verbatim.contains(base) { return skip(to: "\\end{\(env)}") }
+        if env == "document" { p.inBody = true }
         var made: [Int] = []
+        guard p.inBody else { return stack.append((env, made, i)) }
         let nest = nesting(p)
         if let name = p.theoremName(env) {
             let title = optional().map(TeXOutline.plain) ?? ""
@@ -421,6 +454,24 @@ private struct File {
         while a > body, !(text[a - 1] == 92 && a >= 2 && text[a - 2] == 92) { a -= 1 }
         while b + 1 < text.count, !(text[b] == 92 && (text[b + 1] == 92 || string(b, min(b + 5, text.count)) == "\\end{")) { b += 1 }
         return TeXOutline.plain(string(a, b).replacingOccurrences(of: "&", with: " "))
+    }
+
+    /// Past a definition: the name being defined (`\foo`, `{\foo}` or `{name}`), then `\def`'s
+    /// parameter text and body, or the `[…]` and `groups` brace groups that follow.
+    private mutating func skipDefinition(_ groups: Int) {
+        if peek() == 123 {
+            _ = enclosed(123, 125)
+        } else if i < text.count, text[i] == 92 {
+            i += 1
+            if i < text.count, isLetter(text[i]) { while i < text.count, isLetter(text[i]) { i += 1 } } else { i += 1 }
+        }
+        if groups == 0 {
+            while i < text.count, text[i] != 123, text[i] != 10 { i += 1 }
+            _ = group()
+            return
+        }
+        while optional() != nil {}
+        for _ in 0..<groups { _ = group() }
     }
 
     private func isEquation(_ env: String) -> Bool {
