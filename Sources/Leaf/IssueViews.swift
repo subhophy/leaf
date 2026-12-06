@@ -152,8 +152,8 @@ private struct IssueRow: View {
 
 // MARK: - The card
 
-/// An issue in full, beside its place in the text: TeX's message and the exact place, then Apple
-/// Intelligence's explanation and suggested fix when it is available, and TeX's own help, folded.
+/// An issue in full, beside its place in the text: TeX's message and the exact place, a fix that
+/// is known to work when one is found (`IssueAdvisor`), and TeX's own help, folded.
 struct IssueCard: View {
     let issue: CompileIssue
     let line: IssueLine?
@@ -162,7 +162,6 @@ struct IssueCard: View {
     let close: () -> Void
 
     private var state: IssueAdvisor.State? { line.flatMap { advisor.state(issue, $0) } }
-    private var advice: IssueAdvisor.Advice? { if case .done(let a) = state { return a }; return nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -173,14 +172,24 @@ struct IssueCard: View {
                 }
                 Text(issue.place).font(.caption).foregroundStyle(.secondary)
             }
-            if let advice {
-                Text("\(Image(systemName: "apple.intelligence")) \(advice.explanation)")
-                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                if let fix = advice.fixedLine, let line { FixPreview(old: line.text, new: fix) }
+            if case .found(let fixes, let byModel) = state, let line {
+                if byModel, let fix = fixes.first {
+                    FixPreview(old: line.text(at: fix.number) ?? "", new: fix.line)
+                    Text("\(Image(systemName: "apple.intelligence")) Apple Intelligence; typesets without this error")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    HStack(spacing: 6) {
+                        Text("Did you mean")
+                        ForEach(fixes, id: \.line) { fix in
+                            Button(fix.label) { apply(fix) }.font(.body.monospaced())
+                                .keyboardShortcut(fixes.count == 1 ? .defaultAction : nil)
+                        }
+                    }
+                }
             } else if state == .working {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.small)
-                    Text("Apple Intelligence is looking at it…").foregroundStyle(.secondary)
+                    Text("Looking for a fix…").foregroundStyle(.secondary)
                 }
                 .font(.callout)
             }
@@ -196,8 +205,8 @@ struct IssueCard: View {
             HStack {
                 Spacer()
                 Button("Show Log", action: showLog)
-                if let fix = advice?.fixedLine, let line {
-                    Button("Apply Fix") { line.replace(fix); close() }.keyboardShortcut(.defaultAction)
+                if case .found(let fixes, true) = state, let fix = fixes.first {
+                    Button("Apply Fix") { apply(fix) }.keyboardShortcut(.defaultAction)
                 }
             }
         }
@@ -206,8 +215,12 @@ struct IssueCard: View {
         // Opened by a click or ⌘', it is read rather than typed into. With keyboard navigation on,
         // its window gives the first control focus as it opens, and the ring would flash there.
         .focusEffectDisabled()
-        // Layout issues come from line breaking, which the source line alone doesn't show.
-        .task { if issue.severity != .layout, let line { advisor.advise(issue, line: line) } }
+        .task { if let line { advisor.advise(issue, line: line) } }
+    }
+
+    private func apply(_ fix: IssueFix) {
+        line?.replace(fix.number, fix.line)
+        close()
     }
 }
 
