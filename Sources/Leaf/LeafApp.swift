@@ -88,6 +88,7 @@ struct LeafCommands: Commands {
         // The app's own way to open windows. Taken from here, not from a window, so that holding
         // on to it never keeps a closed window's project alive.
         let _ = Projects.useOpener(openWindow)
+        SidebarCommands()                                   // View ▸ Show/Hide Sidebar (⌃⌘S)
         CommandGroup(replacing: .newItem) {
             Button("New Project…") { ProjectStore.newProject(from: store) }.keyboardShortcut("n")
             Button("New File…") { store?.newFile() }.keyboardShortcut("n", modifiers: [.command, .option])
@@ -123,6 +124,7 @@ struct LeafCommands: Commands {
             Divider()
             AidToggles(prefs: look)
             Divider()
+            AppearanceItems(look: look)
             Button("Toggle Light/Dark Editor") {
                 look.theme = look.theme == .dark ? .light : .dark
             }
@@ -137,6 +139,9 @@ struct LeafCommands: Commands {
                 .disabled(store?.pdfURL == nil)
             Button("Fit PDF to Width", systemImage: PDFActions.fitSymbol) { store?.shownPDF.fitToWidth() }
                 .keyboardShortcut("0", modifiers: [.command, .option])
+                .disabled(store?.pdfURL == nil)
+            Button("Go to Page…") { store?.shownPDF.askForPage() }
+                .keyboardShortcut("g", modifiers: [.command, .option])
                 .disabled(store?.pdfURL == nil)
             Button("Present PDF", systemImage: PDFActions.presentSymbol) { store?.presentPDF() }
                 .keyboardShortcut("p", modifiers: [.command, .option])

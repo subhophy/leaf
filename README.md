@@ -152,6 +152,8 @@ downloaded, whatever Overleaf holds at that path.
 | ⌘B · ⇧⌘L | Typeset · show the LaTeX log |
 | ⌘' · ⇧⌘' | Next · previous error or warning |
 | ⇧⌘E · ⌥⌘+ ⌥⌘− ⌥⌘0 | Export the PDF · zoom the PDF in, out, to the width |
+| ⌥⌘G | Go to a page of the PDF |
+| ⌃⌘S · ⇧⌘F | Show or hide the sidebar · Focus Mode |
 | ⌥⌘P | Present the PDF full screen: ← → turn pages, Esc ends |
 | ⌘‑click | Jump between source and PDF |
 | ⌘F · ⌘/ | Find & replace · comment lines |

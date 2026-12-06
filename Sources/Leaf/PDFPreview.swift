@@ -266,6 +266,27 @@ final class PDFControls: ObservableObject {
     func fitToWidth() { view?.fitToWidth() }
     func show(pageIndex: Int) { if let p = view?.document?.page(at: pageIndex) { view?.go(to: p) } }
 
+    /// View ▸ Go to Page…: asks for a page in a sheet on the PDF's window, as Preview does.
+    func askForPage() {
+        guard pageCount > 0, let window = view?.window else { return }
+        let alert = NSAlert()
+        alert.messageText = "Go to Page"
+        alert.informativeText = "Page \(page) of \(pageCount)"
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 120, height: 24))
+        field.stringValue = "\(page)"
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Go")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        alert.beginSheetModal(for: window) { [weak self] response in
+            MainActor.assumeIsolated {
+                guard let self, response == .alertFirstButtonReturn,
+                      let n = Int(field.stringValue.trimmingCharacters(in: .whitespaces)) else { return }
+                self.show(pageIndex: min(max(n, 1), self.pageCount) - 1)
+            }
+        }
+    }
+
     /// Publishes only a real change, so scrolling within a page redraws nothing in the title bar.
     private func refresh() {
         let doc = view?.document

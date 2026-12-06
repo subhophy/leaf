@@ -211,6 +211,22 @@ struct LayoutItems: View {
     }
 }
 
+/// View ▸ Appearance: the title bar's palette menu (Theme, Colors, Background, Font) for the
+/// front window, so that it is there in Focus Mode too.
+struct AppearanceItems: View {
+    @ObservedObject var look: LookPrefs
+
+    var body: some View {
+        let settings = LookSettings(prefs: look)
+        Menu("Appearance") {
+            ThemePicker(settings: settings)
+            ColorsPicker(settings: settings)
+            BackgroundPicker(settings: settings)
+            FontPicker(settings: settings)
+        }
+    }
+}
+
 /// The switcher in the middle of the title bar: Editor Only, Editor and PDF, PDF Only, as a
 /// segmented capsule with the window's view on a pill; every glyph has `TitlebarInk`'s colour.
 /// (Separate Windows, in the View menu, selects none of them.)
