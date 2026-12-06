@@ -1,12 +1,5 @@
 import Foundation
 
-struct CompileIssue: Identifiable, Hashable {
-    let id = UUID()
-    let file: String
-    let line: Int
-    let message: String
-}
-
 enum TeXEngine: String, CaseIterable, Identifiable {
     case pdflatex, xelatex, lualatex
     var id: String { rawValue }
@@ -67,45 +60,44 @@ enum Compiler {
             // relative paths such as \bibliography{../references} resolve as on Overleaf.
             "-e", "$bibtex_fudge=0",
             relMain,
-        ], cwd: root)
+        ], cwd: root, env: TeXLog.environment)
 
         let pdf = Self.pdf(for: main, in: root)
-        let logURL = outDir.appendingPathComponent(main.deletingPathExtension().lastPathComponent + ".log")
-        let log = (try? String(contentsOf: logURL, encoding: .utf8))
-            ?? (try? String(contentsOf: logURL, encoding: .isoLatin1))
-            ?? result.combined
-
-        let pdfExists = FileManager.default.fileExists(atPath: pdf.path)
-        var issues = parseIssues(log)
+        let build = outDir.appendingPathComponent(main.deletingPathExtension().lastPathComponent)
+        let log = read(build.appendingPathExtension("log")) ?? result.combined
+        var issues = TeXLog.issues(in: log)
+            + (read(build.appendingPathExtension("blg")).map(TeXLog.bibliographyIssues) ?? [])
         // TeX looks in the project folder before the build folder, so a leftover <main>.bbl
         // next to the .tex silently replaces the bibliography Leaf just built.
         let strayBbl = main.deletingPathExtension().appendingPathExtension("bbl")
         if FileManager.default.fileExists(atPath: strayBbl.path) {
-            issues.insert(CompileIssue(file: strayBbl.path(inside: root) ?? strayBbl.lastPathComponent, line: 0,
-                                       message: "An old \(strayBbl.lastPathComponent) next to your .tex overrides "
-                                              + "the bibliography Leaf builds. Rename or delete it to see your references."),
-                          at: 0)
+            issues.append(CompileIssue(severity: .warning, file: strayBbl.path(inside: root) ?? strayBbl.lastPathComponent,
+                                       line: 0, message: "An old \(strayBbl.lastPathComponent) next to your .tex overrides "
+                                           + "the bibliography Leaf builds. Rename or delete it to see your references"))
         }
-        return Output(pdf: pdfExists ? pdf : nil,
-                      issues: issues,
+        issues = locate(issues, root: root, main: relMain)
+        return Output(pdf: FileManager.default.fileExists(atPath: pdf.path) ? pdf : nil,
+                      issues: CompileIssue.Severity.allCases.flatMap { s in issues.filter { $0.severity == s } },
                       log: result.ok ? log : result.combined + "\n\n" + log,
                       succeeded: result.ok)
     }
 
-    /// Parse `-file-line-error` style messages: `./chapter1.tex:42: Undefined control sequence.`
-    static func parseIssues(_ log: String) -> [CompileIssue] {
-        let re = try! NSRegularExpression(pattern: #"^(.+?\.(?:tex|sty|cls|bib)):(\d+): (.+)$"#,
-                                          options: [.anchorsMatchLines])
-        let ns = log as NSString
-        var seen = Set<String>()
-        return re.matches(in: log, range: NSRange(location: 0, length: ns.length)).compactMap { m in
-            let file = ns.substring(with: m.range(at: 1))
-            let line = Int(ns.substring(with: m.range(at: 2))) ?? 0
-            let msg = ns.substring(with: m.range(at: 3))
-            let key = "\(file):\(line):\(msg)"
-            guard seen.insert(key).inserted else { return nil }
-            return CompileIssue(file: file.hasPrefix("./") ? String(file.dropFirst(2)) : file,
-                                line: line, message: msg)
+    private static func read(_ url: URL) -> String? {
+        (try? String(contentsOf: url, encoding: .utf8)) ?? (try? String(contentsOf: url, encoding: .isoLatin1))
+    }
+
+    /// Pin each issue to the characters it is about, in its file as it is now. A path TeX printed
+    /// in full that lies in the project becomes relative to it; a runaway argument with no open
+    /// file ran to the end of the main one.
+    private static func locate(_ issues: [CompileIssue], root: URL, main: String) -> [CompileIssue] {
+        var texts: [String: String] = [:]
+        return issues.map { issue in
+            var issue = issue
+            if issue.file.hasPrefix("/"), let rel = URL(fileURLWithPath: issue.file).path(inside: root) { issue.file = rel }
+            if issue.file.isEmpty, issue.runaway != nil { issue.file = main }
+            guard !issue.file.isEmpty, !issue.file.hasPrefix("/") else { return issue }
+            if texts[issue.file] == nil { texts[issue.file] = read(root.appendingPathComponent(issue.file)) }
+            return texts[issue.file].map { TeXLog.locate(issue, in: $0) } ?? issue
         }
     }
 }

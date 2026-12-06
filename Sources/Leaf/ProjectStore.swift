@@ -28,6 +28,10 @@ final class ProjectStore: ObservableObject {
     @Published private(set) var pdfRevision = 0
     @Published private(set) var isCompiling = false
     @Published private(set) var issues: [CompileIssue] = []
+    /// An issue for the editor to go to, with its card (see `reveal`).
+    @Published var shownIssue: CompileIssue?
+    /// The last issue revealed, where Next Issue goes on from.
+    private var revealedIssue: String?
     @Published private(set) var log = ""
     @Published var showLog = false
     @Published private(set) var pdfHighlight: SyncTeXTarget?
@@ -708,12 +712,30 @@ final class ProjectStore: ObservableObject {
         }
     }
 
+    /// The last typeset's issues in `file`.
+    func issues(in file: URL?) -> [CompileIssue] {
+        guard let rel = file.flatMap(relativePath) else { return [] }
+        return issues.filter { $0.file == rel }
+    }
+
+    /// Open the issue's file at its exact place, with its card. One that names a file but no line
+    /// shows the file in Finder; one in no file of the project, the log.
     func reveal(_ issue: CompileIssue) {
-        guard let root else { return }
+        guard let root, !issue.file.isEmpty, !issue.file.hasPrefix("/") else { showLog = true; return }
         let url = root.appendingPathComponent(issue.file)
         guard issue.line > 0 else { NSWorkspace.shared.activateFileViewerSelecting([url]); return }
         if url != selection { select(url) }
-        jumpToLine = issue.line
+        revealedIssue = issue.id
+        shownIssue = issue
+    }
+
+    /// Typeset ▸ Next Issue (`step` 1) and Previous Issue (-1): the issues that have a place in
+    /// the project, in the list's order, round and round.
+    func revealIssue(step: Int) {
+        let placed = issues.filter { $0.line > 0 && !$0.file.isEmpty && !$0.file.hasPrefix("/") }
+        guard !placed.isEmpty else { return NSSound.beep() }
+        let i = placed.firstIndex { $0.id == revealedIssue }
+        reveal(placed[i.map { ($0 + step + placed.count) % placed.count } ?? (step > 0 ? 0 : placed.count - 1)])
     }
 }
 

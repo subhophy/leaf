@@ -47,19 +47,19 @@ struct ContentView: View {
             // Both panes always exist; the layout only hides one (see `SplitPane`), so switching
             // keeps the caret, scroll and undo in the editor and the page and zoom in the PDF.
             SplitPane(showLeft: layout.showsEditor, showRight: layout.showsPDF) {
-                VStack(spacing: 0) {
-                    EditorView(text: store.text, revision: store.textRevision, document: store.selection,
-                               onEdit: store.edited,
-                               jumpToLine: $store.jumpToLine,
-                               palette: look.palette,
-                               font: settings.prefs.font,
-                               fontSize: CGFloat(settings.prefs.fontSize),
-                               margin: CGFloat(settings.prefs.margin),
-                               aids: settings.prefs.aids,
-                               translucent: look.isClear,
-                               onCommandClick: { store.forwardSearch(line: $0) })
-                    if !store.issues.isEmpty { IssuesBar() }
-                }
+                EditorView(text: store.text, revision: store.textRevision, document: store.selection,
+                           onEdit: store.edited,
+                           jumpToLine: $store.jumpToLine,
+                           palette: look.palette,
+                           font: settings.prefs.font,
+                           fontSize: CGFloat(settings.prefs.fontSize),
+                           margin: CGFloat(settings.prefs.margin),
+                           aids: settings.prefs.aids,
+                           translucent: look.isClear,
+                           onCommandClick: { store.forwardSearch(line: $0) },
+                           issues: store.issues(in: store.selection),
+                           shownIssue: $store.shownIssue,
+                           showLog: { store.showLog = true })
                 // Run under the title bar, as macOS 26 windows do: the text scrolls beneath it (the
                 // scroll view makes room for it at the top, so nothing starts hidden), dimmed there
                 // so the title and controls stay clear.
@@ -327,6 +327,7 @@ struct WindowTitlebarControls: View {
             }
         }
         TitlebarDivider()
+        IssuesButton()
         Button { store.compile() } label: {
             HStack(spacing: 6) {
                 // Same size typesetting or not, so nothing beside it shifts.
@@ -478,37 +479,7 @@ struct FileSidebar: View {
     }
 }
 
-// MARK: - Compile issues
-
-struct IssuesBar: View {
-    @EnvironmentObject var store: ProjectStore
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Divider()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 2) {
-                    ForEach(store.issues) { issue in
-                        Button { store.reveal(issue) } label: {
-                            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red)
-                                Text("\(issue.file):\(issue.line)").monospaced().foregroundStyle(.secondary)
-                                Text(issue.message).lineLimit(1)
-                                Spacer()
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(10)
-                .font(.callout)
-            }
-            .frame(maxHeight: 120)
-        }
-        .background(.bar)
-    }
-}
+// MARK: - Log
 
 struct LogView: View {
     let log: String

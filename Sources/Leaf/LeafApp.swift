@@ -173,6 +173,10 @@ struct LeafCommands: Commands {
             Button("Typeset") { store?.compile() }.keyboardShortcut("b").disabled(store?.root == nil)
             Button("Show Log") { store?.showLog = true }.keyboardShortcut("l", modifiers: [.command, .shift])
                 .disabled(store?.root == nil)
+            Button("Next Issue") { store?.revealIssue(step: 1) }.keyboardShortcut("'")
+                .disabled(store?.issues.isEmpty != false)
+            Button("Previous Issue") { store?.revealIssue(step: -1) }.keyboardShortcut("'", modifiers: [.command, .shift])
+                .disabled(store?.issues.isEmpty != false)
             Divider()
             Button("Sync Now") { if let store { Task { await store.sync.sync() } } }
                 .keyboardShortcut("s", modifiers: [.command, .shift])
