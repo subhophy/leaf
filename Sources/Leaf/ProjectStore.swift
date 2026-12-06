@@ -520,6 +520,37 @@ final class ProjectStore: ObservableObject {
         }
     }
 
+    /// The fixes, of `fixes`, after each of which the project typesets without `issue` and without
+    /// any error it didn't have. Each is tried at once on a copy of the project (which APFS
+    /// clones, costing little room or time) with one quick pass of TeX; nothing here changes.
+    func confirmed(_ fixes: [IssueFix], for issue: CompileIssue) async -> [IssueFix] {
+        guard !fixes.isEmpty, let root, let main = mainFile, let rel = main.path(inside: root) else { return [] }
+        saveNow()
+        let before = Set(issues.filter { $0.severity == .error }.map(\.id)), engine = engine
+        let good = await withTaskGroup(of: Int?.self) { group in
+            for (k, fix) in fixes.enumerated() {
+                group.addTask {
+                    let fm = FileManager.default
+                    let copy = fm.temporaryDirectory.appendingPathComponent("leaf-fix-" + UUID().uuidString)
+                    defer { try? fm.removeItem(at: copy) }
+                    let file = copy.appendingPathComponent(issue.file)
+                    guard (try? fm.copyItem(at: root, to: copy)) != nil,
+                          var lines = (try? String(contentsOf: file, encoding: .utf8))?.components(separatedBy: "\n"),
+                          lines.indices.contains(fix.number - 1) else { return nil }
+                    lines[fix.number - 1] = fix.line
+                    guard (try? lines.joined(separator: "\n").write(to: file, atomically: true, encoding: .utf8)) != nil
+                    else { return nil }
+                    let after = await Compiler.errors(main: copy.appendingPathComponent(rel), root: copy, engine: engine)
+                    return after.allSatisfy { $0.id != issue.id && before.contains($0.id) } ? k : nil
+                }
+            }
+            var good = Set<Int>()
+            for await k in group { if let k { good.insert(k) } }
+            return good
+        }
+        return fixes.indices.filter(good.contains).map { fixes[$0] }
+    }
+
     /// The PDF of the last typeset, if there is one.
     var typesetPDF: URL? {
         guard let root, let mainFile else { return nil }

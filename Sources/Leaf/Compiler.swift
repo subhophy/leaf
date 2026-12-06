@@ -82,6 +82,18 @@ enum Compiler {
                       succeeded: result.ok)
     }
 
+    /// The errors of one quick pass of TeX over `main`, writing no PDF, with what the last
+    /// typeset left in the build folder (cross-references, the bibliography).
+    static func errors(main: URL, root: URL, engine: TeXEngine) async -> [CompileIssue] {
+        let rel = main.path(inside: root) ?? main.path
+        _ = await Shell.run(engine.rawValue, [engine == .xelatex ? "-no-pdf" : "-draftmode", "-interaction=nonstopmode",
+                                              "-file-line-error", "-output-directory=\(buildDirName)", rel],
+                            cwd: root, env: TeXLog.environment)
+        let log = read(root.appendingPathComponent(buildDirName)
+            .appendingPathComponent(main.deletingPathExtension().lastPathComponent + ".log")) ?? ""
+        return locate(TeXLog.issues(in: log).filter { $0.severity == .error }, root: root, main: rel)
+    }
+
     private static func read(_ url: URL) -> String? {
         (try? String(contentsOf: url, encoding: .utf8)) ?? (try? String(contentsOf: url, encoding: .isoLatin1))
     }

@@ -152,27 +152,35 @@ private struct IssueRow: View {
 
 // MARK: - The card
 
-/// An issue's line as the editor has it, and a way to replace it (one undoable edit).
+/// An issue's file as the editor has it, where its line is now, and a way to replace a line
+/// (one undoable edit).
 struct IssueLine {
-    let text: String
-    let replace: (String) -> Void
+    let number: Int
+    let lines: [String]
+    let replace: (IssueFix) -> Void
 }
 
-/// An issue in full, beside its place in the text: TeX's message and the exact place, the right
-/// name for a misspelt one (`NameFixes`), and TeX's own help, folded.
+/// An issue in full, beside its place in the text: TeX's message and the exact place, fixes for
+/// it, and TeX's own help, folded. A misspelt name gets the right one at once (`NameFixes`); a
+/// missing or extra `$`, `{` or `}` gets the edits (`DelimiterFixes`) that TeX, run on a copy of
+/// the project, confirms.
 struct IssueCard: View {
     let issue: CompileIssue
     let line: IssueLine?
     let names: ProjectNames?
+    /// The fixes, of those given, that a copy of the project typesets without the issue.
+    let confirm: ([IssueFix], CompileIssue) async -> [IssueFix]
     let showLog: () -> Void
     let close: () -> Void
+    @State private var confirmed: [IssueFix]?
 
-    private var fixes: [IssueFix] {
+    private var nameFixes: [IssueFix] {
         guard let line, let names else { return [] }
-        return NameFixes.fixes(for: issue, line: line.text, names: names)
+        return NameFixes.fixes(for: issue, lines: line.lines, number: line.number, names: names)
     }
 
     var body: some View {
+        let fixes = nameFixes.isEmpty ? confirmed ?? [] : nameFixes
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -182,14 +190,22 @@ struct IssueCard: View {
                 Text(issue.place).font(.caption).foregroundStyle(.secondary)
             }
             if !fixes.isEmpty {
-                HStack(spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text("Did you mean")
-                    ForEach(fixes, id: \.line) { fix in
-                        Button(fix.label) { line?.replace(fix.line); close() }
-                            .font(.body.monospaced())
-                            .keyboardShortcut(fixes.count == 1 ? .defaultAction : nil)
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(fixes, id: \.line) { fix in
+                            Button(fix.label) { line?.replace(fix); close() }
+                                .font(.body.monospaced())
+                                .keyboardShortcut(fix == fixes.first ? .defaultAction : nil)
+                        }
                     }
                 }
+            } else if nameFixes.isEmpty, confirmed == nil, issue.severity == .error, line != nil {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text("Checking for a fix…").foregroundStyle(.secondary)
+                }
+                .font(.callout)
             }
             // TeX's help is written for its interactive prompt, so it stays folded away.
             if !issue.help.isEmpty {
@@ -210,5 +226,10 @@ struct IssueCard: View {
         // Opened by a click or ⌘', it is read rather than typed into. With keyboard navigation on,
         // its window gives the first control focus as it opens, and the ring would flash there.
         .focusEffectDisabled()
+        .task {
+            guard nameFixes.isEmpty, issue.severity == .error, let line else { return }
+            confirmed = Array(await confirm(DelimiterFixes.candidates(for: issue, lines: line.lines, number: line.number), issue)
+                .prefix(3))
+        }
     }
 }
