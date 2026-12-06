@@ -61,6 +61,11 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         let host = Host(rootView: AnyView(EmptyView()))
         private var placement: TitlebarPlacement { host.placement }
         private let observers = Observers()
+        /// The title and the views that carry it, up to the title bar: when any of them moves
+        /// (the sidebar comes or goes, the toolbar is laid out again), so does the title, and what
+        /// follows it (see `follow`).
+        private var titleChain: [NSView] = []
+        private let titleObservers = Observers()
         private var monitor: Any?
         /// The control last clicked (its area; see `Host.cell(at:)`), nil after a click elsewhere.
         private var pressed: CGRect?
@@ -120,6 +125,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             watch?.invalidate()
             watch = nil
             observers.removeAll()
+            follow(nil, in: self)
             if let monitor { NSEvent.removeMonitor(monitor) }
             monitor = nil
         }
@@ -216,6 +222,19 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             return (title, t)
         }
 
+        /// Watches `title` and the views up to `parent` that carry it, to follow it wherever it moves.
+        private func follow(_ title: NSView?, in parent: NSView) {
+            var chain: [NSView] = [], v = title
+            while let view = v, view !== parent { chain.append(view); v = view.superview }
+            guard chain != titleChain else { return }
+            titleChain = chain
+            titleObservers.removeAll()
+            for v in chain {
+                v.postsFrameChangedNotifications = true
+                titleObservers.observe(NSView.frameDidChangeNotification, object: v) { [weak self] _ in self?.place() }
+            }
+        }
+
         /// Where the centrepiece goes from `x`, its centred place: as near it as there is room
         /// for, after the title and what follows it, before the trailing controls (which win).
         private func clear(_ x: CGFloat, width: CGFloat, in parent: NSView) -> CGFloat {
@@ -250,7 +269,9 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             if parent !== self {
                 r = parent.convert(convert(mine, to: nil), from: nil)
                 r.origin.y = parent.bounds.midY - size.height / 2       // centred in the bar itself
-                if placement == .afterTitle, let text = titleText(in: parent) {
+                let text = placement == .afterTitle ? titleText(in: parent) : nil
+                if placement == .afterTitle { follow(text?.field, in: parent) }
+                if let text {
                     let title = text.field, t = text.rect
                     r.origin.x = t.maxX + TitlebarStrip<EmptyView>.spacing / 2
                     r.origin.y = t.midY - size.height / 2
