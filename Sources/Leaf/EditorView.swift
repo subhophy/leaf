@@ -177,7 +177,7 @@ final class LeafTextView: NSTextView {
         let minY = -scroll.contentInsets.top
         let maxY = max(minY, frame.height - clip.bounds.height + scroll.contentInsets.bottom)
         let y = line.minY + textContainerOrigin.y + min(max(p.offset, 0), line.height) - scroll.contentInsets.top
-        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: min(max(y, minY), maxY)))
+        clip.scroll(to: onPixels(NSPoint(x: clip.bounds.minX, y: min(max(y, minY), maxY)), in: clip))
         scroll.reflectScrolledClipView(clip)
         kept = (p, clip.bounds.minY)
     }
@@ -671,8 +671,14 @@ final class LeafTextView: NSTextView {
         let clip = sv.contentView
         var b = clip.bounds
         b.origin.y += dy
-        clip.scroll(to: clip.constrainBoundsRect(b).origin)
+        clip.scroll(to: onPixels(clip.constrainBoundsRect(b).origin, in: clip))
         sv.reflectScrolledClipView(clip)
+    }
+
+    /// A scroll position on the pixel grid, where the system's own scrolling leaves the text,
+    /// so the rows (whole points high, see `Folds`) stay on it too.
+    private func onPixels(_ origin: NSPoint, in clip: NSClipView) -> NSPoint {
+        clip.backingAlignedRect(NSRect(origin: origin, size: clip.bounds.size), options: .alignAllEdgesNearest).origin
     }
 
     override func mouseDown(with event: NSEvent) {

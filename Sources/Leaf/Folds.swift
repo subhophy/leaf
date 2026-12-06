@@ -69,15 +69,21 @@ final class Folds: NSObject, NSLayoutManagerDelegate {
         return range.length
     }
 
-    /// A folded line's row has no height, so the rows after it close up.
+    /// Every row is a whole number of points high, so rows start and end on the pixel grid.
+    /// The font's line height times the line spacing is fractional (JetBrains Mono at 14 pt:
+    /// 23.1 pt), which put a selection's top and bottom edges partway through a pixel; the
+    /// redraw when the selection went away was clipped at that same edge, so a faint line of it
+    /// stayed behind. A folded line's row has no height, so the rows after it close up.
     func layoutManager(_ lm: NSLayoutManager, shouldSetLineFragmentRect rect: UnsafeMutablePointer<NSRect>,
                        lineFragmentUsedRect used: UnsafeMutablePointer<NSRect>,
                        baselineOffset: UnsafeMutablePointer<CGFloat>,
                        in container: NSTextContainer, forGlyphRange range: NSRange) -> Bool {
-        guard !ranges.isEmpty, hides(lm.characterIndexForGlyph(at: range.location)) else { return false }
-        rect.pointee.size.height = 0
-        used.pointee.size.height = 0
-        baselineOffset.pointee = 0
+        let folded = !ranges.isEmpty && hides(lm.characterIndexForGlyph(at: range.location))
+        let height = folded ? 0 : rect.pointee.height.rounded()
+        guard height != rect.pointee.height else { return false }
+        rect.pointee.size.height = height
+        used.pointee.size.height = min(used.pointee.height, height)
+        baselineOffset.pointee = min(baselineOffset.pointee, height)
         return true
     }
 }
