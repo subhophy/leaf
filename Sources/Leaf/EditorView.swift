@@ -187,6 +187,7 @@ final class LeafTextView: NSTextView {
     func textChanged(_ edited: NSRange, delta: Int) {
         kept = nil
         lineStarts = nil
+        if !issueMarks.isEmpty { issueMarks = issueMarks.map { $0.moved(by: edited, delta: delta) } }
         blocks = nil
         headings = nil
         // Not while the text storage is processing the edit: the layout manager hasn't taken it yet.
@@ -315,7 +316,7 @@ final class LeafTextView: NSTextView {
     }
 
     /// The whole row (line fragment) of a character, in this view.
-    private func row(of char: Int) -> NSRect {
+    func row(of char: Int) -> NSRect {
         guard let lm = layoutManager else { return .zero }
         let o = textContainerOrigin
         return lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: char), effectiveRange: nil).offsetBy(dx: o.x, dy: o.y)
@@ -333,6 +334,7 @@ final class LeafTextView: NSTextView {
     /// Behind the text: a placeholder after each fold's first line, and the rules above sections.
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
+        drawIssueUnderlines(in: rect)
         for f in folds.ranges {
             guard let r = placeholder(for: f), r.intersects(rect) else { continue }
             foldColor.withAlphaComponent(0.16).setFill()
@@ -373,6 +375,7 @@ final class LeafTextView: NSTextView {
             }
         }
         drawChevrons(in: rect, target: target)
+        drawIssueDots(in: rect)
         guard let color = lineNumberColor, let font, let lm = layoutManager,
               let chars = shownCharacters(in: rect) else { return }
         let starts = starts(), n = (string as NSString).length
@@ -401,6 +404,16 @@ final class LeafTextView: NSTextView {
                        withAttributes: attrs)
         }
     }
+
+    // MARK: Compile issues
+
+    /// The last typeset's issues in this file, at the characters each points at; drawn, followed
+    /// through edits and clicked in `IssueMarks.swift`.
+    var issueMarks: [IssueMark] = [] {
+        didSet { if issueMarks != oldValue { needsDisplay = true; marginView.needsDisplay = true } }
+    }
+    /// A click on an issue's underline or its dot in the margin.
+    var onIssueClick: ((IssueMark) -> Void)?
 
     // MARK: Folding
 
@@ -683,12 +696,16 @@ final class LeafTextView: NSTextView {
 
     override func mouseDown(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
+        if let mark = issueMark(inMarginAt: p) { return onIssueClick?(mark) ?? () }
         if let f = folds.ranges.first(where: { placeholder(for: $0)?.contains(p) == true })
             ?? (p.x < textContainerOrigin.x ? foldTarget(at: p) : nil) {
             return toggleFold(f)
         }
         guard event.modifierFlags.contains(.command), let onCommandClick else {
-            super.mouseDown(with: event); return
+            super.mouseDown(with: event)
+            // A plain click (not a drag) on an issue's underline opens its card.
+            if event.clickCount == 1, selectedRange().length == 0, let mark = issueMark(inTextAt: p) { onIssueClick?(mark) }
+            return
         }
         let idx = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
         let ns = string as NSString
@@ -718,6 +735,12 @@ struct EditorView: NSViewRepresentable {
     /// Leave the background to the view behind (a material) instead of painting the theme colour.
     var translucent = false
     var onCommandClick: (Int) -> Void
+    /// The last typeset's issues in this file, marked in the text.
+    var issues: [CompileIssue] = []
+    /// An issue to go to and open the card of; reset to nil once handled.
+    @Binding var shownIssue: CompileIssue?
+    /// The card for an issue, given its line in the editor and a way to close it.
+    var issueCard: (CompileIssue, IssueLine?, @escaping () -> Void) -> AnyView
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -803,7 +826,8 @@ struct EditorView: NSViewRepresentable {
         tv.guideColors = guides
         tv.sectionRuleColor = aids.contains(.sectionLines) ? palette.brace.withAlphaComponent(0.45) : nil
         let c = context.coordinator
-        if revision != c.revision || document != c.document {   // another file, or new text (a pull…)
+        let newText = revision != c.revision || document != c.document
+        if newText {   // another file, or new text (a pull…)
             let sameFile = document == c.document
             let place = sameFile ? tv.place() : nil
             let caret = tv.selectedRange()
@@ -826,6 +850,19 @@ struct EditorView: NSViewRepresentable {
             context.coordinator.select(line: line, in: tv)
             DispatchQueue.main.async { jumpToLine = nil }
         }
+        if newText || issues != c.issues {
+            c.issues = issues
+            tv.issueMarks = IssueMark.marks(for: issues, in: tv.string as NSString)
+        }
+        tv.onIssueClick = { [weak tv, weak c] mark in if let tv { c?.show(mark, in: tv) } }
+        if let issue = shownIssue {
+            if let mark = tv.issueMarks.first(where: { $0.issue.id == issue.id }) {
+                c.go(to: mark, in: tv)
+            } else {
+                c.select(line: issue.line, in: tv)
+            }
+            DispatchQueue.main.async { shownIssue = nil }
+        }
     }
 
     final class Coordinator: NSObject, NSTextViewDelegate, NSTextStorageDelegate {
@@ -835,6 +872,9 @@ struct EditorView: NSViewRepresentable {
         /// The store's text revision the view shows, and the file it belongs to.
         var revision = -1
         var document: URL?
+        /// The issues the marks were made from, and the open card.
+        var issues: [CompileIssue] = []
+        private var card: NSPopover?
         /// Characters edited since the last highlight, in current coordinates.
         private var pending: NSRange?
 
@@ -903,6 +943,58 @@ struct EditorView: NSViewRepresentable {
             highlighter.syntax = Syntax(document)
             highlighter.paragraphStyle = tv.defaultParagraphStyle ?? .default
             highlighter.highlight(storage)
+        }
+
+        /// Put the caret at an issue, show exactly where it is, and open its card.
+        func go(to mark: IssueMark, in tv: LeafTextView) {
+            tv.window?.makeFirstResponder(tv)
+            tv.setSelectedRange(NSRange(location: mark.range.location, length: 0))
+            tv.centre(mark.range)
+            if mark.range.length > 0 { tv.showFindIndicator(for: mark.range) }
+            show(mark, in: tv)
+        }
+
+        /// The issue's card, pointing at its first row of text.
+        func show(_ mark: IssueMark, in tv: LeafTextView) {
+            card?.close()
+            let popover = NSPopover()
+            popover.behavior = .transient
+            let host = NSHostingController(rootView: parent.issueCard(mark.issue, line(of: mark, in: tv)) { [weak popover] in
+                popover?.performClose(nil)
+            })
+            host.sizingOptions = .preferredContentSize
+            popover.contentViewController = host
+            popover.show(relativeTo: tv.anchor(for: mark), of: tv, preferredEdge: .maxY)
+            card = popover
+        }
+
+        /// The mark's line as it is now, the lines around it, and a way to replace it (one undo step).
+        private func line(of mark: IssueMark, in tv: LeafTextView) -> IssueLine? {
+            let lines = tv.string.components(separatedBy: "\n")
+            let ns = tv.string as NSString
+            guard mark.range.location <= ns.length else { return nil }
+            var number = 1
+            ns.substring(to: mark.range.location).utf16.forEach { if $0 == 10 { number += 1 } }
+            guard number <= lines.count else { return nil }
+            let text = lines[number - 1]
+            return IssueLine(number: number, text: text,
+                             before: Array(lines[max(0, number - 5)..<(number - 1)]),
+                             after: Array(lines[number..<min(lines.count, number + 4)])) { [weak tv] fixed in
+                guard let tv else { return }
+                let ns = tv.string as NSString
+                let at = tv.issueMarks.first { $0.issue.id == mark.issue.id }?.range.location ?? mark.range.location
+                let full = ns.lineRange(for: NSRange(location: min(at, ns.length), length: 0))
+                let range = NSRange(location: full.location, length: (ns.substring(with: full) as NSString).length
+                                    - (ns.substring(with: full).hasSuffix("\n") ? 1 : 0))
+                guard ns.substring(with: range) == text, tv.shouldChangeText(in: range, replacementString: fixed) else {
+                    return NSSound.beep()
+                }
+                tv.textStorage?.replaceCharacters(in: range, with: fixed)
+                tv.didChangeText()
+                tv.undoManager?.setActionName("Apply Fix")
+                tv.issueMarks.removeAll { $0.issue.id == mark.issue.id }
+                tv.setSelectedRange(NSRange(location: range.location + (fixed as NSString).length, length: 0))
+            }
         }
 
         func select(line: Int, in tv: LeafTextView) {

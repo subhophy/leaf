@@ -1,0 +1,313 @@
+import Foundation
+
+/// One problem that TeX, LaTeX or BibTeX reported, tied to the place in the project it points at.
+struct CompileIssue: Identifiable, Hashable {
+    enum Severity: Int, Comparable, CaseIterable {
+        /// TeX stopped or skipped something: the PDF may be wrong.
+        case error
+        /// The PDF was made, but something in it is missing or unresolved.
+        case warning
+        /// Text that doesn't fit its line or page.
+        case layout
+        static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
+    }
+
+    let severity: Severity
+    /// The file, relative to the project folder (or as TeX printed it, for one outside it); empty
+    /// when the log doesn't say.
+    var file: String
+    /// 1-based; 0 when the log names no line.
+    var line: Int
+    /// What went wrong, in TeX's words without its boilerplate.
+    let message: String
+    /// TeX's own explanation of an error, without what only applies at its interactive prompt.
+    var help = ""
+    /// The part of the line TeX had read when it stopped (its `l.N` context); the error is at its end.
+    var readTo: String?
+    /// For an argument TeX read to the end of a paragraph or file (a missing `}`): how it starts.
+    var runaway: String?
+    /// The characters the issue points at, as UTF-16 offsets into the line; nil: the whole line.
+    var span: NSRange?
+    /// Those characters, as they were when the issue was located.
+    var token: String?
+
+    var id: String { "\(severity.rawValue)|\(file)|\(line)|\(message)" }
+    var column: Int? { span.map { $0.location + 1 } }
+}
+
+/// Reads TeX's log (and BibTeX's or Biber's) into issues, and pins each to the exact characters
+/// it is about.
+enum TeXLog {
+    /// Stops TeX wrapping its log at 79 characters, so each message, file name and `l.N` context
+    /// stays on one line, and widens the context TeX shows around an error.
+    static let environment = ["max_print_line": "100000", "error_line": "254", "half_error_line": "238"]
+
+    // MARK: TeX's log
+
+    private static func re(_ p: String) -> NSRegularExpression { try! NSRegularExpression(pattern: p) }
+    /// `./ch1.tex:42: Undefined control sequence.` (`-file-line-error`), or `! Emergency stop.`
+    private static let errorLine = re(#"^(?:(\S[^:]*):(\d+): |! )(.+)$"#)
+    private static let contextLine = re(#"^l\.(\d+) (.*)$"#)
+    private static let warningLine = re(
+        #"^((?:La|pdf|Xe|Lua)?TeX|LaTeX Font|LaTeX3|(?:Package|Class|Module) \S+) [Ww]arning(?: \([^)]*\))?: (.*)$"#)
+    private static let boxLine = re(
+        #"^(Over|Under)full \\([hv])box \(([^)]*)\) (?:in paragraph at lines (\d+)--\d+|in alignment at lines (\d+)--\d+|detected at line (\d+)|has occurred while \\output is active)"#)
+    /// A message's continuation: `(hyperref)    more text`, or indented text.
+    private static let continuation = re(#"^(?:\([^)\s]+\)\s+|\s{4,})(\S.*)$"#)
+    private static let inputLine = re(#"\s*on input line (\d+)\.?"#)
+    private static let runawayLine = re(#"^Runaway (?:argument|definition|preamble|text)\?$"#)
+    /// What TeX says as it gives up, after the error that made it.
+    private static let abort = re(#"^(?:Emergency stop|==> Fatal error occurred)"#)
+
+    static func issues(in log: String) -> [CompileIssue] {
+        let lines = log.components(separatedBy: .newlines)
+        var found: [CompileIssue] = []
+        // The files TeX has open, innermost last: it prints `(path` on opening one and `)` on
+        // closing it. Other parentheses get a nil entry, so that they balance.
+        var open: [String?] = []
+        var current: String { open.last { $0 != nil }.flatMap { $0 } ?? "" }
+        var runaway: String?
+        var i = 0
+        while i < lines.count {
+            let line = lines[i]
+            if match(runawayLine, line) != nil, i + 1 < lines.count {
+                runaway = lines[i + 1]                  // source text: its parentheses are not files
+                i += 2
+            } else if let m = match(errorLine, line) {
+                var (issue, next) = error(m, at: i, in: lines, file: current)
+                issue.runaway = runaway
+                runaway = nil
+                found.append(issue)
+                i = next
+            } else if let m = match(warningLine, line) {
+                var message = m[2]!
+                i += 1
+                while i < lines.count, let c = match(continuation, lines[i]) { message += " " + c[1]!; i += 1 }
+                let at = match(inputLine, message).flatMap { Int($0[1]!) } ?? 0
+                message = inputLine.stringByReplacingMatches(in: message, range: whole(message), withTemplate: "")
+                let source = m[1]!.hasPrefix("Package ") || m[1]!.hasPrefix("Class ") ? m[1]!.split(separator: " ")[1] + ": " : ""
+                found.append(CompileIssue(severity: .warning, file: at > 0 ? current : "", line: at,
+                                          message: source + plain(message)))
+            } else if let m = match(boxLine, line) {
+                let at = [m[4], m[5], m[6]].compactMap { $0.flatMap(Int.init) }.first ?? 0
+                found.append(CompileIssue(severity: .layout, file: at > 0 ? current : "", line: at,
+                                          message: boxMessage(over: m[1] == "Over", horizontal: m[2] == "h", amount: m[3]!)))
+                // The box's contents follow, up to ` []` or a blank line: TeX's typeset text, whose
+                // parentheses are not files.
+                i += 1
+                while i < lines.count, !lines[i].isEmpty {
+                    defer { i += 1 }
+                    if lines[i].trimmingCharacters(in: .whitespaces) == "[]" { break }
+                }
+            } else {
+                track(line, &open)
+                i += 1
+            }
+        }
+        // TeX's own "giving up" is news only when nothing else says why.
+        if found.contains(where: { $0.severity == .error && match(abort, $0.message) == nil }) {
+            found.removeAll { match(abort, $0.message) != nil }
+        }
+        var seen = Set<String>()
+        return found.filter { seen.insert($0.id).inserted }
+    }
+
+    /// An error from its first line at `start`: its message (with a package's continuation lines),
+    /// the `l.N` context that says how far TeX had read, and the help after it. Returns where the
+    /// log goes on.
+    private static func error(_ m: [String?], at start: Int, in lines: [String], file current: String)
+        -> (CompileIssue, Int) {
+        var message = m[3]!
+        var i = start + 1
+        while i < lines.count, let c = match(continuation, lines[i]), lines[i].hasPrefix("(") { message += " " + c[1]!; i += 1 }
+        var issue = CompileIssue(severity: .error, file: m[1].map(normalized) ?? current,
+                                 line: m[2].flatMap { Int($0) } ?? 0, message: plain(errorMessage(message)))
+        // The context: within the error's own lines, before the next message or the help's end.
+        var j = i
+        while j < lines.count, j - i < 40, match(errorLine, lines[j]) == nil {
+            if let c = match(contextLine, lines[j]) {
+                if issue.line == 0 { issue.line = Int(c[1]!) ?? 0 }
+                issue.readTo = c[2]!
+                // Then the rest of the line, indented, and TeX's help, up to a blank line.
+                var help: [String] = []
+                var k = j + 2
+                while k < lines.count, !lines[k].trimmingCharacters(in: .whitespaces).isEmpty { help.append(lines[k]); k += 1 }
+                issue.help = promptless(help.joined(separator: " "))
+                return (issue, k)
+            }
+            j += 1
+        }
+        return (issue, i)
+    }
+
+    /// Follow the files TeX opens and closes on a line of its log.
+    private static func track(_ line: String, _ open: inout [String?]) {
+        var rest = Substring(line)
+        while let c = rest.first(where: { $0 == "(" || $0 == ")" }), let at = rest.firstIndex(of: c) {
+            rest = rest[rest.index(after: at)...]
+            if c == ")" { if !open.isEmpty { open.removeLast() }; continue }
+            let path = rest.prefix { !$0.isWhitespace && $0 != "(" && $0 != ")" }
+            let isFile = (path.hasPrefix("/") || path.hasPrefix("./") || path.hasPrefix("../")) && path.contains(".")
+            open.append(isFile ? normalized(String(path)) : nil)
+        }
+    }
+
+    private static func normalized(_ path: String) -> String { path.hasPrefix("./") ? String(path.dropFirst(2)) : path }
+
+    /// LaTeX's errors without their `LaTeX Error:` label; a package's keep its name.
+    private static func errorMessage(_ s: String) -> String {
+        if s.hasPrefix("LaTeX Error: ") { return String(s.dropFirst(13)) }
+        if let m = match(re(#"^(?:Package|Class) (\S+) Error: (.*)$"#), s) { return m[1]! + ": " + m[2]! }
+        return s
+    }
+
+    private static func boxMessage(over: Bool, horizontal: Bool, amount: String) -> String {
+        let points = Double(amount.prefix { $0.isNumber || $0 == "." }) ?? 0
+        let pt = String(format: "%.1f pt", points)
+        switch (over, horizontal) {
+        case (true, true):   return "Line too wide by \(pt)"
+        case (true, false):  return "Page content too tall by \(pt)"
+        case (false, true):  return "Line too loosely spaced (\(amount))"
+        case (false, false): return "Page too loosely filled (\(amount))"
+        }
+    }
+
+    /// TeX's `quotes' and "quotes" as typographic ones, and no trailing full stop.
+    private static func plain(_ s: String) -> String {
+        var s = re(#"`([^`']*)'|"([^"]*)""#).stringByReplacingMatches(in: s, range: whole(s), withTemplate: "“$1$2”")
+            .trimmingCharacters(in: .whitespaces)
+        if s.hasSuffix("."), !s.hasSuffix("..") { s.removeLast() }
+        return s.trimmingCharacters(in: .whitespaces)
+    }
+
+    /// Help text without the sentences about TeX's interactive prompt, which Leaf doesn't show.
+    private static func promptless(_ help: String) -> String {
+        let ns = help as NSString
+        return re(#".+?(?:[.!?](?=\s+[A-Z(])|$)"#).matches(in: help, range: whole(help))
+            .map { ns.substring(with: $0.range).trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && match(re(#"(?i)\btyp(e|ing)\b|<return>"#), $0) == nil }
+            .joined(separator: " ")
+    }
+
+    // MARK: BibTeX and Biber
+
+    private static let bibtexLocation = re(#"^(.*)---line (\d+) of file (.+)$"#)
+    private static let bibtexWarning = re(#"^Warning--(.+)$"#)
+    private static let biberMessage = re(#"(ERROR|WARN) - (.+)$"#)
+
+    static func bibliographyIssues(in blg: String) -> [CompileIssue] {
+        let lines = blg.components(separatedBy: .newlines)
+        var found: [CompileIssue] = []
+        for (i, line) in lines.enumerated() {
+            if let m = match(bibtexLocation, line) {
+                let text = m[1]!.isEmpty && i > 0 ? lines[i - 1] : m[1]!
+                guard !text.hasPrefix("Warning--") else { continue }       // read with its warning below
+                found.append(CompileIssue(severity: .error, file: normalized(m[3]!), line: Int(m[2]!) ?? 0, message: plain(text)))
+            } else if let m = match(bibtexWarning, line) {
+                let at = i + 1 < lines.count ? match(re(#"^--line (\d+) of file (.+)$"#), lines[i + 1]) : nil
+                found.append(CompileIssue(severity: .warning, file: at.map { normalized($0[2]!) } ?? "",
+                                          line: at.flatMap { Int($0[1]!) } ?? 0, message: plain(m[1]!)))
+            } else if let m = match(biberMessage, line) {
+                found.append(CompileIssue(severity: m[1] == "ERROR" ? .error : .warning, file: "", line: 0,
+                                          message: plain(m[2]!)))
+            }
+        }
+        return found
+    }
+
+    // MARK: Pinning issues to characters
+
+    /// Each issue's `span` and `token`, from its file's text: the term the message quotes or names
+    /// (`\item`, “sec:intro”), where the line has it; else, for an error, the token TeX had just
+    /// read (with its arguments) when it stopped; else the whole line.
+    /// An issue with no line but a runaway argument is placed where the command it names is
+    /// followed by the argument's start, if `text` has that.
+    static func locate(_ issue: CompileIssue, in text: String) -> CompileIssue {
+        var issue = issue
+        let lines = text.components(separatedBy: "\n")
+        if issue.line == 0, let runaway = issue.runaway, let command = terms(in: issue.message).first(where: { $0.hasPrefix("\\") }) {
+            let start = runaway.prefix { !$0.isWhitespace && $0 != "\\" }
+            if let at = lines.firstIndex(where: { $0.contains(command + start) }) {
+                issue.line = at + 1
+                let r = (lines[at] as NSString).range(of: command + start)
+                issue.span = withArguments(NSRange(location: r.location, length: (command as NSString).length), in: lines[at] as NSString)
+                issue.token = (lines[at] as NSString).substring(with: issue.span!)
+            }
+            return issue
+        }
+        guard issue.severity != .layout, issue.line > 0 else { return issue }
+        guard issue.line <= lines.count else { return issue }
+        let line = lines[issue.line - 1] as NSString
+        // How far TeX had read: the end of its context in the line (it may start with "...").
+        var stop: Int?
+        if let readTo = issue.readTo {
+            let shown = readTo.hasPrefix("...") ? String(readTo.dropFirst(3)) : readTo
+            let r = line.range(of: shown, options: readTo.hasPrefix("...") ? .backwards : .anchored)
+            if r.location != NSNotFound { stop = NSMaxRange(r) }
+        }
+        let limit = stop ?? line.length
+        let named = terms(in: issue.message).compactMap { term -> NSRange? in
+            let r = line.range(of: term, options: stop != nil ? .backwards : [], range: NSRange(location: 0, length: limit))
+            return r.location == NSNotFound ? nil : withArguments(r, in: line)
+        }
+        if let span = named.max(by: { $0.location < $1.location }) {
+            issue.span = span
+        } else if let stop, stop > 0 {
+            issue.span = token(endingAt: stop, in: line)
+        }
+        issue.token = issue.span.map { line.substring(with: $0) }
+        return issue
+    }
+
+    /// What a message names: quoted names (not punctuation) and control sequences.
+    private static func terms(in message: String) -> [String] {
+        let ns = message as NSString
+        return re(#"“([^”]*[\p{L}\p{N}][^”]*)”|(\\[A-Za-z@]+)"#).matches(in: message, range: whole(message)).map { m in
+            ns.substring(with: m.range(at: 1).location != NSNotFound ? m.range(at: 1) : m.range(at: 2))
+        }
+    }
+
+    /// The token that ends at `end`: a control sequence, a single character, or a closing brace
+    /// taken back to the command whose argument it closes.
+    private static func token(endingAt end: Int, in line: NSString) -> NSRange {
+        var start = end - 1
+        while start > 0, line.character(at: start) == 32 { start -= 1 }      // TeX drops trailing spaces
+        let last = start
+        if line.character(at: last) == 125 {                                   // "}"
+            var depth = 0, i = last
+            repeat {
+                let c = line.character(at: i)
+                if c == 125 { depth += 1 } else if c == 123 { depth -= 1 }
+                i -= 1
+            } while depth > 0 && i >= 0
+            start = i + 1
+            // back over further arguments and the command itself
+            let before = line.substring(to: start) as NSString
+            let r = re(#"\\[A-Za-z@]+\*?(?:\[[^\]]*\]|\{[^{}]*\})*$"#).firstMatch(in: before as String, range: NSRange(location: 0, length: before.length))
+            if let r { start = r.range.location }
+            return NSRange(location: start, length: last + 1 - start)
+        }
+        let r = re(#"\\(?:[A-Za-z@]+|.)$"#).firstMatch(in: line.substring(to: last + 1), range: NSRange(location: 0, length: last + 1))
+        if let r { return r.range }
+        return NSRange(location: last, length: 1)
+    }
+
+    /// A control word together with the bracketed and braced arguments right after it.
+    private static func withArguments(_ r: NSRange, in line: NSString) -> NSRange {
+        guard line.substring(with: r).hasPrefix("\\") else { return r }
+        let rest = line.substring(from: NSMaxRange(r))
+        let args = re(#"^\*?(?:\[[^\]]*\]|\{[^{}]*\})*"#).firstMatch(in: rest, range: whole(rest))
+        return NSRange(location: r.location, length: r.length + (args?.range.length ?? 0))
+    }
+
+    // MARK: Helpers
+
+    private static func whole(_ s: String) -> NSRange { NSRange(location: 0, length: (s as NSString).length) }
+
+    /// The capture groups of `re`'s first match in `s` (index 0: the whole match), nil if none.
+    private static func match(_ re: NSRegularExpression, _ s: String) -> [String?]? {
+        guard let m = re.firstMatch(in: s, range: whole(s)) else { return nil }
+        let ns = s as NSString
+        return (0..<m.numberOfRanges).map { m.range(at: $0).location == NSNotFound ? nil : ns.substring(with: m.range(at: $0)) }
+    }
+}
