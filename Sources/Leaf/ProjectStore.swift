@@ -32,6 +32,8 @@ final class ProjectStore: ObservableObject {
     @Published var shownIssue: CompileIssue?
     /// The last issue revealed, where Next Issue goes on from.
     private var revealedIssue: String?
+    /// The names the project knows as of the last typeset, read when a card first needs them.
+    private var names: ProjectNames?
     @Published private(set) var log = ""
     @Published var showLog = false
     @Published private(set) var pdfHighlight: SyncTeXTarget?
@@ -505,11 +507,72 @@ final class ProjectStore: ObservableObject {
             let out = await Compiler.compile(main: main, root: root, engine: engine)
             isCompiling = false
             issues = out.issues
+            names = nil
             log = out.log
             if let pdf = out.pdf { pdfURL = pdf; pdfRevision += 1 }
             if out.pdf == nil && out.issues.isEmpty { showLog = true }   // e.g. latexmk missing
             if out.succeeded, let pdf = out.pdf { keepCopy(of: pdf) }
         }
+    }
+
+    /// Fixes for an issue, for its card: the right name for a misspelt one, else the edits of a
+    /// `$`, `{` or `}` that TeX, run on a copy of the project, confirms. Only an open card asks,
+    /// and closing it stops the search.
+    func fixes(for issue: CompileIssue, in line: IssueLine) async -> [IssueFix] {
+        guard let root, let main = mainFile, let rel = main.path(inside: root), issue.severity != .layout else { return [] }
+        if names == nil {
+            let typeset = issues
+            let scanned = await ProjectNames.scan(root: root, build: root.appendingPathComponent(Compiler.buildDirName),
+                                                  main: main.lastPathComponent)
+            if issues == typeset { names = scanned }
+        }
+        let (named, candidates) = await Self.candidates(for: issue, lines: line.lines, number: line.number, names: names)
+        if !named.isEmpty || issue.severity != .error { return named }
+        saveNow()
+        let before = Set(issues.filter { $0.severity == .error }.map(\.id)), engine = engine
+        // A few at a time, in order, at low priority, until three work.
+        var confirmed: [IssueFix] = []
+        let width = max(2, ProcessInfo.processInfo.activeProcessorCount / 2)
+        for batch in stride(from: 0, to: candidates.count, by: width) where confirmed.count < 3 && !Task.isCancelled {
+            let tried = Array(candidates[batch..<min(batch + width, candidates.count)])
+            let works = await withTaskGroup(of: (Int, Bool).self) { group in
+                for (k, fix) in tried.enumerated() {
+                    group.addTask { (k, await Self.typesets(fix, in: root, main: rel, engine: engine, clearing: issue, before: before)) }
+                }
+                var works = [Bool](repeating: false, count: tried.count)
+                for await (k, ok) in group { works[k] = ok }
+                return works
+            }
+            confirmed += tried.indices.filter { works[$0] }.map { tried[$0] }
+        }
+        return Task.isCancelled ? [] : Array(confirmed.prefix(3))
+    }
+
+    /// The fixes of a misspelt name, and the delimiter edits to try, worked out off the main thread.
+    nonisolated private static func candidates(for issue: CompileIssue, lines: [String], number: Int,
+                                               names: ProjectNames?) async -> ([IssueFix], [IssueFix]) {
+        let named = names.map { NameFixes.fixes(for: issue, lines: lines, number: number, names: $0) } ?? []
+        return (named, named.isEmpty ? DelimiterFixes.candidates(for: issue, lines: lines, number: number) : [])
+    }
+
+    /// Whether a copy of the project (which APFS clones, costing little room or time) with `fix`
+    /// passes TeX without `issue`, and without any error up to the fix that isn't in `before`. The
+    /// project itself, and its build folder, are never touched.
+    nonisolated private static func typesets(_ fix: IssueFix, in root: URL, main: String, engine: TeXEngine,
+                                             clearing issue: CompileIssue, before: Set<String>) async -> Bool {
+        let fm = FileManager.default
+        let copy = fm.temporaryDirectory.appendingPathComponent("leaf-fix-" + UUID().uuidString)
+        defer { try? fm.removeItem(at: copy) }
+        let file = copy.appendingPathComponent(issue.file)
+        guard (try? fm.copyItem(at: root, to: copy)) != nil,
+              var lines = (try? String(contentsOf: file, encoding: .utf8))?.components(separatedBy: "\n"),
+              lines.indices.contains(fix.number - 1) else { return false }
+        lines[fix.number - 1] = fix.line
+        guard (try? lines.joined(separator: "\n").write(to: file, atomically: true, encoding: .utf8)) != nil,
+              !Task.isCancelled else { return false }
+        // An error after the fix may be new: one that TeX, thrown off by the mistake, never reached.
+        let after = await Compiler.errors(main: copy.appendingPathComponent(main), root: copy, engine: engine)
+        return after.allSatisfy { $0.id != issue.id && (before.contains($0.id) || $0.file != issue.file || $0.line > fix.number) }
     }
 
     /// The PDF of the last typeset, if there is one.

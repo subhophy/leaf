@@ -37,7 +37,10 @@
 - **Precise source ⇄ PDF jumps.** ⌘‑click either side to land on the exact line, even inside `align`
   environments and beamer frames, where SyncTeX alone only knows the `\end` line.
 - **Typesets locally** with `latexmk` (pdfLaTeX, XeLaTeX or LuaLaTeX). Errors and warnings are marked at the
-  exact characters TeX stopped at, even inside `\input` files; a count beside Typeset lists them all. The PDF
+  exact characters TeX stopped at, even inside `\input` files; a count beside Typeset lists them all. Clicking
+  one shows TeX's explanation and a fix where one is clear: for a misspelt command, environment, label,
+  citation or file, the name your project actually has; for a missing or extra `$`, `{` or `}`, the edits
+  that a quick TeX run on a copy of the project confirms. ⌘Z undoes a fix. The PDF
   lands beside your main `.tex` (never replacing a file of yours, never sent to Overleaf). File ▸ Export
   PDF… saves it anywhere; File ▸ Export Project… saves the source files as a `.zip`, like Overleaf's Download Source.
 - **Native and minimal.** AppKit editing with LaTeX and BibTeX highlighting, the standard find bar, and a PDF preview
@@ -156,7 +159,8 @@ downloaded, whatever Overleaf holds at that path.
 | ⌘, | Settings: the look new windows start with |
 
 Right‑click a `.tex` file in the sidebar to make it the main file, or the title bar's file name for *Show in
-Finder* and *Copy Path*. A look chosen in a window's own settings (the sliders) stays with that project.
+Finder* and *Copy Path*. A look chosen in a window's own appearance menu (the palette) stays with that project; the engine is under
+Typeset ▸ Engine.
 
 ## Colors
 
@@ -182,7 +186,7 @@ let more of the desktop through, so they look best over a calm wallpaper in the 
 | App, windows, menus | `LeafApp.swift`, `Projects.swift`, `WindowHooks.swift`, `ContentView.swift`, `TitlebarHost.swift`, `WindowChrome.swift`, `SplitPane.swift`, `Observers.swift`, `Bench.swift` |
 | Look and colors | `EditorAppearance.swift`, `SettingsView.swift`, `ColorSchemes.swift`, `Contrast.swift` |
 | Editor | `EditorView.swift`, `Folds.swift`, `SyntaxHighlighter.swift` |
-| Typesetting, PDF | `Compiler.swift`, `TeXLog.swift`, `IssueMarks.swift`, `IssueViews.swift`, `PDFPreview.swift`, `PDFWindow.swift`, `PDFPresentation.swift`, `Shell.swift` |
+| Typesetting, PDF | `Compiler.swift`, `TeXLog.swift`, `IssueMarks.swift`, `IssueViews.swift`, `IssueFix.swift`, `PDFPreview.swift`, `PDFWindow.swift`, `PDFPresentation.swift`, `Shell.swift` |
 | Source ⇄ PDF | `SyncTeX.swift`, `LayoutAlign.swift`, `LayoutPage.swift`, `PDFStreamOrder.swift` (benchmark: `scripts/syncbench`) |
 | Project state | `ProjectStore.swift`, `FileNode.swift` |
 | Sync | `SyncEngine.swift`, `Conflicts.swift`, `SyncBackend.swift`, `OverleafWebBackend.swift`, `SyncViews.swift` |

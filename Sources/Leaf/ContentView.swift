@@ -59,7 +59,10 @@ struct ContentView: View {
                            onCommandClick: { store.forwardSearch(line: $0) },
                            issues: store.issues(in: store.selection),
                            shownIssue: $store.shownIssue,
-                           showLog: { store.showLog = true })
+                           issueCard: { issue, line, close in
+                               AnyView(IssueCard(issue: issue, line: line, find: store.fixes,
+                                                 showLog: { close(); store.showLog = true }, close: close))
+                           })
                 // Run under the title bar, as macOS 26 windows do: the text scrolls beneath it (the
                 // scroll view makes room for it at the top, so nothing starts hidden), dimmed there
                 // so the title and controls stay clear.
@@ -295,8 +298,8 @@ struct LayoutGlyph: View {
 }
 
 /// The project window's title bar actions, at its end: the PDF's zoom and page (when the window
-/// shows the PDF), Export and Present, the window's settings, then Typeset. The settings menu
-/// changes this window's look only (see `LookPrefs`).
+/// shows the PDF), Export and Present, the window's appearance, then Typeset. The appearance menu
+/// changes this window's look only (see `LookPrefs`); the rest is in the menu bar and Settings.
 struct WindowTitlebarControls: View {
     @EnvironmentObject var store: ProjectStore
     var settings: LookSettings
@@ -309,21 +312,11 @@ struct WindowTitlebarControls: View {
         }
         TitlebarGroup {
             PDFActions()
-            PDFActions.menu("slider.horizontal.3", "Settings for this window") {
-                Menu("View") { LayoutItems(store: store, look: store.look) }
-                Picker("Engine", selection: $store.engine) {
-                    ForEach(TeXEngine.allCases) { Text($0.rawValue).tag($0) }
-                }
-                Divider()
+            PDFActions.menu("paintpalette", "Appearance of this window") {
                 ThemePicker(settings: settings)
                 ColorsPicker(settings: settings)
                 BackgroundPicker(settings: settings)
                 FontPicker(settings: settings)
-                MarginPicker(settings: settings)
-                Divider()
-                AidToggles(prefs: settings.prefs)
-                Divider()
-                Button("Show Log") { store.showLog = true }
             }
         }
         TitlebarDivider()

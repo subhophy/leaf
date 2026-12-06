@@ -105,6 +105,7 @@ struct IssueList: View {
             .padding(10)
         }
         .frame(width: 420)
+        .focusEffectDisabled()      // see IssueCard
     }
 
     private var rows: some View {
@@ -151,11 +152,23 @@ private struct IssueRow: View {
 
 // MARK: - The card
 
-/// An issue in full, beside its place in the text: TeX's message, the exact place, and TeX's own
-/// help for it.
+/// An issue's file as the editor has it, where its line is now, and a way to replace a line
+/// (one undoable edit).
+struct IssueLine {
+    let number: Int
+    let lines: [String]
+    let replace: (IssueFix) -> Void
+}
+
+/// An issue in full, beside its place in the text: TeX's message and the exact place, fixes for
+/// it (see `ProjectStore.fixes`), and TeX's own help, folded.
 struct IssueCard: View {
     let issue: CompileIssue
+    let line: IssueLine?
+    let find: (CompileIssue, IssueLine) async -> [IssueFix]
     let showLog: () -> Void
+    let close: () -> Void
+    @State private var fixes: [IssueFix]?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -165,6 +178,24 @@ struct IssueCard: View {
                     IssueHeadline(issue: issue).font(.headline).fixedSize(horizontal: false, vertical: true)
                 }
                 Text(issue.place).font(.caption).foregroundStyle(.secondary)
+            }
+            if let fixes, !fixes.isEmpty {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("Did you mean")
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(fixes, id: \.line) { fix in
+                            Button(fix.label) { line?.replace(fix); close() }
+                                .font(.body.monospaced())
+                                .keyboardShortcut(fix == fixes.first ? .defaultAction : nil)
+                        }
+                    }
+                }
+            } else if fixes == nil, line != nil, issue.severity != .layout {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text("Checking for a fix…").foregroundStyle(.secondary)
+                }
+                .font(.callout)
             }
             // TeX's help is written for its interactive prompt, so it stays folded away.
             if !issue.help.isEmpty {
@@ -182,5 +213,9 @@ struct IssueCard: View {
         }
         .padding(14)
         .frame(width: 400, alignment: .leading)
+        // Opened by a click or ⌘', it is read rather than typed into. With keyboard navigation on,
+        // its window gives the first control focus as it opens, and the ring would flash there.
+        .focusEffectDisabled()
+        .task { if let line { fixes = await find(issue, line) } }
     }
 }
