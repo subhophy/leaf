@@ -37,7 +37,8 @@
 - **Precise source ⇄ PDF jumps.** ⌘‑click either side to land on the exact line, even inside `align`
   environments and beamer frames, where SyncTeX alone only knows the `\end` line.
 - **Typesets locally** with `latexmk` (pdfLaTeX, XeLaTeX or LuaLaTeX), and fast: after an edit Leaf runs TeX
-  just once when that is all it takes, and with pdfLaTeX it keeps your preamble's packages loaded between typesets. Errors and warnings are marked at the
+  just once when that is all it takes; with pdfLaTeX it keeps your preamble's packages loaded between typesets and
+  reuses each TikZ picture until you change it (checking them all again, quietly, once you pause). Errors and warnings are marked at the
   exact characters TeX stopped at, even inside `\input` files; a count beside the Typeset button (▶) lists them all. Clicking
   one shows TeX's explanation and a fix where one is clear: for a misspelt command, environment, label,
   citation or file, the name your project actually has; for a missing or extra `$`, `{` or `}`, the edits

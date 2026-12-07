@@ -232,14 +232,18 @@ enum FigureCache {
 
     /// Copy out the pages of new pictures from the last typeset of `main`; whether any was.
     static func extract(main: URL, root: URL) async -> Bool {
-        let build = root.appendingPathComponent(Compiler.buildDirName)
-        let stem = main.deletingPathExtension().lastPathComponent
+        await extract(main.deletingPathExtension().lastPathComponent, in: root.appendingPathComponent(Compiler.buildDirName))
+    }
+
+    /// Copy out the pages of new pictures from `<stem>.pdf` in `build`, each in its own run of TeX,
+    /// as many at once as there are processor cores, with a fixed date and none of the document's
+    /// details, so that the same picture always gives the same file.
+    private static func extract(_ stem: String, in build: URL, background: Bool = false) async -> Bool {
         guard let record = String(textFile: build.appendingPathComponent(stem + ".mmz")) else { return false }
         let pictures = newPicture.matches(in: record, range: NSRange(record.startIndex..., in: record)).map { m in
             (1...4).map { (record as NSString).substring(with: m.range(at: $0)) }
         }.filter { !FileManager.default.fileExists(atPath: build.appendingPathComponent($0[0] + ".pdf").path) }
         guard !pictures.isEmpty else { return false }
-        // Each in its own run of TeX, as many at once as there are processor cores.
         let width = ProcessInfo.processInfo.activeProcessorCount
         var copied = false
         await withTaskGroup(of: Bool.self) { group in
@@ -247,13 +251,55 @@ enum FigureCache {
                 if k >= width, let ok = await group.next() { copied = copied || ok }
                 group.addTask {
                     await Shell.run("pdftex", ["-halt-on-error", "-interaction=batchmode", "-jobname=\(p[0])",
-                                               #"\def\fromdocument{\#(stem).pdf}\def\pagenumber{\#(p[1])}"#
+                                               #"\pdfsuppressptexinfo=-1\def\fromdocument{\#(stem).pdf}\def\pagenumber{\#(p[1])}"#
                                                + #"\def\expectedwidth{\#(p[2])}\def\expectedheight{\#(p[3])}\input memoize-extract-one"#],
-                                    cwd: build).ok
+                                    cwd: build, env: ["SOURCE_DATE_EPOCH": "0"], background: background).ok
                 }
             }
             for await ok in group { copied = copied || ok }
         }
         return copied
+    }
+
+    /// Make sure no cached picture is out of date: one that shows something set elsewhere in the
+    /// document (a counter, a macro) keeps its old look when only that changes, as memoize keys a
+    /// picture by its own code. So, at low priority, typeset the document afresh in a scratch build
+    /// folder with an empty cache, and put each picture that came out different into the cache.
+    /// Whether any did: then a typeset shows them.
+    static func check(main: URL, root: URL, engine: TeXEngine) async -> Bool {
+        let fm = FileManager.default
+        let build = root.appendingPathComponent(Compiler.buildDirName), cache = build.appendingPathComponent(folder)
+        guard let format = PreambleFormat.current(main: main, engine: engine, root: root), let rel = main.path(inside: root),
+              let cached = try? fm.contentsOfDirectory(atPath: cache.path), cached.contains(where: { $0.hasSuffix(".pdf") })
+        else { return false }
+        let scratchName = "figure-check", scratch = build.appendingPathComponent(scratchName)
+        try? fm.removeItem(at: scratch)
+        defer { try? fm.removeItem(at: scratch) }
+        try? fm.createDirectory(at: scratch.appendingPathComponent(folder), withIntermediateDirectories: true)
+        // What the last typeset left for cross-references and the bibliography, without its cache.
+        for name in (try? fm.contentsOfDirectory(atPath: build.path)) ?? []
+        where !["pdf", "gz", "log", "fls", "fdb_latexmk"].contains(URL(fileURLWithPath: name).pathExtension) {
+            var isFolder: ObjCBool = false
+            if fm.fileExists(atPath: build.appendingPathComponent(name).path, isDirectory: &isFolder), !isFolder.boolValue {
+                try? fm.copyItem(at: build.appendingPathComponent(name), to: scratch.appendingPathComponent(name))
+            }
+        }
+        let stem = main.deletingPathExtension().lastPathComponent
+        _ = await Shell.run(engine.rawValue, ["-fmt=\(format)", "-interaction=batchmode",
+                                              "-output-directory=\(Compiler.buildDirName)/\(scratchName)", rel],
+                            cwd: root, env: TeXLog.environment.merging(PreambleFormat.environment(root)) { $1 }, background: true)
+        guard !Task.isCancelled, await extract(stem, in: scratch, background: true), !Task.isCancelled else { return false }
+        let fresh = scratch.appendingPathComponent(folder)
+        var changed = false
+        for name in (try? fm.contentsOfDirectory(atPath: fresh.path)) ?? [] where name.hasSuffix(".pdf") && !Task.isCancelled {
+            let old = cache.appendingPathComponent(name), new = fresh.appendingPathComponent(name)
+            guard fm.fileExists(atPath: old.path), (try? Data(contentsOf: old)) != (try? Data(contentsOf: new)) else { continue }
+            for file in [name, (name as NSString).deletingPathExtension + ".memo"] {
+                try? fm.removeItem(at: cache.appendingPathComponent(file))
+                try? fm.moveItem(at: fresh.appendingPathComponent(file), to: cache.appendingPathComponent(file))
+            }
+            changed = true
+        }
+        return changed
     }
 }
