@@ -536,11 +536,11 @@ final class ProjectStore: ObservableObject {
             if out.pdf == nil && out.issues.isEmpty { showLog = true }   // e.g. latexmk missing
             if out.succeeded, let pdf = out.pdf { keepCopy(of: pdf) }
             // Once you pause, make sure no cached picture is out of date, and show any that was.
-            figureCheck = Task { [weak self] in
+            figureCheck = Task {
                 try? await Task.sleep(for: .seconds(3))
                 guard !Task.isCancelled, await FigureCache.check(main: main, root: root, engine: engine),
                       !Task.isCancelled else { return }
-                self?.compile()
+                compile()
             }
         }
     }
