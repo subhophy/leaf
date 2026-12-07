@@ -56,10 +56,11 @@ enum Compiler {
         let env = TeXLog.environment.merging(PreambleFormat.environment(root)) { $1 }
         let fmt = format.map { ["-fmt=\($0)"] } ?? []
         let flags = ["-interaction=nonstopmode", "-file-line-error", "-synctex=1"]
-        let pass = await SinglePass.run(main: main, engine: engine, root: root, env: env,
-                                        arguments: fmt + flags + ["-recorder", "-output-directory=\(buildDirName)", relMain])
-        let result: ShellResult
+        let passArguments = fmt + flags + ["-recorder", "-output-directory=\(buildDirName)", relMain]
+        let pass = await SinglePass.run(main: main, engine: engine, root: root, env: env, arguments: passArguments)
+        var result: ShellResult
         if let pass { result = pass } else {
+            _ = await FigureCache.extract(main: main, root: root)       // so latexmk's passes reuse them
             result = await Shell.run("latexmk", [engine.latexmkFlag]
                 + (format == nil ? [] : ["-\(engine.rawValue)=\(([engine.rawValue] + fmt).joined(separator: " ")) %O %S"])
                 + flags + [
@@ -74,6 +75,9 @@ enum Compiler {
                     relMain,
                 ], cwd: root, env: env)
             SinglePass.latexmkFinished(main: main, engine: engine, root: root, succeeded: result.ok)
+        }
+        if await FigureCache.extract(main: main, root: root) {
+            result = await Shell.run(engine.rawValue, passArguments, cwd: root, env: env)
         }
         if format == nil {
             Task.detached(priority: .utility) { await PreambleFormat.shared.prepare(main: main, engine: engine, root: root) }

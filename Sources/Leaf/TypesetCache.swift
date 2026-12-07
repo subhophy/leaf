@@ -52,7 +52,8 @@ enum Recorded: String {
 
 /// The main file's preamble, read once and saved as a TeX format with mylatexformat, so that a
 /// typeset starts with every package already loaded. For a paper that is a third to a half of a
-/// typeset; the body is typeset exactly as before.
+/// typeset; the body is typeset exactly as before. The format also brings the figure cache
+/// (`FigureCache`).
 ///
 /// A format is used only while the preamble and every file it read are as when it was made, and
 /// only if making it wrote nothing but the format: a preamble that opens a file (`\makeindex`)
@@ -109,11 +110,17 @@ actor PreambleFormat {
         let dir = root.appendingPathComponent(Self.folder)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let preamble = Self.preamble(of: main), started = Date().timeIntervalSince1970
+        // The format is made from the main file with the figure cache's hook before it.
+        FigureCache.clear(root: root)
+        let source = dir.appendingPathComponent(stem + "-leaf.tex")
+        try? (FigureCache.hook + "\n\\input{\(rel)}\n").write(to: source, atomically: true, encoding: .utf8)
         let run = await Shell.run("pdflatex", ["-ini", "-interaction=batchmode", "-recorder", "-jobname=\(stem)",
-                                               "-output-directory=\(Self.folder)", "&pdflatex", "mylatexformat.ltx", rel],
+                                               "-output-directory=\(Self.folder)", "&pdflatex", "mylatexformat.ltx",
+                                               Self.folder + "/" + source.lastPathComponent],
                                   cwd: root, background: true)
         let fls = String(textFile: dir.appendingPathComponent(stem + ".fls")) ?? ""
-        let inputs = FileStamp.of(Recorded.input.paths(fls).filter { root.resolving($0).standardizedFileURL != main.standardizedFileURL },
+        let own = [main, source].map(\.standardizedFileURL)
+        let inputs = FileStamp.of(Recorded.input.paths(fls).filter { !own.contains(root.resolving($0).standardizedFileURL) },
                                   in: root)
         let wroteOnlyFormat = Recorded.output.paths(fls).allSatisfy { $0.hasSuffix(".fmt") || $0.hasSuffix(".log") }
         // A file changed while it was read leaves a format of neither version.
@@ -184,10 +191,69 @@ enum SinglePass {
         return nil
     }
 
-    /// What a pass wrote that anything reads again: all but the PDF, SyncTeX's file and the log.
+    /// What a pass wrote that anything reads again: all but the PDF, SyncTeX's file, the log, and the
+    /// figure cache, which changes how a page is made but never what is on it.
     private static func written(_ fls: String, root: URL) -> [String: Data] {
-        let ignored: Set<String> = ["pdf", "gz", "log", "fls", "xdv"]
+        let ignored = FigureCache.extensions.union(["pdf", "gz", "log", "fls", "xdv"])
         return Dictionary(Recorded.output.paths(fls).filter { !ignored.contains(URL(fileURLWithPath: $0).pathExtension) }
             .map { ($0, (try? Data(contentsOf: root.resolving($0))) ?? Data()) }, uniquingKeysWith: { a, _ in a })
+    }
+}
+
+// MARK: - Figures, typeset once
+
+/// TikZ and PGF pictures typeset once and reused, as PDF, until their code changes: in a paper or
+/// book drawn with TikZ they take most of a typeset. The memoize package does it, loaded by the
+/// preamble's format at `\begin{document}` (so only with pdfLaTeX), when the document draws with PGF
+/// and doesn't load memoize itself; its cache stays in the build folder.
+///
+/// A typeset that draws a new or changed picture puts its page into the PDF and lists it in
+/// `<main>.mmz`. Leaf then copies each such page out with memoize's own TeX script and typesets once
+/// more, so the PDF it shows never has those pages.
+enum FigureCache {
+    static let hook = #"\AddToHook{begindocument/before}{\IfPackageLoadedTF{pgfcore}{\IfPackageLoadedTF{memoize}{}"#
+        + #"{\IfFileExists{memoize.sty}{\RequirePackage[extract=no]{memoize}\mmzset{mkdir=false,prefix=\#(folder)/}}{}}}{}}"#
+
+    /// The cache, in the build folder; Leaf makes it, as memoize may not run programs.
+    static let folder = "figures"
+
+    /// The files of the cache (memos and pictures, in `folder`) and memoize's record of new pictures.
+    static let extensions: Set<String> = ["memo", "mmz"]
+
+    /// Start the cache afresh: for a new preamble, since a picture may use what it defines.
+    static func clear(root: URL) {
+        let dir = root.appendingPathComponent(Compiler.buildDirName).appendingPathComponent(folder)
+        try? FileManager.default.removeItem(at: dir)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    }
+
+    private static let newPicture = try! NSRegularExpression(
+        pattern: #"\\mmzNewExtern\s*\{([^}]*)\.pdf\}\{(\d+)\}\{([^}]*)\}\{([^}]*)\}"#)
+
+    /// Copy out the pages of new pictures from the last typeset of `main`; whether any was.
+    static func extract(main: URL, root: URL) async -> Bool {
+        let build = root.appendingPathComponent(Compiler.buildDirName)
+        let stem = main.deletingPathExtension().lastPathComponent
+        guard let record = String(textFile: build.appendingPathComponent(stem + ".mmz")) else { return false }
+        let pictures = newPicture.matches(in: record, range: NSRange(record.startIndex..., in: record)).map { m in
+            (1...4).map { (record as NSString).substring(with: m.range(at: $0)) }
+        }.filter { !FileManager.default.fileExists(atPath: build.appendingPathComponent($0[0] + ".pdf").path) }
+        guard !pictures.isEmpty else { return false }
+        // Each in its own run of TeX, as many at once as there are processor cores.
+        let width = ProcessInfo.processInfo.activeProcessorCount
+        var copied = false
+        await withTaskGroup(of: Bool.self) { group in
+            for (k, p) in pictures.enumerated() {
+                if k >= width, let ok = await group.next() { copied = copied || ok }
+                group.addTask {
+                    await Shell.run("pdftex", ["-halt-on-error", "-interaction=batchmode", "-jobname=\(p[0])",
+                                               #"\def\fromdocument{\#(stem).pdf}\def\pagenumber{\#(p[1])}"#
+                                               + #"\def\expectedwidth{\#(p[2])}\def\expectedheight{\#(p[3])}\input memoize-extract-one"#],
+                                    cwd: build).ok
+                }
+            }
+            for await ok in group { copied = copied || ok }
+        }
+        return copied
     }
 }
