@@ -20,8 +20,6 @@ struct CompileIssue: Identifiable, Hashable {
     var line: Int
     /// What went wrong, in TeX's words without its boilerplate.
     let message: String
-    /// TeX's own explanation of an error, without what only applies at its interactive prompt.
-    var help = ""
     /// The part of the line TeX had read when it stopped (its `l.N` context); the error is at its end.
     var readTo: String?
     /// For an argument TeX read to the end of a paragraph or file (a missing `}`): how it starts.
@@ -121,8 +119,8 @@ enum TeXLog {
     }
 
     /// An error from its first line at `start`: its message (with a package's continuation lines),
-    /// the `l.N` context that says how far TeX had read, and the help after it. Returns where the
-    /// log goes on.
+    /// and the `l.N` context that says how far TeX had read. Returns where the log goes on, past
+    /// TeX's help.
     private static func error(_ m: [String?], at start: Int, in lines: [String], file current: String)
         -> (CompileIssue, Int) {
         var message = m[3]!
@@ -137,10 +135,8 @@ enum TeXLog {
                 if issue.line == 0 { issue.line = Int(c[1]!) ?? 0 }
                 issue.readTo = c[2]!
                 // Then the rest of the line, indented, and TeX's help, up to a blank line.
-                var help: [String] = []
                 var k = j + 2
-                while k < lines.count, !lines[k].trimmingCharacters(in: .whitespaces).isEmpty { help.append(lines[k]); k += 1 }
-                issue.help = promptless(help.joined(separator: " "))
+                while k < lines.count, !lines[k].trimmingCharacters(in: .whitespaces).isEmpty { k += 1 }
                 return (issue, k)
             }
             j += 1
@@ -186,15 +182,6 @@ enum TeXLog {
             .trimmingCharacters(in: .whitespaces)
         if s.hasSuffix("."), !s.hasSuffix("..") { s.removeLast() }
         return s.trimmingCharacters(in: .whitespaces)
-    }
-
-    /// Help text without the sentences about TeX's interactive prompt, which Leaf doesn't show.
-    private static func promptless(_ help: String) -> String {
-        let ns = help as NSString
-        return re(#".+?(?:[.!?](?=\s+[A-Z(])|$)"#).matches(in: help, range: whole(help))
-            .map { ns.substring(with: $0.range).trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty && match(re(#"(?i)\btyp(e|ing)\b|<return>"#), $0) == nil }
-            .joined(separator: " ")
     }
 
     // MARK: BibTeX and Biber
