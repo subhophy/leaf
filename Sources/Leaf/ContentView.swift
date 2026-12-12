@@ -315,41 +315,57 @@ struct BookGlyph: View {
     var left: Bool
     var right: Bool
     var torn = false
+    @Environment(\.displayScale) private var scale
 
-    private static let height = (TitlebarHover.glyph.height * TitlebarHover.outlineScale * 2).rounded() / 2
-    private static let width = (height * 1.6).rounded()
-    private static let stroke = 1.3 * height / 15
-    /// Space between a page's fill and its outline.
-    private static let inset = stroke + 1
-    /// How deep a torn edge's teeth are (few and deep, to read as torn on a 1x screen too), and
-    /// the gap between the torn pages.
-    private static let tooth = 2.2 * height / 15, gap = 2.6 * height / 15
+    /// The book's measures, on the display's pixels: its edges, the spine and the fills' insets
+    /// fall on whole pixels, so at 1x both pages come out alike and the fills clear the spine.
+    private struct Metrics {
+        let page: CGFloat, height: CGFloat, stroke: CGFloat, inset: CGFloat, tooth: CGFloat, gap: CGFloat
+        /// A torn page: the two of them and the gap between take the book's width.
+        let tornPage: CGFloat
+        var width: CGFloat { 2 * page - stroke }
+
+        init(scale: CGFloat) {
+            func snap(_ v: CGFloat) -> CGFloat { max((v * scale).rounded(), 1) / scale }
+            let h = TitlebarHover.glyph.height * TitlebarHover.outlineScale
+            height = snap(h)
+            stroke = snap(1.3 * h / 15)
+            // Two pages overlap by one stroke at the spine, the book 1.6 times as wide as tall.
+            page = snap((1.6 * h + stroke) / 2)
+            inset = snap(stroke + 1)
+            tooth = snap(2.2 * h / 15)
+            gap = snap(2.6 * h / 15)
+            tornPage = ((2 * page - stroke - gap) * scale / 2).rounded(.down) / scale
+        }
+    }
 
     /// The shapes are a mask for one fill, so the two pages' outlines don't stack at the spine
     /// (drawn each in the translucent label colour, they would be brighter there).
     var body: some View {
+        let m = Metrics(scale: scale)
         Rectangle()
             .mask {
-                HStack(spacing: torn ? Self.gap : -Self.stroke) {
-                    page(left).scaleEffect(x: -1)
-                    page(right)
+                HStack(spacing: torn ? m.gap : -m.stroke) {
+                    page(left, m).scaleEffect(x: -1)
+                    page(right, m)
                 }
             }
-            .frame(width: Self.width, height: Self.height)
+            .frame(width: m.width, height: m.height)
             .accessibilityHidden(true)
     }
 
     /// A right-hand page (the left one is its mirror image): its outline, and its fill.
-    private func page(_ shown: Bool) -> some View {
-        OpenPage(tooth: torn ? Self.tooth : 0)
-            .stroke(style: StrokeStyle(lineWidth: Self.stroke, lineJoin: .round))
-            .padding(Self.stroke / 2)
+    private func page(_ shown: Bool, _ m: Metrics) -> some View {
+        OpenPage(tooth: torn ? m.tooth : 0)
+            .stroke(style: StrokeStyle(lineWidth: m.stroke, lineJoin: .round))
+            .padding(m.stroke / 2)
             .background {
                 OpenPage()
-                    .padding(Self.inset)
-                    .padding(.leading, torn ? Self.tooth : 0)
+                    .padding(m.inset)
+                    .padding(.leading, torn ? m.tooth : 0)
                     .opacity(shown ? 1 : 0)
             }
+            .frame(width: torn ? m.tornPage : m.page, height: m.height)
     }
 }
 
