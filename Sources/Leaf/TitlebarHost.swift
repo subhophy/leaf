@@ -531,9 +531,10 @@ struct TitlebarSymbol: View {
     }
 }
 
-/// A symbol cropped to its ink, at the area of `TitlebarHover.glyph` (each side times `scale`):
-/// the ink is found once by drawing the symbol, and the crop is drawn by the same image, so what
-/// is measured is what is shown.
+/// A symbol sized by its ink, at the area of `TitlebarHover.glyph` (each side times `scale`), and
+/// centred on its ink: the ink is found once by drawing the symbol, and the same image is drawn,
+/// so what is measured is what is shown. The image is whole points with room around the ink, so
+/// it lands on the pixel grid and its anti-aliased edges are never cut, at any display scale.
 @MainActor enum SymbolInk {
     private static var cache: [String: NSImage] = [:]
 
@@ -566,17 +567,21 @@ struct TitlebarSymbol: View {
         // The ink, in the symbol's points, bottom-left origin as the image draws.
         let ink = NSRect(x: CGFloat(minX) / scale, y: full.height - CGFloat(maxY + 1) / scale,
                          width: CGFloat(maxX - minX + 1) / scale, height: CGFloat(maxY - minY + 1) / scale)
-        // As big as it is shown, so that it is drawn at its size rather than scaled.
+        // Drawn at the size it is shown (one scale for both sides), not scaled afterwards.
         let g = TitlebarHover.glyph, k = larger * (g.width * g.height / (ink.width * ink.height)).squareRoot()
-        let shown = NSSize(width: (ink.width * k * 2).rounded() / 2, height: (ink.height * k * 2).rounded() / 2)
-        let cropped = NSImage(size: shown, flipped: false) { r in
-            let kx = r.width / ink.width, ky = r.height / ink.height
-            symbol.draw(in: NSRect(x: -ink.minX * kx, y: -ink.minY * ky, width: full.width * kx, height: full.height * ky))
+        let inked = NSSize(width: ink.width * k, height: ink.height * k)
+        let margin: CGFloat = 1                          // room for the edges' anti-aliasing
+        let size = NSSize(width: (inked.width + 2 * margin).rounded(.up),
+                          height: (inked.height + 2 * margin).rounded(.up))
+        let image = NSImage(size: size, flipped: false) { r in
+            let origin = NSPoint(x: (r.width - inked.width) / 2 - ink.minX * k,
+                                 y: (r.height - inked.height) / 2 - ink.minY * k)
+            symbol.draw(in: NSRect(origin: origin, size: NSSize(width: full.width * k, height: full.height * k)))
             return true
         }
-        cropped.isTemplate = true
-        cache[key] = cropped
-        return cropped
+        image.isTemplate = true
+        cache[key] = image
+        return image
     }
 }
 
