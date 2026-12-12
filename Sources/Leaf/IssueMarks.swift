@@ -84,7 +84,7 @@ extension LeafTextView {
     /// The first row of each line that has issues (where its number is), the line's first
     /// character, and its most serious issue.
     private func issueRows() -> [(row: NSRect, char: Int, mark: IssueMark)] {
-        let ns = string as NSString
+        let ns = nsString
         var rows: [Int: (row: NSRect, char: Int, mark: IssueMark)] = [:]
         for mark in issueMarks where mark.range.location < ns.length {
             let start = ns.lineRange(for: NSRange(location: mark.range.location, length: 0)).location

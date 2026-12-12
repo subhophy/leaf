@@ -43,12 +43,12 @@ final class Completer {
     func update(opening: Bool, explicit: Bool = false) {
         guard isShowing || explicit || automatic else { return }
         guard let tv = textView, tv.selectedRange().length == 0, let table = table(),
-              let found = CompletionContext.at(tv.selectedRange().location, in: tv.string as NSString) else { return close() }
+              let found = CompletionContext.at(tv.selectedRange().location, in: tv.nsString) else { return close() }
         let wanted = explicit || isShowing || (tv.window?.firstResponder === tv
             && (found.inArgument && found.range.length == 0 || opening && (found.inArgument || !found.typed.isEmpty)))
         guard wanted else { return close() }
         guard found != context else { return }
-        let ns = tv.string as NSString
+        let ns = tv.nsString
         let items = table.matches(for: found, first: found.command == "end" ? tv.structure().environment(openAt: found.range.location)?.name : nil)
         // Nothing left to add to what is there; nothing matches a name being typed. An empty
         // argument (or Esc) with nothing to offer says so, so the list's silence isn't a mystery.
@@ -110,7 +110,7 @@ final class Completer {
     private func accept(_ item: Completion) -> Bool {
         guard let tv = textView, let context else { return false }
         close()
-        let ns = tv.string as NSString
+        let ns = tv.nsString
         var range = context.range, insert = item.name
         var caret = range.location + insert.utf16.count
         if context.inArgument {
@@ -143,7 +143,7 @@ final class Completer {
         guard rest.allSatisfy(\.isWhitespace), let begin = head.range(of: "\\begin", options: .backwards) else { return nil }
         let start = line.location + head[..<begin.lowerBound].utf16.count
         let completed = ns.replacingCharacters(in: range, with: insert) as NSString
-        if let mark = Delimiters(completed).mark(at: start + 1), mark.range.location == start { return nil }
+        if let mark = TeXStructure(completed).mark(at: start + 1), mark.range.location == start { return nil }
         return String(head.prefix { $0 == " " || $0 == "\t" })
     }
 

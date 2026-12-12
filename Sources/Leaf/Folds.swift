@@ -52,7 +52,7 @@ final class Folds: NSObject, NSLayoutManagerDelegate {
                        characterIndexes chars: UnsafePointer<Int>, font: NSFont,
                        forGlyphRange range: NSRange) -> Int {
         guard !ranges.isEmpty, let storage = lm.textStorage else { return 0 }
-        let text = storage.string as NSString
+        let text = storage.mutableString
         var changed = false
         let out = (0..<range.length).map { i -> NSLayoutManager.GlyphProperty in
             var p = props[i]

@@ -116,9 +116,20 @@ final class SyntaxHighlighter {
         return p
     }
 
-    /// Re-highlight the whole storage (on load and when the theme changes).
+    /// Re-highlight the whole storage (on load and when the theme changes): a few paragraphs at a
+    /// time, from the start, so that each run of attributes goes in near the end of the list the
+    /// text keeps them in (see `highlight(_:in:)`). Rule by rule over all of it, each went into
+    /// the middle, and a 2 MB file took half a minute.
     func highlight(_ storage: NSTextStorage) {
-        highlight(storage, in: NSRange(location: 0, length: storage.length))
+        let ns = storage.mutableString, n = ns.length
+        storage.beginEditing()
+        var start = 0
+        while start < n {
+            let end = NSMaxRange(Self.paragraphs(around: NSRange(location: min(start + 4096, n), length: 0), in: ns))
+            highlight(storage, in: NSRange(location: start, length: end - start))
+            start = end
+        }
+        storage.endEditing()
     }
 
     /// Re-highlight after an edit of `edited` (in current coordinates): the paragraphs it touches,
@@ -126,7 +137,7 @@ final class SyntaxHighlighter {
     /// paragraph (math by its regex, the rest by being single-line), so this repaints exactly what
     /// a full pass would, at the cost of one paragraph instead of the whole document.
     func highlight(_ storage: NSTextStorage, around edited: NSRange) {
-        highlight(storage, in: Self.paragraphs(around: edited, in: storage.string as NSString))
+        highlight(storage, in: Self.paragraphs(around: edited, in: storage.mutableString))
     }
 
     static func paragraphs(around edited: NSRange, in ns: NSString) -> NSRange {
@@ -152,16 +163,19 @@ final class SyntaxHighlighter {
         return NSRange(location: start, length: end - start)
     }
 
+    /// Highlight `range`, whole paragraphs: the rules read only those characters. They paint a
+    /// copy of it, and only the stretches whose attributes differ from the text's are set: the text
+    /// keeps its attributes as one list of runs for the whole file, and each change moves the
+    /// runs after it, so repainting a paragraph whole cost in proportion to the rest of the file.
     private func highlight(_ storage: NSTextStorage, in range: NSRange) {
         guard range.length > 0 else { return }
-        let string = storage.string
-        storage.beginEditing()
-        storage.setAttributes([.font: theme.font, .foregroundColor: theme.text, .paragraphStyle: paragraphStyle],
-                              range: range)
+        let string = storage.mutableString.substring(with: range)
+        let painted = NSMutableAttributedString(string: string, attributes: [
+            .font: theme.font, .foregroundColor: theme.text, .paragraphStyle: paragraphStyle])
         func paint(_ regex: NSRegularExpression, _ group: Int, _ attrs: [NSAttributedString.Key: Any]) {
-            regex.enumerateMatches(in: string, range: range) { match, _, _ in
+            regex.enumerateMatches(in: string, range: NSRange(location: 0, length: range.length)) { match, _, _ in
                 guard let r = match?.range(at: group), r.location != NSNotFound, r.length > 0 else { return }
-                storage.addAttributes(attrs, range: r)
+                painted.addAttributes(attrs, range: r)
             }
         }
         for rule in syntax == .bibtex ? Self.bibtex : Self.latex { paint(rule.regex, rule.group, rule.attributes(theme)) }
@@ -170,6 +184,18 @@ final class SyntaxHighlighter {
             if aids.contains(.sectionLines) {
                 paint(Self.sectionLine, 0, [.paragraphStyle: spaced(before: 1.0), .leafSection: true])
             }
+        }
+        storage.beginEditing()
+        var i = 0
+        while i < range.length {
+            var want = NSRange(), have = NSRange()
+            let wanted = painted.attributes(at: i, effectiveRange: &want)
+            let had = storage.attributes(at: range.location + i, effectiveRange: &have)
+            let end = min(NSMaxRange(want), NSMaxRange(have) - range.location)
+            if !(had as NSDictionary).isEqual(to: wanted) {
+                storage.setAttributes(wanted, range: NSRange(location: range.location + i, length: end - i))
+            }
+            i = end
         }
         storage.endEditing()
     }
