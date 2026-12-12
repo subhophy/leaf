@@ -4,7 +4,8 @@ import AppKit
 /// own LaTeX (`Predictor`), drawn dimmed as you type. Tab takes it (one undo step), Esc puts it
 /// away, and anything else (typing on, deleting, a click, an arrow key) makes a new guess or none.
 /// It shows only at a line's end and while the list of names is closed, so it never covers text
-/// and never competes with the list for Tab. Turned off with Inline Suggestions in Settings.
+/// and never competes with the list for Tab; taking a name from the list shows what usually
+/// follows it (`\includegraphics`, Tab, then Tab again for its usual `[width=…]{`). Turned off with Inline Suggestions in Settings.
 @MainActor
 final class InlineSuggestion {
     private weak var textView: LeafTextView?
@@ -23,7 +24,7 @@ final class InlineSuggestion {
 
     init(_ textView: LeafTextView) { self.textView = textView }
 
-    /// After typing: guess again.
+    /// After typing (or taking a name from the list): guess again.
     func update() {
         clear()
         guard enabled, let tv = textView, !tv.completer.isShowing, tv.selectedRange().length == 0,
