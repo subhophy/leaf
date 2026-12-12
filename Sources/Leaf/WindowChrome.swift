@@ -16,32 +16,26 @@ struct TitlebarClear: NSViewRepresentable {
     }
 }
 
-/// Dims the panes' content under the title bar, as macOS 26's soft scroll edge does: text and
-/// pages scrolled up there stay faintly visible (about a fifth) but sit well back from the traffic
-/// lights, toolbar buttons and title. Only the content is dimmed, so it recedes into the pane
-/// background: darker in a dark theme, lighter in a light one, and see-through wherever the
-/// background is. The title bar thus matches every theme and transparency with no band or edge of
-/// its own. The dimming eases back to full strength over the bar's last few points, so the band
-/// reads as the whole bar, with its controls in the middle, and nothing at rest below it is dimmed.
-/// A pane with no title bar of its own (`underBar` false) is not dimmed.
-struct TitlebarFade: ViewModifier {
+/// The title bar's scroll edge effect, in the hard style macOS gives a bar of backless controls
+/// and text (HIG, Scroll views: "a more opaque visual separation"): text and pages scrolled up
+/// under the bar vanish into the pane background, so the traffic lights, title, zoom controls and
+/// page number stand on a clear surface, never over half-legible text. The bar's bottom is a
+/// sharp edge: any fade there would show content half-there (a red link box as a pink smudge),
+/// and nothing at rest below the bar is touched. (The system's edge lets a trace of blurred
+/// content through; unblurred, any trace still reads as text, so none shows.) Only the content
+/// is hidden, so the bar is the pane background itself: the theme's colour, and see-through
+/// wherever the background is. It matches every theme and transparency with no band of its own.
+/// Both panes use this one edge, at the bar's full height. A pane with no title bar of its own
+/// (`underBar` false) hides nothing.
+struct TitlebarEdge: ViewModifier {
     var underBar = true
-    /// How much of the content shows under the controls.
-    static let shown = 0.22
-    /// The points at the bar's bottom over which the dimming eases off.
-    static let ease: CGFloat = 4
     @State private var bar: CGFloat = 0
 
     func body(content: Content) -> some View {
         content
             .mask {
                 VStack(spacing: 0) {
-                    LinearGradient(stops: [.init(color: .black.opacity(Self.shown), location: 0),
-                                           .init(color: .black.opacity(Self.shown),
-                                                 location: bar > Self.ease ? 1 - Self.ease / bar : 0),
-                                           .init(color: .black, location: 1)],
-                                   startPoint: .top, endPoint: .bottom)
-                        .frame(height: underBar ? bar : 0)
+                    Color.clear.frame(height: underBar ? bar : 0)
                     Color.black
                 }
                 .ignoresSafeArea()

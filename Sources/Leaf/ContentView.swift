@@ -74,10 +74,10 @@ struct ContentView: View {
                 .opacity(store.shownFile == nil ? 1 : 0)
                 .overlay { if let file = store.shownFile { FileView(url: file, revision: store.shownFileRevision, controls: store.filePDF) } }
                 // Run under the title bar, as macOS 26 windows do: the text scrolls beneath it (the
-                // scroll view makes room for it at the top, so nothing starts hidden), dimmed there
+                // scroll view makes room for it at the top, so nothing starts hidden), hidden there
                 // so the title and controls stay clear.
                 .ignoresSafeArea(.container, edges: .top)
-                .modifier(TitlebarFade())
+                .modifier(TitlebarEdge())
                 .overlay(alignment: .top) {
                     if layout.showsEditor && !controlsOverPDF { windowControls(layout) }
                 }
@@ -327,8 +327,8 @@ struct LayoutGlyph: View {
 
 /// A project's PDF, as a pane: beside the editor, or alone (PDF Only, or its own window,
 /// `PDFWindow`). Its pages scroll up under its part of the title bar, with `titlebar` (controls
-/// in a `TitlebarStrip`) on it, as the text does, dimmed there. In Focus Mode the PDF has no title
-/// bar: its pages reach the window's top edge, undimmed, and nothing is drawn over them.
+/// in a `TitlebarStrip`) on it, as the text does, hidden there. In Focus Mode the PDF has no
+/// title bar: its pages reach the window's top edge, all shown, and nothing is drawn over them.
 struct PDFPane<Titlebar: View>: View {
     @ObservedObject var store: ProjectStore
     /// This view's zoom and page, for its title bar controls.
@@ -348,7 +348,7 @@ struct PDFPane<Titlebar: View>: View {
                 if store.pdfURL == nil { Text("Press ⌘B to typeset").foregroundStyle(.tertiary) }
             }
             .ignoresSafeArea(.container, edges: .top)
-            .modifier(TitlebarFade(underBar: !focus))
+            .modifier(TitlebarEdge(underBar: !focus))
             .overlay(alignment: .top) { if !focus { titlebar } }
     }
 }
