@@ -17,9 +17,14 @@ import SwiftUI
 ///
 /// Where the controls go (`TitlebarPlacement`): at this view's trailing end, just after the
 /// window's title, on its line, or centred over this view (the view switcher, centred over the
-/// panes it switches, so it moves with the sidebar's edge). The centrepiece yields to the others,
-/// as a toolbar's centred item does: it stays between what follows the title and the controls at
-/// the end, and leaves the middle when there is no room there.
+/// panes it switches, so it moves with the sidebar's edge).
+///
+/// The bar is one line, shared as a toolbar's is, by priority: the title and what follows it
+/// first, then each pane's trailing controls (up to the title, within their pane), then the
+/// centrepiece (between the two). Each row is offered the room it has left (`room`), and a row
+/// that is short of room steps down to a smaller form (`TitlebarFit`): its least needed controls
+/// go into a » menu, the centrepiece into one menu, and then off the bar. So nothing overlaps,
+/// at any width; everything the bar does is in the menu bar too.
 struct TitlebarHost<Content: View>: NSViewRepresentable {
     let content: Content
     var placement: TitlebarPlacement
@@ -39,9 +44,10 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
     func updateNSView(_ v: Anchor, context: Context) {
         let host = v.host
         host.placement = placement
-        // At their ideal size: the host is sized to fit them, and nothing in a row may be squeezed.
-        // When they change size (a page field appears, the sync status changes), place them again.
-        v.host.rootView = AnyView(content.fixedSize()
+        // Offered their room (see `Host.room`), at the size they take in it: the host is sized to
+        // fit them. When they change size (a page field appears, the sync status changes, a row
+        // steps down), place them again.
+        v.host.content = AnyView(content
             .modifier(TitlebarInk())
             .modifier(TitlebarActive(window: host.keyState))
             .onGeometryChange(for: CGSize.self, of: \.size) { [weak v] _ in
@@ -105,9 +111,10 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             observers.observe(NSMenu.didEndTrackingNotification, queue: nil) { [weak self] _ in
                 self?.menuClosed()
             }
-            // The controls it keeps clear of moved (they never move for it, so this ends).
+            // Controls with a higher priority moved: the room left here changed. (The title's
+            // follower ranks first and moves for none, so this ends.)
             observers.observe(.titlebarControlsMoved, object: w) { [weak self] _ in
-                if self?.placement == .centre { self?.place() }
+                if self?.placement != .afterTitle { self?.place() }
             }
             // A divider or the sidebar moved: the panes, and this view with them, moved too.
             observers.observe(NSSplitView.didResizeSubviewsNotification) { [weak self] n in
@@ -238,18 +245,37 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             }
         }
 
-        /// Where the centrepiece goes from `x`, its centred place: as near it as there is room
-        /// for, after the title and what follows it, before the trailing controls (which win).
-        private func clear(_ x: CGFloat, width: CGFloat, in parent: NSView) -> CGFloat {
-            let gap = TitlebarStrip<EmptyView>.spacing
+        /// What comes before these controls in priority, in `parent`'s coordinates: the end of
+        /// the window buttons, the title and what follows it (`lead`), and, for the centrepiece,
+        /// the start of the trailing controls (`trail`).
+        private func obstacles(in parent: NSView) -> (lead: CGFloat, trail: CGFloat?) {
             let others = parent.subviews.compactMap { $0 as? TitlebarLayer }.filter { $0 !== host }
-            let lead = (others.filter { $0.placement == .afterTitle }.map(\.frame.maxX)
-                        + [titleText(in: parent)?.rect.maxX].compactMap { $0 }).max()
-            let trail = others.filter { $0.placement == .trailing }.map(\.frame.minX).min()
-            var x = x
-            if let lead { x = max(x, lead + gap) }
-            if let trail { x = min(x, trail - gap - width) }
-            return x
+            let buttons = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].compactMap {
+                window?.standardWindowButton($0).map { b in parent.convert(b.bounds, from: b).maxX }
+            }
+            let lead = (buttons + [titleText(in: parent)?.rect.maxX].compactMap { $0 }
+                        + others.filter { $0.placement == .afterTitle }.map(\.frame.maxX)).max() ?? parent.bounds.minX
+            let trail = placement == .centre
+                ? others.filter { $0.placement == .trailing && $0.frame.width > 0 }.map(\.frame.minX).min() : nil
+            return (lead, trail)
+        }
+
+        /// The room these controls have in the title bar (`full` is this view's rect there), and
+        /// where they go in it from `x`, their own place: trailing controls take their pane's
+        /// width from the title on; the centrepiece takes what is left between the title and the
+        /// trailing controls, as near its centred place as it can.
+        private func fit(_ x: CGFloat, width: CGFloat, full: NSRect, in parent: NSView) -> (room: CGFloat?, x: CGFloat) {
+            let gap = TitlebarStrip<EmptyView>.spacing
+            let (lead, trail) = obstacles(in: parent)
+            switch placement {
+            case .afterTitle:
+                return (nil, x)
+            case .trailing:
+                return (full.maxX - max(full.minX, lead + gap), x)
+            case .centre:
+                let from = lead + gap, to = (trail ?? parent.bounds.maxX) - gap
+                return (to - from, min(max(x, from), to - width))
+            }
         }
 
         /// Moves the controls into the title bar view (or here, when there is none) at their
@@ -258,9 +284,12 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             guard window != nil, !isHiddenOrHasHiddenAncestor, bounds.width > 0 else {
                 host.removeFromSuperview(); return
             }
-            let size = host.fittingSize
             let parent = titlebarView ?? self
             if host.superview !== parent || !isOnTop(in: parent) { lift(in: parent) }
+            let full = parent === self ? bounds : parent.convert(convert(bounds, to: nil), from: nil)
+            // The room first (it can change their size), where it is limited: in the title bar.
+            if parent !== self { host.room = fit(0, width: 0, full: full, in: parent).room } else { host.room = nil }
+            let size = host.fittingSize
             let x = switch placement {
             case .trailing: bounds.maxX - size.width
             case .centre: bounds.midX - size.width / 2
@@ -289,7 +318,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
                         r.origin.y = parent.isFlipped ? b - up - own : b + up - (size.height - own)
                     }
                 }
-                if placement == .centre { r.origin.x = clear(r.minX, width: r.width, in: parent) }
+                if placement == .centre { r.origin.x = fit(r.minX, width: r.width, full: full, in: parent).x }
             }
             // On whole device pixels, as the system's own buttons are (a half point on Retina).
             let rounded = parent.backingAlignedRect(r, options: .alignAllEdgesNearest)
@@ -304,6 +333,15 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
 
     final class Host: NSHostingView<AnyView>, TitlebarLayer {
         var placement = TitlebarPlacement.trailing
+        /// The controls, shown in `room`.
+        var content = AnyView(EmptyView()) { didSet { show() } }
+        /// The width the controls may take, offered to them (see `TitlebarFit`); nil for any.
+        /// Set before their size is asked for: the new room is laid out at once.
+        var room: CGFloat? {
+            didSet { if room.map({ ($0 * 2).rounded() }) != oldValue.map({ ($0 * 2).rounded() }) { show() } }
+        }
+
+        private func show() { rootView = AnyView(TitlebarRoom(width: room) { content }) }
         /// Each control's whole highlighted area (see `TitlebarHover`), top-left origin.
         var cells: [CGRect] = []
         let pointer = TitlebarPointer()
@@ -374,6 +412,62 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
 
 /// Where `TitlebarHost` puts its controls.
 enum TitlebarPlacement { case trailing, centre, afterTitle }
+
+/// Offers its content `width` (none: any), and takes the size the content takes in it.
+private struct TitlebarRoom: Layout {
+    let width: CGFloat?
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews.first?.sizeThatFits(ProposedViewSize(width: width, height: nil)) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: nil))
+    }
+}
+
+/// Title bar controls that step down when their row is short of room (see `TitlebarHost`):
+/// `content(0)` is the full row, `content(n)` the row with its `n` least needed controls gone
+/// (into a » menu, `TitlebarOverflow`). The first that fits is shown, always at its own size;
+/// with no room for any, the last.
+struct TitlebarFit<Content: View>: View {
+    /// How many steps down there are.
+    let steps: Int
+    @ViewBuilder let content: (Int) -> Content
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            ForEach(0...steps, id: \.self) { content($0).fixedSize() }
+        }
+    }
+}
+
+/// A title bar control that opens a menu, looking like the bar's buttons (`TitlebarHover`).
+struct TitlebarMenu<Label: View, Items: View>: View {
+    let help: String
+    @ViewBuilder let items: Items
+    @ViewBuilder let label: Label
+
+    var body: some View {
+        Menu { items } label: { label }
+            .menuStyle(.button)
+            .buttonStyle(.borderless)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .modifier(TitlebarHover())
+            .help(help)
+    }
+}
+
+/// The » menu of a row that stepped down (`TitlebarFit`): what left the bar, as menu items, as
+/// on a toolbar.
+struct TitlebarOverflow<Items: View>: View {
+    @ViewBuilder let items: Items
+
+    var body: some View {
+        TitlebarMenu(help: "More") { items } label: { TitlebarSymbol(name: "chevron.right.2") }
+    }
+}
 
 extension Notification.Name {
     /// Title bar controls other than the centrepiece moved (see `TitlebarHost`); the object is

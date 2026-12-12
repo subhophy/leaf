@@ -103,7 +103,7 @@ struct ContentView: View {
             // The view switcher, centred over the panes it switches: it moves with the sidebar.
             .overlay(alignment: .top) {
                 if !focus {
-                    TitlebarHost(.centre) { LayoutSwitcher(look: settings.prefs) }
+                    TitlebarHost(.centre) { LayoutSwitcher(store: store, look: settings.prefs) }
                         .frame(height: max(bar, 28))
                         .ignoresSafeArea(.container, edges: .top)
                 }
@@ -248,23 +248,41 @@ struct AppearanceItems: View {
 
 /// The switcher in the middle of the title bar: Editor Only, Editor and PDF, PDF Only, as a
 /// row of glyphs with the window's view filled; every glyph has `TitlebarInk`'s colour.
-/// (Separate Windows, in the View menu, selects none of them.)
+/// (Separate Windows, in the View menu, selects none of them.) Short of room, it is one glyph,
+/// the window's view, with the views in a menu; then it leaves the bar (`TitlebarFit`).
 struct LayoutSwitcher: View {
+    var store: ProjectStore?
     @ObservedObject var look: LookPrefs
 
+    private static let shown = [PaneLayout.editor, .split, .pdf]
+
     var body: some View {
-        TitlebarGroup {
-            ForEach([PaneLayout.editor, .split, .pdf]) { layout in
-                Button { look.layout = layout } label: {
-                    LayoutGlyph(layout: layout, filled: look.layout == layout)
-                        .frame(width: TitlebarHover.size.width + 10, height: TitlebarHover.size.height)
+        TitlebarFit(steps: 2) { step in
+            switch step {
+            case 0:
+                TitlebarGroup {
+                    ForEach(Self.shown) { layout in
+                        Button { look.layout = layout } label: {
+                            LayoutGlyph(layout: layout, filled: look.layout == layout).frame(width: Self.cell.width, height: Self.cell.height)
+                        }
+                        .buttonStyle(TitlebarButtonStyle())
+                        .help("\(layout.label) (⌥⌘\(layout.number))")
+                    }
                 }
-                .buttonStyle(TitlebarButtonStyle())
-                .help("\(layout.label) (⌥⌘\(layout.number))")
+                .animation(.snappy(duration: 0.25), value: look.layout)
+            case 1:
+                TitlebarMenu(help: "View") { LayoutItems(store: store, look: look) } label: {
+                    let layout = Self.shown.contains(look.layout) ? look.layout : .editor
+                    Image(nsImage: LayoutGlyph.image(layout, filled: layout == look.layout)).renderingMode(.template)
+                        .frame(width: Self.cell.width, height: Self.cell.height)
+                }
+            default:
+                EmptyView()
             }
         }
-        .animation(.snappy(duration: 0.25), value: look.layout)
     }
+
+    private static let cell = CGSize(width: TitlebarHover.size.width + 10, height: TitlebarHover.size.height)
 }
 
 /// Leaf's own glyphs for the views, one family: a sheet with the LaTeX source's braces, a sheet
@@ -317,6 +335,19 @@ struct LayoutGlyph: View {
     private var braces: some View {
         Image(systemName: "curlybraces").font(.system(size: 8 * Self.k, weight: .bold))   // a symbol: centred on its own box
     }
+
+    /// The glyph as a template image, for a menu's label (which AppKit draws from an image).
+    @MainActor static func image(_ layout: PaneLayout, filled: Bool) -> NSImage {
+        let key = "\(layout.rawValue)\(filled)"
+        if let i = images[key] { return i }
+        let renderer = ImageRenderer(content: LayoutGlyph(layout: layout, filled: filled).foregroundStyle(.black))
+        renderer.scale = NSScreen.screens.map(\.backingScaleFactor).max() ?? 2
+        let image = renderer.nsImage ?? NSImage()
+        image.isTemplate = true
+        images[key] = image
+        return image
+    }
+    @MainActor private static var images: [String: NSImage] = [:]
 
     private var lines: some View {
         VStack(alignment: .leading, spacing: 2 * Self.k) {
@@ -376,7 +407,8 @@ enum FocusMode {
 /// The project window's title bar actions, at its end: the PDF's zoom and page (when the window
 /// shows the PDF), Export and Present, the window's appearance, then Typeset (only Typeset in
 /// `FocusMode`). The appearance menu changes this window's look only (see `LookPrefs`); the rest
-/// is in the menu bar and Settings.
+/// is in the menu bar and Settings. Short of room, the appearance, then Export and Present, then
+/// zoom and page go into the » menu (`TitlebarFit`); Typeset stays.
 struct WindowTitlebarControls: View {
     @EnvironmentObject var store: ProjectStore
     var settings: LookSettings
@@ -384,22 +416,44 @@ struct WindowTitlebarControls: View {
     @AppStorage(FocusMode.key) private var focus = false
 
     var body: some View {
-        if !focus {
-            if layout.showsPDF {
+        TitlebarFit(steps: focus ? 0 : 3) { gone in
+            let navigation = layout.showsPDF && !focus && gone < 3,
+                actions = !focus && gone < 2, appearance = !focus && gone < 1
+            if navigation {
                 PDFNavigation(pdf: store.panePDF)
                 TitlebarDivider()
             }
-            TitlebarGroup {
-                PDFActions()
-                PDFActions.menu("paintpalette", "Appearance of this window") {
-                    ThemePicker(settings: settings)
-                    ColorsPicker(settings: settings)
-                    BackgroundPicker(settings: settings)
-                    FontPicker(settings: settings)
+            if actions {
+                TitlebarGroup {
+                    PDFActions()
+                    if appearance {
+                        TitlebarMenu(help: "Appearance of this window") { appearanceItems } label: {
+                            TitlebarSymbol(name: "paintpalette")
+                        }
+                    }
                 }
+                TitlebarDivider()
             }
-            TitlebarDivider()
+            if !focus && gone > 0 {
+                TitlebarOverflow {
+                    if !navigation && layout.showsPDF { PDFNavigation.items(pdf: store.panePDF); Divider() }
+                    if !actions { PDFActions.items(store: store); Divider() }
+                    Menu("Appearance of This Window") { appearanceItems }
+                }
+                TitlebarDivider()
+            }
+            typeset
         }
+    }
+
+    @ViewBuilder private var appearanceItems: some View {
+        ThemePicker(settings: settings)
+        ColorsPicker(settings: settings)
+        BackgroundPicker(settings: settings)
+        FontPicker(settings: settings)
+    }
+
+    @ViewBuilder private var typeset: some View {
         IssuesButton()
         Button { store.compile() } label: {
             // Same size typesetting or not, so nothing beside it shifts.
@@ -414,14 +468,26 @@ struct WindowTitlebarControls: View {
     }
 }
 
-/// The PDF's controls in the PDF's own window: zoom and page, then Export and Present.
+/// The PDF's controls in the PDF's own window: zoom and page, then Export and Present. Short of
+/// room, Export and Present, then zoom and page go into the » menu (`TitlebarFit`).
 struct PDFTitlebarControls: View {
+    @EnvironmentObject var store: ProjectStore
     @ObservedObject var pdf: PDFControls
 
     var body: some View {
-        PDFNavigation(pdf: pdf)
-        TitlebarDivider()
-        TitlebarGroup { PDFActions() }
+        TitlebarFit(steps: 2) { gone in
+            if gone < 2 { PDFNavigation(pdf: pdf) }
+            if gone == 0 {
+                TitlebarDivider()
+                TitlebarGroup { PDFActions() }
+            } else {
+                if gone == 2 { TitlebarDivider() }
+                TitlebarOverflow {
+                    if gone == 2 { PDFNavigation.items(pdf: pdf); Divider() }
+                    PDFActions.items(store: store)
+                }
+            }
+        }
     }
 }
 
@@ -439,6 +505,17 @@ struct PDFNavigation: View {
         .disabled(store.pdfURL == nil)
         if pdf.pageCount > 0 { PageField(pdf: pdf) }
     }
+
+    /// The same, as menu items (a row's » menu).
+    @ViewBuilder static func items(pdf: PDFControls) -> some View {
+        Group {
+            Button("Zoom In", systemImage: "plus.magnifyingglass") { pdf.zoom(in: true) }
+            Button("Zoom Out", systemImage: "minus.magnifyingglass") { pdf.zoom(in: false) }
+            Button("Fit to Width", systemImage: PDFActions.fitSymbol) { pdf.fitToWidth() }
+            Button("Go to Page…") { pdf.askForPage() }
+        }
+        .disabled(pdf.pageCount == 0)
+    }
 }
 
 /// Export (the PDF or the whole project) and Present PDF.
@@ -446,10 +523,10 @@ struct PDFActions: View {
     @EnvironmentObject var store: ProjectStore
 
     var body: some View {
-        Self.menu(Self.exportSymbol, "Export") {
+        TitlebarMenu(help: "Export") {
             Button("Export PDF…") { store.exportPDF() }.disabled(store.typesetPDF == nil)
             Button("Export Project…") { store.exportProject() }
-        }
+        } label: { TitlebarSymbol(name: Self.exportSymbol) }
         .disabled(store.root == nil)
         Self.button(Self.presentSymbol, "Present PDF (⌥⌘P)") { store.presentPDF() }
             .disabled(store.pdfURL == nil)
@@ -465,16 +542,11 @@ struct PDFActions: View {
             .help(help)
     }
 
-    /// A title bar symbol that opens a menu, looking like `button`.
-    static func menu(_ symbol: String, _ help: String,
-                     @ViewBuilder content: () -> some View) -> some View {
-        Menu(content: content) { TitlebarSymbol(name: symbol) }
-            .menuStyle(.button)
-            .buttonStyle(.borderless)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .modifier(TitlebarHover())
-            .help(help)
+    /// The same, as menu items (a row's » menu).
+    @ViewBuilder static func items(store: ProjectStore) -> some View {
+        Button("Export PDF…", systemImage: exportSymbol) { store.exportPDF() }.disabled(store.typesetPDF == nil)
+        Button("Export Project…", systemImage: "archivebox") { store.exportProject() }.disabled(store.root == nil)
+        Button("Present PDF", systemImage: presentSymbol) { store.presentPDF() }.disabled(store.pdfURL == nil)
     }
 }
 
