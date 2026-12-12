@@ -94,10 +94,6 @@ struct Look: Equatable {
 
     var isClear: Bool { transparency != nil }
 
-    /// The window server's blur of the desktop behind the window: stronger as more shows through,
-    /// so text stays legible (24 … 64 pt).
-    var blurRadius: Int { transparency.map { Int(24 + 40 * $0) } ?? 0 }
-
     init(theme: EditorThemeChoice, colors: EditorColors = .seaside, background: EditorBackground, scheme: ColorScheme,
          reduceTransparency: Bool, increaseContrast: Bool) {
         let base = colors.palette(dark: theme.isDark(for: scheme))
