@@ -262,12 +262,24 @@ struct SplitPane<Left: View, Right: View>: NSViewRepresentable {
     }
 }
 
-/// The editor's side of the (see-through) title bar. The editor runs up under the title bar, and
-/// its scroll view would otherwise take drags there; this keeps that part of the bar moving the
+/// The window's whole (see-through) title bar, as a band across its top. The panes run up under
+/// the bar, and their scroll views would otherwise take drags there; this keeps the bar moving the
 /// window, with the system's double-click action (zoom or minimise, from System Settings ▸
-/// Desktop & Dock). Clicks below the title bar pass straight through. The PDF side has no title
-/// bar: there the pages take clicks and drags right up to the window's top edge.
-struct TitlebarDragArea: NSViewRepresentable {
+/// Desktop & Dock), also where a pane shows no title bar of its own (the PDF in Focus Mode).
+/// Clicks below the title bar pass straight through.
+struct TitlebarDragBand: View {
+    /// The title bar's height, toolbar included (see `TitlebarHeight`).
+    let height: CGFloat
+
+    var body: some View {
+        TitlebarDragArea()
+            .frame(maxWidth: .infinity)
+            .frame(height: max(height, 28))
+            .ignoresSafeArea(.container, edges: .top)
+    }
+}
+
+private struct TitlebarDragArea: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView { DragView() }
     func updateNSView(_ v: NSView, context: Context) {}
 

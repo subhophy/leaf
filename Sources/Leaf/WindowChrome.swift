@@ -23,9 +23,11 @@ struct TitlebarClear: NSViewRepresentable {
 /// background is. The title bar thus matches every theme and transparency with no band or edge of
 /// its own. The dimming eases back to full strength over the bar's last few points, so the band
 /// reads as the whole bar, with its controls in the middle, and nothing at rest below it is dimmed.
+/// A pane with no title bar of its own (`underBar` false) is not dimmed.
 struct TitlebarFade: ViewModifier {
+    var underBar = true
     /// How much of the content shows under the controls.
-    static let underBar = 0.22
+    static let shown = 0.22
     /// The points at the bar's bottom over which the dimming eases off.
     static let ease: CGFloat = 4
     @State private var bar: CGFloat = 0
@@ -34,12 +36,12 @@ struct TitlebarFade: ViewModifier {
         content
             .mask {
                 VStack(spacing: 0) {
-                    LinearGradient(stops: [.init(color: .black.opacity(Self.underBar), location: 0),
-                                           .init(color: .black.opacity(Self.underBar),
+                    LinearGradient(stops: [.init(color: .black.opacity(Self.shown), location: 0),
+                                           .init(color: .black.opacity(Self.shown),
                                                  location: bar > Self.ease ? 1 - Self.ease / bar : 0),
                                            .init(color: .black, location: 1)],
                                    startPoint: .top, endPoint: .bottom)
-                        .frame(height: bar)
+                        .frame(height: underBar ? bar : 0)
                     Color.black
                 }
                 .ignoresSafeArea()
@@ -54,10 +56,11 @@ extension NSScrollView {
     /// inset is exactly the part of `area` (the view this scroll view fills) that the bar covers,
     /// so it holds for any window size, full screen, page size or zoom; call it on every layout.
     /// A view resting at the top stays at the top. (AppKit's automatic insets don't apply here:
-    /// the panes run under a see-through title bar.)
-    func fitUnderTitlebar(_ area: NSView) {
+    /// the panes run under a see-through title bar.) Without a title bar of its own (`titled`
+    /// false), the content rests at the area's top edge.
+    func fitUnderTitlebar(_ area: NSView, titled: Bool = true) {
         guard let w = area.window else { return }
-        let covered = max(0, area.convert(area.bounds, to: nil).maxY - w.contentLayoutRect.maxY)
+        let covered = titled ? max(0, area.convert(area.bounds, to: nil).maxY - w.contentLayoutRect.maxY) : 0
         guard automaticallyAdjustsContentInsets || abs(contentInsets.top - covered) > 0.5 else { return }
         let wasAtTop = isAtTop
         automaticallyAdjustsContentInsets = false
@@ -225,6 +228,15 @@ extension View {
         if #available(macOS 15.0, *) {
             self.toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
                 .windowToolbarFullScreenVisibility(.onHover)
+        } else {
+            self
+        }
+    }
+
+    /// The window's title, or none (macOS 15+): the window keeps its name in the Window menu.
+    @ViewBuilder func windowTitle(shown: Bool) -> some View {
+        if #available(macOS 15.0, *) {
+            self.toolbar(removing: shown ? nil : .title)
         } else {
             self
         }

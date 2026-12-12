@@ -26,6 +26,7 @@ private struct PDFWindowContent: View {
     @ObservedObject var store: ProjectStore
     private var settings: LookSettings
     @State private var bar: CGFloat = 0
+    @AppStorage(FocusMode.key) private var focus = false
 
     init(store: ProjectStore) {
         _store = ObservedObject(wrappedValue: store)
@@ -34,11 +35,12 @@ private struct PDFWindowContent: View {
 
     var body: some View {
         let look = settings.look
-        PDFPane(store: store, controls: store.windowPDF) { store.inverseSearch(pageIndex: $0, x: $1, y: $2); store.focus() }
+        PDFPane(store: store, controls: store.windowPDF,
+                onCommandClick: { store.inverseSearch(pageIndex: $0, x: $1, y: $2); store.focus() }) {
             // The same title bar controls as the PDF beside the editor.
-            .overlay(alignment: .top) {
-                TitlebarStrip(height: bar) { PDFTitlebarControls(pdf: store.windowPDF).environmentObject(store) }
-            }
+            TitlebarStrip(height: bar) { PDFTitlebarControls(pdf: store.windowPDF).environmentObject(store) }
+        }
+            .overlay(alignment: .top) { TitlebarDragBand(height: bar) }
             .background { PaneBackground(look: look).ignoresSafeArea() }
             .frame(minWidth: 360, minHeight: 400)
             .background(WindowClearBackground(look: look))
@@ -50,6 +52,7 @@ private struct PDFWindowContent: View {
             .background(TitlebarHeight(height: $bar))
             .preferredColorScheme(look.colorScheme)
             .navigationTitle(store.pdfURL?.lastPathComponent ?? store.root?.lastPathComponent ?? "PDF")
+            .windowTitle(shown: !focus)                     // no title bar on the PDF (see `PDFPane`)
             .focusedSceneObject(store)                      // ⌘B and the other menus act on the project
     }
 }
