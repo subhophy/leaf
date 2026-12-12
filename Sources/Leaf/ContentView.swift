@@ -4,17 +4,25 @@ struct ContentView: View {
     @EnvironmentObject var store: ProjectStore
     @State private var showSyncSettings = false
     /// Each window shows or hides its sidebar on its own; a new window starts as the last one was left.
-    @State private var columns: NavigationSplitViewVisibility =
-        UserDefaults.standard.object(forKey: "sidebarShown") as? Bool == false ? .detailOnly : .all
+    @State private var columns: NavigationSplitViewVisibility
     /// The sidebar as it was when PDF Only was chosen, to show it again after.
     @State private var sidebarBeforePDF: NavigationSplitViewVisibility?
+    /// The sidebar the split view shows: `columns`, or none in PDF Only, always changed with an
+    /// animation (see `workspace`).
+    @State private var shownColumns: NavigationSplitViewVisibility
     /// The title bar's height, toolbar included.
     @State private var bar: CGFloat = 0
     @AppStorage(FocusMode.key) private var focus = false
     /// This window's own look (its project's), see `LookPrefs`.
     private var settings: LookSettings
 
-    init(look: LookPrefs) { settings = LookSettings(prefs: look) }
+    init(look: LookPrefs) {
+        settings = LookSettings(prefs: look)
+        let columns: NavigationSplitViewVisibility =
+            UserDefaults.standard.object(forKey: "sidebarShown") as? Bool == false ? .detailOnly : .all
+        _columns = State(initialValue: columns)
+        _shownColumns = State(initialValue: look.layout == .pdf ? .detailOnly : columns)
+    }
 
     var body: some View {
         Group {
@@ -44,9 +52,8 @@ struct ContentView: View {
         // with no pane that has a title bar shows no title either.
         let controlsOverPDF = layout.showsPDF && !focus
         let titled = layout.showsEditor || !focus
-        let sidebar = Binding(get: { pdfOnly ? .detailOnly : columns },
-                              set: { if !pdfOnly { columns = $0 } })
-        return NavigationSplitView(columnVisibility: sidebar) {
+        let sidebar: NavigationSplitViewVisibility = pdfOnly ? .detailOnly : columns
+        return NavigationSplitView(columnVisibility: $shownColumns) {
             Sidebar(outline: store.outline)
                 .navigationSplitViewColumnWidth(min: 180, ideal: 240, max: 480)
         } detail: {
@@ -136,6 +143,13 @@ struct ContentView: View {
         .navigationSubtitle(!pdfOnly && store.shownFile == nil && store.dirty ? "Edited" : "")
         .windowTitle(shown: titled)
         .onChange(of: columns) { _, c in UserDefaults.standard.set(c != .detailOnly, forKey: "sidebarShown") }
+        // The sidebar comes and goes only with an animation, whatever changed it (a view without
+        // one, say): unanimated, AppKit widens the window by the sidebar instead of narrowing the
+        // panes. What the split view itself changes (a drag) is the window's own choice.
+        .onChange(of: sidebar) { _, s in
+            if shownColumns != s { withAnimation { shownColumns = s } }
+        }
+        .onChange(of: shownColumns) { _, s in if !pdfOnly { columns = s } }
         // Separate Windows: the PDF gets its own window, opened now and closed with the layout.
         .onChange(of: layout, initial: true) { _, l in
             if l == .windows { store.openPDFWindow() } else { store.closePDFWindow() }
