@@ -41,10 +41,6 @@ final class Bench: NSObject {
         Self.saveRestorePoint()
         let soak = UserDefaults.standard.double(forKey: "LeafSoak")
         if soak > 0 { return await self.soak(tv, seconds: soak) }
-        if let dir = UserDefaults.standard.string(forKey: "LeafSuggestProbe") {
-            await suggestProbe(tv as! LeafTextView, URL(fileURLWithPath: dir))
-            return finish(nil)
-        }
         if UserDefaults.standard.bool(forKey: "LeafWrapProbe") {
             results["wrap"] = await phase("wrap") { await self.wrap(tv, in: window) }
             return finish(nil)
@@ -941,50 +937,4 @@ private final class Ticker: NSObject {
     func stop() { link?.invalidate(); link = nil; onFrame = nil }
 
     @objc private func tick(_ link: CADisplayLink) { onFrame?(link) }
-}
-
-// Probe (scratch branch only): type into the editor, snapshot the window after each step.
-extension Bench {
-    fileprivate func suggestProbe(_ tv: LeafTextView, _ dir: URL) async {
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        var log: [String] = []
-        func pause() async { try? await Task.sleep(for: .milliseconds(700)) }
-        func snap(_ name: String) {
-            guard let view = tv.window?.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
-            view.cacheDisplay(in: view.bounds, to: rep)
-            try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent(name + ".png"))
-        }
-        func line() -> String {
-            let ns = tv.nsString
-            return ns.substring(with: ns.lineRange(for: NSRange(location: tv.selectedRange().location, length: 0))).trimmingCharacters(in: .newlines)
-        }
-        func type(_ s: String) async { for c in s { tv.insertText(String(c), replacementRange: tv.selectedRange()); try? await Task.sleep(for: .milliseconds(40)) } }
-        func key(_ sel: Selector) { tv.doCommand(by: sel) }
-        tv.window?.makeFirstResponder(tv)
-        try? await Task.sleep(for: .seconds(3))                          // names read
-        let at = tv.nsString.range(of: "\\end{figure}")
-        guard at.location != NSNotFound else { log.append("no figure"); return write(log, dir) }
-        tv.setSelectedRange(NSRange(location: NSMaxRange(at), length: 0))
-        tv.scrollRangeToVisible(tv.selectedRange())
-        let tab = #selector(NSResponder.insertTab(_:)), esc = #selector(NSResponder.cancelOperation(_:))
-        let steps: [(String, () async -> Void)] = [
-            ("1-caption-typed", { await type("\n\\caption{The") }),
-            ("2-caption-tab", { key(tab) }),
-            ("3-includegraphics-typed", { await type("\n\\includegr") }),
-            ("4-popup-tab", { key(tab) }),
-            ("5-second-tab", { key(tab) }),
-            ("6-esc", { await type("\n\\caption{The"); key(esc) }),
-            ("7-hbar", { await type("\n$E = \\hbar\\om") }),
-        ]
-        for (name, step) in steps {
-            await step()
-            await pause()
-            snap(name)
-            log.append("\(name): [\(line())] list=\(tv.completer.isShowing)")
-        }
-        write(log, dir)
-    }
-    fileprivate func write(_ log: [String], _ dir: URL) {
-        try? log.joined(separator: "\n").write(to: dir.appendingPathComponent("log.txt"), atomically: true, encoding: .utf8)
-    }
 }

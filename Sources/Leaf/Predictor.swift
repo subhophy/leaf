@@ -94,17 +94,22 @@ struct Predictor: Sendable {
         }
         guard history.contains(where: { $0 != 0 }) || partial != nil else { return nil }
 
-        var out = "", likelihood = 1.0
+        // Whether the line is in inline maths at the caret (an odd number of `$` before it; `\$` is a command).
+        var inMath = ranges.filter { line[$0].elementsEqual([TeXChar.dollar]) }.count % 2 == 1
+        var out = "", likelihood = 1.0, lastDollar: Int?
         for step in 0..<Self.maxTokens {
             guard let (next, count, seen) = self.step(after: history, finishing: partial) else { break }
             likelihood *= Double(count) / Double(step == 0 ? seen + 1 : seen)
             guard likelihood >= Self.confidence, next != 0 else { break }
             let text = tokens[Int(next)]
+            if text == "$" { inMath.toggle(); lastDollar = out.utf16.count }
             out += partial.map { String(decoding: Array(text.utf16).dropFirst($0.count), as: UTF16.self) } ?? text
             partial = nil
             history.append(next)
             if out.utf16.count >= Self.maxLength { break }
         }
+        // Not left in maths it opened: that would turn the rest of the line into maths.
+        if inMath, let lastDollar { out = String(decoding: Array(out.utf16.prefix(lastDollar)), as: UTF16.self) }
         while out.last?.isWhitespace == true { out.removeLast() }
         return out.utf16.count >= 2 ? out : nil
     }

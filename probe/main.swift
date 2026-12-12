@@ -3,7 +3,7 @@ import Foundation
 
 enum TeXChar {
     static let backslash: UInt16 = 92, percent: UInt16 = 37, newline: UInt16 = 10
-    static let space: UInt16 = 32, tab: UInt16 = 9
+    static let space: UInt16 = 32, tab: UInt16 = 9, dollar: UInt16 = 36
     static func isLetter(_ c: UInt16) -> Bool { (65...90).contains(c) || (97...122).contains(c) || c == 64 }
 }
 
@@ -32,6 +32,9 @@ The Hamiltonian $H$ commutes.
 We write $\\langle \\psi | H | \\psi \\rangle$ for the energy.
 We write $\\langle \\psi | H | \\psi \\rangle$ again.
 We write $\\langle \\psi | H | \\psi \\rangle$ once more.
+\\caption{Levels $E_1$.}
+\\caption{Levels $E_2$.}
+\\caption{Levels $E_3$.}
 """
 let p = Predictor([corpus])
 expect(p, "\\begin{fig", "ure}[htbp]")
@@ -44,6 +47,7 @@ expect(p, "The ", "Hamiltonian $H$")
 expect(p, "unrelated words", "∅")
 expect(p, "", "∅")
 expect(p, "\\end{fig", "ure}")
+expect(p, "\\caption{Lev", "els")   // not left in maths it opened ($E_ varies)
 expect(Predictor([]), "\\begin{fig", "∅")
 // A cut line (the caret far into a long line): the first token may be cut, the rest still reads.
 print(p.suggestion(after: Array("xx \\includegraphics".utf16), startsLine: false) ?? "∅")
