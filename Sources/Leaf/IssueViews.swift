@@ -188,8 +188,8 @@ struct IssueCard: View {
 
     private func buttons(_ fixes: [IssueFix]) -> some View {
         ForEach(fixes, id: \.line) { fix in
-            Button(fix.label) { line?.replace(fix); close() }
-                .font(.body.monospaced())
+            // The font goes on the label: a push button keeps the system font set on itself.
+            Button { line?.replace(fix); close() } label: { Text(fix.label).font(.body.monospaced()) }
                 .keyboardShortcut(fix == fixes.first ? .defaultAction : nil)
         }
     }
