@@ -42,7 +42,7 @@ struct SettingsView: View {
                 Section {
                     AidToggles(prefs: settings.prefs)
                 } footer: {
-                    Text("Display only: none of these changes the file.")
+                    Text("None of these changes the file, except when you take a suggestion.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }

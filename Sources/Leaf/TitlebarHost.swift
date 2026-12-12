@@ -445,6 +445,14 @@ struct TitlebarFit<Content: View>: View {
     }
 }
 
+extension View {
+    /// A title bar control's tooltip, which is also its name for VoiceOver (an icon has no text of
+    /// its own), without the shortcut in brackets.
+    func titlebarHelp(_ text: String) -> some View {
+        help(text).accessibilityLabel(text.replacing(#/ \([^)]*\)$/#, with: ""))
+    }
+}
+
 /// A title bar control that opens a menu, looking like the bar's buttons (`TitlebarHover`).
 struct TitlebarMenu<Label: View, Items: View>: View {
     let help: String
@@ -458,7 +466,7 @@ struct TitlebarMenu<Label: View, Items: View>: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .modifier(TitlebarHover())
-            .help(help)
+            .titlebarHelp(help)
     }
 }
 

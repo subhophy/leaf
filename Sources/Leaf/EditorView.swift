@@ -943,6 +943,9 @@ struct EditorView: NSViewRepresentable {
                 tv.setSelectedRange(NSRange(location: min(caret.location, n), length: 0))
                 tv.restore(place)
             } else {
+                // Another file opens at its start, caret and view both (setting the text leaves
+                // the caret at its end, where typing would land out of sight).
+                tv.setSelectedRange(NSRange(location: 0, length: 0))
                 tv.scroll(.zero)
                 scroll.flashScrollers()                // show where you are in the new file
             }

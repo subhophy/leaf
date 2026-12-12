@@ -84,6 +84,7 @@ private struct SyncBadgeContent: View {
             return "Edited both here and on Overleaf: \(p.joined(separator: ", ")). "
                 + "Choose Resolve Conflicts… to compare and pick a version. Until then these files aren't synced."
         case .error(let m): return m
+        case .notConfigured: return "This project is only on this Mac. Sync Settings… links it to Overleaf."
         default: return "Edits are saved locally and sent when you're online."
         }
     }

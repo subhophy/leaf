@@ -87,19 +87,10 @@ struct ContentView: View {
                         onCommandClick: { store.inverseSearch(pageIndex: $0, x: $1, y: $2) }) {
                     if layout.showsPDF { windowControls(layout) }
                 }
-                    .overlay(alignment: .bottom) {
-                        if let msg = store.statusMessage {
-                            Text(msg).font(.callout)
-                                .padding(.horizontal, 12).padding(.vertical, 6)
-                                .floatingGlass(in: Capsule())
-                                .padding(12)
-                                .transition(.opacity)
-                        }
-                    }
-                    .animation(.easeInOut(duration: 0.2), value: store.statusMessage)
                     .environmentObject(store)
             }
             .ignoresSafeArea(.container, edges: .top)
+            .modifier(StatusNotice(store: store))
             // The view switcher, centred over the panes it switches: it moves with the sidebar.
             .overlay(alignment: .top) {
                 if !focus {
@@ -183,7 +174,7 @@ struct TitlebarToolbar: ToolbarContent {
                 Button { withAnimation { columns.wrappedValue = columns.wrappedValue == .detailOnly ? .all : .detailOnly } } label: {
                     TitlebarSymbol(name: "sidebar.left", scale: TitlebarHover.outlineScale)
                 }
-                .help(columns.wrappedValue == .detailOnly ? "Show Sidebar" : "Hide Sidebar")
+                .titlebarHelp(columns.wrappedValue == .detailOnly ? "Show Sidebar" : "Hide Sidebar")
             } else {
                 Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
             }
@@ -292,8 +283,7 @@ struct LayoutSwitcher: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(help)
-        .accessibilityLabel(help)
+        .titlebarHelp(help)
     }
 
     /// What a click on `page` does, with the shortcut for the view it leads to.
@@ -411,6 +401,26 @@ struct PDFPane<Titlebar: View>: View {
     }
 }
 
+/// A short notice from the project (`ProjectStore.statusMessage`) at the bottom of the window,
+/// over whichever panes it shows: every window of the project shows it, so it is seen in any view.
+struct StatusNotice: ViewModifier {
+    @ObservedObject var store: ProjectStore
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: .bottom) {
+                if let msg = store.statusMessage {
+                    Text(msg).font(.callout)
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .floatingGlass(in: Capsule())
+                        .padding(12)
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeInOut(duration: 0.2), value: store.statusMessage)
+    }
+}
+
 /// A file the editor doesn't edit, in its place: an image or a PDF, in the typeset PDF's view.
 struct FileView: View {
     let url: URL
@@ -490,7 +500,7 @@ struct WindowTitlebarControls: View {
             }
         }
         .buttonStyle(TitlebarButtonStyle())
-        .help("Typeset (⌘B)")
+        .titlebarHelp("Typeset (⌘B)")
         .disabled(store.mainFile == nil)
     }
 }
@@ -566,7 +576,7 @@ struct PDFActions: View {
     static func button(_ symbol: String, _ help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) { TitlebarSymbol(name: symbol) }
             .buttonStyle(TitlebarButtonStyle())
-            .help(help)
+            .titlebarHelp(help)
     }
 
     /// The same, as menu items (a row's » menu).
@@ -649,7 +659,7 @@ struct EmptyStateView: View {
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
             HStack(spacing: 12) {
-                Button("Open Folder…") { store.chooseFolder() }
+                Button("Open Project…") { store.chooseFolder() }
                     .keyboardShortcut("o")
                 Button("Open from Overleaf…") { store.showOverleafPicker = true }
             }
