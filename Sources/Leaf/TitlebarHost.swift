@@ -23,7 +23,7 @@ import SwiftUI
 /// first, then each pane's trailing controls (up to the title, within their pane), then the
 /// centrepiece (between the two). Each row is offered the room it has left (`room`), and a row
 /// that is short of room steps down to a smaller form (`TitlebarFit`): its least needed controls
-/// go into a » menu, the centrepiece into one menu, and then off the bar. So nothing overlaps,
+/// go into a » menu, and the centrepiece leaves the bar. So nothing overlaps,
 /// at any width; everything the bar does is in the menu bar too.
 struct TitlebarHost<Content: View>: NSViewRepresentable {
     let content: Content
@@ -577,7 +577,7 @@ struct TitlebarHover: ViewModifier {
     static let scale: CGFloat = 1.1
     /// Every title bar control's size, in whole points so that it lands on the pixel grid.
     static let size = CGSize(width: (32 * scale).rounded(), height: (30 * scale).rounded())
-    /// The size of every icon on the bar: one sheet of the view switcher (`LayoutGlyph`), a
+    /// The size of every icon on the bar: one page of the view switcher's book (`BookGlyph`), a
     /// little taller than the traffic lights. Other icons are drawn with the same area of ink
     /// (`TitlebarSymbol`), so a wide one is a little lower and a square one a little taller.
     static let glyph = CGSize(width: 16.5, height: 14.5)

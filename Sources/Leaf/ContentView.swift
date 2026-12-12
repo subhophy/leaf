@@ -103,7 +103,7 @@ struct ContentView: View {
             // The view switcher, centred over the panes it switches: it moves with the sidebar.
             .overlay(alignment: .top) {
                 if !focus {
-                    TitlebarHost(.centre) { LayoutSwitcher(store: store, look: settings.prefs) }
+                    TitlebarHost(.centre) { LayoutSwitcher(look: settings.prefs) }
                         .frame(height: max(bar, 28))
                         .ignoresSafeArea(.container, edges: .top)
                 }
@@ -246,113 +246,76 @@ struct AppearanceItems: View {
     }
 }
 
-/// The switcher in the middle of the title bar: Editor Only, Editor and PDF, PDF Only, as a
-/// row of glyphs with the window's view filled; every glyph has `TitlebarInk`'s colour.
-/// (Separate Windows, in the View menu, selects none of them.) Short of room, it is one glyph,
-/// the window's view, with the views in a menu; then it leaves the bar (`TitlebarFit`).
+/// The switcher in the middle of the title bar: one book, the editor its left page and the PDF
+/// its right, with the pages the window shows filled (`TitlebarInk`'s colour). Each page is a
+/// toggle: a click shows or hides it, and the window shows the pages that are on (the last one
+/// on stays on). Separate Windows (in the View menu) has the left page on only: the PDF is in its
+/// own window. Short of room, the book leaves the bar (`TitlebarFit`); the View menu has every view.
 struct LayoutSwitcher: View {
-    var store: ProjectStore?
     @ObservedObject var look: LookPrefs
 
-    private static let shown = [PaneLayout.editor, .split, .pdf]
-
     var body: some View {
-        TitlebarFit(steps: 2) { step in
-            switch step {
-            case 0:
-                TitlebarGroup {
-                    ForEach(Self.shown) { layout in
-                        Button { look.layout = layout } label: {
-                            LayoutGlyph(layout: layout, filled: look.layout == layout).frame(width: Self.cell.width, height: Self.cell.height)
-                        }
-                        .buttonStyle(TitlebarButtonStyle())
-                        .help("\(layout.label) (⌥⌘\(layout.number))")
-                    }
-                }
-                .animation(.snappy(duration: 0.25), value: look.layout)
-            case 1:
-                TitlebarMenu(help: "View") { LayoutItems(store: store, look: look) } label: {
-                    let layout = Self.shown.contains(look.layout) ? look.layout : .editor
-                    Image(nsImage: LayoutGlyph.image(layout, filled: layout == look.layout)).renderingMode(.template)
-                        .frame(width: Self.cell.width, height: Self.cell.height)
-                }
-            default:
-                EmptyView()
+        TitlebarFit(steps: 1) { step in
+            if step == 0 {
+                HStack(spacing: 0) { page(.editor); page(.pdf) }
+                    .overlay { BookGlyph(left: look.layout.showsEditor, right: look.layout.showsPDF).allowsHitTesting(false) }
+                    .modifier(TitlebarHover())
+                    .animation(.snappy(duration: 0.2), value: look.layout)
             }
         }
     }
 
-    private static let cell = CGSize(width: TitlebarHover.size.width + 10, height: TitlebarHover.size.height)
+    /// One page's half of the control, a toggle: a click shows the view with this page turned
+    /// over (`target`), unless no page would be left on.
+    private func page(_ page: PaneLayout) -> some View {
+        let editor = look.layout.showsEditor != (page == .editor),
+            pdf = look.layout.showsPDF != (page == .pdf)
+        let target: PaneLayout? = editor && pdf ? .split : editor ? .editor : pdf ? .pdf : nil
+        return Button { if let target { look.layout = target } } label: {
+            Color.clear
+                .frame(width: (TitlebarHover.size.width + 10) / 2, height: TitlebarHover.size.height)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(target.map { "\($0.label) (⌥⌘\($0.number))" } ?? (page == .editor ? "Editor" : "PDF"))
+    }
 }
 
-/// Leaf's own glyphs for the views, one family: a sheet with the LaTeX source's braces, a sheet
-/// of typeset lines, and a sheet split between the two. The window's view is `filled`, as an SF
-/// Symbol's fill variant: a solid sheet with its marks cut out.
-struct LayoutGlyph: View {
-    let layout: PaneLayout
-    var filled = false
+/// The view switcher's book: two pages sharing a spine, each filled when shown, outlined when
+/// not. One sheet of it is a title bar icon's size, outlined (`TitlebarHover.outlineScale`).
+struct BookGlyph: View {
+    var left: Bool
+    var right: Bool
 
-    /// One sheet's size, a little larger than the solid icons (`TitlebarHover.outlineScale`). The
-    /// split glyph is two sheets sharing a side, so each half keeps the same room around its
-    /// contents as a single sheet. The shared side is one point, a touch finer than the
-    /// border: a line inside the sheet reads heavier than its outline.
-    private static let sheetSize = CGSize(width: (TitlebarHover.glyph.width * TitlebarHover.outlineScale * 2).rounded() / 2,
-                                          height: (TitlebarHover.glyph.height * TitlebarHover.outlineScale * 2).rounded() / 2)
-    private static let k = sheetSize.height / 15
-    private static let stroke = 1.3 * k, divider: CGFloat = 1
+    private static let height = (TitlebarHover.glyph.height * TitlebarHover.outlineScale * 2).rounded() / 2
+    private static let width = (height * 1.6).rounded()
+    private static let stroke = 1.3 * height / 15
+    /// Space between a page's fill and the outline or the spine.
+    private static let inset = stroke + 1.2
 
-    /// The shapes are a mask for one fill: drawn each in the translucent label colour, the
-    /// split's divider and the border would stack where they meet, brighter than the other icons.
+    /// The shapes are a mask for one fill, so the spine and the outline don't stack where they
+    /// meet (drawn each in the translucent label colour, they would be brighter there).
     var body: some View {
-        shapes.hidden()
-            .overlay { Rectangle().mask { shapes } }
-            .accessibilityLabel(layout.label)
+        Rectangle()
+            .mask { shapes }
+            .frame(width: Self.width, height: Self.height)
+            .accessibilityHidden(true)
     }
 
     private var shapes: some View {
-        let sheet = RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-        let marks = HStack(spacing: 0) {
-            if layout != .pdf { braces.frame(maxWidth: .infinity) }
-            if layout == .split { Rectangle().frame(width: Self.divider) }
-            if layout != .editor { lines.frame(maxWidth: .infinity) }
+        HStack(spacing: 0) {
+            fill(left)
+            Rectangle().frame(width: 1)
+            fill(right)
         }
-        .padding(.horizontal, Self.stroke)                // each half centred inside the border
-        return ZStack {
-            if filled {
-                sheet.fill()
-                marks.blendMode(.destinationOut)
-            } else {
-                marks
-                sheet.strokeBorder(lineWidth: Self.stroke)
-            }
-        }
-        .compositingGroup()
-        .frame(width: layout == .split ? 2 * Self.sheetSize.width - Self.divider : Self.sheetSize.width,
-               height: Self.sheetSize.height)
-        .clipShape(sheet)
+        .padding(.horizontal, Self.stroke)
+        .overlay { RoundedRectangle(cornerRadius: 3.5, style: .continuous).strokeBorder(lineWidth: Self.stroke) }
     }
 
-    private var braces: some View {
-        Image(systemName: "curlybraces").font(.system(size: 8 * Self.k, weight: .bold))   // a symbol: centred on its own box
-    }
-
-    /// The glyph as a template image, for a menu's label (which AppKit draws from an image).
-    @MainActor static func image(_ layout: PaneLayout, filled: Bool) -> NSImage {
-        let key = "\(layout.rawValue)\(filled)"
-        if let i = images[key] { return i }
-        let renderer = ImageRenderer(content: LayoutGlyph(layout: layout, filled: filled).foregroundStyle(.black))
-        renderer.scale = NSScreen.screens.map(\.backingScaleFactor).max() ?? 2
-        let image = renderer.nsImage ?? NSImage()
-        image.isTemplate = true
-        images[key] = image
-        return image
-    }
-    @MainActor private static var images: [String: NSImage] = [:]
-
-    private var lines: some View {
-        VStack(alignment: .leading, spacing: 2 * Self.k) {
-            ForEach(0..<3) { Capsule().frame(width: ($0 == 2 ? 4.5 : 7) * Self.k, height: Self.stroke) }
-        }
+    private func fill(_ shown: Bool) -> some View {
+        RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+            .padding(Self.inset - Self.stroke / 2)
+            .opacity(shown ? 1 : 0)
     }
 }
 
