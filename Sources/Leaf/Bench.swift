@@ -32,8 +32,10 @@ final class Bench: NSObject {
         guard let tv = await poll(timeout: 30, { self.textView() }) else { return finish("no editor") }
         results["launch_to_editor_ms"] = Self.processAge() * 1000
         results["contrast"] = Self.contrastTable()
-        guard let pdf = await poll(timeout: 120, { self.pdfView().flatMap { $0.document == nil ? nil : $0 } })
+        let t0 = CACurrentMediaTime()
+        guard let pdf = await poll(timeout: Self.typesetTimeout, { self.pdfView().flatMap { $0.document == nil ? nil : $0 } })
         else { return finish("no PDF (typesetting failed?)") }
+        results["editor_to_pdf_s"] = CACurrentMediaTime() - t0
         try? await Task.sleep(for: .seconds(4))                  // let the first typeset settle
         let window = tv.window!
         Self.saveRestorePoint()
@@ -166,7 +168,7 @@ final class Bench: NSObject {
         func typeset() async {
             let rev = store.pdfRevision
             store.compile()
-            _ = await poll(timeout: 90) { store.pdfRevision != rev ? true : nil }
+            _ = await poll(timeout: Self.typesetTimeout) { store.pdfRevision != rev ? true : nil }
             try? await Task.sleep(for: .seconds(1.5))
         }
         r["pdf_gap_at_load"] = pageTopGap()
@@ -845,6 +847,10 @@ final class Bench: NSObject {
     }
 
     // MARK: Finding the views
+
+    /// How long a typeset may take: latexmk runs TeX several times, and a 1,000-page document
+    /// takes about 40 s a run.
+    private static let typesetTimeout: Double = 900
 
     private func poll<T>(timeout: Double, _ find: @escaping () -> T?) async -> T? {
         let t0 = CACurrentMediaTime()

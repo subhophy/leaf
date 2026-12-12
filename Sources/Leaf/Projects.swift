@@ -110,6 +110,7 @@ enum Projects {
             let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
             afterOpen[key(url)] = { s in
                 if d.bool(forKey: "LeafTypesetOnOpen") { s.compile() }
+                if let file = d.string(forKey: "LeafOpenFile"), let root = s.root { s.select(root.appendingPathComponent(file)) }
                 if d.integer(forKey: "LeafJumpToLine") > 0 { s.jumpToLine = d.integer(forKey: "LeafJumpToLine") }
             }
             return [url]
