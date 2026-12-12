@@ -1099,7 +1099,7 @@ struct EditorView: NSViewRepresentable {
         }
 
         /// The Promote to Macro card, under the selection.
-        func promote(in tv: LeafTextView) {
+        @MainActor func promote(in tv: LeafTextView) {
             guard let root = parent.root, let file = parent.document?.path(inside: root), let names = parent.names else {
                 return NSSound.beep()
             }

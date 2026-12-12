@@ -108,8 +108,12 @@ final class MacroPromotion: ObservableObject {
         return "Also replaces \(others.count) \(others.count == 1 ? "copy" : "copies") in \(files) \(files == 1 ? "file" : "files")"
     }
 
+    /// Click on a part: make it an argument, with the parts alike in every copy; or, on an
+    /// argument made by hand, make those text again.
     func toggle(_ start: Int) {
-        if forced.contains(start) { forced.remove(start) } else { forced.insert(start) }
+        guard let p = pattern, let key = p.key(at: start) else { return }
+        let same = forced.filter { p.key(at: $0) == key }
+        if same.isEmpty { forced.insert(start) } else { forced.subtract(same) }
     }
 
     // MARK: Promoting
@@ -147,10 +151,12 @@ final class MacroPromotion: ObservableObject {
     }
 
     /// Write `replacement` over `url` if it still reads `current`, undoably.
-    nonisolated private static func swap(_ url: URL, from current: String, to replacement: String, undo: UndoManager?) {
+    private static func swap(_ url: URL, from current: String, to replacement: String, undo: UndoManager?) {
         guard String(textFile: url) == current, (try? Data(replacement.utf8).write(creatingFolderTo: url)) != nil,
               let undo else { return }
-        undo.registerUndo(withTarget: undo) { u in swap(url, from: replacement, to: current, undo: u) }
+        undo.registerUndo(withTarget: undo) { u in
+            MainActor.assumeIsolated { swap(url, from: replacement, to: current, undo: u) }
+        }
     }
 }
 

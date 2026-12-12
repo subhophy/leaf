@@ -73,14 +73,35 @@ enum Promote {
             return next.arguments.count <= 9 ? next : nil
         }
 
-        /// The selection's parts at `starts` (where they begin in the selection) made arguments too.
+        /// What the part starting at `start` in the selection holds in every copy, whitespace
+        /// aside: parts alike in all of them share an argument.
+        func key(at start: Int) -> String? {
+            var found: String?
+            func walk(_ list: [Piece]) {
+                for p in list where found == nil {
+                    switch p {
+                    case .literal(_, let rs): if rs[0].location == start { found = key(rs) }
+                    case .group(_, let kids, let rs): if rs[0].location == start { found = key(rs.map(Self.inside)) } else { walk(kids) }
+                    case .slot(let s): if s.extents[0].location == start { found = key(s) }
+                    }
+                }
+            }
+            walk(pieces)
+            return found
+        }
+
+        private static func inside(_ r: NSRange) -> NSRange { NSRange(location: r.location + 1, length: max(r.length - 2, 0)) }
+
+        /// The selection's parts at `starts` (where they begin in the selection) made arguments
+        /// too, with every part that holds the same in every copy.
         func forcing(_ starts: Set<Int>) -> Pattern {
+            let keys = Set(starts.compactMap { key(at: $0) })
             func walk(_ list: [Piece]) -> [Piece] {
                 list.map { p in
                     switch p {
-                    case .literal(let a, let rs) where starts.contains(rs[0].location):
+                    case .literal(let a, let rs) where keys.contains(key(rs)):
                         return .slot(Slot(spaced: a.spaced, runs: rs, extents: rs, wholeGroup: false))
-                    case .group(let a, _, let rs) where starts.contains(rs[0].location):
+                    case .group(let a, _, let rs) where keys.contains(key(rs.map(Self.inside))):
                         let inner = rs.map { NSRange(location: $0.location + 1, length: max($0.length - 2, 0)) }
                         return .slot(Slot(spaced: a.spaced, runs: inner, extents: rs, wholeGroup: true))
                     case .group(let a, let kids, let rs): return .group(a, walk(kids), rs)
@@ -102,8 +123,10 @@ enum Promote {
             return keys
         }
 
-        private func key(_ s: Slot) -> String {
-            zip(places, s.runs).map { place, r in
+        private func key(_ s: Slot) -> String { key(s.runs) }
+
+        private func key(_ runs: [NSRange]) -> String {
+            zip(places, runs).map { place, r in
                 place.source.ns.substring(with: r).filter { !$0.isWhitespace }
             }.joined(separator: "\u{1}")
         }
@@ -164,6 +187,7 @@ enum Promote {
         enum Token { case text(String, start: Int?), argument(Int, start: Int?, forced: Bool) }
         func tokens(forced: Set<Int>) -> [Token] {
             let keys = arguments, source = places[0].source.ns
+            let forcedKeys = Set(forced.compactMap { key(at: $0) })
             var out: [Token] = []
             func walk(_ list: [Piece]) {
                 for p in list {
@@ -178,7 +202,7 @@ enum Promote {
                         let n = (keys.firstIndex(of: key(s)) ?? 0) + 1
                         let start = s.extents[0].location
                         if s.spaced { out.append(.text(" ", start: nil)) }
-                        out.append(.argument(n, start: start, forced: forced.contains(start)))
+                        out.append(.argument(n, start: start, forced: forcedKeys.contains(key(s))))
                     }
                 }
             }
@@ -212,6 +236,23 @@ enum Promote {
 
         private static func union(_ a: NSRange, _ b: NSRange) -> NSRange {
             NSRange(location: a.location, length: NSMaxRange(b) - a.location)
+        }
+
+        /// Whether a stretch could be an argument: every \\left in it has its \\right, every
+        /// \\begin its \\end (as every { has its }).
+        private static func balanced<S: Sequence>(_ atoms: S) -> Bool where S.Element == TeXAtom {
+            var delimiters = 0, environments = 0
+            for a in atoms {
+                guard let c = a.command else { continue }
+                if c == "left" { delimiters += 1 } else if c == "right" { delimiters -= 1 }
+                if c.hasPrefix("begin:") { environments += 1 } else if c.hasPrefix("end:") { environments -= 1 }
+                if delimiters < 0 || environments < 0 { return false }
+            }
+            return delimiters == 0 && environments == 0
+        }
+
+        private static func literals(_ pieces: ArraySlice<Piece>) -> [TeXAtom] {
+            pieces.compactMap { if case .literal(let a, _) = $0 { return a } else { return nil } }
         }
 
         /// The argument that takes `pieces` in the copies so far and `atoms` in the new one.
@@ -249,7 +290,10 @@ enum Promote {
             func closeGap() -> Bool {
                 let p = pieces[gapP..<i], a = atoms[gapA..<j]
                 if p.isEmpty != a.isEmpty { return false }
-                if !p.isEmpty { out.append(.slot(slot(p, a))) }
+                if !p.isEmpty {
+                    guard balanced(a), balanced(literals(p)) else { return false }
+                    out.append(.slot(slot(p, a)))
+                }
                 return true
             }
             while i < n && j < m {
@@ -293,6 +337,9 @@ enum Promote {
 
     // MARK: Finding copies
 
+    /// Where a copy may start or end: the same atom, or any group for a group.
+    private static func alike(_ a: TeXAtom, _ b: TeXAtom) -> Bool { a == b || (a.isGroup && b.isGroup) }
+
     /// The places in `sources` like `selection` (not overlapping it): the same LaTeX, or the same
     /// with up to three parts that differ, where what stays the same is at least half of both.
     /// Exact copies first.
@@ -309,11 +356,11 @@ enum Promote {
                 var i = 0
                 while i < list.count {
                     defer { i += 1 }
-                    guard list[i] == first else { continue }
+                    guard Self.alike(list[i], first) else { continue }
                     var best: (end: Int, extra: Int)?
                     for length in lengths where i + length <= list.count {
                         let end = i + length - 1
-                        guard list[end] == last else { continue }
+                        guard Self.alike(list[end], last) else { continue }
                         let atoms = Array(list[i...end])
                         let place = Place(source: source, atoms: atoms)
                         if let mine, NSIntersectionRange(mine, place.range).length > 0 { continue }
