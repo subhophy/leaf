@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 /// The languages the editor highlights: BibTeX for `.bib` files, LaTeX for the rest.
 enum Syntax {

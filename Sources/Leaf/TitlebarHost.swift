@@ -657,7 +657,7 @@ struct TitlebarSymbol: View {
         guard let (source, ink) = inked(name) else { return NSImage(size: NSSize(width: 1, height: 1)) }
         // The ink's size in points, at one area for every symbol.
         let g = TitlebarHover.glyph
-        let k = larger * (g.width * g.height / (ink.width * ink.height)).squareRoot() / fine
+        let k = larger * (g.width * g.height / (ink.width * ink.height)).squareRoot()   // points per fine pixel
         let inked = CGSize(width: ink.width * k, height: ink.height * k)
         let margin: CGFloat = 1                          // room for the edges' anti-aliasing
         let size = NSSize(width: (inked.width + 2 * margin).rounded(.up), height: (inked.height + 2 * margin).rounded(.up))
