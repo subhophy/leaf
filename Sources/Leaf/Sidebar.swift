@@ -1,78 +1,407 @@
+import AppKit
 import SwiftUI
 
 /// The sidebar: the project's files above the document's outline, each under a header that
 /// folds it away, in one list. A thin accent bar marks the open file and the outline item around
 /// the caret, so the sidebar always says where you are; clicking a row opens or goes to it.
+///
+/// It is an AppKit source list, as Finder's and Mail's sidebars are: it makes views only for the
+/// rows on screen, so an outline of thousands of items costs no more to show, or to move the
+/// caret through, than a short one. (A SwiftUI list compared every row on each change, which
+/// took a second per caret move at 1,300 items and never finished at 7,000.)
 struct Sidebar: View {
     @EnvironmentObject var store: ProjectStore
     @ObservedObject var outline: Outline
-    @AppStorage("sidebarFiles") private var showsFiles = true
-    @AppStorage("sidebarOutline") private var showsOutline = true
 
     var body: some View {
-        ScrollViewReader { proxy in
-            List {
-                Section(isExpanded: $showsFiles) { FileRows() } header: { SidebarHeader(title: "Files") }
-                Section(isExpanded: $showsOutline) { OutlineRows(outline: outline) } header: { SidebarHeader(title: "Outline") }
+        SidebarList(store: store, tree: store.tree, open: store.shownFile ?? store.selection, main: store.mainFile,
+                    items: outline.items, mainPath: outline.main, current: outline.current)
+            .ignoresSafeArea(.container, edges: .top)       // rows scroll under the title bar, as in a List
+            .toolbar(removing: .sidebarToggle)              // only works on the sidebar column; see `TitlebarToolbar`
+    }
+}
+
+private struct SidebarList: NSViewRepresentable {
+    let store: ProjectStore
+    let tree: [FileNode]
+    let open: URL?
+    let main: URL?
+    let items: [OutlineItem]
+    let mainPath: String?
+    let current: OutlineItem.ID?
+
+    func makeCoordinator() -> SidebarSource { SidebarSource() }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = OverlayScrollView(frame: .zero)
+        scroll.hasVerticalScroller = true
+        scroll.drawsBackground = false
+        scroll.documentView = context.coordinator.view
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        context.coordinator.update(self)
+    }
+}
+
+/// One row of the sidebar. The outline view tells rows apart by identity, so each is an object.
+private final class SidebarRow: NSObject {
+    enum Kind {
+        case header(files: Bool)
+        case file(FileNode)
+        /// An outline item, with the file it starts if it starts one other than the main file.
+        case item(OutlineItem, file: String?)
+        case empty
+    }
+    let kind: Kind
+    var children: [SidebarRow] = []
+    init(_ kind: Kind, children: [SidebarRow] = []) { self.kind = kind; self.children = children }
+
+    static func files(_ nodes: [FileNode]) -> [SidebarRow] {
+        nodes.map { SidebarRow(.file($0), children: files($0.children ?? [])) }
+    }
+}
+
+/// The sidebar's rows, kept in step with the project, and what a click on one does.
+@MainActor
+private final class SidebarSource: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
+    let view = NSOutlineView()
+    private let files = SidebarRow(.header(files: true)), items = SidebarRow(.header(files: false))
+    private var last: SidebarList?
+    private var rowOfItem: [OutlineItem.ID: SidebarRow] = [:]
+    /// Whether each header is open, remembered across launches.
+    private static func expandedKey(files: Bool) -> String { files ? "sidebarFiles" : "sidebarOutline" }
+
+    override init() {
+        super.init()
+        let column = NSTableColumn(identifier: .init("rows"))
+        view.addTableColumn(column)
+        view.outlineTableColumn = column
+        view.headerView = nil
+        view.style = .sourceList
+        view.rowSizeStyle = .default                // the system's sidebar size, as the user set it
+        view.backgroundColor = .clear
+        view.floatsGroupRows = false
+        view.indentationPerLevel = 14
+        view.refusesFirstResponder = true           // typing stays in the editor
+        view.dataSource = self
+        view.delegate = self
+        view.target = self
+        view.action = #selector(click)
+        view.menu = NSMenu()
+        view.menu?.delegate = self
+    }
+
+    func update(_ new: SidebarList) {
+        let old = last
+        last = new
+        // Rows have the sidebar's own height. Only the empty outline's note is as tall as its text;
+        // measuring every row for it would slow an outline of thousands of items.
+        if view.usesAutomaticRowHeights != new.items.isEmpty { view.usesAutomaticRowHeights = new.items.isEmpty }
+        if let old {
+            if old.tree != new.tree || old.main != new.main {
+                let open = expandedFolders(in: files.children)
+                files.children = SidebarRow.files(new.tree)
+                view.reloadItem(files, reloadChildren: true)
+                expand(files.children, open)
             }
-            .listStyle(.sidebar)
-            .onChange(of: outline.current) { _, id in
-                if showsOutline, let id { proxy.scrollTo(id) }
+            if old.items != new.items || old.mainPath != new.mainPath {
+                items.children = outlineRows(new)
+                view.reloadItem(items, reloadChildren: true)
+            }
+        } else {
+            files.children = SidebarRow.files(new.tree)
+            items.children = outlineRows(new)
+            view.reloadData()
+            for h in [files, items] where UserDefaults.standard.object(forKey: Self.expandedKey(files: h === files)) as? Bool ?? true {
+                view.expandItem(h)
             }
         }
-        .toolbar(removing: .sidebarToggle)          // only works on the sidebar column; see `TitlebarToolbar`
+        markHere()
+        if new.current != old?.current, view.isItemExpanded(items), let id = new.current,
+           let row = rowOfItem[id].map(view.row(forItem:)), row >= 0 {
+            view.scrollRowToVisible(row)
+        }
     }
+
+    private func outlineRows(_ s: SidebarList) -> [SidebarRow] {
+        let list = s.items
+        guard !list.isEmpty else { rowOfItem = [:]; return [SidebarRow(.empty)] }
+        let rows = list.indices.map { k in
+            let item = list[k]
+            // Where a file other than the main one begins, its name.
+            let starts = item.file != s.mainPath && (k == 0 || list[k - 1].file != item.file)
+            return SidebarRow(.item(item, file: starts ? item.file : nil))
+        }
+        rowOfItem = Dictionary(rows.compactMap { r in if case .item(let i, _) = r.kind { (i.id, r) } else { nil } },
+                               uniquingKeysWith: { a, _ in a })
+        return rows
+    }
+
+    private func expandedFolders(in rows: [SidebarRow]) -> Set<URL> {
+        Set(rows.flatMap { r -> [URL] in
+            guard case .file(let node) = r.kind, view.isItemExpanded(r) else { return [] }
+            return [node.url] + expandedFolders(in: r.children)
+        })
+    }
+
+    private func expand(_ rows: [SidebarRow], _ open: Set<URL>) {
+        for r in rows { if case .file(let node) = r.kind, open.contains(node.url) { view.expandItem(r); expand(r.children, open) } }
+    }
+
+    /// Whether a row is where you are: the open file, or the outline item around the caret.
+    private func isHere(_ row: SidebarRow) -> Bool {
+        switch row.kind {
+        case .file(let node): node.url == last?.open
+        case .item(let item, _): item.id == last?.current
+        default: false
+        }
+    }
+
+    /// Mark the rows on screen (others are marked as they come into view).
+    private func markHere() {
+        let shown = view.rows(in: view.visibleRect)
+        for r in shown.location..<NSMaxRange(shown) {
+            guard let rowView = view.rowView(atRow: r, makeIfNecessary: false) as? HereRowView,
+                  let row = view.item(atRow: r) as? SidebarRow else { continue }
+            rowView.isHere = isHere(row)
+        }
+    }
+
+    @objc private func click() {
+        guard let row = view.item(atRow: view.clickedRow) as? SidebarRow, let store = last?.store else { return }
+        switch row.kind {
+        case .file(let node) where node.isDirectory:
+            view.isItemExpanded(row) ? view.collapseItem(row) : view.expandItem(row)
+        case .file(let node): store.select(node.url)
+        case .item(let item, _): store.goTo(item)
+        default: break
+        }
+    }
+
+    // MARK: Data source
+
+    func outlineView(_ ov: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
+        (item as? SidebarRow)?.children.count ?? 2
+    }
+
+    func outlineView(_ ov: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
+        (item as? SidebarRow)?.children[index] ?? [files, items][index]
+    }
+
+    func outlineView(_ ov: NSOutlineView, isItemExpandable item: Any) -> Bool {
+        switch (item as? SidebarRow)?.kind {
+        case .header: true
+        case .file(let node): node.isDirectory
+        default: false
+        }
+    }
+
+    // MARK: Delegate
+
+    func outlineView(_ ov: NSOutlineView, isGroupItem item: Any) -> Bool {
+        if case .header = (item as? SidebarRow)?.kind { true } else { false }
+    }
+
+    func outlineView(_ ov: NSOutlineView, shouldSelectItem item: Any) -> Bool { false }
+
+    func outlineView(_ ov: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { HereRowView() }
+
+    func outlineView(_ ov: NSOutlineView, didAdd rowView: NSTableRowView, forRow r: Int) {
+        guard let rowView = rowView as? HereRowView, let row = ov.item(atRow: r) as? SidebarRow else { return }
+        rowView.isHere = isHere(row)
+    }
+
+    func outlineViewItemDidExpand(_ note: Notification) { remember(note, expanded: true) }
+    func outlineViewItemDidCollapse(_ note: Notification) { remember(note, expanded: false) }
+
+    private func remember(_ note: Notification, expanded: Bool) {
+        guard let row = note.userInfo?["NSObject"] as? SidebarRow, case .header(let isFiles) = row.kind else { return }
+        UserDefaults.standard.set(expanded, forKey: Self.expandedKey(files: isFiles))
+    }
+
+    func outlineView(_ ov: NSOutlineView, viewFor column: NSTableColumn?, item: Any) -> NSView? {
+        guard let row = item as? SidebarRow else { return nil }
+        let cell = ov.makeView(withIdentifier: SidebarCell.id, owner: nil) as? SidebarCell ?? SidebarCell()
+        cell.toolTip = nil
+        switch row.kind {
+        case .header(let isFiles):
+            cell.show(.header(isFiles ? "Files" : "Outline"))
+        case .file(let node):
+            cell.show(.file(name: node.name, symbol: node.iconName, isMain: node.url == last?.main))
+        case .item(let item, let file):
+            cell.show(item.isHeading
+                          ? .heading(number: item.number ?? "", title: item.title.isEmpty ? "Untitled" : item.title, file: file)
+                          : .item(kind: item.tag?.full ?? "", title: item.name, file: file),
+                      indent: CGFloat(item.depth) * 14 + (item.isHeading ? 0 : 30))
+            cell.toolTip = item.title
+        case .empty:
+            cell.show(.note("Sections, theorems, labelled equations and figures appear here."))
+        }
+        return cell
+    }
+
+    // MARK: Context menu
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        guard let row = view.item(atRow: view.clickedRow) as? SidebarRow, case .file(let node) = row.kind,
+              let store = last?.store else { return }
+        let url = node.url
+        if url.pathExtension == "tex" { menu.addItem(MenuAction("Set as Main File") { store.setMainFile(url) }) }
+        menu.addItem(MenuAction("New File…") { store.newFile(in: node.isDirectory ? url : url.deletingLastPathComponent()) })
+        menu.addItem(.separator())
+        menu.addItem(MenuAction("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) })
+    }
+}
+
+/// A menu item that runs a closure.
+private final class MenuAction: NSMenuItem {
+    private let run: () -> Void
+    init(_ title: String, _ run: @escaping () -> Void) {
+        self.run = run
+        super.init(title: title, action: #selector(fire), keyEquivalent: "")
+        target = self
+    }
+    required init(coder: NSCoder) { fatalError("init(coder:) is not used") }
+    @objc private func fire() { run() }
 }
 
 /// Where you are: a thin bar in the accent colour at the row's leading edge, fading into the row.
-struct HereMark: View {
-    let on: Bool
+private final class HereRowView: NSTableRowView {
+    var isHere = false { didSet { if isHere != oldValue { needsDisplay = true } } }
+
+    override func drawBackground(in dirtyRect: NSRect) {
+        super.drawBackground(in: dirtyRect)
+        guard isHere else { return }
+        NSColor.controlAccentColor.setFill()
+        NSRect(x: bounds.minX, y: bounds.minY, width: 2, height: bounds.height).fill()
+        NSGradient(starting: NSColor.controlAccentColor.withAlphaComponent(0.14), ending: .clear)?
+            .draw(in: NSRect(x: bounds.minX + 2, y: bounds.minY, width: bounds.width - 2, height: bounds.height), angle: 0)
+    }
+}
+
+/// What a row shows.
+private enum RowContent {
+    case header(String)
+    case file(name: String, symbol: String, isMain: Bool)
+    /// A heading, with its number in the margin.
+    case heading(number: String, title: String, file: String?)
+    /// An item by its kind, dimmed, then its title.
+    case item(kind: String, title: String, file: String?)
+    /// Text that wraps, in a row as tall as it needs.
+    case note(String)
+}
+
+/// A row's contents, drawn by SwiftUI so that they take the sidebar's vibrancy, as a SwiftUI
+/// list's do: the dimmer text is tinted by what is behind it. (AppKit's labels get none there.)
+private struct RowView: View {
+    static let notePadding: CGFloat = 6
+    let content: RowContent
+    let indent: CGFloat
+    @Environment(\.controlActiveState) private var active
+
+    /// A name or title, which dims in a window in the background, as in any sidebar.
+    private func main(_ text: String) -> some View {
+        Text(text).foregroundStyle(active == .inactive ? .secondary : .primary)
+    }
+
     var body: some View {
-        if on {
-            HStack(spacing: 0) {
-                Rectangle().fill(Color.accentColor).frame(width: 2)
-                LinearGradient(colors: [Color.accentColor.opacity(0.14), .clear], startPoint: .leading, endPoint: .trailing)
+        switch content {
+        case .header(let title):
+            line { Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary) }
+        case .file(let name, let symbol, let isMain):
+            line(.center) {
+                Image(systemName: symbol).foregroundStyle(.secondary).frame(width: 16)
+                main(name)
+                if isMain {
+                    Spacer()
+                    Image(systemName: "star.fill").font(.caption2).foregroundStyle(.tertiary)
+                        .accessibilityLabel("Main file")
+                }
             }
+        case .heading(let number, let title, let file):
+            line {
+                Text(number).font(.callout.monospacedDigit()).foregroundStyle(.tertiary)
+                    .frame(width: 24, alignment: .leading)
+                main(title)
+                trailing(file)
+            }
+        case .item(let kind, let title, let file):
+            line {
+                Text(kind).foregroundStyle(.secondary).fixedSize()      // only the title is cut short
+                if !title.isEmpty { main(title) }
+                trailing(file)
+            }
+        case .note(let text):
+            Text(text).font(.callout).foregroundStyle(.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, Self.notePadding)
+        }
+    }
+
+    private func line(_ alignment: VerticalAlignment = .firstTextBaseline,
+                      @ViewBuilder _ parts: () -> some View) -> some View {
+        HStack(alignment: alignment, spacing: 6, content: parts)
+            .lineLimit(1)
+            .padding(.leading, indent)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+
+    /// The file that starts here, at the row's end.
+    @ViewBuilder private func trailing(_ file: String?) -> some View {
+        if let file {
+            Spacer(minLength: 4)
+            Text(file).font(.caption).foregroundStyle(.tertiary).truncationMode(.head)
         }
     }
 }
 
-/// A section's header: a step below the rows in size, not the system's small caption, so it
-/// reads as a heading of the list and not as a footnote.
-struct SidebarHeader: View {
-    let title: String
-    var body: some View {
-        Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+/// A row's cell: one hosting view, given new contents each time the cell is reused.
+private final class SidebarCell: NSTableCellView {
+    static let id = NSUserInterfaceItemIdentifier("SidebarCell")
+
+    private let host = NSHostingView(rootView: RowView(content: .header(""), indent: 0))
+    /// Never shown: holds a note's row open, as a hosting view can't say how tall it is at a width.
+    private let sizer = NSTextField(wrappingLabelWithString: "")
+    private var fitsNote: [NSLayoutConstraint] = []
+
+    init() {
+        super.init(frame: .zero)
+        identifier = Self.id
+        host.sizingOptions = []                     // the row sets the size
+        sizer.font = .preferredFont(forTextStyle: .callout)
+        sizer.isHidden = true
+        for v in [host, sizer] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(v)
+        }
+        NSLayoutConstraint.activate([
+            host.leadingAnchor.constraint(equalTo: leadingAnchor),
+            host.trailingAnchor.constraint(equalTo: trailingAnchor),
+            host.topAnchor.constraint(equalTo: topAnchor),
+            host.bottomAnchor.constraint(equalTo: bottomAnchor),
+            sizer.leadingAnchor.constraint(equalTo: leadingAnchor),
+            sizer.trailingAnchor.constraint(equalTo: trailingAnchor),
+        ])
+        fitsNote = [sizer.topAnchor.constraint(equalTo: topAnchor, constant: RowView.notePadding),
+                    sizer.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -RowView.notePadding)]
     }
-}
 
-struct FileRows: View {
-    @EnvironmentObject var store: ProjectStore
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    var body: some View {
-        OutlineGroup(store.tree, children: \.children) { node in
-            HStack(spacing: 6) {
-                Image(systemName: node.iconName)
-                    .foregroundStyle(.secondary)
-                    .frame(width: 16)
-                Text(node.name).lineLimit(1)
-                if node.url == store.mainFile {
-                    Spacer()
-                    Image(systemName: "star.fill").font(.caption2).foregroundStyle(.tertiary)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-            .onTapGesture { store.select(node.url) }
-            .listRowBackground(HereMark(on: node.url == (store.shownFile ?? store.selection)))
-            .contextMenu {
-                if node.url.pathExtension == "tex" {
-                    Button("Set as Main File") { store.setMainFile(node.url) }
-                }
-                Button("New File…") { store.newFile(in: node.isDirectory ? node.url : node.url.deletingLastPathComponent()) }
-                Divider()
-                Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([node.url]) }
-            }
+    /// The contents are only looked at: clicks go to the row, so the outline view handles them.
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func show(_ content: RowContent, indent: CGFloat = 0) {
+        host.rootView = RowView(content: content, indent: indent)
+        if case .note(let text) = content {
+            sizer.stringValue = text
+            NSLayoutConstraint.activate(fitsNote)
+        } else {
+            NSLayoutConstraint.deactivate(fitsNote)
         }
     }
 }
@@ -129,56 +458,3 @@ final class Outline: ObservableObject {
     }
 }
 
-/// The outline's rows, indented by depth.
-struct OutlineRows: View {
-    @EnvironmentObject var store: ProjectStore
-    @ObservedObject var outline: Outline
-
-    var body: some View {
-        let items = outline.items
-        if items.isEmpty {
-            Text("Sections, theorems, labelled equations and figures appear here.")
-                .font(.callout).foregroundStyle(.tertiary)
-        }
-        ForEach(Array(items.enumerated()), id: \.element.id) { k, item in
-            // Where a file other than the main one begins, its name.
-            OutlineRow(item: item, file: item.file != outline.main && (k == 0 || items[k - 1].file != item.file)
-                                         ? item.file : nil)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-                .onTapGesture { store.goTo(item) }
-                .listRowBackground(HereMark(on: item.id == outline.current))
-                .id(item.id)
-        }
-    }
-}
-
-/// A row in the sidebar's own font, as the files are: a heading with its number in the margin;
-/// an item by its kind, dimmed, then its title (a display by its label).
-struct OutlineRow: View {
-    let item: OutlineItem
-    /// The file it starts, if it starts one.
-    let file: String?
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            if item.isHeading {
-                Text(item.number ?? "")
-                    .font(.callout.monospacedDigit())
-                    .foregroundStyle(.tertiary)
-                    .frame(width: 24, alignment: .leading)
-                Text(item.title.isEmpty ? "Untitled" : item.title)
-            } else if let tag = item.tag {
-                Text(tag.full).foregroundStyle(.secondary)
-                if !item.name.isEmpty { Text(item.name) }
-            }
-            if let file {
-                Spacer(minLength: 4)
-                Text(file).font(.caption).foregroundStyle(.tertiary).truncationMode(.head)
-            }
-        }
-        .lineLimit(1)
-        .padding(.leading, CGFloat(item.depth) * 14 + (item.isHeading ? 0 : 30))
-        .help(item.title)
-    }
-}
