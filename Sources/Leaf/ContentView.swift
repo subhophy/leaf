@@ -317,8 +317,9 @@ struct BookGlyph: View {
     private static let radius: CGFloat = 3.5
     /// Space between a page's fill and the outline or the spine.
     private static let inset = stroke + 1.2
-    /// How deep a torn edge's teeth are, and the gap between the torn pages.
-    private static let tooth = 1.3 * height / 15, gap = 3.2 * height / 15
+    /// How deep a torn edge's teeth are (few and deep, to read as torn on a 1x screen too), and
+    /// the gap between the torn pages.
+    private static let tooth = 2.2 * height / 15, gap = 3.2 * height / 15
 
     /// The shapes are a mask for one fill, so the spine and the outline don't stack where they
     /// meet (drawn each in the translucent label colour, they would be brighter there).
@@ -365,7 +366,7 @@ struct BookGlyph: View {
 private struct TornPage: Shape {
     var radius: CGFloat
     var tooth: CGFloat
-    var teeth = 4
+    var teeth = 3
 
     func path(in r: CGRect) -> Path {
         Path { p in
