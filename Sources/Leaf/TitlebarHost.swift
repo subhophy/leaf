@@ -640,7 +640,7 @@ struct TitlebarSymbol: View {
 }
 
 /// A symbol sized by its ink, at the area of `TitlebarHover.glyph` (each side times `scale`), and
-/// centred on its ink. The symbol is drawn once, large (`fine` pixels per point), to find its ink;
+/// centred on its ink. The symbol is drawn once, large (`fine` times the text size), to find its ink;
 /// each icon is that drawing, cropped to the ink and resampled to the display's pixels, so what is
 /// measured is what is shown, in the symbol's own proportions. (Drawing the symbol again at the
 /// small size let the system fit it to whole pixels, a little flatter or narrower each time.) The
@@ -657,7 +657,7 @@ struct TitlebarSymbol: View {
         guard let (source, ink) = inked(name) else { return NSImage(size: NSSize(width: 1, height: 1)) }
         // The ink's size in points, at one area for every symbol.
         let g = TitlebarHover.glyph
-        let k = larger * (g.width * g.height / (ink.width * ink.height)).squareRoot()   // points per fine pixel
+        let k = larger * (g.width * g.height / (ink.width * ink.height)).squareRoot()   // points per pixel of the large drawing
         let inked = CGSize(width: ink.width * k, height: ink.height * k)
         let margin: CGFloat = 1                          // room for the edges' anti-aliasing
         let size = NSSize(width: (inked.width + 2 * margin).rounded(.up), height: (inked.height + 2 * margin).rounded(.up))
@@ -676,20 +676,23 @@ struct TitlebarSymbol: View {
         return image
     }
 
-    /// The symbol drawn at `fine` pixels per point, and its ink's bounds in those pixels.
+    /// The symbol drawn `fine` times its text size, and its ink's bounds in its pixels.
     private static func inked(_ name: String) -> (CGImage, CGRect)? {
         if let d = drawn[name] { return (d.image, d.ink) }
-        guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil),
+        // The symbol itself drawn large (its image at the default size is whole points, a little
+        // off its proportions), one pixel per point.
+        guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: fine * NSFont.systemFontSize, weight: .regular)),
               let rep = NSBitmapImageRep(bitmapDataPlanes: nil,
-                                         pixelsWide: Int((symbol.size.width * fine).rounded(.up)),
-                                         pixelsHigh: Int((symbol.size.height * fine).rounded(.up)),
+                                         pixelsWide: Int(symbol.size.width.rounded(.up)),
+                                         pixelsHigh: Int(symbol.size.height.rounded(.up)),
                                          bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
                                          colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
               let data = rep.bitmapData else { return nil }
         NSGraphicsContext.saveGraphicsState()
         let context = NSGraphicsContext(bitmapImageRep: rep)
         NSGraphicsContext.current = context
-        symbol.draw(in: NSRect(x: 0, y: 0, width: CGFloat(rep.pixelsWide), height: CGFloat(rep.pixelsHigh)))
+        symbol.draw(in: NSRect(origin: .zero, size: symbol.size))
         NSGraphicsContext.restoreGraphicsState()
         var minX = rep.pixelsWide, minY = rep.pixelsHigh, maxX = -1, maxY = -1
         for y in 0..<rep.pixelsHigh {                    // rows from the top
@@ -711,12 +714,16 @@ struct TitlebarSymbol: View {
 /// reports them inactive while their window is key. So the window is watched here instead.
 @MainActor final class TitlebarWindow: ObservableObject {
     @Published private(set) var state = ControlActiveState.key
+    /// The window's display scale: SwiftUI's own doesn't follow a window to another display in the
+    /// title bar's hosting views (see `TitlebarHost`).
+    @Published private(set) var scale: CGFloat = 2
     private let observers = Observers()
 
     func watch(_ w: NSWindow) {
         observers.removeAll()
         for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
-                     NSWindow.didBecomeMainNotification, NSWindow.didResignMainNotification] {
+                     NSWindow.didBecomeMainNotification, NSWindow.didResignMainNotification,
+                     NSWindow.didChangeBackingPropertiesNotification] {
             observers.observe(name, object: w) { [weak self, weak w] _ in
                 self?.update(w)
             }
@@ -727,13 +734,16 @@ struct TitlebarSymbol: View {
     private func update(_ w: NSWindow?) {
         let s: ControlActiveState = w?.isKeyWindow == true ? .key : w?.isMainWindow == true ? .active : .inactive
         if s != state { state = s }
+        if let w, w.backingScaleFactor != scale { scale = w.backingScaleFactor }
     }
 }
 
-/// Gives title bar controls their window's `controlActiveState` (see `TitlebarWindow`).
+/// Gives title bar controls their window's `controlActiveState` and display scale (see `TitlebarWindow`).
 private struct TitlebarActive: ViewModifier {
     @ObservedObject var window: TitlebarWindow
-    func body(content: Content) -> some View { content.environment(\.controlActiveState, window.state) }
+    func body(content: Content) -> some View {
+        content.environment(\.controlActiveState, window.state).environment(\.displayScale, window.scale)
+    }
 }
 
 /// Where the pointer is over the title bar's controls (in the `TitlebarHost`'s coordinates), or
