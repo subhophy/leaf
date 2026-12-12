@@ -171,6 +171,10 @@ struct LeafCommands: Commands {
                 NSApp.sendAction(#selector(LeafTextView.toggleComment(_:)), to: nil, from: nil)
             }
             .keyboardShortcut("/")
+            Button("Promote to Macro…") {
+                NSApp.sendAction(#selector(LeafTextView.promoteToMacro(_:)), to: nil, from: nil)
+            }
+            .keyboardShortcut("m", modifiers: [.command, .control])
             Divider()
             Button("Fold") { NSApp.sendAction(#selector(LeafTextView.fold(_:)), to: nil, from: nil) }
                 .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
