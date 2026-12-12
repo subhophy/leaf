@@ -293,9 +293,10 @@ struct LayoutSwitcher: View {
     }
 }
 
-/// The view switcher's book: two pages sharing a spine, each filled when shown, outlined when
-/// not; `torn`, two pages with jagged edges where the spine was. One sheet of it is a title bar
-/// icon's size, outlined (`TitlebarHover.outlineScale`).
+/// The view switcher's book, lying open: two pages whose top edges dip to the spine and whose
+/// bottom edges hang down to it, each filled when shown, outlined when not; `torn`, the two pages
+/// apart with jagged edges where the spine was. One page is a title bar icon's size, outlined
+/// (`TitlebarHover.outlineScale`).
 struct BookGlyph: View {
     var left: Bool
     var right: Bool
@@ -304,69 +305,69 @@ struct BookGlyph: View {
     private static let height = (TitlebarHover.glyph.height * TitlebarHover.outlineScale * 2).rounded() / 2
     private static let width = (height * 1.6).rounded()
     private static let stroke = 1.3 * height / 15
-    private static let radius: CGFloat = 3.5
-    /// Space between a page's fill and the outline or the spine.
-    private static let inset = stroke + 1.2
+    /// Space between a page's fill and its outline.
+    private static let inset = stroke + 1
     /// How deep a torn edge's teeth are (few and deep, to read as torn on a 1x screen too), and
     /// the gap between the torn pages.
-    private static let tooth = 2.2 * height / 15, gap = 3.2 * height / 15
+    private static let tooth = 2.2 * height / 15, gap = 2.6 * height / 15
 
-    /// The shapes are a mask for one fill, so the spine and the outline don't stack where they
-    /// meet (drawn each in the translucent label colour, they would be brighter there).
+    /// The shapes are a mask for one fill, so the two pages' outlines don't stack at the spine
+    /// (drawn each in the translucent label colour, they would be brighter there).
     var body: some View {
         Rectangle()
-            .mask { if torn { tornShapes } else { shapes } }
+            .mask {
+                HStack(spacing: torn ? Self.gap : -Self.stroke) {
+                    page(left).scaleEffect(x: -1)
+                    page(right)
+                }
+            }
             .frame(width: Self.width, height: Self.height)
             .accessibilityHidden(true)
     }
 
-    private var shapes: some View {
-        HStack(spacing: 0) {
-            fill(left)
-            Rectangle().frame(width: 1)
-            fill(right)
-        }
-        .padding(.horizontal, Self.stroke)
-        .overlay { RoundedRectangle(cornerRadius: Self.radius, style: .continuous).strokeBorder(lineWidth: Self.stroke) }
-    }
-
-    private var tornShapes: some View {
-        HStack(spacing: Self.gap) {
-            tornPage(left)
-            tornPage(right).scaleEffect(x: -1)
-        }
-    }
-
-    /// A page torn along its trailing edge: its outline, and its fill clear of the teeth.
-    private func tornPage(_ shown: Bool) -> some View {
-        TornPage(radius: Self.radius, tooth: Self.tooth)
+    /// A right-hand page (the left one is its mirror image): its outline, and its fill.
+    private func page(_ shown: Bool) -> some View {
+        OpenPage(tooth: torn ? Self.tooth : 0)
             .stroke(style: StrokeStyle(lineWidth: Self.stroke, lineJoin: .round))
             .padding(Self.stroke / 2)
-            .background(fill(shown).padding(.trailing, Self.tooth).padding(.leading, Self.stroke))
-    }
-
-    private func fill(_ shown: Bool) -> some View {
-        RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-            .padding(Self.inset - Self.stroke / 2)
-            .opacity(shown ? 1 : 0)
+            .background {
+                OpenPage()
+                    .padding(Self.inset)
+                    .padding(.leading, torn ? Self.tooth : 0)
+                    .opacity(shown ? 1 : 0)
+            }
     }
 }
 
-/// A page with rounded leading corners and a torn trailing edge, `tooth` deep.
-private struct TornPage: Shape {
-    var radius: CGFloat
-    var tooth: CGFloat
+/// A right-hand page of an open book, its spine at the leading edge: the top edge rises from the
+/// spine (`dip` of the height below the top) to the outer corner, the bottom edge from the outer
+/// corner (`hang` above the bottom) down to the spine, both as a quarter sine, steep at the spine
+/// and level at the outer edge. With a `tooth` depth, the spine edge is torn.
+private struct OpenPage: Shape {
+    var tooth: CGFloat = 0
+    var dip: CGFloat = 0.2
+    var hang: CGFloat = 0.16
     var teeth = 3
 
     func path(in r: CGRect) -> Path {
-        Path { p in
-            p.move(to: CGPoint(x: r.maxX, y: r.minY))
-            p.addArc(tangent1End: CGPoint(x: r.minX, y: r.minY), tangent2End: CGPoint(x: r.minX, y: r.maxY), radius: radius)
-            p.addArc(tangent1End: CGPoint(x: r.minX, y: r.maxY), tangent2End: CGPoint(x: r.maxX, y: r.maxY), radius: radius)
-            p.addLine(to: CGPoint(x: r.maxX, y: r.maxY))
-            for i in 1..<(2 * teeth) {
-                p.addLine(to: CGPoint(x: i % 2 == 1 ? r.maxX - tooth : r.maxX,
-                                      y: r.maxY - CGFloat(i) * r.height / CGFloat(2 * teeth)))
+        let w = r.width, d = dip * r.height, h = hang * r.height
+        // A quarter sine from 0 to 1 as one cubic: slope π/2 at the start, level at the end.
+        let k: CGFloat = .pi / 6
+        return Path { p in
+            p.move(to: CGPoint(x: r.minX, y: r.minY + d))
+            p.addCurve(to: CGPoint(x: r.maxX, y: r.minY),
+                       control1: CGPoint(x: r.minX + w / 3, y: r.minY + d * (1 - k)),
+                       control2: CGPoint(x: r.minX + 2 * w / 3, y: r.minY))
+            p.addLine(to: CGPoint(x: r.maxX, y: r.maxY - h))
+            p.addCurve(to: CGPoint(x: r.minX, y: r.maxY),
+                       control1: CGPoint(x: r.minX + 2 * w / 3, y: r.maxY - h),
+                       control2: CGPoint(x: r.minX + w / 3, y: r.maxY - h * k))
+            if tooth > 0 {
+                let top = r.minY + d, span = r.maxY - top
+                for i in 1..<(2 * teeth) {
+                    p.addLine(to: CGPoint(x: r.minX + (i % 2 == 1 ? tooth : 0),
+                                          y: r.maxY - CGFloat(i) * span / CGFloat(2 * teeth)))
+                }
             }
             p.closeSubpath()
         }
