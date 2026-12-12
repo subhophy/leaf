@@ -88,7 +88,7 @@ final class InlineSuggestion {
         NSGraphicsContext.saveGraphicsState()
         rect.clip()
         NSAttributedString(string: shown.text, attributes: [.font: font, .foregroundColor: color])
-            .draw(at: NSPoint(x: rect.minX, y: baseline - font.ascender))
+            .draw(with: NSRect(x: rect.minX, y: baseline, width: .greatestFiniteMagnitude, height: 0), options: [])   // origin on the baseline, as the text's
         NSGraphicsContext.restoreGraphicsState()
     }
 
