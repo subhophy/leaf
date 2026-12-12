@@ -277,7 +277,17 @@ struct LayoutSwitcher: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(target.map { "\($0.label) (⌥⌘\($0.number))" } ?? (page == .editor ? "Editor" : "PDF"))
+        .help(help(page, target: target))
+    }
+}
+
+extension LayoutSwitcher {
+    /// What a click on `page` does, with the shortcut for the view it leads to.
+    fileprivate func help(_ page: PaneLayout, target: PaneLayout?) -> String {
+        let name = page == .editor ? "Editor" : "PDF"
+        guard let target else { return name }
+        let shown = page == .editor ? look.layout.showsEditor : look.layout.showsPDF
+        return "\(shown ? "Hide" : "Show") \(name) (⌥⌘\(target.number))"
     }
 }
 
