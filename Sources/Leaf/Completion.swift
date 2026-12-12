@@ -126,8 +126,11 @@ struct Completions: Sendable {
     }
     private var entries: [ProjectNames.Kind: [Entry]] = [:]
     private var files: [String] = []
+    /// The ghost text that finishes a line (see `Predictor`).
+    let predictor: Predictor
 
     init(_ names: ProjectNames) {
+        predictor = Predictor(names.writing)
         let environments = names.all(.environment)
         let projectFiles = Set(names.files)
         // The packages and class the project loads itself (not those they load in turn).

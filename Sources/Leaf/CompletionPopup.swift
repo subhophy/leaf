@@ -129,6 +129,7 @@ final class Completer {
         guard tv.replace(range, with: insert, actionName: "Completion") else { return true }
         tv.setSelectedRange(NSRange(location: caret, length: 0))
         tv.scrollRangeToVisible(tv.selectedRange())
+        tv.suggestion.update()                          // what usually follows the name, if anything
         return true
     }
 
