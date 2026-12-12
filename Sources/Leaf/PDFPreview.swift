@@ -181,6 +181,12 @@ struct PDFPreview: NSViewRepresentable {
         c.loadedRevision = revision
         c.loadedURL = url
 
+        // The page count and the view's visibility follow what loaded, nothing included: an empty
+        // PDFView paints a white backdrop, and setting no document again posts no change.
+        defer {
+            v.isHidden = v.document == nil
+            controls.refresh()
+        }
         guard let url, let doc = PDFDocument.open(url) else { v.document = nil; return }
 
         // Remember where the reader was: the page point at the view's top-left corner, taken from
@@ -305,7 +311,7 @@ final class PDFControls: ObservableObject {
     }
 
     /// Publishes only a real change, so scrolling within a page redraws nothing in the title bar.
-    private func refresh() {
+    func refresh() {
         let doc = view?.document
         let count = doc?.pageCount ?? 0
         let now = view?.currentPage.flatMap { doc?.index(for: $0) }.map { $0 + 1 } ?? 0

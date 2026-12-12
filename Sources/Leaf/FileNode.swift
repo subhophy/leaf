@@ -21,18 +21,24 @@ struct FileNode: Identifiable, Hashable {
         }
     }
 
-    /// Files we hide from the tree: VCS internals, our own state, and LaTeX build debris.
+    /// Files kept out of the tree and out of sync: VCS internals, Leaf's own state, and what TeX
+    /// and its tools write beside a document, known by the endings they give it (as in the usual
+    /// TeX .gitignore) and by minted's cache folders. No file a person writes ends so: figures
+    /// (PDF, EPS, PNG) and style files stay.
     static let hiddenNames: Set<String> = [".git", ".leaf", ".DS_Store"]
-    static let hiddenExtensions: Set<String> = [
-        "aux", "log", "fls", "fdb_latexmk", "synctex.gz", "out", "toc",
-        "bbl", "blg", "bcf", "run.xml", "xdv", "nav", "snm",
+    static let buildEndings = [
+        ".aux", ".log", ".out", ".fls", ".fdb_latexmk", ".xdv", ".dvi", ".auxlock", ".figlist", ".dpth", ".md5",
+        ".synctex", ".synctex.gz", ".synctex(busy)", ".synctex.gz(busy)",
+        ".toc", ".lof", ".lot", ".loa", ".lol", ".nav", ".snm", ".vrb", ".thm", ".brf", ".tdo",
+        ".bbl", ".blg", ".bcf", ".run.xml", "-blx.bib",
+        ".idx", ".ilg", ".ind", ".glo", ".gls", ".glg", ".acn", ".acr", ".alg", ".nlo", ".nls", ".nlg",
+        ".pyg", ".pytxcode",
     ]
 
     static func isHidden(_ url: URL) -> Bool {
-        let name = url.lastPathComponent
-        if hiddenNames.contains(name) { return true }
-        if name.hasSuffix(".synctex.gz") || name.hasSuffix(".run.xml") { return true }
-        return hiddenExtensions.contains(url.pathExtension.lowercased())
+        let name = url.lastPathComponent.lowercased()
+        return hiddenNames.contains(url.lastPathComponent) || name.hasPrefix("_minted")
+            || buildEndings.contains { name.hasSuffix($0) }
     }
 
     /// Recursively scan `url`. Directories first, then files, each alphabetical.
