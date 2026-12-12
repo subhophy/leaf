@@ -72,7 +72,7 @@ struct ContentView: View {
                            },
                            names: store.names)
                 // Run under the title bar, as macOS 26 windows do: the text scrolls beneath it (the
-                // scroll view makes room for it at the top, so nothing starts hidden), fading out there
+                // scroll view makes room for it at the top, so nothing starts hidden), hidden there
                 // so the title and controls stay clear.
                 .ignoresSafeArea(.container, edges: .top)
                 .modifier(TitlebarEdge())
@@ -325,8 +325,8 @@ struct LayoutGlyph: View {
 
 /// A project's PDF, as a pane: beside the editor, or alone (PDF Only, or its own window,
 /// `PDFWindow`). Its pages scroll up under its part of the title bar, with `titlebar` (controls
-/// in a `TitlebarStrip`) on it, as the text does, fading out there. In Focus Mode the PDF has no
-/// title bar: its pages reach the window's top edge, unfaded, and nothing is drawn over them.
+/// in a `TitlebarStrip`) on it, as the text does, hidden there. In Focus Mode the PDF has no
+/// title bar: its pages reach the window's top edge, all shown, and nothing is drawn over them.
 struct PDFPane<Titlebar: View>: View {
     @ObservedObject var store: ProjectStore
     /// This view's zoom and page, for its title bar controls.
