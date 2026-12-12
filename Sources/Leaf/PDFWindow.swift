@@ -73,6 +73,9 @@ private struct PDFWindowHooks: NSViewRepresentable {
             guard let store, let w = v.window, c.window !== w else { return }
             c.window = w
             store.pdfWindow = w
+            // Beside its project, never a tab: project windows may be tabs of one another (View ▸
+            // Show Tab Bar, Window ▸ Merge All Windows), their PDFs stay windows of their own.
+            w.tabbingMode = .disallowed
             // Leaf opened the window, or brought it back from the Dock: typing goes on in the
             // editor, with the PDF window in front of it, in view. (AppKit makes a new or
             // restored window key first, so the keyboard goes back once it has.)

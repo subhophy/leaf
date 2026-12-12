@@ -107,6 +107,9 @@ struct LeafCommands: Commands {
                 .disabled(store == nil)
             Button("Put on Overleaf…") { store?.putOnOverleaf() }
                 .disabled(!(store?.canPutOnOverleaf ?? false))
+            Button("Sync Now") { if let store { Task { await store.sync.sync() } } }
+                .keyboardShortcut("s", modifiers: [.command, .shift])
+                .disabled(store?.root == nil || store?.sync.state == .notConfigured)
             Divider()
             // Here, not in the `.saveItem` group: an app without document windows has no such
             // group, and SwiftUI drops what is put there.
@@ -195,10 +198,6 @@ struct LeafCommands: Commands {
                 ForEach(TeXEngine.allCases) { Text($0.rawValue).tag($0) }
             }
             .disabled(store?.root == nil)
-            Divider()
-            Button("Sync Now") { if let store { Task { await store.sync.sync() } } }
-                .keyboardShortcut("s", modifiers: [.command, .shift])
-                .disabled(store?.root == nil || store?.sync.state == .notConfigured)
         }
     }
 

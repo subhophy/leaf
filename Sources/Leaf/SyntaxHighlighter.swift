@@ -201,6 +201,24 @@ final class SyntaxHighlighter {
     }
 }
 
+extension SyntaxHighlighter {
+    /// `latex` as the editor paints it with `theme`, for SwiftUI (Settings' preview).
+    static func painted(_ latex: String, theme: Theme) -> AttributedString {
+        let storage = NSTextStorage(string: latex)
+        let h = SyntaxHighlighter()
+        h.theme = theme
+        h.highlight(storage)
+        var out = AttributedString()
+        storage.enumerateAttributes(in: NSRange(location: 0, length: storage.length)) { attrs, r, _ in
+            var run = AttributedString(storage.attributedSubstring(from: r).string)
+            if let f = attrs[.font] as? NSFont { run.font = Font(f as CTFont) }
+            if let c = attrs[.foregroundColor] as? NSColor { run.foregroundColor = Color(nsColor: c) }
+            out += run
+        }
+        return out
+    }
+}
+
 extension NSAttributedString.Key {
     /// A sectioning command's line (see `EditorAids.sectionLines`).
     static let leafSection = NSAttributedString.Key("LeafSection")
