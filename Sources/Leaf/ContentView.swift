@@ -265,7 +265,8 @@ struct LayoutSwitcher: View {
             if step == 0 {
                 HStack(spacing: 0) {
                     zone(page(.editor), help: page(.editor).map { help(.editor, $0) } ?? "Editor")
-                    zone(torn ? .split : .windows, help: torn ? "Join: Editor and PDF (⌥⌘2)" : "Tear Apart: Separate Windows (⌥⌘4)")
+                    zone(torn ? .split : .windows, help: torn ? "Join: \(PaneLayout.split.label) (⌥⌘\(PaneLayout.split.number))"
+                                                     : "Tear Apart: \(PaneLayout.windows.label) (⌥⌘\(PaneLayout.windows.number))")
                     zone(page(.pdf), help: page(.pdf).map { help(.pdf, $0) } ?? "PDF")
                 }
                 .overlay { BookGlyph(left: editor, right: pdf, torn: torn).allowsHitTesting(false) }
