@@ -24,6 +24,7 @@ enum Compiler {
     }
 
     struct Output {
+        /// The PDF, if this typeset wrote one (TeX writes it despite most errors).
         let pdf: URL?
         let issues: [CompileIssue]
         let log: String
@@ -48,6 +49,7 @@ enum Compiler {
     /// Typeset `main`: one pass of TeX when that is all it takes (`SinglePass`), else latexmk; with
     /// the preamble's format when there is one, and making it, for next time, when there isn't.
     static func compile(main: URL, root: URL, engine: TeXEngine) async -> Output {
+        let started = Date()
         let outDir = root.appendingPathComponent(buildDirName)
         try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
 
@@ -61,19 +63,25 @@ enum Compiler {
         var result: ShellResult
         if let pass { result = pass } else {
             _ = await FigureCache.extract(main: main, root: root)       // so latexmk's passes reuse them
-            result = await Shell.run("latexmk", [engine.latexmkFlag]
+            let setup = flags + [
+                "-outdir=\(buildDirName)",
+                // Run bibtex from the project folder, not from inside the build folder, so that
+                // relative paths such as \bibliography{../references} resolve as on Overleaf.
+                "-e", "$bibtex_fudge=0",
+                // TeX Live lets no program but TeX itself write into a hidden folder such as .leaf
+                // (openout_any=p). BibTeX and makeindex write only their own output, beside the .aux
+                // and .idx, so they are let through.
+                "-e", "$bibtex='env openout_any=a bibtex %O %S'; $makeindex='env openout_any=a makeindex %O -o %D %S'",
+            ]
+            // latexmk doesn't rerun a tool that failed until the tool's sources change. A failure
+            // under another setup (an older Leaf's, say) says nothing about this one: run them all.
+            let stamp = (setup + env.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }).joined(separator: "\n")
+            let stampName = "build/" + main.deletingPathExtension().lastPathComponent + ".setup.json"
+            let force = LeafFolder.load(String.self, stampName, root: root) != stamp
+            result = await Shell.run("latexmk", [engine.latexmkFlag] + (force ? ["-g"] : [])
                 + (format == nil ? [] : ["-\(engine.rawValue)=\(([engine.rawValue] + fmt).joined(separator: " ")) %O %S"])
-                + flags + [
-                    "-outdir=\(buildDirName)",
-                    // Run bibtex from the project folder, not from inside the build folder, so that
-                    // relative paths such as \bibliography{../references} resolve as on Overleaf.
-                    "-e", "$bibtex_fudge=0",
-                    // TeX Live lets no program but TeX itself write into a hidden folder such as .leaf
-                    // (openout_any=p). BibTeX and makeindex write only their own output, beside the .aux
-                    // and .idx, so they are let through.
-                    "-e", "$bibtex='env openout_any=a bibtex %O %S'; $makeindex='env openout_any=a makeindex %O -o %D %S'",
-                    relMain,
-                ], cwd: root, env: env)
+                + setup + [relMain], cwd: root, env: env)
+            LeafFolder.save(stamp, stampName, root: root)
             SinglePass.latexmkFinished(main: main, engine: engine, root: root, succeeded: result.ok)
         }
         if await FigureCache.extract(main: main, root: root) {
@@ -97,7 +105,8 @@ enum Compiler {
                                            + "the bibliography Leaf builds. Rename or delete it to see your references"))
         }
         issues = locate(issues, root: root, main: relMain)
-        return Output(pdf: FileManager.default.fileExists(atPath: pdf.path) ? pdf : nil,
+        let written = (try? FileManager.default.attributesOfItem(atPath: pdf.path)[.modificationDate]) as? Date ?? .distantPast
+        return Output(pdf: written >= started.addingTimeInterval(-1) ? pdf : nil,      // a second's slack for coarse file times
                       issues: CompileIssue.Severity.allCases.flatMap { s in issues.filter { $0.severity == s } },
                       log: result.ok ? log : result.combined + "\n\n" + log,
                       succeeded: result.ok)
@@ -147,11 +156,20 @@ enum BuildOutputs {
         if claimed.insert(rel).inserted { LeafFolder.save(claimed.sorted(), file, root: root) }
     }
 
-    /// Copy `source` to `rel` in `root`, a claimed path.
+    /// Copy `source` to `rel` in `root`, a claimed path, over the last copy, and remove the copies
+    /// left at the other claimed paths by typesets of another main file, so the folder holds one PDF:
+    /// the latest. A file there that isn't such a copy is left alone. The paths stay claimed, so sync
+    /// doesn't bring back a PDF that Overleaf may hold there.
     static func place(_ source: URL, at rel: String, root: URL) {
         claim(rel, root: root)
         guard let data = try? Data(contentsOf: source) else { return }
         let dest = root.appendingPathComponent(rel)
         if (try? Data(contentsOf: dest)) != data { try? data.write(to: dest, options: .atomic) }
+        for old in paths(root) where old != rel {
+            let copy = root.appendingPathComponent(old)
+            guard let kept = try? Data(contentsOf: copy),
+                  kept == (try? Data(contentsOf: Compiler.pdf(for: copy, in: root))) else { continue }
+            try? FileManager.default.removeItem(at: copy)
+        }
     }
 }

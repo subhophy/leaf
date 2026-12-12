@@ -42,8 +42,8 @@
   exact characters TeX stopped at, even inside `\input` files; a count beside the Typeset button (▶) lists them all. Clicking
   one shows TeX's explanation and a fix where one is clear: for a misspelt command, environment, label,
   citation or file, the name your project actually has; for a missing or extra `$`, `{` or `}`, the edits
-  that a quick TeX run on a copy of the project confirms. ⌘Z undoes a fix. The PDF
-  lands beside your main `.tex` (never replacing a file of yours, never sent to Overleaf). File ▸ Export
+  that a quick TeX run on a copy of the project confirms. ⌘Z undoes a fix. Each typeset's
+  PDF lands beside your main `.tex`, replacing the last, so the folder holds one: the latest (never sent to Overleaf). File ▸ Export
   PDF… saves it anywhere; File ▸ Export Project… saves the source files as a `.zip`, like Overleaf's Download Source.
 - **Native and minimal.** AppKit editing with LaTeX and BibTeX highlighting, the standard find bar, and a PDF preview
   that keeps your page and zoom across rebuilds, all from one quiet title bar. View ▸ Focus Mode (⇧⌘F) leaves just the file name, its sync status and ▶.
