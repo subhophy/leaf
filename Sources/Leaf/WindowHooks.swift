@@ -58,6 +58,10 @@ struct WindowHooks: NSViewRepresentable {
             detach()
             window = w
             store?.window = w
+            observers.observe(NSWindow.didResizeNotification, object: w) { [weak w] _ in
+                guard let w else { return }
+                FileHandle.standardError.write(("DIAG resize \(w.frame.width)\n" + Thread.callStackSymbols.prefix(40).joined(separator: "\n") + "\n").data(using: .utf8)!)
+            }
             observers.observe(NSWindow.willCloseNotification, object: w) { [weak self] _ in
                 self?.store?.close()
                 self?.detach()
