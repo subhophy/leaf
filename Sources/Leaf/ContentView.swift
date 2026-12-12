@@ -249,65 +249,81 @@ struct AppearanceItems: View {
 /// The switcher in the middle of the title bar: one book, the editor its left page and the PDF
 /// its right, with the pages the window shows filled (`TitlebarInk`'s colour). Each page is a
 /// toggle: a click shows or hides it, and the window shows the pages that are on (the last one
-/// on stays on). Separate Windows (in the View menu) has the left page on only: the PDF is in its
-/// own window. Short of room, the book leaves the bar (`TitlebarFit`); the View menu has every view.
+/// on stays on). The spine between them tears the book apart, Separate Windows (the PDF in a
+/// window of its own), and joins it again, Editor and PDF; torn, the editor's page stays on,
+/// as its window holds the title bar. Short of room, the book leaves the bar (`TitlebarFit`);
+/// the View menu has every view.
 struct LayoutSwitcher: View {
     @ObservedObject var look: LookPrefs
+
+    private var torn: Bool { look.layout == .windows }
+    private var editor: Bool { look.layout.showsEditor }
+    private var pdf: Bool { look.layout != .editor }
 
     var body: some View {
         TitlebarFit(steps: 1) { step in
             if step == 0 {
-                HStack(spacing: 0) { page(.editor); page(.pdf) }
-                    .overlay { BookGlyph(left: look.layout.showsEditor, right: look.layout.showsPDF).allowsHitTesting(false) }
-                    .modifier(TitlebarHover())
-                    .animation(.snappy(duration: 0.2), value: look.layout)
+                HStack(spacing: 0) {
+                    zone(page(.editor), help: page(.editor).map { help(.editor, $0) } ?? "Editor")
+                    zone(torn ? .split : .windows, help: torn ? "Join: Editor and PDF (⌥⌘2)" : "Tear Apart: Separate Windows (⌥⌘4)")
+                    zone(page(.pdf), help: page(.pdf).map { help(.pdf, $0) } ?? "PDF")
+                }
+                .overlay { BookGlyph(left: editor, right: pdf, torn: torn).allowsHitTesting(false) }
+                .modifier(TitlebarHover())
+                .animation(.snappy(duration: 0.2), value: look.layout)
             }
         }
     }
 
-    /// One page's half of the control, a toggle: a click shows the view with this page turned
-    /// over (`target`), unless no page would be left on.
-    private func page(_ page: PaneLayout) -> some View {
-        let editor = look.layout.showsEditor != (page == .editor),
-            pdf = look.layout.showsPDF != (page == .pdf)
-        let target: PaneLayout? = editor && pdf ? .split : editor ? .editor : pdf ? .pdf : nil
-        return Button { if let target { look.layout = target } } label: {
+    /// The view a click on `page` shows: the window with that page turned over, unless no page
+    /// would be left on, or it is the editor's page of a torn book.
+    private func page(_ page: PaneLayout) -> PaneLayout? {
+        let editor = self.editor != (page == .editor), pdf = self.pdf != (page == .pdf)
+        if torn { return editor ? .editor : nil }
+        return editor && pdf ? .split : editor ? .editor : pdf ? .pdf : nil
+    }
+
+    /// One third of the control (a page, or the spine), showing `target` on a click.
+    private func zone(_ target: PaneLayout?, help: String) -> some View {
+        Button { if let target { look.layout = target } } label: {
             Color.clear
-                .frame(width: (TitlebarHover.size.width + 10) / 2, height: TitlebarHover.size.height)
+                .frame(width: (TitlebarHover.size.width + 10) / 3, height: TitlebarHover.size.height)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(help(page, target: target))
+        .help(help)
+        .accessibilityLabel(help)
     }
-}
 
-extension LayoutSwitcher {
     /// What a click on `page` does, with the shortcut for the view it leads to.
-    fileprivate func help(_ page: PaneLayout, target: PaneLayout?) -> String {
-        let name = page == .editor ? "Editor" : "PDF"
-        guard let target else { return name }
-        let shown = page == .editor ? look.layout.showsEditor : look.layout.showsPDF
-        return "\(shown ? "Hide" : "Show") \(name) (⌥⌘\(target.number))"
+    private func help(_ page: PaneLayout, _ target: PaneLayout) -> String {
+        let shown = page == .editor ? editor : pdf
+        return "\(shown ? "Hide" : "Show") \(page == .editor ? "Editor" : "PDF") (⌥⌘\(target.number))"
     }
 }
 
 /// The view switcher's book: two pages sharing a spine, each filled when shown, outlined when
-/// not. One sheet of it is a title bar icon's size, outlined (`TitlebarHover.outlineScale`).
+/// not; `torn`, two pages with jagged edges where the spine was. One sheet of it is a title bar
+/// icon's size, outlined (`TitlebarHover.outlineScale`).
 struct BookGlyph: View {
     var left: Bool
     var right: Bool
+    var torn = false
 
     private static let height = (TitlebarHover.glyph.height * TitlebarHover.outlineScale * 2).rounded() / 2
     private static let width = (height * 1.6).rounded()
     private static let stroke = 1.3 * height / 15
+    private static let radius: CGFloat = 3.5
     /// Space between a page's fill and the outline or the spine.
     private static let inset = stroke + 1.2
+    /// How deep a torn edge's teeth are, and the gap between the torn pages.
+    private static let tooth = 1.3 * height / 15, gap = 3.2 * height / 15
 
     /// The shapes are a mask for one fill, so the spine and the outline don't stack where they
     /// meet (drawn each in the translucent label colour, they would be brighter there).
     var body: some View {
         Rectangle()
-            .mask { shapes }
+            .mask { if torn { tornShapes } else { shapes } }
             .frame(width: Self.width, height: Self.height)
             .accessibilityHidden(true)
     }
@@ -319,13 +335,49 @@ struct BookGlyph: View {
             fill(right)
         }
         .padding(.horizontal, Self.stroke)
-        .overlay { RoundedRectangle(cornerRadius: 3.5, style: .continuous).strokeBorder(lineWidth: Self.stroke) }
+        .overlay { RoundedRectangle(cornerRadius: Self.radius, style: .continuous).strokeBorder(lineWidth: Self.stroke) }
+    }
+
+    private var tornShapes: some View {
+        HStack(spacing: Self.gap) {
+            tornPage(left)
+            tornPage(right).scaleEffect(x: -1)
+        }
+    }
+
+    /// A page torn along its trailing edge: its outline, and its fill clear of the teeth.
+    private func tornPage(_ shown: Bool) -> some View {
+        TornPage(radius: Self.radius, tooth: Self.tooth)
+            .stroke(style: StrokeStyle(lineWidth: Self.stroke, lineJoin: .round))
+            .padding(Self.stroke / 2)
+            .background(fill(shown).padding(.trailing, Self.tooth).padding(.leading, Self.stroke))
     }
 
     private func fill(_ shown: Bool) -> some View {
         RoundedRectangle(cornerRadius: 1.5, style: .continuous)
             .padding(Self.inset - Self.stroke / 2)
             .opacity(shown ? 1 : 0)
+    }
+}
+
+/// A page with rounded leading corners and a torn trailing edge, `tooth` deep.
+private struct TornPage: Shape {
+    var radius: CGFloat
+    var tooth: CGFloat
+    var teeth = 4
+
+    func path(in r: CGRect) -> Path {
+        Path { p in
+            p.move(to: CGPoint(x: r.maxX, y: r.minY))
+            p.addArc(tangent1End: CGPoint(x: r.minX, y: r.minY), tangent2End: CGPoint(x: r.minX, y: r.maxY), radius: radius)
+            p.addArc(tangent1End: CGPoint(x: r.minX, y: r.maxY), tangent2End: CGPoint(x: r.maxX, y: r.maxY), radius: radius)
+            p.addLine(to: CGPoint(x: r.maxX, y: r.maxY))
+            for i in 1..<(2 * teeth) {
+                p.addLine(to: CGPoint(x: i % 2 == 1 ? r.maxX - tooth : r.maxX,
+                                      y: r.maxY - CGFloat(i) * r.height / CGFloat(2 * teeth)))
+            }
+            p.closeSubpath()
+        }
     }
 }
 
