@@ -78,6 +78,7 @@ final class LeafTextView: NSTextView {
     override func draw(_ dirtyRect: NSRect) {
         if !smoothsFonts { NSGraphicsContext.current?.cgContext.setShouldSmoothFonts(false) }
         super.draw(dirtyRect)
+        suggestion.draw(in: dirtyRect)
     }
 
     /// Every redraw of the text reaches a point beyond what was invalidated, on whole points.
@@ -216,6 +217,7 @@ final class LeafTextView: NSTextView {
     /// column if needed. What it costs grows with the edit, not with the file.
     func textChanged(_ edited: NSRange, delta: Int) {
         kept = nil
+        suggestion.clear()
         if !issueMarks.isEmpty { issueMarks = issueMarks.compactMap { $0.moved(by: edited, delta: delta) } }
         lineIndex.edit(edited, delta: delta, in: nsString)
         parsed = parsed.moved(by: edited, delta: delta)
@@ -348,6 +350,7 @@ final class LeafTextView: NSTextView {
         super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
         showMatch()
         completer.update(opening: false)
+        suggestion.caretMoved(to: selectedRange().length == 0 ? selectedRange().location : -1)
         guard guideColors != nil, activeBlock() != shownActive else { return }
         marginView.setNeedsDisplay(marginView.visibleRect)
     }
@@ -498,26 +501,30 @@ final class LeafTextView: NSTextView {
 
     // MARK: Completion
 
-    /// Names offered as you type (see `Completer`).
+    /// Names offered as you type (see `Completer`), and ghost text that finishes the line (see `InlineSuggestion`).
     lazy var completer = Completer(self)
+    lazy var suggestion = InlineSuggestion(self)
 
     override func insertText(_ string: Any, replacementRange: NSRange) {
         super.insertText(string, replacementRange: replacementRange)
         completer.update(opening: true)
+        suggestion.update()
     }
 
-    /// While the list is open, ↑ ↓ Tab Return and Esc are its keys.
+    /// While the list is open, ↑ ↓ Tab Return and Esc are its keys; while ghost text shows, Tab and Esc are its.
     override func doCommand(by selector: Selector) {
-        if !completer.handle(selector) { super.doCommand(by: selector) }
+        if !suggestion.handle(selector), !completer.handle(selector) { super.doCommand(by: selector) }
     }
 
-    /// Esc (or F5): the list of names for what is typed at the caret, else the system's word completion.
+    /// Esc (or F5): put ghost text away, else the list of names for what is typed at the caret,
+    /// else the system's word completion.
     override func complete(_ sender: Any?) {
-        if !completer.toggle() { super.complete(sender) }
+        if !suggestion.handle(#selector(complete(_:))), !completer.toggle() { super.complete(sender) }
     }
 
     override func resignFirstResponder() -> Bool {
         completer.close()
+        suggestion.clear()
         return super.resignFirstResponder()
     }
 
@@ -927,6 +934,9 @@ struct EditorView: NSViewRepresentable {
         tv.matchColor = aids.contains(.matchingBrackets) ? palette.cursor.withAlphaComponent(0.25) : nil
         tv.completer.automatic = aids.contains(.autocomplete)
         tv.completer.table = { [weak names] in names?.completions }
+        tv.suggestion.enabled = aids.contains(.inlineSuggestions) && Syntax(document) == .latex
+        tv.suggestion.table = tv.completer.table
+        tv.suggestion.color = palette.text.withAlphaComponent(0.4)
         let c = context.coordinator
         let newText = revision != c.revision || document != c.document
         if newText {   // another file, or new text (a pull…)
