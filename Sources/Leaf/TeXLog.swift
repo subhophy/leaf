@@ -239,6 +239,16 @@ enum TeXLog {
             let r = line.range(of: shown, options: readTo.hasPrefix("...") ? .backwards : .anchored)
             if r.location != NSNotFound { stop = NSMaxRange(r) }
         }
+        // TeX stopped where a paragraph ended (a blank line, or a command such as \section that
+        // ends it): a `$` or `{` left open in that paragraph is the mistake.
+        if issue.severity == .error, endsParagraph(line.substring(to: stop ?? line.length)),
+           let (at, span) = unclosed(before: issue.line, in: lines) {
+            issue.line = at + 1
+            issue.readTo = nil
+            issue.span = span
+            issue.token = (lines[at] as NSString).substring(with: span)
+            return issue
+        }
         let limit = stop ?? line.length
         let named = terms(in: issue.message).compactMap { term -> NSRange? in
             let r = line.range(of: term, options: stop != nil ? .backwards : [], range: NSRange(location: 0, length: limit))
@@ -259,6 +269,38 @@ enum TeXLog {
         }
         issue.token = issue.span.map { line.substring(with: $0) }
         return issue
+    }
+
+    /// Whether what TeX read of a line ends a paragraph: nothing, or one command with its arguments.
+    private static func endsParagraph(_ read: String) -> Bool {
+        read.allSatisfy(\.isWhitespace) || match(paragraphEnd, read) != nil
+    }
+    private static let paragraphEnd = re(#"^\s*\\[A-Za-z@]+\*?(?:\[[^\]]*\]|\{[^{}]*\})*\s*$"#)
+
+    /// The 0-based lines of the paragraph just before `line` (1-based), up to a blank line.
+    static func paragraph(before line: Int, in lines: [String]) -> Range<Int> {
+        var start = min(line - 1, lines.count)
+        while start > 0, !lines[start - 1].allSatisfy(\.isWhitespace) { start -= 1 }
+        return start..<min(line - 1, lines.count)
+    }
+
+    /// The first `$` or `{` left open in the paragraph before `line`, where it is (a 0-based line),
+    /// with the command a `{` belongs to and the text up to the next space: `$x^2`, `\ref{sec`.
+    private static func unclosed(before line: Int, in lines: [String]) -> (Int, NSRange)? {
+        let para = paragraph(before: line, in: lines)
+        guard !para.isEmpty else { return nil }
+        let text = Array(lines[para].joined(separator: "\n").utf16)
+        guard let at = DelimiterFixes.Scan(text).unmatched.filter({ text[$0] != TeXChar.closeBrace }).min() else { return nil }
+        let index = LineIndex(text), row = index.line(at: at) - 1
+        let ns = lines[para.lowerBound + row] as NSString
+        var start = at - index.starts[row]
+        let rest = ns.substring(from: start)
+        let end = start + (rest.rangeOfCharacter(from: .whitespaces)?.lowerBound.utf16Offset(in: rest) ?? rest.utf16.count)
+        if text[at] == TeXChar.openBrace,
+           let r = re(#"\\[A-Za-z@]+\*?(?:\[[^\]]*\])?$"#).firstMatch(in: ns.substring(to: start), range: NSRange(location: 0, length: start)) {
+            start = r.range.location
+        }
+        return (para.lowerBound + row, NSRange(location: start, length: end - start))
     }
 
     /// What a message names: quoted names and control sequences.
@@ -302,6 +344,7 @@ enum TeXLog {
                 if c == 125 { depth += 1 } else if c == 123 { depth -= 1 }
                 i -= 1
             } while depth > 0 && i >= 0
+            guard depth == 0 else { return NSRange(location: last, length: 1) }   // a `}` with no `{`
             start = i + 1
             // back over further arguments and the command itself
             let before = line.substring(to: start) as NSString

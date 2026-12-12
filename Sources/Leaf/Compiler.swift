@@ -96,17 +96,27 @@ enum Compiler {
 
     /// Pin each issue to the characters it is about, in its file as it is now. A path TeX printed
     /// in full that lies in the project becomes relative to it; a runaway argument with no open
-    /// file ran to the end of the main one.
+    /// file ran to the end of the main one. An error pinned to nothing at a paragraph's end, after
+    /// an earlier error in that paragraph, is its echo (TeX's repair of the first one, such as an
+    /// inserted `$`, left the paragraph open) and is left out.
     private static func locate(_ issues: [CompileIssue], root: URL, main: String) -> [CompileIssue] {
-        var texts: [String: String] = [:]
-        return issues.map { issue in
-            var issue = issue
+        var lines: [String: [String]] = [:]
+        var located: [CompileIssue] = []
+        for var issue in issues {
             if issue.file.hasPrefix("/"), let rel = URL(fileURLWithPath: issue.file).path(inside: root) { issue.file = rel }
             if issue.file.isEmpty, issue.runaway != nil { issue.file = main }
-            guard issue.isInProject else { return issue }
-            if texts[issue.file] == nil { texts[issue.file] = String(textFile: root.appendingPathComponent(issue.file)) }
-            return texts[issue.file].map { TeXLog.locate(issue, in: $0) } ?? issue
+            if issue.isInProject, lines[issue.file] == nil {
+                lines[issue.file] = String(textFile: root.appendingPathComponent(issue.file))?.components(separatedBy: "\n")
+            }
+            guard let text = issue.isInProject ? lines[issue.file] : nil else { located.append(issue); continue }
+            issue = TeXLog.locate(issue, in: text.joined(separator: "\n"))
+            let para = TeXLog.paragraph(before: issue.line, in: text)
+            let echo = issue.severity == .error && issue.span == nil && located.contains {
+                $0.severity == .error && $0.file == issue.file && para.contains($0.line - 1)
+            }
+            if !echo { located.append(issue) }
         }
+        return located
     }
 }
 
