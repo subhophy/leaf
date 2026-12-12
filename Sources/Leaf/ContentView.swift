@@ -138,7 +138,7 @@ struct ContentView: View {
         // one, say): unanimated, AppKit widens the window by the sidebar instead of narrowing the
         // panes. What the split view itself changes (a drag) is the window's own choice.
         .onChange(of: sidebar) { _, s in
-            if shownColumns != s { withAnimation { shownColumns = s } }
+            if shownColumns != s { withAnimation(PaneSlide.animation) { shownColumns = s } }
         }
         .onChange(of: shownColumns) { _, s in if !pdfOnly { columns = s } }
         // Separate Windows: the PDF gets its own window, opened now and closed with the layout.
@@ -185,7 +185,7 @@ struct TitlebarToolbar: ToolbarContent {
     private var item: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
             if let columns {
-                Button { withAnimation { columns.wrappedValue = columns.wrappedValue == .detailOnly ? .all : .detailOnly } } label: {
+                Button { withAnimation(PaneSlide.animation) { columns.wrappedValue = columns.wrappedValue == .detailOnly ? .all : .detailOnly } } label: {
                     TitlebarSymbol(name: "sidebar.left", scale: TitlebarHover.outlineScale)
                 }
                 .titlebarHelp(columns.wrappedValue == .detailOnly ? "Show Sidebar" : "Hide Sidebar")
