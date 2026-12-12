@@ -6,18 +6,19 @@ import Foundation
 /// text after the caret (`InlineSuggestion`).
 ///
 /// A token n-gram model: each line is split into tokens (a command, a word, a run of spaces, any
-/// other character), and for every token the model counts what followed the one, two and three
-/// tokens before it on its line. To predict, it takes the longest of those contexts seen at least
-/// twice and its commonest next token, and goes on token by token while the whole continuation
-/// stays likely, at least `confidence`. Its likelihood is the product of each step's share,
-/// count / seen, with the first step's taken as count / (seen + 1): the +1 leaves room for a
-/// continuation not seen yet, so a pattern seen twice out of two reads as ⅔, three times as ¾, not
-/// as certain. With this rule about three suggestions in four are what was typed next, and taking
-/// them saves about a quarter of the keystrokes (measured on a 15,000-line LaTeX book, each
-/// chapter predicted from the others and its own earlier lines).
+/// other character), and for every token the model counts what followed the one to four tokens
+/// before it on its line (four reach past a brace group: what follows `\begin{figure}` is not what
+/// follows `\end{figure}`). To predict, it takes the longest of those contexts seen at least twice
+/// and its commonest next token, and goes on token by token while the whole continuation stays
+/// likely, at least `confidence`. Its likelihood is the product of each step's share, count / seen,
+/// with the first step's taken as count / (seen + 1): the +1 leaves room for a continuation not
+/// seen yet, so a pattern seen twice out of two reads as ⅔, three times as ¾, never as certain, and
+/// one needs three sightings to be offered. With this rule about three suggestions in four are what
+/// was typed next, and taking them saves about a quarter of the keystrokes (measured on a
+/// 15,000-line LaTeX book, each chapter predicted from the others and its own earlier lines).
 struct Predictor: Sendable {
-    static let order = 3
-    static let confidence = 0.7
+    static let order = 4
+    static let confidence = 0.75
     /// How far a suggestion runs at most, in tokens and in characters.
     static let maxTokens = 12, maxLength = 80
 
