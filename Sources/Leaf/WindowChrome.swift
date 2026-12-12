@@ -16,17 +16,19 @@ struct TitlebarClear: NSViewRepresentable {
     }
 }
 
-/// Dims the panes' content under the title bar, as macOS 26's soft scroll edge does: text and
-/// pages scrolled up there stay faintly visible (about a fifth) but sit well back from the traffic
-/// lights, toolbar buttons and title. Only the content is dimmed, so it recedes into the pane
-/// background: darker in a dark theme, lighter in a light one, and see-through wherever the
-/// background is. The title bar thus matches every theme and transparency with no band or edge of
-/// its own. The dimming eases back to full strength over the bar's last few points, so the band
-/// reads as the whole bar, with its controls in the middle, and nothing at rest below it is dimmed.
-struct TitlebarFade: ViewModifier {
-    /// How much of the content shows under the controls.
-    static let underBar = 0.22
-    /// The points at the bar's bottom over which the dimming eases off.
+/// The title bar's scroll edge effect, in the hard style that macOS gives a bar of backless
+/// controls and text (HIG, Scroll views: "a more opaque visual separation"): text and pages
+/// scrolled up under the bar all but vanish into the pane background, so the traffic lights,
+/// title, zoom controls and page number stand on a clear surface, never over half-legible text.
+/// Only the content fades, so the bar is the pane background itself: the theme's colour, and
+/// see-through wherever the background is. It matches every theme and transparency with no band
+/// of its own. Both panes use this one edge, at the bar's full height. Over the bar's last few
+/// points the content comes back to full strength: a defined, linear boundary, so nothing at
+/// rest below the bar is dimmed.
+struct TitlebarEdge: ViewModifier {
+    /// How much of the content shows under the bar: a trace, as the system's nearly opaque edge.
+    static let underBar = 0.04
+    /// The points at the bar's bottom over which the content returns.
     static let ease: CGFloat = 4
     @State private var bar: CGFloat = 0
 

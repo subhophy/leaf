@@ -67,10 +67,10 @@ struct ContentView: View {
                            },
                            names: store.names)
                 // Run under the title bar, as macOS 26 windows do: the text scrolls beneath it (the
-                // scroll view makes room for it at the top, so nothing starts hidden), dimmed there
+                // scroll view makes room for it at the top, so nothing starts hidden), fading out there
                 // so the title and controls stay clear.
                 .ignoresSafeArea(.container, edges: .top)
-                .modifier(TitlebarFade())
+                .modifier(TitlebarEdge())
                 .environmentObject(store)       // each pane is its own hosting view
             } right: {
                 PDFPane(store: store, controls: store.panePDF) { store.inverseSearch(pageIndex: $0, x: $1, y: $2) }
@@ -307,7 +307,7 @@ struct LayoutGlyph: View {
 }
 
 /// A project's PDF, as a pane: beside the editor, or alone in its own window (`PDFWindow`). Its
-/// pages scroll up under the title bar, as the text does, dimmed there.
+/// pages scroll up under the title bar, as the text does, and fade out there.
 struct PDFPane: View {
     @ObservedObject var store: ProjectStore
     /// This view's zoom and page, for its title bar controls.
@@ -325,7 +325,7 @@ struct PDFPane: View {
                 if store.pdfURL == nil { Text("Press ⌘B to typeset").foregroundStyle(.tertiary) }
             }
             .ignoresSafeArea(.container, edges: .top)
-            .modifier(TitlebarFade())
+            .modifier(TitlebarEdge())
     }
 }
 
