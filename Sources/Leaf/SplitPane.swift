@@ -64,13 +64,15 @@ final class LeafSplitView: NSSplitView {
     }
 
     /// After both panes are shown again: the divider's place, as a share of the width, held
-    /// until `holdUntil` while the window settles (the sidebar may slide in or out with it).
+    /// until `holdUntil` while the window settles (the sidebar may slide in or out with it). Only
+    /// while both panes are shown: with one hidden there is no divider, and placing it would show
+    /// the hidden pane again.
     var heldShare: CGFloat?
     var holdUntil = Date.distantPast
 
     override func layout() {
         super.layout()
-        if let share = heldShare, Date() < holdUntil {
+        if let share = heldShare, Date() < holdUntil, !arrangedSubviews.contains(where: \.isHidden) {
             let x = ((bounds.width - dividerThickness) * share).rounded()
             if let first = arrangedSubviews.first, abs(first.frame.width - x) > 0.5 { setPosition(x, ofDividerAt: 0) }
         } else {
