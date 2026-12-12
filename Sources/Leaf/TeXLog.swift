@@ -24,6 +24,9 @@ struct CompileIssue: Identifiable, Hashable {
     var readTo: String?
     /// For an argument TeX read to the end of a paragraph or file (a missing `}`): how it starts.
     var runaway: String?
+    /// The control sequence TeX was reading when it stopped, inside an argument or a macro (the
+    /// end of its innermost context), when that context isn't the `l.N` line itself.
+    var reading: String?
     /// The characters the issue points at, as UTF-16 offsets into the line; nil: the whole line.
     var span: NSRange?
     /// Those characters, as they were when the issue was located.
@@ -48,6 +51,8 @@ enum TeXLog {
     /// `./ch1.tex:42: Undefined control sequence.` (`-file-line-error`), or `! Emergency stop.`
     private static let errorLine = re(#"^(?:(\S[^:]*):(\d+): |! )(.+)$"#)
     private static let contextLine = re(#"^l\.(\d+) (.*)$"#)
+    /// The last command of a context line of text TeX read (not of what it inserted itself).
+    private static let innerCommand = re(#"^(?!<inserted text>|<to be read again>).*(\\[A-Za-z@]+)\s*$"#)
     private static let warningLine = re(
         #"^((?:La|pdf|Xe|Lua)?TeX|LaTeX Font|LaTeX3|(?:Package|Class|Module) \S+) [Ww]arning(?: \([^)]*\))?: (.*)$"#)
     private static let boxLine = re(
@@ -139,6 +144,7 @@ enum TeXLog {
                 while k < lines.count, !lines[k].trimmingCharacters(in: .whitespaces).isEmpty { k += 1 }
                 return (issue, k)
             }
+            if j == i, let m = match(innerCommand, lines[j]) { issue.reading = m[1] }
             j += 1
         }
         return (issue, i)
@@ -239,15 +245,24 @@ enum TeXLog {
             let r = line.range(of: shown, options: readTo.hasPrefix("...") ? .backwards : .anchored)
             if r.location != NSNotFound { stop = NSMaxRange(r) }
         }
-        // TeX stopped where a paragraph ended (a blank line, or a command such as \section that
-        // ends it): a `$` or `{` left open in that paragraph is the mistake.
-        if issue.severity == .error, endsParagraph(line.substring(to: stop ?? line.length)),
-           let (at, span) = unclosed(before: issue.line, in: lines) {
+        func moved(to at: Int, _ span: NSRange) -> CompileIssue {
             issue.line = at + 1
             issue.readTo = nil
             issue.span = span
             issue.token = (lines[at] as NSString).substring(with: span)
             return issue
+        }
+        // TeX inserted what it found missing (a `$`, a `}`), or read an argument to its end, where
+        // a paragraph ended (a blank line, or a command such as \section that ends it): a `$` or
+        // `{` left open in that paragraph is the mistake.
+        if issue.message.hasSuffix(" inserted") || issue.runaway != nil,
+           endsParagraph(line.substring(to: stop ?? line.length)),
+           let (at, span) = unclosed(before: issue.line, in: lines) {
+            return moved(to: at, span)
+        }
+        // A command TeX was reading inside an argument: where it last is, up to where TeX stopped.
+        if let command = issue.reading, let (at, span) = last(command, before: issue.line, upTo: stop ?? line.length, in: lines) {
+            return moved(to: at, span)
         }
         let limit = stop ?? line.length
         let named = terms(in: issue.message).compactMap { term -> NSRange? in
@@ -282,6 +297,18 @@ enum TeXLog {
         var start = min(line - 1, lines.count)
         while start > 0, !lines[start - 1].allSatisfy(\.isWhitespace) { start -= 1 }
         return start..<min(line - 1, lines.count)
+    }
+
+    /// Where `command` last is in the paragraph up to column `end` of `line` (1-based): the
+    /// line (0-based) and the command with its arguments.
+    private static func last(_ command: String, before line: Int, upTo end: Int, in lines: [String]) -> (Int, NSRange)? {
+        let pattern = re(NSRegularExpression.escapedPattern(for: command) + "(?![A-Za-z@])")
+        for at in ([line - 1] + paragraph(before: line, in: lines).reversed()) {
+            let ns = lines[at] as NSString
+            let r = pattern.matches(in: lines[at], range: NSRange(location: 0, length: at == line - 1 ? min(end, ns.length) : ns.length))
+            if let r = r.last?.range { return (at, withArguments(r, in: ns)) }
+        }
+        return nil
     }
 
     /// The first `$` or `{` left open in the paragraph before `line`, where it is (a 0-based line),
