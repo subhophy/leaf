@@ -334,6 +334,8 @@ final class PaneView: NSView {
     private let from: CGFloat, leaving: CGFloat
     private var link: CADisplayLink?
     static let duration: CFTimeInterval = 0.45
+    /// The spring's rate: (1 + ωT) e^-ωT = 0.001 at T = `duration`.
+    private static let omega = 9.23 / duration
 
     /// Which panes show when it ends, left and right.
     let goal: [Bool]
@@ -402,13 +404,13 @@ final class PaneView: NSView {
     /// nine tenths of the way in 0.19 s, within 0.1% (under a pixel) at `duration`, then exactly there.
     static func progress(_ t: CFTimeInterval) -> CGFloat {
         guard t < duration else { return 1 }
-        let w = 9.23 / duration, x = w * max(t, 0)       // (1 + 9.23) e^-9.23 = 0.001
+        let x = omega * max(t, 0)
         return 1 - (1 + x) * exp(-x)
     }
 
     /// The same motion for SwiftUI (the sidebar), so what moves together moves alike: a spring
     /// with no bounce, its response 2π/ω.
-    static let animation = Animation.smooth(duration: 2 * .pi * duration / 9.23)
+    static let animation = Animation.smooth(duration: 2 * .pi / omega)
 
     @objc private func step(_ link: CADisplayLink) {
         guard let split else { return finish() }
