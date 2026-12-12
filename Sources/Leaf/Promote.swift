@@ -7,6 +7,11 @@ import Foundation
 /// they hold the same text in every copy.
 enum Promote {
 
+    /// Whether a file is a LaTeX source, where macros are found and defined.
+    static func isSource(_ path: String) -> Bool {
+        ["tex", "sty", "cls"].contains((path as NSString).pathExtension.lowercased())
+    }
+
     /// A text the project holds: a file's path in it and its contents.
     struct Source: Sendable {
         let file: String

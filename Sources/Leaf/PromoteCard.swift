@@ -41,8 +41,7 @@ final class MacroPromotion: ObservableObject {
         let root = root, open = open, main = main, selection = selection
         let found = await Task.detached(priority: .userInitiated) {
             var sources = [open]
-            for file in ProjectNames.files(in: root) where file.path != open.file
-                && ["tex", "sty", "cls"].contains((file.path as NSString).pathExtension.lowercased()) {
+            for file in ProjectNames.files(in: root) where file.path != open.file && Promote.isSource(file.path) {
                 if let text = String(textFile: root.appendingPathComponent(file.path)) {
                     sources.append(Promote.Source(file: file.path, text: text))
                 }
@@ -120,8 +119,9 @@ final class MacroPromotion: ObservableObject {
 
     /// Write the definition and replace every place, as one undo step named "Promote to Macro":
     /// other files are written here, the open file's edits go to `apply` (last first), which
-    /// says whether it made them. The selection's new range, or nil.
-    func commit(undo: UndoManager?, apply: ([(NSRange, String)]) -> Bool) -> NSRange? {
+    /// says whether it made them. Nothing changes if the open file (`current`) or another file
+    /// changed since the card read it. The selection's new range, or nil.
+    func commit(current: String, undo: UndoManager?, apply: ([(NSRange, String)]) -> Bool) -> NSRange? {
         guard let p = pattern else { return nil }
         let used = existing?.name ?? name
         var edits: [String: [(NSRange, String)]] = [:]
@@ -135,14 +135,17 @@ final class MacroPromotion: ObservableObject {
         let lastFirst = { (list: [(NSRange, String)]) in
             list.sorted { ($0.0.location, $0.0.length) > ($1.0.location, $1.0.length) }
         }
+        // Every file as it was read: if any changed since, change nothing.
+        let others = edits.keys.filter { $0 != open.file }.map { (file: $0, url: root.appendingPathComponent($0), source: sources[$0]) }
+        guard current == open.text,
+              others.allSatisfy({ $0.source != nil && String(textFile: $0.url) == $0.source?.text }) else { return nil }
         undo?.beginUndoGrouping()
         defer { undo?.endUndoGrouping(); undo?.setActionName("Promote to Macro") }
-        for (file, list) in edits where file != open.file {
-            let url = root.appendingPathComponent(file)
-            guard let source = sources[file], String(textFile: url) == source.text else { NSSound.beep(); continue }
+        for other in others {
+            guard let source = other.source, let list = edits[other.file] else { continue }
             let text = NSMutableString(string: source.text)
             for (r, s) in lastFirst(list) { text.replaceCharacters(in: r, with: s) }
-            Self.swap(url, from: source.text, to: text as String, undo: undo)
+            Self.swap(other.url, from: source.text, to: text as String, undo: undo)
         }
         let mine = lastFirst(edits[open.file] ?? [])
         guard apply(mine), let sel = selection else { return nil }
@@ -222,7 +225,7 @@ struct PromoteCard: View {
             Button("Cancel", action: close).keyboardShortcut(.cancelAction)
             Button(existing.map { "Use \\\($0.name)" } ?? "Promote", action: commit)
                 .keyboardShortcut(.defaultAction)
-                .disabled(existing == nil && model.problem != nil)
+                .disabled(model.loading || (existing == nil && model.problem != nil))
         }
     }
 

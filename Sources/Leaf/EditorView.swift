@@ -697,17 +697,18 @@ final class LeafTextView: NSTextView {
         if let place { restore(place) }
     }
 
-    /// Edit ▸ Promote to Macro (⌃⌘M): make the selection a command (see `PromoteCard`).
+    /// Edit ▸ Promote to Macro (⌃⌘M): make the selection a command (see `PromoteCard`); nil
+    /// where the file isn't a LaTeX source.
     var onPromote: (() -> Void)?
     @objc func promoteToMacro(_ sender: Any?) {
         guard selectedRange().length > 0, let onPromote else { return NSSound.beep() }
         onPromote()
     }
 
-    /// The standard menu, with Promote to Macro first when there is a selection.
+    /// The standard menu, with Promote to Macro first when there is a selection in a LaTeX source.
     override func menu(for event: NSEvent) -> NSMenu? {
         let menu = super.menu(for: event)
-        if let menu, selectedRange().length > 0 {
+        if let menu, onPromote != nil, selectedRange().length > 0 {
             menu.insertItem(.separator(), at: 0)
             menu.insertItem(NSMenuItem(title: "Promote to Macro…", action: #selector(promoteToMacro(_:)), keyEquivalent: ""), at: 0)
         }
@@ -979,7 +980,7 @@ struct EditorView: NSViewRepresentable {
             tv.issueMarks = IssueMark.marks(for: issues, in: tv.nsString)
         }
         tv.onIssueClick = { [weak tv, weak c] mark in if let tv { c?.show(mark, in: tv) } }
-        tv.onPromote = { [weak tv, weak c] in if let tv { c?.promote(in: tv) } }
+        tv.onPromote = Promote.isSource(document?.path ?? "") ? { [weak tv, weak c] in if let tv { c?.promote(in: tv) } } : nil
         if let issue = shownIssue {
             if let mark = tv.issueMarks.first(where: { $0.issue.id == issue.id }) {
                 c.go(to: mark, in: tv)
@@ -1113,9 +1114,8 @@ struct EditorView: NSViewRepresentable {
                 popover?.performClose(nil)
                 guard let tv else { return }
                 tv.breakUndoCoalescing()
-                let placed = model.commit(undo: tv.undoManager) { edits in
-                    guard tv.string == model.open.text else { return false }      // changed meanwhile
-                    return edits.allSatisfy { tv.replace($0.0, with: $0.1, actionName: "Promote to Macro") }
+                let placed = model.commit(current: tv.string, undo: tv.undoManager) { edits in
+                    edits.allSatisfy { tv.replace($0.0, with: $0.1, actionName: "Promote to Macro") }
                 }
                 if let placed { tv.setSelectedRange(placed) } else { NSSound.beep() }
             }, close: { [weak popover] in popover?.performClose(nil) }))
