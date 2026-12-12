@@ -117,6 +117,9 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             place()
         }
 
+        // A pane that holds these is hidden or shown (a change of view).
+        override func viewDidHide() { super.viewDidHide(); place() }
+        override func viewDidUnhide() { super.viewDidUnhide(); place() }
         override func setFrameSize(_ s: NSSize) { super.setFrameSize(s); place() }
         override func setFrameOrigin(_ p: NSPoint) { super.setFrameOrigin(p); place() }
         override func layout() { super.layout(); place() }
@@ -383,9 +386,9 @@ protocol TitlebarLayer: NSView {
     var placement: TitlebarPlacement { get }
 }
 
-/// A pane's part of the title bar: it moves the window, and carries `content`, the pane's
-/// controls in a row, at its trailing end (see `TitlebarHost`). Every pane's controls share
-/// this spacing (and `TitlebarInk`).
+/// A pane's controls in the title bar: `content`, in a row at the pane's trailing end (see
+/// `TitlebarHost`). Every pane's controls share this spacing (and `TitlebarInk`).
+/// (The window moves from its whole bar, `TitlebarDragBand`.)
 struct TitlebarStrip<Content: View>: View {
     /// Space between two groups of controls.
     static var spacing: CGFloat { 10 }
@@ -401,7 +404,6 @@ struct TitlebarStrip<Content: View>: View {
         }
             .frame(maxWidth: .infinity)
             .frame(height: max(height, 28))
-            .background(TitlebarDragArea())
             .ignoresSafeArea(.container, edges: .top)
     }
 }
