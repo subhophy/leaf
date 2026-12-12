@@ -64,7 +64,7 @@ struct FileRows: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .onTapGesture { store.select(node.url) }
-            .listRowBackground(HereMark(on: node.url == store.selection))
+            .listRowBackground(HereMark(on: node.url == (store.shownFile ?? store.selection)))
             .contextMenu {
                 if node.url.pathExtension == "tex" {
                     Button("Set as Main File") { store.setMainFile(node.url) }

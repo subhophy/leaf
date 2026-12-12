@@ -146,7 +146,7 @@ struct PDFPreview: NSViewRepresentable {
     let controls: PDFControls
     /// See `LeafPDFView.underTitlebar`.
     var underTitlebar = true
-    var onCommandClick: (Int, Double, Double) -> Void
+    var onCommandClick: ((Int, Double, Double) -> Void)?
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -181,7 +181,13 @@ struct PDFPreview: NSViewRepresentable {
         c.loadedRevision = revision
         c.loadedURL = url
 
-        guard let url, let doc = PDFDocument(url: url) else { v.document = nil; return }
+        // The page count and the view's visibility follow what loaded, nothing included: an empty
+        // PDFView paints a white backdrop, and setting no document again posts no change.
+        defer {
+            v.isHidden = v.document == nil
+            controls.refresh()
+        }
+        guard let url, let doc = PDFDocument.open(url) else { v.document = nil; return }
 
         // Remember where the reader was: the page point at the view's top-left corner, taken from
         // the page actually under that corner (`currentPage` and `currentDestination` can name
@@ -248,6 +254,17 @@ struct PDFPreview: NSViewRepresentable {
     }
 }
 
+extension PDFDocument {
+    /// A PDF, or an image as a one-page document, so that one view shows both.
+    static func open(_ url: URL) -> PDFDocument? {
+        if let doc = PDFDocument(url: url) { return doc }
+        guard let image = NSImage(contentsOf: url), let page = PDFPage(image: image) else { return nil }
+        let doc = PDFDocument()
+        doc.insert(page, at: 0)
+        return doc
+    }
+}
+
 /// What the title bar and the View menu show and do for one PDF view: the page in view and the
 /// page count, and the zoom.
 @MainActor
@@ -294,7 +311,7 @@ final class PDFControls: ObservableObject {
     }
 
     /// Publishes only a real change, so scrolling within a page redraws nothing in the title bar.
-    private func refresh() {
+    func refresh() {
         let doc = view?.document
         let count = doc?.pageCount ?? 0
         let now = view?.currentPage.flatMap { doc?.index(for: $0) }.map { $0 + 1 } ?? 0
