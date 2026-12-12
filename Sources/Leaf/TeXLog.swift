@@ -300,13 +300,13 @@ enum TeXLog {
     }
 
     /// Where `command` last is in the paragraph up to column `end` of `line` (1-based): the
-    /// line (0-based) and the command with its arguments.
+    /// line (0-based) and the command, as TeX marks an undefined one: without its arguments.
     private static func last(_ command: String, before line: Int, upTo end: Int, in lines: [String]) -> (Int, NSRange)? {
         let pattern = re(NSRegularExpression.escapedPattern(for: command) + "(?![A-Za-z@])")
         for at in ([line - 1] + paragraph(before: line, in: lines).reversed()) {
             let ns = lines[at] as NSString
             let r = pattern.matches(in: lines[at], range: NSRange(location: 0, length: at == line - 1 ? min(end, ns.length) : ns.length))
-            if let r = r.last?.range { return (at, withArguments(r, in: ns)) }
+            if let r = r.last?.range { return (at, r) }
         }
         return nil
     }
