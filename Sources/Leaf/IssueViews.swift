@@ -24,15 +24,6 @@ extension CompileIssue.Severity {
     }
 }
 
-extension CompileIssue {
-    /// Where it is, in words: "main.tex, line 41, column 9".
-    var place: String {
-        guard !file.isEmpty else { return "No place given in the log" }
-        guard line > 0 else { return file }
-        return "\(file), line \(line)" + (column.map { ", column \($0)" } ?? "")
-    }
-}
-
 /// The message, with the exact text it points at when the message doesn't already name it
 /// ("Undefined control sequence \fracc").
 private struct IssueHeadline: View {
@@ -160,62 +151,64 @@ struct IssueLine {
     let replace: (IssueFix) -> Void
 }
 
-/// An issue in full, beside its place in the text: TeX's message and the exact place, fixes for
-/// it (see `ProjectStore.fixes`), and TeX's own help, folded.
+/// An issue beside its place in the text (the popover points there): TeX's message and, below
+/// it, up to three fixes (see `ProjectStore.fixes`). The full log is in the title-bar list.
 struct IssueCard: View {
     let issue: CompileIssue
     let line: IssueLine?
     let find: (CompileIssue, IssueLine) async -> [IssueFix]
-    let showLog: () -> Void
     let close: () -> Void
     @State private var fixes: [IssueFix]?
 
+    private var checking: Bool { fixes == nil && line != nil && issue.severity != .layout }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    SeverityIcon(severity: issue.severity)
-                    IssueHeadline(issue: issue).font(.headline).fixedSize(horizontal: false, vertical: true)
-                }
-                Text(issue.place).font(.caption).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                SeverityIcon(severity: issue.severity)
+                IssueHeadline(issue: issue).font(.body.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+                if checking { ProgressView().controlSize(.mini).help("Checking for a fix") }
             }
             if let fixes, !fixes.isEmpty {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text("Did you mean")
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(fixes, id: \.line) { fix in
-                            Button(fix.label) { line?.replace(fix); close() }
-                                .font(.body.monospaced())
-                                .keyboardShortcut(fix == fixes.first ? .defaultAction : nil)
-                        }
-                    }
+                // Side by side, or one under another when long excerpts don't fit.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) { buttons(fixes) }
+                    VStack(alignment: .leading, spacing: 4) { buttons(fixes) }
                 }
-            } else if fixes == nil, line != nil, issue.severity != .layout {
-                HStack(spacing: 6) {
-                    ProgressView().controlSize(.small)
-                    Text("Checking for a fix…").foregroundStyle(.secondary)
-                }
-                .font(.callout)
-            }
-            // TeX's help is written for its interactive prompt, so it stays folded away.
-            if !issue.help.isEmpty {
-                DisclosureGroup("TeX's explanation") {
-                    Text(issue.help).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-                        .padding(.top, 4)
-                }
-                .font(.callout)
-            }
-            HStack {
-                Spacer()
-                Button("Show Log", action: showLog)
+                .padding(.leading, 20)
             }
         }
-        .padding(14)
-        .frame(width: 400, alignment: .leading)
+        .modifier(Narrowest(maxWidth: 400))
+        .padding(12)
         // Opened by a click or ⌘', it is read rather than typed into. With keyboard navigation on,
         // its window gives the first control focus as it opens, and the ring would flash there.
         .focusEffectDisabled()
         .task { if let line { fixes = await find(issue, line) } }
+    }
+
+    private func buttons(_ fixes: [IssueFix]) -> some View {
+        ForEach(fixes, id: \.line) { fix in
+            Button(fix.label) { line?.replace(fix); close() }
+                .font(.body.monospaced())
+                .keyboardShortcut(fix == fixes.first ? .defaultAction : nil)
+        }
+    }
+}
+
+/// Its content as narrow as it likes, up to `maxWidth`, wrapping beyond it. (A popover sizes to
+/// its content's ideal size, where `.frame(maxWidth:)` would clip long text rather than wrap it.)
+private struct Narrowest: ViewModifier, Layout {
+    let maxWidth: CGFloat
+
+    func body(content: Content) -> some View { self { content } }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let content = subviews.first else { return .zero }
+        let width = min(content.sizeThatFits(.unspecified).width, proposal.width ?? maxWidth, maxWidth)
+        return content.sizeThatFits(ProposedViewSize(width: width, height: nil))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: nil))
     }
 }

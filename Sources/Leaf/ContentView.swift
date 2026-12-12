@@ -67,8 +67,7 @@ struct ContentView: View {
                            issues: store.issues(in: store.selection),
                            shownIssue: $store.shownIssue,
                            issueCard: { issue, line, close in
-                               AnyView(IssueCard(issue: issue, line: line, find: store.fixes,
-                                                 showLog: { close(); store.showLog = true }, close: close))
+                               AnyView(IssueCard(issue: issue, line: line, find: store.fixes, close: close))
                            },
                            names: store.names)
                 .opacity(store.shownFile == nil ? 1 : 0)
