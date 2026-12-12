@@ -20,6 +20,8 @@ struct TeXAtom: Equatable, Sendable {
     var spaced = false
     /// It stands in math.
     var math = false
+    /// A group the text ends inside, before its `}`.
+    var isOpen = false
 
     static func == (a: TeXAtom, b: TeXAtom) -> Bool {
         if case .opaque = a.kind { return false }
@@ -57,6 +59,8 @@ struct TeXAtom: Equatable, Sendable {
         let u: [UInt16]
         var i = 0
         var math = false
+        /// Whether the last list read ended at its `}` (not at the end of the text).
+        var closed = false
         init(_ u: [UInt16]) { self.u = u }
 
         static func isSpace(_ c: UInt16) -> Bool { c == TeXChar.space || c == TeXChar.tab || c == TeXChar.newline || c == 13 }
@@ -80,7 +84,7 @@ struct TeXAtom: Equatable, Sendable {
                     }
                     continue
                 }
-                if c == close { i += 1; return out }
+                if c == close { i += 1; closed = true; return out }
                 var atom: TeXAtom
                 switch c {
                 case TeXChar.openBrace:
@@ -91,6 +95,7 @@ struct TeXAtom: Equatable, Sendable {
                     let children = list(until: TeXChar.closeBrace)
                     math = outer
                     atom = TeXAtom(kind: .group(children), range: NSRange(location: start, length: i - start))
+                    atom.isOpen = !closed
                 case TeXChar.backslash where i + 1 < u.count:
                     i += 1
                     if TeXChar.isLetter(u[i]) {
@@ -120,6 +125,7 @@ struct TeXAtom: Equatable, Sendable {
                 spaced = false
                 out.append(atom)
             }
+            closed = false
             return out
         }
 
@@ -183,6 +189,9 @@ struct TeXAtom: Equatable, Sendable {
         while k > 0, TeXChar.isLetter(u[k - 1]) { k -= 1 }
         return k < u.count && k > 0 && u[k - 1] == TeXChar.backslash && (k < 2 || u[k - 2] != TeXChar.backslash)
     }
+
+    /// How many atoms there are, counting those inside groups.
+    static func size(_ atoms: [TeXAtom]) -> Int { atoms.reduce(0) { $0 + 1 + size($1.children) } }
 
     // MARK: Places
 

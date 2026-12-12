@@ -49,7 +49,11 @@ final class Completer {
         guard wanted else { return close() }
         guard found != context else { return }
         let ns = tv.nsString
-        let items = table.matches(for: found, first: found.command == "end" ? tv.structure().environment(openAt: found.range.location)?.name : nil)
+        var items = table.matches(for: found, first: found.command == "end" ? tv.structure().environment(openAt: found.range.location)?.name : nil)
+        // Macros for the expansion being typed: first once it has three parts or more, else after
+        // the best name, which Tab still takes.
+        let macros = table.expansions(for: found, in: tv.nsString)
+        items.insert(contentsOf: macros.items, at: macros.leading ? 0 : min(1, items.count))
         // Nothing left to add to what is there; nothing matches a name being typed. An empty
         // argument (or Esc) with nothing to offer says so, so the list's silence isn't a mystery.
         let there = ns.substring(with: found.range)
@@ -113,7 +117,11 @@ final class Completer {
         let ns = tv.nsString
         var range = context.range, insert = item.name
         var caret = range.location + insert.utf16.count
-        if context.inArgument {
+        if let replaced = item.replaces {                   // a macro in place of its expansion
+            range = replaced
+            insert = "\\" + item.name
+            caret = range.location + item.caret
+        } else if context.inArgument {
             let next = NSMaxRange(range) < ns.length ? ns.character(at: NSMaxRange(range)) : 0
             if next != TeXChar.comma {                                                  // not before a `,`: close the argument
                 if next == TeXChar.closeBrace { range.length += 1 }
@@ -259,7 +267,7 @@ final class CompletionList: NSView {
             let item = items[i]
             let name = NSMutableAttributedString(string: prefix + item.name,
                                                  attributes: [.font: style.font, .foregroundColor: style.text, .paragraphStyle: paragraph])
-            for at in Completions.marked(item.name, typed: typed) {
+            for at in item.replaces == nil ? Completions.marked(item.name, typed: typed) : [] {
                 name.addAttributes([.font: strong, .foregroundColor: style.mark], range: NSRange(location: prefix.utf16.count + at, length: 1))
             }
             let nameWidth = min(name.size().width, r.width - 2 * (Self.inset - 4))

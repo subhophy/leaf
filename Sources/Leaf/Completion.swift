@@ -4,6 +4,10 @@ import Foundation
 struct Completion: Equatable, Sendable {
     let name: String
     let detail: String
+    /// For a macro offered for its expansion: the typed text it replaces, and where the caret
+    /// goes in the name (its first empty argument).
+    var replaces: NSRange? = nil
+    var caret = 0
 }
 
 /// What the caret is in the middle of typing: a command's name (`\fr`), or a name in an argument
@@ -126,6 +130,8 @@ struct Completions: Sendable {
     }
     private var entries: [ProjectNames.Kind: [Entry]] = [:]
     private var files: [String] = []
+    /// The project's macros by the first command of their body, to offer as their expansion is typed.
+    private var expansions: [String: [Promote.Expansion]] = [:]
 
     init(_ names: ProjectNames) {
         let environments = names.all(.environment)
@@ -144,10 +150,29 @@ struct Completions: Sendable {
                 // TeX's primitives and the inner workings of packages loaded only by other packages
                 // are left out (issue cards still know them, to fix a misspelling).
                 guard let standing else { return nil }
-                return Entry(name, about.summary, standing: standing, uses: n)
+                // A project macro shows what it stands for.
+                let body = kind == .command ? names.macros[name].map { Self.oneLine($0.body) + " · " } ?? "" : ""
+                return Entry(name, body + about.summary, standing: standing, uses: n)
             }
         }
         files = names.files.sorted()
+        for d in names.macros.values { if let e = Promote.Expansion(d) { expansions[e.first, default: []].append(e) } }
+    }
+
+    private static func oneLine(_ s: String) -> String {
+        s.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    /// Macros whose expansion is being typed before the command name in `context`, with the
+    /// arguments typed so far filled in: `\left\langle \psi \middle|` offers `\expect{\psi}`.
+    /// `leading`: the best of them matched three parts or more, so it comes before the names.
+    func expansions(for context: CompletionContext, in text: NSString) -> (items: [Completion], leading: Bool) {
+        guard !context.inArgument, case .names(.command) = context.slot, !expansions.isEmpty else { return ([], false) }
+        let caret = context.range.location + (context.typed as NSString).length
+        let found = Promote.expansions(expansions, at: caret, in: text, nameEnd: NSMaxRange(context.range))
+        return (found.map {
+            Completion(name: String($0.insert.dropFirst()), detail: Self.oneLine($0.expansion.body), replaces: $0.range, caret: $0.caret)
+        }, (found.first?.matched ?? 0) >= 3)
     }
 
     /// The names that match what `context` has typed, best first. Only those that start with it,

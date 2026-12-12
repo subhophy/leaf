@@ -84,7 +84,7 @@ final class MacroPromotion: ObservableObject {
     var existing: Promote.Definition? {
         guard let p = pattern else { return nil }
         let body = p.body.filter { !$0.isWhitespace }, arity = p.arguments.count
-        return definitions.first { $0.arity == arity && $0.body == body }
+        return definitions.first { $0.arity == arity && $0.key == body }
     }
 
     /// Why the name won't do ("" when there is none yet), or nil if it will.

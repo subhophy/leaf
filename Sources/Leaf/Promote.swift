@@ -294,7 +294,8 @@ enum Promote {
     // MARK: Finding copies
 
     /// The places in `sources` like `selection` (not overlapping it): the same LaTeX, or the same
-    /// with up to three parts that differ. Exact copies first.
+    /// with up to three parts that differ, where what stays the same is at least half of both.
+    /// Exact copies first.
     static func copies(of selection: Place, in sources: [Source]) -> [Copy] {
         let sel = selection.atoms, n = sel.count
         guard let first = sel.first, let last = sel.last else { return [] }
@@ -317,7 +318,7 @@ enum Promote {
                         let place = Place(source: source, atoms: atoms)
                         if let mine, NSIntersectionRange(mine, place.range).length > 0 { continue }
                         guard !atoms.contains(where: { if case .opaque = $0.kind { return true } else { return false } }),
-                              let p = fresh.adding(place), p.kept * 2 >= fresh.kept else { continue }
+                              let p = fresh.adding(place), p.kept * 2 >= max(fresh.kept, TeXAtom.size(atoms)) else { continue }
                         let extra = p.arguments.count
                         if extra <= 3, best.map({ extra < $0.extra }) ?? true { best = (end, extra) }
                     }
@@ -339,8 +340,9 @@ enum Promote {
     /// A command the project defines itself.
     struct Definition: Sendable {
         let name: String, file: String, arity: Int
-        /// Its body, whitespace aside.
+        /// Its body as written, and the same with no white space, to compare.
         let body: String
+        var key: String { body.filter { !$0.isWhitespace } }
     }
 
     /// The commands `source` defines with \newcommand and friends, \def and \DeclareMathOperator.
@@ -372,7 +374,7 @@ enum Promote {
                 if definer == "DeclareMathOperator" { body = "\\operatorname" + (starred ? "*" : "") + "{" + body + "}" }
                 guard ["newcommand", "renewcommand", "providecommand", "DeclareRobustCommand", "def", "gdef",
                        "DeclareMathOperator"].contains(definer) else { continue }
-                out.append(Definition(name: name, file: source.file, arity: arity, body: body.filter { !$0.isWhitespace }))
+                out.append(Definition(name: name, file: source.file, arity: arity, body: body))
             }
         }
         scan(TeXAtom.read(source.text))
@@ -471,12 +473,168 @@ enum Promote {
         // The project's habit: how its own names for such letters wrap the letter.
         var habits: [String: Int] = [:]
         for d in definitions where d.arity == 0 {
-            guard let h = d.body.wholeMatch(of: Self.letterInFont), String(h.1) == font,
+            guard let h = d.key.wholeMatch(of: Self.letterInFont), String(h.1) == font,
                   let r = d.name.range(of: String(h.2), options: .backwards) else { continue }
             habits[String(d.name[..<r.lowerBound]) + "\u{1}" + String(d.name[r.upperBound...]), default: 0] += 1
         }
         guard let habit = habits.max(by: { $0.value < $1.value })?.key else { return fallback + letter }
         let parts = habit.components(separatedBy: "\u{1}")
         return parts[0] + letter + parts[1]
+    }
+}
+
+// MARK: - Typing a macro's expansion
+
+extension Promote {
+    /// A project macro's body as a pattern to recognise while it is typed: `\left\langle #1 …`.
+    struct Expansion: Sendable {
+        indirect enum Item: Sendable {
+            case atom(TeXAtom)
+            case slot(Int)
+            case group([Item])
+        }
+        let name: String, arity: Int, body: String, file: String
+        let items: [Item]
+
+        /// Nil for a body that doesn't start with a command (there would be nothing to recognise).
+        init?(_ d: Definition) {
+            func items(_ atoms: [TeXAtom]) -> [Item] {
+                var out: [Item] = [], k = 0
+                while k < atoms.count {
+                    let a = atoms[k]
+                    if a.kind == .char(35), k + 1 < atoms.count, case .char(let c) = atoms[k + 1].kind, (49...57).contains(c) {
+                        out.append(.slot(Int(c) - 48)); k += 2; continue
+                    }
+                    out.append(a.isGroup ? .group(items(a.children)) : .atom(a))
+                    k += 1
+                }
+                return out
+            }
+            let parsed = items(Self.unspaced(TeXAtom.read(d.body)))
+            guard case .atom(let first) = parsed.first, first.command != nil else { return nil }
+            name = d.name; arity = d.arity; body = d.body; file = d.file; self.items = parsed
+        }
+
+        /// The atoms without the spaces between them: a line read on its own can't tell math
+        /// (where they don't count) from text, so they are left out of the match.
+        static func unspaced(_ atoms: [TeXAtom]) -> [TeXAtom] {
+            atoms.compactMap { a in
+                if a.kind == .char(TeXChar.space) { return nil }
+                guard a.isGroup else { return a }
+                var g = a
+                g.kind = .group(unspaced(a.children))
+                return g
+            }
+        }
+
+        var first: String { if case .atom(let a) = items.first { return a.command ?? "" } else { return "" } }
+
+        /// The arguments typed, how many of the body's parts were matched, and whether all of it was
+        /// typed and the command being typed comes after it.
+        typealias Found = (arguments: [Int: String], matched: Int, after: Bool)
+
+        /// If `typed` (ending in the command name being typed, perhaps inside groups still open)
+        /// is the start of this body: the arguments it already gives, and how many of the body's
+        /// parts it matched.
+        func match(_ typed: ArraySlice<TeXAtom>, in source: NSString) -> Found? {
+            Self.prefixes(items[...], typed, [:], 0, source, top: true).max { $0.matched < $1.matched }
+        }
+
+        /// `args` with argument `k` set to `atoms`, unless it already holds something else.
+        private static func bind(_ k: Int, _ atoms: ArraySlice<TeXAtom>, _ args: [Int: String], _ source: NSString) -> [Int: String]? {
+            let text = TeXAtom.text(Array(atoms), in: source)
+            if let had = args[k], had.filter({ !$0.isWhitespace }) != text.filter({ !$0.isWhitespace }) { return nil }
+            var next = args
+            next[k] = text
+            return next
+        }
+
+        /// The ways all of `atoms` (the last still being typed) match the start of `items`.
+        private static func prefixes(_ items: ArraySlice<Item>, _ atoms: ArraySlice<TeXAtom>, _ args: [Int: String],
+                                     _ n: Int, _ source: NSString, top: Bool = false) -> [Found] {
+            guard let a = atoms.first else { return [(args, n, false)] }
+            guard let item = items.first else { return top && atoms.count == 1 && a.command != nil ? [(args, n, true)] : [] }
+            let last = atoms.count == 1
+            switch item {
+            case .atom(let x):
+                // The command being typed may be only the start of the body's.
+                if last, let typing = a.command, let full = x.command { return full.hasPrefix(typing) ? [(args, n + 1, false)] : [] }
+                return x == a ? prefixes(items.dropFirst(), atoms.dropFirst(), args, n + 1, source, top: top) : []
+            case .group(let kids):
+                guard a.isGroup else { return [] }
+                if last && a.isOpen { return prefixes(kids[...], a.children[...], args, n + 1, source) }
+                return wholes(kids[...], a.children[...], args, n + 1, source)
+                    .flatMap { prefixes(items.dropFirst(), atoms.dropFirst(), $0.arguments, $0.matched, source, top: top) }
+            case .slot(let k):
+                // An argument takes whole atoms, never the one still being typed.
+                return (1..<atoms.count).flatMap { take -> [Found] in
+                    guard let next = bind(k, atoms.prefix(take), args, source) else { return [] }
+                    return prefixes(items.dropFirst(), atoms.dropFirst(take), next, n, source, top: top)
+                }
+            }
+        }
+
+        /// The ways `atoms` (all of them complete) match all of `items`.
+        private static func wholes(_ items: ArraySlice<Item>, _ atoms: ArraySlice<TeXAtom>, _ args: [Int: String],
+                                   _ n: Int, _ source: NSString) -> [Found] {
+            guard let item = items.first else { return atoms.isEmpty ? [(args, n, false)] : [] }
+            guard let b = atoms.first else { return [] }
+            switch item {
+            case .atom(let x):
+                return x == b ? wholes(items.dropFirst(), atoms.dropFirst(), args, n + 1, source) : []
+            case .group(let kids):
+                guard b.isGroup else { return [] }
+                return wholes(kids[...], b.children[...], args, n + 1, source)
+                    .flatMap { wholes(items.dropFirst(), atoms.dropFirst(), $0.arguments, $0.matched, source) }
+            case .slot(let k):
+                return (1...atoms.count).flatMap { take -> [Found] in
+                    guard let next = bind(k, atoms.prefix(take), args, source) else { return [] }
+                    return wholes(items.dropFirst(), atoms.dropFirst(take), next, n, source)
+                }
+            }
+        }
+    }
+
+    /// The macros whose expansion the line is being typed as, up to `caret` (just after the
+    /// letters of a command name): for each, the text to put in place of what was typed, the
+    /// range it replaces, and where the caret goes in it (the first argument still empty).
+    static func expansions(_ all: [String: [Expansion]], at caret: Int, in text: NSString, nameEnd: Int)
+        -> [(expansion: Expansion, insert: String, range: NSRange, caret: Int, matched: Int)] {
+        let line = text.lineRange(for: NSRange(location: caret, length: 0))
+        let typed = text.substring(with: NSRange(location: line.location, length: caret - line.location))
+        // The lists from the line's top to the innermost group still open at the caret, which
+        // ends in the command being typed.
+        var lists = [Expansion.unspaced(TeXAtom.read(typed))]
+        while let open = lists.last?.last, open.isOpen { lists.append(open.children) }
+        guard lists.last?.last?.command != nil else { return [] }
+        let source = typed as NSString
+        var out: [(expansion: Expansion, insert: String, range: NSRange, caret: Int, matched: Int)] = []
+        for list in lists {
+            for (s, a) in list.enumerated() where s + 1 < list.count {
+                guard let name = a.command, let candidates = all[name] else { continue }
+                for e in candidates {
+                    guard let m = e.match(list[s...], in: source), m.matched >= 2 else { continue }
+                    var insert = "\\" + e.name, at: Int?
+                    for k in stride(from: 1, through: e.arity, by: 1) {
+                        let arg = m.arguments[k]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                        if arg.isEmpty, at == nil { at = (insert as NSString).length + 1 }
+                        insert += "{" + arg + "}"
+                    }
+                    let start = line.location + a.range.location
+                    if m.after, let typing = list.last {
+                        // All of it typed, then another command: the macro takes the place of what
+                        // came before that command, and the caret stays in it.
+                        let end = line.location + typing.range.location
+                        out.append((e, insert, NSRange(location: start, length: end - start),
+                                    (insert as NSString).length + caret - end, m.matched))
+                    } else {
+                        out.append((e, insert, NSRange(location: start, length: nameEnd - start), at ?? (insert as NSString).length, m.matched))
+                    }
+                }
+            }
+        }
+        // The longest match first; one row per macro.
+        var seen = Set<String>()
+        return out.sorted { $0.matched > $1.matched }.filter { seen.insert($0.expansion.name).inserted }
     }
 }
