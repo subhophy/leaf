@@ -429,7 +429,8 @@ private struct TitlebarRoom: Layout {
 /// Title bar controls that step down when their row is short of room (see `TitlebarHost`):
 /// `content(0)` is the full row, `content(n)` the row with its `n` least needed controls gone
 /// (into a » menu, `TitlebarOverflow`). The first that fits is shown, always at its own size;
-/// with no room for any, the last.
+/// with no room for any, the last. Each step is one row (spaced as `TitlebarStrip`'s), so that it
+/// is weighed whole, not control by control.
 struct TitlebarFit<Content: View>: View {
     /// How many steps down there are.
     let steps: Int
@@ -437,7 +438,9 @@ struct TitlebarFit<Content: View>: View {
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            ForEach(0...steps, id: \.self) { content($0).fixedSize() }
+            ForEach(0...steps, id: \.self) { step in
+                HStack(spacing: TitlebarStrip<EmptyView>.spacing) { content(step) }.fixedSize()
+            }
         }
     }
 }
