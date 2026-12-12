@@ -394,11 +394,17 @@ final class LeafTextView: NSTextView {
         let left = textContainerOrigin.x, width = tc.size.width
         rule.setFill()
         let hairline = 1 / max(window?.backingScaleFactor ?? 2, 1)
+        let text = storage.string as NSString
+        var ruled = -1
         storage.enumerateAttribute(.leafSection, in: shown) { v, r, _ in
-            guard v != nil, !folds.hides(r.location) else { return }
-            let space = (storage.attribute(.paragraphStyle, at: r.location, effectiveRange: nil) as? NSParagraphStyle)?
+            // The rule sits above a heading's first row. A run found here can begin on a later
+            // row (a redraw that starts on a wrapped row, as in scrolling), so start from its line.
+            let line = text.lineRange(for: NSRange(location: r.location, length: 0)).location
+            guard v != nil, line != ruled, !folds.hides(line) else { return }
+            ruled = line
+            let space = (storage.attribute(.paragraphStyle, at: line, effectiveRange: nil) as? NSParagraphStyle)?
                 .paragraphSpacingBefore ?? 0
-            NSRect(x: left, y: (row(of: r.location).minY + space / 2).rounded(), width: width, height: hairline).fill()
+            NSRect(x: left, y: (row(of: line).minY + space / 2).rounded(), width: width, height: hairline).fill()
         }
     }
 
