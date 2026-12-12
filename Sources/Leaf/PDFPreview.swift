@@ -146,7 +146,7 @@ struct PDFPreview: NSViewRepresentable {
     let controls: PDFControls
     /// See `LeafPDFView.underTitlebar`.
     var underTitlebar = true
-    var onCommandClick: (Int, Double, Double) -> Void
+    var onCommandClick: ((Int, Double, Double) -> Void)?
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -181,7 +181,7 @@ struct PDFPreview: NSViewRepresentable {
         c.loadedRevision = revision
         c.loadedURL = url
 
-        guard let url, let doc = PDFDocument(url: url) else { v.document = nil; return }
+        guard let url, let doc = PDFDocument.open(url) else { v.document = nil; return }
 
         // Remember where the reader was: the page point at the view's top-left corner, taken from
         // the page actually under that corner (`currentPage` and `currentDestination` can name
@@ -245,6 +245,17 @@ struct PDFPreview: NSViewRepresentable {
         var loadedURL: URL?
         var shownHighlight: UUID?
         var marks: [PDFAnnotation] = []
+    }
+}
+
+extension PDFDocument {
+    /// A PDF, or an image as a one-page document, so that one view shows both.
+    static func open(_ url: URL) -> PDFDocument? {
+        if let doc = PDFDocument(url: url) { return doc }
+        guard let image = NSImage(contentsOf: url), let page = PDFPage(image: image) else { return nil }
+        let doc = PDFDocument()
+        doc.insert(page, at: 0)
+        return doc
     }
 }
 

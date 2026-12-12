@@ -23,7 +23,7 @@ struct ContentView: View {
         .frame(minWidth: 900, minHeight: 560)
         .background(WindowClearBackground(look: settings.look))
         // In PDF Only no file is named in the title bar (no icon or path menu), as on the PDF's window.
-        .background(WindowHooks(store: store, document: settings.prefs.layout == .pdf ? nil : store.selection ?? store.root))
+        .background(WindowHooks(store: store, document: settings.prefs.layout == .pdf ? nil : store.shownFile ?? store.selection ?? store.root))
         // With the toolbar see-through, the title, toolbar items and sidebar sit over the editor,
         // so the window takes the editor theme's light or dark appearance and the system colours
         // (title text, glass, vibrancy) adapt to it. "Match System" leaves it to macOS.
@@ -71,6 +71,8 @@ struct ContentView: View {
                                                  showLog: { close(); store.showLog = true }, close: close))
                            },
                            names: store.names)
+                .opacity(store.shownFile == nil ? 1 : 0)
+                .overlay { if let file = store.shownFile { FileView(url: file, revision: store.shownFileRevision, controls: store.filePDF) } }
                 // Run under the title bar, as macOS 26 windows do: the text scrolls beneath it (the
                 // scroll view makes room for it at the top, so nothing starts hidden), dimmed there
                 // so the title and controls stay clear.
@@ -130,8 +132,8 @@ struct ContentView: View {
         .background(TitlebarClear())
         .background(TitlebarHeight(height: $bar))
         .navigationTitle(pdfOnly ? (store.pdfURL?.lastPathComponent ?? store.root?.lastPathComponent ?? "PDF")
-                                 : (store.selection?.lastPathComponent ?? store.root?.lastPathComponent ?? "Leaf"))
-        .navigationSubtitle(!pdfOnly && store.dirty ? "Edited" : "")
+                                 : ((store.shownFile ?? store.selection)?.lastPathComponent ?? store.root?.lastPathComponent ?? "Leaf"))
+        .navigationSubtitle(!pdfOnly && store.shownFile == nil && store.dirty ? "Edited" : "")
         .windowTitle(shown: titled)
         .onChange(of: columns) { _, c in UserDefaults.standard.set(c != .detailOnly, forKey: "sidebarShown") }
         // Separate Windows: the PDF gets its own window, opened now and closed with the layout.
@@ -348,6 +350,18 @@ struct PDFPane<Titlebar: View>: View {
             .ignoresSafeArea(.container, edges: .top)
             .modifier(TitlebarFade(underBar: !focus))
             .overlay(alignment: .top) { if !focus { titlebar } }
+    }
+}
+
+/// A file the editor doesn't edit, in its place: an image or a PDF, in the typeset PDF's view.
+struct FileView: View {
+    let url: URL
+    let revision: Int
+    @ObservedObject var controls: PDFControls
+
+    var body: some View {
+        PDFPreview(url: url, revision: revision, controls: controls)
+            .overlay { if controls.pageCount == 0 { Text("No preview").foregroundStyle(.tertiary) } }
     }
 }
 

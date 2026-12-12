@@ -58,6 +58,12 @@ extension URL {
         return FileManager.default.fileExists(atPath: path, isDirectory: &dir) ? dir.boolValue : nil
     }
 
+    /// When the file last changed; nil if there is none. Read from disk each time (a URL's
+    /// resource values are cached).
+    var modificationDate: Date? {
+        (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
+    }
+
     /// This file's "/"-separated path inside `root`, or nil if it lies outside. Both sides are
     /// compared with symlinks resolved, so a project opened as /tmp/p and a file listed as
     /// /private/tmp/p/main.tex still match. A file that doesn't exist yet is placed by its folder.

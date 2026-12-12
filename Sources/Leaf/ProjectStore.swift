@@ -9,7 +9,14 @@ import UniformTypeIdentifiers
 final class ProjectStore: ObservableObject {
     @Published var root: URL?
     @Published var tree: [FileNode] = []
+    /// The text file in the editor.
     @Published var selection: URL? { didSet { refreshOutline() } }
+    /// A file the editor doesn't edit (an image, a PDF), shown in its place until a text file is
+    /// chosen again; the editor keeps its text, caret and undo beneath it.
+    @Published private(set) var shownFile: URL?
+    /// Bumped when `shownFile` changes on disk, so its view shows it again.
+    @Published private(set) var shownFileRevision = 0
+    private var shownFileDate: Date?
     /// The open file's text. Not published: the editor changes it on every keystroke, and that
     /// must not re-render the window. When Leaf itself replaces it (another file, a pull, a
     /// resolved conflict), `load` bumps `textRevision`, which tells the editor to show it.
@@ -49,6 +56,8 @@ final class ProjectStore: ObservableObject {
     let sync = SyncEngine()
     /// The PDF beside the editor, and the PDF in its own window (Separate Windows).
     let panePDF = PDFControls(), windowPDF = PDFControls()
+    /// The view of `shownFile`.
+    let filePDF = PDFControls()
     /// The PDF this window's layout shows, for the View menu's zoom.
     var shownPDF: PDFControls { look.layout == .windows ? windowPDF : panePDF }
     /// This window's look (theme, colors, background, font), kept with the project.
@@ -149,6 +158,7 @@ final class ProjectStore: ObservableObject {
     func open(_ url: URL) {
         saveNow()
         selection = nil                                   // nothing of the previous project stays open
+        show(nil)
         load("")
         savedText = ""
         dirty = false
@@ -359,6 +369,10 @@ final class ProjectStore: ObservableObject {
         let t = root.map { FileNode.scan($0).children ?? [] } ?? []
         if t != tree { tree = t }
         refreshOutline()                      // a file it reads in may have changed
+        if let file = shownFile {
+            let date = file.modificationDate
+            if date == nil { show(nil) } else if date != shownFileDate { shownFileDate = date; shownFileRevision += 1 }
+        }
     }
 
     /// Read the outline again: from the main file, with the open file as the editor has it.
@@ -376,12 +390,10 @@ final class ProjectStore: ObservableObject {
 
     func select(_ url: URL) {
         guard url.isFolderOnDisk == false else { return }
-        guard Self.isTextFile(url) else {
-            // Leaf's copy beside the main .tex shows as the typeset PDF, so ⌘-click still jumps.
-            if url.pathExtension.lowercased() == "pdf" { pdfURL = url == pdfCopy ? typesetPDF : url; pdfRevision += 1 }
-            else { NSWorkspace.shared.open(url) }
-            return
-        }
+        // Leaf's copy of the typeset PDF beside the main .tex is the PDF it already shows.
+        if url == pdfCopy { return showPDF() }
+        guard Self.isTextFile(url) else { return show(url) }
+        show(nil)
         // Selecting the open file again (the sidebar re-asserts its selection when it redraws)
         // must not reload it: that used to reset the caret and scroll position while you typed.
         if url == selection { return }
@@ -408,9 +420,30 @@ final class ProjectStore: ObservableObject {
         textRevision += 1
     }
 
+    /// Show `file` in the editor's place (nil: the editor again), and give it the keys: they must
+    /// never go to the editor while it is hidden.
+    private func show(_ file: URL?) {
+        guard file != shownFile else { return }
+        shownFile = file
+        shownFileDate = file?.modificationDate
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let w = window else { return }
+            let view: NSView? = shownFile == nil ? w.contentView?.firstSubview(LeafTextView.self) : filePDF.view
+            if let view { w.makeFirstResponder(view) }
+        }
+    }
+
+    /// Whether a file opens in the editor: text by its type or, for a type macOS doesn't know (as
+    /// most of TeX's are), by its first bytes, as git tells text from binary: none is NUL. Images
+    /// and PDFs show as what they draw, even those written as text (SVG, EPS).
     static func isTextFile(_ url: URL) -> Bool {
-        ["tex", "bib", "sty", "cls", "bst", "txt", "md", "latexmkrc", "cfg", "def", "dtx", "ins", ""]
-            .contains(url.pathExtension.lowercased())
+        if let type = UTType(filenameExtension: url.pathExtension) {
+            if type.conforms(to: .image) || type.conforms(to: .pdf) { return false }
+            if type.conforms(to: .text) { return true }
+        }
+        guard let file = FileHandle(forReadingAtPath: url.path) else { return true }   // a new file
+        defer { try? file.close() }
+        return (try? file.read(upToCount: 8192))?.contains(0) != true
     }
 
     func setMainFile(_ url: URL) {
@@ -703,7 +736,7 @@ final class ProjectStore: ObservableObject {
                 flash("No source location here. Typeset (⌘B) and try again."); return
             }
             let (file, line) = hit
-            if file != selection { select(file) }
+            select(file)
             // The glyph under the pointer, via the page's text alignment.
             if let model = await layoutPage(pageIndex, pdf: pdf, root: root, file: file),
                let doc = PDFDocument(url: pdf), let page = doc.page(at: pageIndex) {
@@ -799,7 +832,7 @@ final class ProjectStore: ObservableObject {
         guard let root, issue.isInProject else { showLog = true; return }
         let url = root.appendingPathComponent(issue.file)
         guard issue.line > 0 else { NSWorkspace.shared.activateFileViewerSelecting([url]); return }
-        if url != selection { select(url) }
+        select(url)
         revealedIssue = issue.id
         shownIssue = issue
     }
