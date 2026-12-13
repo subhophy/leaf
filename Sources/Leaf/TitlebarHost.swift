@@ -45,7 +45,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         let host = v.host
         host.placement = placement
         // Floating over scrolled content (see `titlebarFloats`): the host has an environment of its own.
-        host.float(context.environment.titlebarFloating, light: context.environment.titlebarFloatsLight)
+        host.float(context.environment.titlebarFloating)
         // Offered their room (see `Host.room`), at the size they take in it: the host is sized to
         // fit them. When they change size (a page field appears, the sync status changes, a row
         // steps down), place them again.
@@ -354,16 +354,10 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         let floating = TitlebarFloat()
 
         /// Floating, the glass comes and goes by the system's own animation on a critically damped
-        /// spring (it never overshoots, and a reversal carries on from where it is). Glass over
-        /// pages (`light`) is light, so the controls take the light appearance and dark ink meanwhile.
-        func float(_ on: Bool, light: Bool) {
+        /// spring (it never overshoots, and a reversal carries on from where it is).
+        func float(_ on: Bool) {
             guard floating.on != on else { return }
-            // The ink changes at once, in an update of its own (in the glass's animation, ink
-            // drawn as a shape, such as the book, would fade through the wrong colour).
-            appearance = on && light ? NSAppearance(named: .aqua) : nil
-            DispatchQueue.main.async { [floating] in
-                withAnimation(TitlebarGlass.animation) { floating.on = on }
-            }
+            withAnimation(TitlebarGlass.animation) { floating.on = on }
         }
 
         // MARK: Pointer
@@ -589,21 +583,11 @@ private struct TitlebarFloatingKey: EnvironmentKey {
     static let defaultValue = false
 }
 
-private struct TitlebarFloatsLightKey: EnvironmentKey {
-    static let defaultValue = false
-}
-
 extension EnvironmentValues {
     /// The title bar controls here float over content scrolled under the bar (`titlebarFloats`).
     var titlebarFloating: Bool {
         get { self[TitlebarFloatingKey.self] }
         set { self[TitlebarFloatingKey.self] = newValue }
-    }
-
-    /// Floating, they stand on light glass with dark ink (over pages).
-    var titlebarFloatsLight: Bool {
-        get { self[TitlebarFloatsLightKey.self] }
-        set { self[TitlebarFloatsLightKey.self] = newValue }
     }
 }
 

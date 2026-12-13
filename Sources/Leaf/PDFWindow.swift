@@ -43,7 +43,7 @@ private struct PDFWindowContent: View {
             .modifier(StatusNotice(store: store))
             .overlay(alignment: .top) { TitlebarDragBand(height: bar) }
             // The window buttons and the title are over the pages: on glass while they are scrolled.
-            .background(TitlebarBacking(buttons: true).titlebarFloats(over: [store.windowPDF.scroll], light: true))
+            .background(TitlebarBacking().titlebarFloats(over: [store.windowPDF.scroll]))
             .background { PaneBackground(look: look).ignoresSafeArea() }
             .frame(minWidth: 360, minHeight: 400)
             .background(WindowClearBackground(look: look))

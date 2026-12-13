@@ -54,21 +54,19 @@ final class TitlebarScroll: ObservableObject {
 
 extension View {
     /// The title bar controls in this view float while content is scrolled under them in any of
-    /// `scrolls`, on light glass (`light`, over pages) or in the window's own appearance.
-    func titlebarFloats(over scrolls: [TitlebarScroll], light: Bool = false) -> some View {
-        modifier(TitlebarFloats(scrolls: scrolls, light: light))
+    /// `scrolls`.
+    func titlebarFloats(over scrolls: [TitlebarScroll]) -> some View {
+        modifier(TitlebarFloats(scrolls: scrolls))
     }
 }
 
 private struct TitlebarFloats: ViewModifier {
     let scrolls: [TitlebarScroll]
-    let light: Bool
     @State private var floating = false
 
     func body(content: Content) -> some View {
         content
             .environment(\.titlebarFloating, floating)
-            .environment(\.titlebarFloatsLight, light)
             .onAppear(perform: update)
             // After the change: `@Published` announces a change before making it.
             .onReceive(Publishers.MergeMany(scrolls.map(\.$scrolled)).receive(on: DispatchQueue.main)) { _ in update() }
@@ -81,18 +79,15 @@ private struct TitlebarFloats: ViewModifier {
 }
 
 /// The pill under what leads the title bar while the first pane's controls float
-/// (`titlebarFloats`): the window buttons (where they are over the content, `buttons`, not over
-/// the sidebar), the sidebar button (`TitlebarBacking.Mark`), the title, which the system draws,
-/// and the controls after it (`TitlebarPlacement.afterTitle`), all on one pill, as a group of
-/// controls is. It is the same pill as theirs (`TitlebarGlass`), lying under everything on the
-/// bar; floating light (`titlebarFloatsLight`, over pages), the title takes dark ink with it.
+/// (`titlebarFloats`): the sidebar button (`TitlebarBacking.Mark`), the title, which the system
+/// draws, and the controls after it (`TitlebarPlacement.afterTitle`), all on one pill, as a group
+/// of controls is. It is the same pill as theirs (`TitlebarGlass`), lying under everything on the
+/// bar. (The window buttons need none: the content fades out under them, see
+/// `NSScrollView.fadeUnderTitlebar`.)
 struct TitlebarBacking: NSViewRepresentable {
-    var buttons: Bool
-
     func makeNSView(context: Context) -> Anchor { Anchor() }
     func updateNSView(_ v: Anchor, context: Context) {
-        v.buttons = buttons
-        v.float(context.environment.titlebarFloating, light: context.environment.titlebarFloatsLight)
+        v.float(context.environment.titlebarFloating)
     }
 
     /// Marks a title bar control that leads the bar, for the pill to take in.
@@ -106,14 +101,12 @@ struct TitlebarBacking: NSViewRepresentable {
     }
 
     final class Anchor: NSView {
-        var buttons = false
         private let floating = TitlebarFloat(), keyState = TitlebarWindow()
         private lazy var pill: NSHostingView<Pill> = {
             let v = NSHostingView(rootView: Pill(state: floating, window: keyState))
             v.sizingOptions = []                  // sized to what it backs, not to its content
             return v
         }()
-        private weak var title: NSTextField?
         private let observers = Observers()
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -131,16 +124,11 @@ struct TitlebarBacking: NSViewRepresentable {
             place()
         }
 
-        /// As a host's controls do (`TitlebarHost.Host.float`): the ink first, then the glass.
-        func float(_ on: Bool, light: Bool) {
+        /// As a host's controls do (`TitlebarHost.Host.float`).
+        func float(_ on: Bool) {
             place()
-            let appearance = on && light ? NSAppearance(named: .aqua) : nil
-            pill.appearance = appearance
-            title?.appearance = appearance
             guard floating.on != on else { return }
-            DispatchQueue.main.async { [floating] in
-                withAnimation(TitlebarGlass.animation) { floating.on = on }
-            }
+            withAnimation(TitlebarGlass.animation) { floating.on = on }
         }
 
         /// A control's height, centred in the bar, from the ink of the first thing it backs to
@@ -149,14 +137,8 @@ struct TitlebarBacking: NSViewRepresentable {
             guard let w = window, let bar = w.standardWindowButton(.closeButton)?.superview else { return }
             func local(_ v: NSView) -> NSRect { bar.convert(v.bounds, from: v) }
             let icon = (TitlebarHover.size.width - TitlebarHover.glyph.width) / 2
-            var ink: [NSRect] = []
-            if buttons {
-                ink += [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton]
-                    .compactMap { w.standardWindowButton($0) }.map(local)
-            }
-            ink += bar.descendants(MarkView.self).map { local($0).insetBy(dx: icon, dy: 0) }
-            title = TitleMenu.titleField(in: w)
-            if let t = title {
+            var ink = bar.descendants(MarkView.self).map { local($0).insetBy(dx: icon, dy: 0) }
+            if let t = TitleMenu.titleField(in: w) {
                 var r = local(t)
                 r.size.width = min(t.attributedStringValue.size().width, r.width)
                 ink.append(r)
@@ -474,5 +456,22 @@ struct TitlebarBlur: NSViewRepresentable {
                            space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.alphaOnly.rawValue),
                            provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
         }
+    }
+}
+
+/// The soft scroll edge's blur over a pane that runs under the title bar (`TitlebarBlur`), a
+/// little deeper than the bar, so it eases out below the controls.
+struct TitlebarSoftEdge: ViewModifier {
+    var on = true
+    @State private var bar: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: .top) {
+                if on && TitlebarBlur.on && bar > 0 {
+                    TitlebarBlur().frame(height: bar * 1.3).ignoresSafeArea().allowsHitTesting(false)
+                }
+            }
+            .background(TitlebarHeight(height: $bar))
     }
 }

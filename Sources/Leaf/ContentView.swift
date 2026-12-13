@@ -87,11 +87,7 @@ struct ContentView: View {
                 // scroll view makes room for it at the top, so nothing starts hidden), and the
                 // bar's controls float over it on glass meanwhile (`titlebarFloats`).
                 .ignoresSafeArea(.container, edges: .top)
-                .overlay(alignment: .top) {
-                    if TitlebarBlur.on {       // PROBE: the blur reaches a little below the bar
-                        TitlebarBlur().frame(height: bar * 1.3).ignoresSafeArea().allowsHitTesting(false)
-                    }
-                }
+                .modifier(TitlebarSoftEdge())
                 .overlay(alignment: .top) {
                     if layout.showsEditor && !controlsOverPDF {
                         windowControls(layout).titlebarFloats(over: [store.editorScroll])
@@ -113,8 +109,7 @@ struct ContentView: View {
                     // It floats while either pane it is over is scrolled.
                     TitlebarHost(.centre) { LayoutSwitcher(look: settings.prefs) }
                         .titlebarFloats(over: (layout.showsEditor ? [store.editorScroll] : [])
-                                              + (layout.showsPDF ? [store.panePDF.scroll] : []),
-                                        light: pdfOnly)
+                                              + (layout.showsPDF ? [store.panePDF.scroll] : []))
                         .frame(height: max(bar, 28))
                         .ignoresSafeArea(.container, edges: .top)
                 }
@@ -135,8 +130,8 @@ struct ContentView: View {
                 TitlebarHost(.afterTitle) {
                     SyncBadge(onOpenSettings: { showSyncSettings = true }).environmentObject(store)
                 }
-                .background(TitlebarBacking(buttons: pdfOnly))
-                .titlebarFloats(over: [titleScroll], light: pdfOnly)
+                .background(TitlebarBacking())
+                .titlebarFloats(over: [titleScroll])
                 .frame(height: max(bar, 28))
                 .ignoresSafeArea(.container, edges: .top)
             }
@@ -180,7 +175,7 @@ struct ContentView: View {
         .sheet(isPresented: $store.showConflicts) { ConflictSheet(sync: store.sync).environmentObject(store) }
     }
 
-    /// The pane under the title and the window buttons: the editor, or the PDF in PDF Only.
+    /// The pane under the title: the editor, or the PDF in PDF Only.
     private var titleScroll: TitlebarScroll {
         settings.prefs.layout == .pdf ? store.panePDF.scroll : store.editorScroll
     }
@@ -503,8 +498,9 @@ struct PDFPane<Titlebar: View>: View {
                 if store.pdfURL == nil { Text("Press ⌘B to typeset").foregroundStyle(.tertiary) }
             }
             .ignoresSafeArea(.container, edges: .top)
+            .modifier(TitlebarSoftEdge(on: !focus))
             .overlay(alignment: .top) {
-                if !focus { titlebar.titlebarFloats(over: [controls.scroll], light: true) }
+                if !focus { titlebar.titlebarFloats(over: [controls.scroll]) }
             }
     }
 }
