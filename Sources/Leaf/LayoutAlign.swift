@@ -81,14 +81,23 @@ enum LayoutAlign {
         "renewenvironment": 3, "newenvironment": 3, "multicolumn": 2, "cline": 1,
     ]
 
+    /// The line up to its comment (an unescaped %), by a plain scan: it runs on every line of
+    /// the file, where a pattern compiled per line took seconds.
     static func stripComment(_ line: String) -> String {
-        guard let r = line.range(of: #"(?<!\\)%.*$"#, options: .regularExpression) else { return line }
-        var s = line; s.removeSubrange(r); return s
+        guard line.contains("%") else { return line }
+        let u = Array(line.utf16)
+        var i = 0
+        while i < u.count {
+            if u[i] == TeXChar.backslash { i += 2; continue }
+            if u[i] == TeXChar.percent { return String(decoding: u[..<i], as: UTF16.self) }
+            i += 1
+        }
+        return line
     }
 
     /// Zero-argument macros and theorem names declared in `text`.
     static func context(for text: String) -> RenderContext {
-        let t = text.components(separatedBy: "\n").map(stripComment).joined(separator: "\n")
+        let t = TeXChar.uncommented(text)
         var ctx = RenderContext()
         func each(_ pattern: String, _ body: ([String]) -> Void) {
             guard let re = try? NSRegularExpression(pattern: pattern) else { return }
