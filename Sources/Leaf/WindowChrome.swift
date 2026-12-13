@@ -10,11 +10,17 @@ struct TitlebarClear: NSViewRepresentable {
     func updateNSView(_ v: NSView, context: Context) {
         DispatchQueue.main.async {
             guard let w = v.window else { return }
-            w.titlebarAppearsTransparent = true
+            w.titlebarAppearsTransparent = !SystemEdge.on
             w.styleMask.insert(.fullSizeContentView)
             w.titlebarSeparatorStyle = .none        // no line or shadow under the toolbar
         }
     }
+}
+
+/// PROBE (launch with -LeafSystemEdge YES): the title bar is the system's, opaque-styled, and
+/// the scroll views take the system's insets, so AppKit draws its own scroll edge under the bar.
+enum SystemEdge {
+    static let on = UserDefaults.standard.bool(forKey: "LeafSystemEdge")
 }
 
 /// Whether a scroll view's content is scrolled up under the title bar's controls (`scrolled`),
@@ -204,6 +210,12 @@ extension NSScrollView {
     /// false), the content rests at the area's top edge.
     func fitUnderTitlebar(_ area: NSView, titled: Bool = true) {
         guard let w = area.window else { return }
+        if SystemEdge.on {                       // the system's own insets and scroll edge
+            scrollerStyle = .overlay
+            automaticallyAdjustsContentInsets = titled
+            if !titled { contentInsets.top = 0 }
+            return
+        }
         let covered = titled ? max(0, area.convert(area.bounds, to: nil).maxY - w.contentLayoutRect.maxY) : 0
         guard automaticallyAdjustsContentInsets || abs(contentInsets.top - covered) > 0.5 else { return }
         let wasAtTop = isAtTop

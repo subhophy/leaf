@@ -141,6 +141,7 @@ struct ContentView: View {
         .toolbar { TitlebarToolbar(columns: pdfOnly || focus ? nil : $columns) }
         .titlebarFloats(over: [titleScroll])        // the sidebar button, over the first pane
         .background(TitlebarClear())
+        .modifier(SoftEdge())
         .background(TitlebarHeight(height: $bar))
         .navigationTitle(pdfOnly ? (store.pdfURL?.lastPathComponent ?? store.root?.lastPathComponent ?? "PDF")
                                  : ((store.shownFile ?? store.selection)?.lastPathComponent ?? store.root?.lastPathComponent ?? "Leaf"))
@@ -778,5 +779,16 @@ struct EmptyStateView: View {
             .padding(.top, 6)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// PROBE: asks for the soft scroll edge where the system draws one (`SystemEdge`).
+struct SoftEdge: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *), SystemEdge.on {
+            content.scrollEdgeEffectStyle(.soft, for: .top)
+        } else {
+            content
+        }
     }
 }
