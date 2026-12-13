@@ -108,7 +108,8 @@ final class Bench: NSObject {
                                   EditorDefaults.layout, "sidebarShown",                    // the wrap probe switches them
                                   "NSSplitView Subview Frames LeafEditorPDFSplit"]          // the divider phase moves it
     private static var restorePoint: URL {
-        FileManager.default.temporaryDirectory.appendingPathComponent("leaf-bench-restore.plist")
+        // Named for the app, so a run cut short is put right by the same app only.
+        FileManager.default.temporaryDirectory.appendingPathComponent("leaf-bench-restore-\(Bundle.main.bundleIdentifier ?? "leaf").plist")
     }
 
     /// Note the saved values of `touched` before the run changes any, in a file, so they come
@@ -666,14 +667,16 @@ final class Bench: NSObject {
 
         // Views: each change animates the panes (and the sidebar, around PDF Only).
         let layout = store.look.layout
-        for l in [PaneLayout.editor, .split, .pdf, .split] {
-            await act("view_\(l.rawValue)", seconds: 1.2) { store.look.layout = l }
+        for (k, l) in [PaneLayout.editor, .split, .pdf, .split].enumerated() {
+            await act("view_\(k + 1)_\(l.rawValue)", seconds: 1.2) { store.look.layout = l }
         }
         store.look.layout = layout
 
         // Find: the find bar with a common word, then the next match a few times.
-        NSPasteboard(name: .find).clearContents()
-        NSPasteboard(name: .find).setString("the", forType: .string)
+        let findBoard = NSPasteboard(name: .find), yourFind = findBoard.string(forType: .string)
+        defer { findBoard.clearContents(); if let yourFind { findBoard.setString(yourFind, forType: .string) } }
+        findBoard.clearContents()
+        findBoard.setString("the", forType: .string)
         func find(_ a: NSTextFinder.Action) { let item = NSMenuItem(); item.tag = a.rawValue; tv.performTextFinderAction(item) }
         await act("find_bar", seconds: 1.2) { find(.showFindInterface) }
         for k in 1...3 { await act("find_next_\(k)") { find(.nextMatch) } }
