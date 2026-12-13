@@ -12,7 +12,7 @@ open -g -n "$APP" --args -LeafOpenProject "$RUN" -LeafTypesetOnOpen YES -LeafBen
 sleep 3
 PID=$(pgrep -f leaf-bisect-app/Leaf.app/Contents/MacOS/Leaf | head -1)
 n=0
-until [ -f "$RUN/main.pdf" ] || [ $n -gt 600 ]; do sleep 2; n=$((n + 2)); done
+until [ -f "$RUN/.leaf/build/main.pdf" ] || [ $n -gt 600 ]; do sleep 2; n=$((n + 2)); done
 sleep 7
 sample "$PID" 15 -mayDie -file "$OUT" > /dev/null 2>&1
 while kill -0 "$PID" 2> /dev/null; do sleep 2; done

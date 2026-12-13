@@ -36,7 +36,7 @@ for c in "$@"; do
             rm -rf "$RUN"; cp -R "$STRESS/$proj" "$RUN"
             J="$OUT/$c-$proj-$bg.json"; rm -f "$J"
             open -g -n -W "$APP" --args -LeafOpenProject "$RUN" -LeafTypesetOnOpen YES -LeafBench "$J" \
-                -LeafBenchPhases scroll_editor,wheel_editor,typing -editorLayout split -editorBackground "$bg" &
+                -LeafBenchPhases "${PHASES:-scroll_editor,wheel_editor,typing}" -editorLayout split -editorBackground "$bg" &
             P=$!; n=0
             while kill -0 $P 2> /dev/null; do sleep 5; n=$((n + 5)); [ $n -gt 1200 ] && pkill -f leaf-bisect-app && echo "$c $proj $bg: timed out"; done
             python3 /tmp/leaf-bench-summary.py "$c" "$proj" "$bg" "$J"
