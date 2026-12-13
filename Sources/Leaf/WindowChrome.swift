@@ -107,9 +107,9 @@ struct TitlebarBacking: NSViewRepresentable {
 
     final class Anchor: NSView {
         var buttons = false
-        private let floating = TitlebarFloat()
+        private let floating = TitlebarFloat(), keyState = TitlebarWindow()
         private lazy var pill: NSHostingView<Pill> = {
-            let v = NSHostingView(rootView: Pill(state: floating))
+            let v = NSHostingView(rootView: Pill(state: floating, window: keyState))
             v.sizingOptions = []                  // sized to what it backs, not to its content
             return v
         }()
@@ -122,6 +122,7 @@ struct TitlebarBacking: NSViewRepresentable {
             super.viewDidMoveToWindow()
             observers.removeAll()
             guard let w = window else { pill.removeFromSuperview(); return }
+            keyState.watch(w)                     // in the title bar SwiftUI takes it as inactive
             // What it backs moves with the sidebar and the toolbar; the hosts announce each move.
             for name in [NSWindow.didResizeNotification, NSWindow.didEnterFullScreenNotification,
                          NSWindow.didExitFullScreenNotification, .titlebarControlsMoved] {
@@ -142,26 +143,29 @@ struct TitlebarBacking: NSViewRepresentable {
             }
         }
 
-        /// A control's height, centred in the bar, from the first thing it backs to the last.
+        /// A control's height, centred in the bar, from the ink of the first thing it backs to
+        /// the ink of the last, with the room an icon has in its control on either side.
         private func place() {
             guard let w = window, let bar = w.standardWindowButton(.closeButton)?.superview else { return }
-            let inset = (TitlebarHover.size.height - 16) / 2
             func local(_ v: NSView) -> NSRect { bar.convert(v.bounds, from: v) }
-            var spans: [NSRect] = []
+            let icon = (TitlebarHover.size.width - TitlebarHover.glyph.width) / 2
+            var ink: [NSRect] = []
             if buttons {
-                spans += [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton]
-                    .compactMap { w.standardWindowButton($0) }.map { local($0).insetBy(dx: -inset, dy: 0) }
+                ink += [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton]
+                    .compactMap { w.standardWindowButton($0) }.map(local)
             }
-            spans += bar.descendants(MarkView.self).map(local)
+            ink += bar.descendants(MarkView.self).map { local($0).insetBy(dx: icon, dy: 0) }
             title = TitleMenu.titleField(in: w)
             if let t = title {
                 var r = local(t)
                 r.size.width = min(t.attributedStringValue.size().width, r.width)
-                spans.append(r.insetBy(dx: -TitlebarHover.textInset, dy: 0))
+                ink.append(r)
             }
-            spans += bar.subviews.compactMap { $0 as? any TitlebarLayer }
-                .filter { $0.placement == .afterTitle && $0.frame.width > 0 }.map(\.frame)
-            guard let minX = spans.map(\.minX).min(), let maxX = spans.map(\.maxX).max() else {
+            ink += bar.subviews.compactMap { $0 as? any TitlebarLayer }
+                .filter { $0.placement == .afterTitle && $0.frame.width > 0 }
+                .map { $0.frame.insetBy(dx: TitlebarHover.textInset, dy: 0) }
+            guard let minX = ink.map(\.minX).min().map({ $0 - icon }),
+                  let maxX = ink.map(\.maxX).max().map({ $0 + icon }) else {
                 pill.isHidden = true; return
             }
             if pill.superview !== bar { bar.addSubview(pill, positioned: .below, relativeTo: nil) }
@@ -175,8 +179,10 @@ struct TitlebarBacking: NSViewRepresentable {
     /// The pill itself: nothing but the controls' own glass.
     struct Pill: View {
         @ObservedObject var state: TitlebarFloat
+        let window: TitlebarWindow
         var body: some View {
             Color.clear.modifier(TitlebarGlass()).environment(\.titlebarFloating, state.on)
+                .modifier(TitlebarActive(window: window))
         }
     }
 }

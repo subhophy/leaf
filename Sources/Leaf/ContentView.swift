@@ -209,8 +209,8 @@ struct TitlebarToolbar: ToolbarContent {
                     Button { withAnimation(PaneSlide.animation) { columns.wrappedValue = columns.wrappedValue == .detailOnly ? .all : .detailOnly } } label: {
                         TitlebarSymbol(name: "sidebar.left", scale: TitlebarHover.outlineScale)
                     }
-                    // On the title's pill while the content under it is scrolled.
-                    .modifier(TitlebarGlass(pill: false))
+                    // On the title's pill while the content under it is scrolled (the system fades
+                    // the toolbar's ink in an inactive window).
                     .background(TitlebarBacking.Mark())
                     .titlebarHelp(columns.wrappedValue == .detailOnly ? "Show Sidebar" : "Hide Sidebar")
                 } else {

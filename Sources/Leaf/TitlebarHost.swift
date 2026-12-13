@@ -569,6 +569,8 @@ struct TitlebarGlass: ViewModifier {
             .modifier(TitlebarInk.Fade(on: floating))
             .modifier(Glass(shown: backed && active))
             .background(.background.opacity(backed && !active ? 1 : 0), in: Capsule())
+            // Its outline, so a flat pill still shows its shape over a page of its own colour.
+            .overlay(Capsule().strokeBorder(.separator).opacity(backed && !active ? 1 : 0))
     }
 
     private struct Glass: ViewModifier {
@@ -845,7 +847,7 @@ struct TitlebarSymbol: View {
 }
 
 /// Gives title bar controls their window's `controlActiveState` and display scale (see `TitlebarWindow`).
-private struct TitlebarActive: ViewModifier {
+struct TitlebarActive: ViewModifier {
     @ObservedObject var window: TitlebarWindow
     func body(content: Content) -> some View {
         content.environment(\.controlActiveState, window.state).environment(\.displayScale, window.scale)
