@@ -225,10 +225,8 @@ final class LeafTextView: NSTextView {
 
     func restore(_ p: Place) {
         guard let scroll = enclosingScrollView, let y = scrollY(for: p) else { return }
-        let clip = scroll.contentView
-        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: y))
-        scroll.reflectScrolledClipView(clip)
-        kept = (p, clip.bounds.minY)
+        scrollClip(to: y)
+        kept = (p, scroll.contentView.bounds.minY)
     }
 
     /// The scroll offset that shows `p` at the top of the visible area (below the title bar).
@@ -824,21 +822,31 @@ final class LeafTextView: NSTextView {
     /// in view, clear of the title bar. AppKit animates this scroll, and a held arrow key restarted
     /// the animation on every repeat: the view lagged behind the caret, then sprang after it.
     override func scrollRangeToVisible(_ range: NSRange) {
-        guard let r = rect(for: range), let sv = enclosingScrollView else { return super.scrollRangeToVisible(range) }
-        let b = sv.contentView.bounds
-        let top = b.minY + sv.contentInsets.top, bottom = b.maxY - sv.contentInsets.bottom
-        if r.maxY > bottom { scrollClip(by: min(r.maxY - bottom, r.minY - top)) }
-        else if r.minY < top { scrollClip(by: r.minY - top) }
+        guard rect(for: range) != nil, enclosingScrollView != nil else { return super.scrollRangeToVisible(range) }
+        settle(range) { r, top, bottom in r.maxY > bottom ? min(r.maxY - bottom, r.minY - top) : min(r.minY - top, 0) }
     }
 
     /// Scroll so that `range` sits in the middle of the visible text (below the title bar), as
     /// far as the document's ends allow: where a jump from the PDF or to an error lands, so the
     /// lines around it are in view too.
     func centre(_ range: NSRange) {
-        guard let r = rect(for: range), let sv = enclosingScrollView else { return scrollRangeToVisible(range) }
-        let b = sv.contentView.bounds
-        let middle = (b.minY + sv.contentInsets.top + b.maxY - sv.contentInsets.bottom) / 2
-        scrollClip(by: r.midY - middle)
+        guard rect(for: range) != nil, enclosingScrollView != nil else { return scrollRangeToVisible(range) }
+        settle(range) { r, top, bottom in r.midY - (top + bottom) / 2 }
+    }
+
+    /// Scroll by `distance` (from `range`'s rect and the visible text's top and bottom, below the
+    /// title bar) until it is zero. Far from what is laid out, the rect is placed by estimated
+    /// line heights; scrolling there lays the text out, which moves it (by screens, in a long
+    /// file), so each step looks again. A few steps settle it; one that can't move stops.
+    private func settle(_ range: NSRange, distance: (NSRect, CGFloat, CGFloat) -> CGFloat) {
+        for _ in 0..<5 {
+            guard let r = rect(for: range), let sv = enclosingScrollView else { return }
+            let b = sv.contentView.bounds
+            let d = distance(r, b.minY + sv.contentInsets.top, b.maxY - sv.contentInsets.bottom)
+            guard abs(d) > 0.5 else { return }
+            scrollClip(by: d)
+            if sv.contentView.bounds.minY == b.minY { return }
+        }
     }
 
     /// The area `range` takes in this view: for a caret, its whole line.
@@ -861,9 +869,17 @@ final class LeafTextView: NSTextView {
     /// Scroll at once (no animation) by `dy`, within the document's ends.
     private func scrollClip(by dy: CGFloat) {
         guard let sv = enclosingScrollView, abs(dy) > 0.5 else { return }
+        scrollClip(to: sv.contentView.bounds.minY + dy)
+    }
+
+    /// Scroll at once to `y`, on a whole point, within the document's ends. Every scroll Leaf
+    /// makes itself comes here. A whole point because AppKit's wheel scrolling from a half point
+    /// loses one point per event (measured: 1 pt events moved nothing down, double up).
+    private func scrollClip(to y: CGFloat) {
+        guard let sv = enclosingScrollView else { return }
         let clip = sv.contentView
         var b = clip.bounds
-        b.origin.y += dy
+        b.origin.y = y.rounded()
         clip.scroll(to: clip.constrainBoundsRect(b).origin)
         sv.reflectScrolledClipView(clip)
     }
