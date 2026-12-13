@@ -30,6 +30,17 @@
     return [_backing attribute:name atIndex:location longestEffectiveRange:range inRange:limit];
 }
 
+// After each edit AppKit cleans up the edited paragraphs' attributes. Its own version also checks
+// glyph info (NSGlyphInfo, a font's glyph chosen by hand), and to do so asks how far "no glyph info"
+// runs, which here is to the end of the file: every colour run after the edit was visited, on every
+// keystroke and again for every recolouring. Plain-text source never holds glyph info, so this
+// does exactly the documented clean-up (fonts, paragraph styles, attachments) and no more.
+- (void)fixAttributesInRange:(NSRange)range {
+    [self fixFontAttributeInRange:range];
+    [self fixParagraphStyleAttributeInRange:range];
+    [self fixAttachmentAttributeInRange:range];
+}
+
 - (void)replaceCharactersInRange:(NSRange)range withString:(NSString *)str {
     [self beginEditing];
     [_backing replaceCharactersInRange:range withString:str];
