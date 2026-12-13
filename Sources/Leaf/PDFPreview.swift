@@ -83,7 +83,7 @@ final class LeafPDFView: PDFView {
     /// The pages run under a title bar of the PDF's own (none in Focus Mode, see `PDFPane`).
     var underTitlebar = true { didSet { if underTitlebar != oldValue { needsLayout = true } } }
 
-    func fitUnderTitlebar() { scrollView?.fitUnderTitlebar(self, titled: underTitlebar, blurs: true) }
+    func fitUnderTitlebar() { scrollView?.fitUnderTitlebar(self, titled: underTitlebar) }
 
     /// PDFKit makes its scroll view with the first document, and no layout pass need follow
     /// (beside the editor none did, so the first page rested under the title bar): fit it now.

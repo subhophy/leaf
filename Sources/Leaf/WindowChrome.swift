@@ -174,8 +174,9 @@ extension NSScrollView {
     /// the panes run under a see-through title bar.) Without a title bar of its own (`titled`
     /// false), the content rests at the area's top edge. Under the bar, content `blurs`
     /// (`blurUnderTitlebar`) and, if it `fades`, goes softly out to the pane's background
-    /// (`fadeUnderTitlebar`). Pages only blur: faded, a white page would turn the theme's colour
-    /// under the bar, a tinted band.
+    /// (`fadeUnderTitlebar`): the editor's text does both. Pages do neither: faded, a white page
+    /// turns the theme's colour under the bar (a tinted band), and blurred, its corners smear
+    /// into the gap beside it; they run to the top under their controls' glass.
     func fitUnderTitlebar(_ area: NSView, titled: Bool = true, blurs: Bool = false, fades: Bool = false) {
         guard let w = area.window else { return }
         let covered = titled ? max(0, area.convert(area.bounds, to: nil).maxY - w.contentLayoutRect.maxY) : 0
