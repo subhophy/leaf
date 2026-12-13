@@ -48,49 +48,50 @@ struct TitlebarEdge: ViewModifier {
     }
 }
 
-/// The layer under the title bar's controls: the content behind it, blurred, under the pane's
-/// colour at `cover`, at full strength over the top of the bar and fading out to nothing at its
-/// bottom edge.
+/// The layer under the title bar's controls: the content behind it, blurred by the system's
+/// material (within the window), under a wash of the pane's colour. The blur stays at full
+/// strength down past the title and controls, then fades out to nothing at the bar's bottom;
+/// the wash is strongest at the top edge and thins out smoothly all the way down. Both fades
+/// are eased, so there is no line where the effect ends, over text or over a white page.
 struct TitlebarScrim: NSViewRepresentable {
-    // PROBE (removed before merge): -titlebarEdgeMaterial n -titlebarEdgeCover x -titlebarEdgeFade y
-    static let probe = "material"
-    static var probeCover: Double { UserDefaults.standard.object(forKey: "titlebarEdgeCover") == nil ? 0.85 : UserDefaults.standard.double(forKey: "titlebarEdgeCover") }
-    static var probeFade: Double { UserDefaults.standard.object(forKey: "titlebarEdgeFade") == nil ? 0.7 : UserDefaults.standard.double(forKey: "titlebarEdgeFade") }
-    static var probeMaterial: NSVisualEffectView.Material { NSVisualEffectView.Material(rawValue: UserDefaults.standard.integer(forKey: "titlebarEdgeMaterial")).flatMap { $0.rawValue == 0 ? nil : $0 } ?? .titlebar }
+    // PROBE (removed before merge): -titlebarEdgeCover x -titlebarEdgeFade y
+    static var probeCover: Double { UserDefaults.standard.object(forKey: "titlebarEdgeCover") == nil ? 0.6 : UserDefaults.standard.double(forKey: "titlebarEdgeCover") }
+    static var probeFade: Double { UserDefaults.standard.object(forKey: "titlebarEdgeFade") == nil ? 0.5 : UserDefaults.standard.double(forKey: "titlebarEdgeFade") }
 
     var colour: NSColor
     var dark: Bool
+    /// How much of the pane's colour covers the content at the bar's top edge (1 = all).
     var cover: Double
     var blurred: Bool
 
     func makeNSView(context: Context) -> Scrim { Scrim() }
     func updateNSView(_ v: Scrim, context: Context) {
         v.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        v.tint.backgroundColor = colour.withAlphaComponent(cover).cgColor
-        v.blurred = blurred
+        v.update(colour: colour, cover: blurred ? cover : 1, blurred: blurred)
     }
 
     final class Scrim: NSView {
         private let material = NSVisualEffectView()
-        private let tintView = NSView()
-        var tint: CALayer { tintView.layer! }
-        private let fade = CAGradientLayer()
-        var blurred = true { didSet { if blurred != oldValue { configure() } } }
+        private let blurFade = CAGradientLayer()
+        private let wash = CAGradientLayer()
 
         override init(frame: NSRect) {
             super.init(frame: frame)
             wantsLayer = true
-            material.blendingMode = .withinWindow       // the window's own content, never the desktop
-            material.material = TitlebarScrim.probeMaterial
+            // The window's own content, never the desktop. Of the system's materials, the HUD's
+            // tints the least (a few levels on any theme colour), so the bar keeps the pane's colour.
+            material.blendingMode = .withinWindow
+            material.material = .hudWindow
             material.state = .active
-            tintView.wantsLayer = true
-            for v in [material, tintView] {
-                v.autoresizingMask = [.width, .height]
-                addSubview(v)
+            material.autoresizingMask = [.width, .height]
+            addSubview(material)
+            material.wantsLayer = true
+            material.layer?.mask = blurFade
+            for g in [blurFade, wash] {
+                g.startPoint = CGPoint(x: 0.5, y: 1)    // top of the bar (layers are not flipped)
+                g.endPoint = CGPoint(x: 0.5, y: 0)
             }
-            fade.startPoint = CGPoint(x: 0.5, y: 1)     // top of the bar (layers are not flipped)
-            fade.endPoint = CGPoint(x: 0.5, y: 0)
-            configure()
+            layer?.addSublayer(wash)
         }
 
         required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -101,18 +102,29 @@ struct TitlebarScrim: NSViewRepresentable {
             super.layout()
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            fade.frame = bounds
+            blurFade.frame = bounds
+            wash.frame = bounds
+            wash.zPosition = 1                         // over the material
             CATransaction.commit()
         }
 
-        private func configure() {
-            guard let layer else { return }
-            layer.mask = fade
-            let opaque = CGColor(gray: 0, alpha: 1), clear = CGColor(gray: 0, alpha: 0)
-            fade.colors = blurred ? [opaque, opaque, clear] : [opaque, opaque]
-            fade.locations = blurred ? [0, NSNumber(value: TitlebarScrim.probeFade), 1] : [0, 1]
+        func update(colour: NSColor, cover: Double, blurred: Bool) {
             material.isHidden = !blurred
+            // The blur: whole from the top to `start`, then eased out to nothing at the bottom.
+            let start = TitlebarScrim.probeFade
+            let steps = 8
+            let ys = (0...steps).map { start + (1 - start) * Double($0) / Double(steps) }
+            blurFade.locations = ([0] + ys).map { NSNumber(value: $0) }
+            blurFade.colors = ([1] + ys.map { 1 - Self.ease(($0 - start) / (1 - start)) })
+                .map { CGColor(gray: 0, alpha: $0) }
+            // The wash: `cover` at the top, eased out to nothing at the bottom (whole without blur).
+            let all = (0...steps).map { Double($0) / Double(steps) }
+            wash.locations = all.map { NSNumber(value: $0) }
+            wash.colors = all.map { colour.withAlphaComponent(blurred ? cover * (1 - Self.ease($0)) : 1).cgColor }
         }
+
+        /// Smoothstep: starts and ends with zero slope, so neither end of a fade shows an edge.
+        static func ease(_ t: Double) -> Double { let t = min(max(t, 0), 1); return t * t * (3 - 2 * t) }
     }
 }
 
