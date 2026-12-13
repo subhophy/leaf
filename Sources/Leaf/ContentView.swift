@@ -334,7 +334,8 @@ struct LayoutSwitcher: View {
 
 /// The view switcher's book, lying open: two pages whose top edges dip to the spine and whose
 /// bottom edges hang down to it, each filled when shown, outlined when not, and between them the
-/// spine, a bar, filled when `torn` (Separate Windows), outlined when not. One page is a title
+/// spine, a bar, filled while the book is whole (one window), empty when `torn` (Separate
+/// Windows). One page is a title
 /// bar icon's size, outlined (`TitlebarHover.outlineScale`).
 struct BookGlyph: View {
     var left: Bool
@@ -397,11 +398,11 @@ struct BookGlyph: View {
     }
 
     /// The spine: a bar from the top of the pages' spine edges to the bottom, outlined, and
-    /// filled when torn. Too narrow for a page's inset fill, it fills solid.
+    /// filled while the book is whole. Too narrow for a page's inset fill, it fills solid.
     private func spine(_ m: Metrics) -> some View {
         let bar = RoundedRectangle(cornerRadius: m.stroke)
         return bar.strokeBorder(lineWidth: m.stroke)
-            .background { bar.opacity(torn ? 1 : 0) }
+            .background { bar.opacity(torn ? 0 : 1) }
             .frame(width: m.spine, height: m.height - m.spineTop)
             .frame(height: m.height, alignment: .bottom)
     }
