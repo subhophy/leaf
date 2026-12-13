@@ -188,7 +188,7 @@ struct TitlebarToolbar: ToolbarContent {
         ToolbarItem(placement: .navigation) {
             // The button comes back at once, in place: not carried along by the animation of the
             // change that brings it (PDF Only to another view, with the sidebar sliding in).
-                Group {
+            Group {
                 if let columns {
                     Button { withAnimation(PaneSlide.animation) { columns.wrappedValue = columns.wrappedValue == .detailOnly ? .all : .detailOnly } } label: {
                         TitlebarSymbol(name: "sidebar.left", scale: TitlebarHover.outlineScale)
@@ -196,7 +196,7 @@ struct TitlebarToolbar: ToolbarContent {
                     .titlebarHelp(columns.wrappedValue == .detailOnly ? "Show Sidebar" : "Hide Sidebar")
                 } else {
                     Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
-            }
+                }
             }
             .transaction { $0.animation = nil }
         }
