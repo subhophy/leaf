@@ -226,14 +226,21 @@ extension NSScrollView {
         CATransaction.commit()
     }
 
-    /// The soft edge's blur (`SoftEdgeBlur`), over the content at the top, `bar` high and a
-    /// little more, and under the scroll view's fade (it is inside the scroll view).
+    /// The soft edge's blur (`SoftEdgeBlur`), over the content under the bar (so content at
+    /// rest below it is never touched), under the scrollers and under the scroll view's fade
+    /// (it is inside the scroll view).
     private func blurUnderTitlebar(_ bar: CGFloat) {
         let blur = subviews.lazy.compactMap { $0 as? SoftEdgeBlur }.first
         guard SoftEdgeBlur.on, bar > 0 else { blur?.removeFromSuperview(); return }
         let view = blur ?? SoftEdgeBlur()
-        if blur == nil { addSubview(view, positioned: .above, relativeTo: contentView) }
-        let h = min(bounds.height, (bar * SoftEdgeBlur.reach).rounded())
+        if blur == nil {
+            if let scroller = verticalScroller, scroller.superview === self {
+                addSubview(view, positioned: .below, relativeTo: scroller)
+            } else {
+                addSubview(view, positioned: .above, relativeTo: contentView)
+            }
+        }
+        let h = min(bounds.height, bar.rounded())
         view.frame = NSRect(x: 0, y: isFlipped ? 0 : bounds.height - h, width: bounds.width, height: h)
     }
 
@@ -409,8 +416,6 @@ final class SoftEdgeBlur: NSView {
     static let on = UserDefaults.standard.bool(forKey: "LeafVariableBlur")
     /// The blur's radius at the window's top edge, in points.
     static let radius: CGFloat = 12
-    /// How far below the bar the blur eases out, as a part of the bar's height.
-    static let reach: CGFloat = 1.3
 
     private let backdrop = SoftEdgeBlur.makeBackdrop()
 
