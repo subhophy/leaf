@@ -770,7 +770,7 @@ final class ProjectStore: ObservableObject {
     /// whole frames and displays, and back to the start of the first paragraph (SyncTeX credits a
     /// paragraph's text to the line where the paragraph ends, so the true lines can lie before).
     func layoutPage(_ pageIndex: Int, pdf: URL, root: URL, file: URL) async -> LayoutPage? {
-        let key = "\(pdfRevision)|\(file.path)|\(text.hashValue)"
+        let key = "\(pdfRevision)|\(Projects.key(file))|\(text.hashValue)"
         if key != layoutCacheKey { layoutCache = [:]; layoutCacheKey = key }
         if let m = layoutCache[pageIndex] { return m }
         let text = self.text
@@ -781,9 +781,11 @@ final class ProjectStore: ObservableObject {
         guard !real.isEmpty else { return nil }
         // Every line SyncTeX records on this page, from the .synctex file itself (once per PDF);
         // else, if that can't be read, what `synctex edit` says for a sample of the page's glyphs.
-        if pageRangesKey != key {
+        // They depend on the PDF and the file only, not on edits since.
+        let rangesKey = "\(pdfRevision)|\(Projects.key(file))"
+        if pageRangesKey != rangesKey {
             pageRanges = await SyncTeX.pageLineRanges(pdf: pdf, file: file, root: root)
-            pageRangesKey = key
+            pageRangesKey = rangesKey
         }
         var found: [Int] = pageRanges[pageIndex].map { [$0.lowerBound, $0.upperBound] } ?? []
         if found.isEmpty {

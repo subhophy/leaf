@@ -94,7 +94,7 @@ extension SyncTeX {
     static func collectingSpans(in text: String) -> [EnvSpan] {
         let code = TeXChar.uncommented(text) as NSString
         let index = LineIndex(code)
-        let re = try! NSRegularExpression(pattern: #"\\(begin|end)\{([^}]+)\}"#)
+        let re = try! NSRegularExpression(pattern: #"\\(begin|end)\{([^}\n]+)\}"#)
         var stack: [(String, Int)] = [], spans: [EnvSpan] = []
         for m in re.matches(in: code as String, range: NSRange(location: 0, length: code.length)) {
             let kind = code.substring(with: m.range(at: 1)), name = code.substring(with: m.range(at: 2))
@@ -148,26 +148,39 @@ extension SyncTeX {
         } else if let s = try? String(contentsOf: plain, encoding: .utf8) {
             body = s
         } else { return [:] }
+        // A .synctex runs to millions of lines: read its bytes, not Characters.
         let wanted = file.standardizedFileURL.resolvingSymlinksInPath().path
+        let b = Array(body.utf8), n = b.count
         var tags = Set<Int>(), page = -1, out: [Int: ClosedRange<Int>] = [:]
-        for raw in body.split(separator: "\n", omittingEmptySubsequences: true) {
-            guard let c = raw.first else { continue }
-            if raw.hasPrefix("Input:") {
-                let parts = raw.dropFirst(6).split(separator: ":", maxSplits: 1)
-                if parts.count == 2, let tag = Int(parts[0]),
-                   URL(fileURLWithPath: String(parts[1])).standardizedFileURL.resolvingSymlinksInPath().path == wanted {
+        /// The number at `i` (digits only) and the index after it.
+        func number(at i: Int) -> (Int, Int)? {
+            var k = i, v = 0
+            while k < n, b[k] >= 48, b[k] <= 57 { v = v * 10 + Int(b[k] - 48); k += 1 }
+            return k > i ? (v, k) : nil
+        }
+        let records: Set<UInt8> = Set("[(hvxkg$".utf8), input = Array("Input:".utf8)
+        var i = 0
+        while i < n {
+            let start = i
+            while i < n, b[i] != 10 { i += 1 }
+            let end = i
+            i += 1
+            guard end > start else { continue }
+            let c = b[start]
+            if end - start > input.count, Array(b[start..<start + input.count]) == input {
+                // "Input:<tag>:<path>"
+                if let (tag, k) = number(at: start + input.count), k < end, b[k] == 58,
+                   URL(fileURLWithPath: String(decoding: b[(k + 1)..<end], as: UTF8.self))
+                       .standardizedFileURL.resolvingSymlinksInPath().path == wanted {
                     tags.insert(tag)
                 }
                 continue
             }
-            if c == "{", let n = Int(raw.dropFirst()) { page = n - 1; continue }
-            if c == "}" { page = -1; continue }
-            guard page >= 0, "[(hvxkg$".contains(c) else { continue }
+            if c == 123 { if let (p, _) = number(at: start + 1) { page = p - 1 }; continue }     // {
+            if c == 125 { page = -1; continue }                                               // }
             // "<type><tag>,<line>:…"
-            let rest = raw.dropFirst()
-            guard let comma = rest.firstIndex(of: ","), let tag = Int(rest[..<comma]), tags.contains(tag) else { continue }
-            let after = rest[rest.index(after: comma)...]
-            guard let line = Int(after.prefix { $0.isNumber }), line > 0 else { continue }
+            guard page >= 0, records.contains(c), let (tag, k) = number(at: start + 1), k < end, b[k] == 44,
+                  tags.contains(tag), let (line, _) = number(at: k + 1), line > 0 else { continue }
             if let r = out[page] { out[page] = min(r.lowerBound, line)...max(r.upperBound, line) }
             else { out[page] = line...line }
         }

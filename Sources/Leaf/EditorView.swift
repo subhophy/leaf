@@ -152,6 +152,8 @@ final class LeafTextView: NSTextView {
         super.setFrameSize(newSize)
         fitMarginView()
         if let place {
+            holding = place
+            if !inLiveResize { DispatchQueue.main.async { [weak self] in self?.holding = nil } }
             restore(place)
             // The margin is drawn from the layout, which every line may have changed: redraw
             // all of it now, not only what AppKit finds newly exposed, so the numbers move with
@@ -177,6 +179,7 @@ final class LeafTextView: NSTextView {
     override func viewDidEndLiveResize() {
         super.viewDidEndLiveResize()
         if let kept { restore(kept.place) }
+        holding = nil
     }
 
     /// Where you are in the text: the character at the top of the visible area, and how far
@@ -201,19 +204,35 @@ final class LeafTextView: NSTextView {
     }
 
     func restore(_ p: Place) {
-        guard let scroll = enclosingScrollView, let lm = layoutManager else { return }
-        let n = nsString.length
-        guard n > 0 else { return }
-        let i = min(p.index, n - 1)
+        guard let scroll = enclosingScrollView, let y = scrollY(for: p) else { return }
+        let clip = scroll.contentView
+        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: y))
+        scroll.reflectScrolledClipView(clip)
+        kept = (p, clip.bounds.minY)
+    }
+
+    /// The scroll offset that shows `p` at the top of the visible area (below the title bar).
+    private func scrollY(for p: Place) -> CGFloat? {
+        guard let scroll = enclosingScrollView, let lm = layoutManager, nsString.length > 0 else { return nil }
+        let i = min(p.index, nsString.length - 1)
         lm.ensureLayout(forCharacterRange: NSRange(location: i, length: 1))
         let line = lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: i), effectiveRange: nil)
         let clip = scroll.contentView
         let minY = -scroll.contentInsets.top
         let maxY = max(minY, frame.height - clip.bounds.height + scroll.contentInsets.bottom)
         let y = line.minY + textContainerOrigin.y + min(max(p.offset, 0), line.height) - scroll.contentInsets.top
-        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: min(max(y, minY), maxY)))
-        scroll.reflectScrolledClipView(clip)
-        kept = (p, clip.bounds.minY)
+        return min(max(y, minY), maxY)
+    }
+
+    /// The place a reflow keeps until the window has shown it. Laying out only what shows, AppKit
+    /// also moves the text after a new width, by its own anchor, which leaves out the title bar's
+    /// inset (measured: the text rose by exactly the inset for the whole of a divider drag). Every
+    /// scroll of the clip view is put to the document view here first, so the place wins.
+    private var holding: Place?
+
+    override func adjustScroll(_ newVisible: NSRect) -> NSRect {
+        guard let p = holding, let y = scrollY(for: p) else { return super.adjustScroll(newVisible) }
+        return NSRect(x: newVisible.minX, y: y, width: newVisible.width, height: newVisible.height)
     }
 
     /// The text changed (from any source), `edited` being the new text's range and `delta` the

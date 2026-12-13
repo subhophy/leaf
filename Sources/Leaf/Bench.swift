@@ -387,9 +387,19 @@ final class Bench: NSObject {
                                              pressure: type == .leftMouseUp ? 0 : 1) else { return }
             NSApp.postEvent(e, atStart: false)
         }
+        // Where the line at the top when the drag began is now, against the top of the visible
+        // area, from the layout itself (the editor's own `place()` reports what it means to keep).
+        let anchor = (tv as? LeafTextView)?.place()?.index ?? 0
+        func anchorY() -> Double {
+            guard let lm = tv.layoutManager, anchor < (tv.string as NSString).length else { return 0 }
+            let line = lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: anchor), effectiveRange: nil,
+                                           withoutAdditionalLayout: true)
+            return line.minY + tv.textContainerOrigin.y - (sv.contentView.bounds.minY + sv.contentInsets.top)
+        }
         func state() -> [Double] {
             let place = (tv as? LeafTextView)?.place()
-            return [tv.frame.width, sv.contentView.bounds.minY, Double(place?.index ?? -1), Double(place?.offset ?? 0), first.frame.width]
+            return [tv.frame.width, sv.contentView.bounds.minY, Double(place?.index ?? -1), Double(place?.offset ?? 0), first.frame.width,
+                    anchorY()]
         }
         var during: [[Double]] = [], after: [[Double]] = []
         let before = state()
@@ -409,11 +419,12 @@ final class Bench: NSObject {
             RunLoop.main.add(t, forMode: .common)
         }
         guard let last = during.last else { return ["error": "no frames"] }
-        let names = ["editor_width", "scroll_y", "top_char", "top_offset", "pane_width"]
+        let names = ["editor_width", "scroll_y", "top_char", "top_offset", "pane_width", "anchor_y"]
         var moved: [String: Double] = [:]
         for (i, n) in names.enumerated() { moved[n] = after.map { abs($0[i] - last[i]) }.max() ?? 0 }
         let firstChange = after.firstIndex { a in zip(a, last).contains { abs($0 - $1) > 0.01 } }
-        return ["after_release": moved, "first_change_frame": firstChange ?? -1, "before": before,
+        let drift = during.map { abs($0[5] - before[5]) }.max() ?? 0
+        return ["after_release": moved, "anchor_drift_during": drift, "first_change_frame": firstChange ?? -1, "before": before,
                 "pane_width_start_end": [during.first?[4] ?? 0, last[4]], "last_during": last, "after": after.prefix(10).map { $0 }]
     }
 
