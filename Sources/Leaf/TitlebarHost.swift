@@ -44,12 +44,15 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
     func updateNSView(_ v: Anchor, context: Context) {
         let host = v.host
         host.placement = placement
+        // Floating over scrolled content (see `titlebarFloats`): the host has an environment of its own.
+        host.float(context.environment.titlebarFloating)
         // Offered their room (see `Host.room`), at the size they take in it: the host is sized to
         // fit them. When they change size (a page field appears, the sync status changes, a row
         // steps down), place them again.
         v.host.content = AnyView(content
             .modifier(TitlebarInk())
             .modifier(TitlebarActive(window: host.keyState))
+            .modifier(TitlebarFloating(state: host.floating))
             .onGeometryChange(for: CGSize.self, of: \.size) { [weak v] _ in
                 DispatchQueue.main.async { v?.place() }
             }
@@ -347,6 +350,21 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         let pointer = TitlebarPointer()
         /// Whether the window these controls belong to is key (see `TitlebarWindow`).
         let keyState = TitlebarWindow()
+        /// Whether the controls float (see `TitlebarGlass`).
+        let floating = TitlebarFloat()
+
+        /// Floating, the glass comes and goes by the system's own animation on a critically damped
+        /// spring (it never overshoots, and a reversal carries on from where it is). Controls
+        /// float only over pages, so on light glass, with the light appearance's dark ink.
+        func float(_ on: Bool) {
+            guard floating.on != on else { return }
+            // The ink changes at once, in an update of its own (in the glass's animation, ink
+            // drawn as a shape, such as the book, would fade through the wrong colour).
+            appearance = on ? NSAppearance(named: .aqua) : nil
+            DispatchQueue.main.async { [floating] in
+                withAnimation(TitlebarGlass.animation) { floating.on = on }
+            }
+        }
 
         // MARK: Pointer
 
@@ -476,7 +494,7 @@ struct TitlebarOverflow<Items: View>: View {
     @ViewBuilder let items: Items
 
     var body: some View {
-        TitlebarMenu(help: "More") { items } label: { TitlebarSymbol(name: "chevron.right.2") }
+        TitlebarGroup { TitlebarMenu(help: "More") { items } label: { TitlebarSymbol(name: "chevron.right.2") } }
     }
 }
 
@@ -494,6 +512,10 @@ protocol TitlebarLayer: NSView {
 /// A pane's controls in the title bar: `content`, in a row at the pane's trailing end (see
 /// `TitlebarHost`). Every pane's controls share this spacing (and `TitlebarInk`).
 /// (The window moves from its whole bar, `TitlebarDragBand`.)
+///
+/// While its pane's content is scrolled under the bar (`titlebarFloats`), each group of controls
+/// stands on its own pill of Liquid Glass (`TitlebarGlass`), which comes up out of the plain bar
+/// as the content leaves its resting place and settles back into it when the content returns.
 struct TitlebarStrip<Content: View>: View {
     /// Space between two groups of controls.
     static var spacing: CGFloat { 10 }
@@ -513,13 +535,79 @@ struct TitlebarStrip<Content: View>: View {
     }
 }
 
-/// Title bar controls that belong together, side by side, plain on the bar.
+/// Whether a title bar host's controls float; changed inside an animation (`Host.float`).
+final class TitlebarFloat: ObservableObject {
+    @Published var on = false
+}
+
+/// Hands a host's floating state to its controls, in the animation it changed in.
+private struct TitlebarFloating: ViewModifier {
+    @ObservedObject var state: TitlebarFloat
+    func body(content: Content) -> some View {
+        content.environment(\.titlebarFloating, state.on)
+    }
+}
+
+/// A group of title bar controls on a pill of Liquid Glass while they float (see `TitlebarHost`):
+/// regular glass in the light appearance (controls float only over pages), frosted enough to
+/// keep its own light tint where a pill reaches past a page's edge (the view switcher, over the
+/// divider). Plain on the bar otherwise (`.identity` glass, so the change is the system's own
+/// animation).
+/// In an inactive window the system draws glass flat, which lets the page show through sharply,
+/// so there the pill is the light window background instead.
+struct TitlebarGlass: ViewModifier {
+    /// How the glass comes and goes: a critically damped spring, so it never overshoots and a
+    /// reversal carries on from where it is.
+    static let animation = Animation.spring(duration: 0.35, bounce: 0)
+
+    /// On a pill of its own; or, false, on the title's (`TitlebarBacking`), taking only the ink.
+    var pill = true
+    @Environment(\.titlebarFloating) private var titlebarFloating
+    @Environment(\.controlActiveState) private var state
+
+    func body(content: Content) -> some View {
+        let floating = titlebarFloating, backed = pill && floating, active = state != .inactive
+        content
+            .modifier(TitlebarInk.Fade(on: floating))
+            .modifier(Glass(shown: backed && active))
+            .background(.background.opacity(backed && !active ? 1 : 0), in: Capsule())
+            // Its outline, so a flat pill still shows its shape over a page of its own colour.
+            .overlay(Capsule().strokeBorder(.separator).opacity(backed && !active ? 1 : 0))
+    }
+
+    private struct Glass: ViewModifier {
+        var shown: Bool
+        func body(content: Content) -> some View {
+            if #available(macOS 26.0, *) {
+                content.glassEffect(shown ? .regular : .identity, in: Capsule())
+            } else {
+                content.background(.ultraThinMaterial.opacity(shown ? 1 : 0), in: Capsule())
+            }
+        }
+    }
+}
+
+private struct TitlebarFloatingKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// The title bar controls here float over content scrolled under the bar (`titlebarFloats`).
+    var titlebarFloating: Bool {
+        get { self[TitlebarFloatingKey.self] }
+        set { self[TitlebarFloatingKey.self] = newValue }
+    }
+}
+
+/// Title bar controls that belong together, side by side, plain on the bar (on one pill of glass
+/// while they float).
 struct TitlebarGroup<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
         HStack(spacing: 0) { content }
             .font(TitlebarHover.font)
+            .modifier(TitlebarGlass())
     }
 }
 
@@ -528,12 +616,22 @@ struct TitlebarGroup<Content: View>: View {
 /// are, when the window is not the key window. The fade is an opacity, not a colour, because a
 /// menu's label (the sync status, the settings) is drawn by AppKit in the label colour whatever
 /// SwiftUI's foreground style.
+/// Floating controls fade on their pill, not with it (`TitlebarGlass`).
 struct TitlebarInk: ViewModifier {
-    @Environment(\.controlActiveState) private var state
-    @Environment(\.colorScheme) private var scheme
+    @Environment(\.titlebarFloating) private var floating
 
     func body(content: Content) -> some View {
-        content.foregroundStyle(.primary).opacity(state == .inactive ? Self.fade(scheme) : 1)
+        content.foregroundStyle(.primary).modifier(Fade(on: !floating))
+    }
+
+    struct Fade: ViewModifier {
+        var on: Bool
+        @Environment(\.controlActiveState) private var state
+        @Environment(\.colorScheme) private var scheme
+
+        func body(content: Content) -> some View {
+            content.opacity(on && state == .inactive ? TitlebarInk.fade(scheme) : 1)
+        }
     }
 
     /// The tertiary label colour's strength over the label colour's, in the scheme's appearance.
@@ -549,8 +647,10 @@ struct TitlebarInk: ViewModifier {
 
 /// A thin line between groups of title bar controls.
 struct TitlebarDivider: View {
+    @Environment(\.titlebarFloating) private var floating
     var body: some View {
         Rectangle().fill(.separator).frame(width: 1, height: 18)
+            .opacity(floating ? 0 : 1)          // floating groups are apart on their own pills
     }
 }
 
@@ -582,7 +682,7 @@ struct TitlebarCells: PreferenceKey {
 
 /// The hit area and highlight of a title bar control: a capsule at least `size`, the whole
 /// of which takes the click (not only the glyph's pixels; see `TitlebarHost.Host`), lit under
-/// the pointer and when pressed.
+/// the pointer and when pressed (on glass, the control grows and shrinks instead).
 struct TitlebarHover: ViewModifier {
     /// The controls' scale (their hover area).
     static let scale: CGFloat = 1.1
@@ -607,18 +707,26 @@ struct TitlebarHover: ViewModifier {
     var pressed = false
     @EnvironmentObject private var pointer: TitlebarPointer
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.titlebarFloating) private var floating
+    @State private var cell = CGRect.zero
 
     func body(content: Content) -> some View {
+        let lit = isEnabled && pointer.location.map { cell.contains($0) } == true
         content
             .frame(minWidth: Self.size.width, minHeight: Self.size.height)
             .contentShape(Capsule())
+            // On glass the control itself answers the pointer, a little larger under it and
+            // smaller while pressed, as glass controls do: a lit capsule there would be a pill
+            // inside the pill.
+            .scaleEffect(floating ? (pressed ? 0.94 : lit ? 1.06 : 1) : 1)
+            .animation(.spring(duration: 0.2, bounce: 0), value: lit)
+            .animation(.spring(duration: 0.2, bounce: 0), value: pressed)
             .background(GeometryReader { g in
-                let cell = g.frame(in: .named(TitlebarCells.space))
-                let lit = isEnabled && pointer.location.map { cell.contains($0) } == true
                 Capsule()
-                    .fill(.primary.opacity(pressed ? 0.16 : lit ? 0.08 : 0))
-                    .preference(key: TitlebarCells.self, value: [cell])
+                    .fill(.primary.opacity(floating ? 0 : pressed ? 0.16 : lit ? 0.08 : 0))
+                    .preference(key: TitlebarCells.self, value: [g.frame(in: .named(TitlebarCells.space))])
             })
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TitlebarCells.space)) } action: { cell = $0 }
     }
 }
 
@@ -739,7 +847,7 @@ struct TitlebarSymbol: View {
 }
 
 /// Gives title bar controls their window's `controlActiveState` and display scale (see `TitlebarWindow`).
-private struct TitlebarActive: ViewModifier {
+struct TitlebarActive: ViewModifier {
     @ObservedObject var window: TitlebarWindow
     func body(content: Content) -> some View {
         content.environment(\.controlActiveState, window.state).environment(\.displayScale, window.scale)
