@@ -21,6 +21,9 @@ struct TitlebarClear: NSViewRepresentable {
 /// the scroll views take the system's insets, so AppKit draws its own scroll edge under the bar.
 enum SystemEdge {
     static let on = UserDefaults.standard.bool(forKey: "LeafSystemEdge")
+    /// PROBE (-LeafEdgeFade YES): Leaf's own soft edge, content fading out under the bar
+    /// (`NSScrollView.fadeUnderTitlebar`).
+    static let fade = UserDefaults.standard.bool(forKey: "LeafEdgeFade")
     /// PROBE (-LeafNoPills YES): the controls never float on pills.
     static let noPills = UserDefaults.standard.bool(forKey: "LeafNoPills")
 }
@@ -99,7 +102,7 @@ struct TitlebarBacking: NSViewRepresentable {
 
     func makeNSView(context: Context) -> Anchor { Anchor() }
     func updateNSView(_ v: Anchor, context: Context) {
-        v.buttons = buttons && !SystemEdge.on      // PROBE: the soft edge clears them
+        v.buttons = buttons && !SystemEdge.on && !SystemEdge.fade     // PROBE: the soft edge clears them
         v.float(context.environment.titlebarFloating, light: context.environment.titlebarFloatsLight)
     }
 
@@ -219,6 +222,7 @@ extension NSScrollView {
             return
         }
         let covered = titled ? max(0, area.convert(area.bounds, to: nil).maxY - w.contentLayoutRect.maxY) : 0
+        fadeUnderTitlebar(SystemEdge.fade ? covered : 0)
         guard automaticallyAdjustsContentInsets || abs(contentInsets.top - covered) > 0.5 else { return }
         let wasAtTop = isAtTop
         automaticallyAdjustsContentInsets = false
@@ -227,6 +231,36 @@ extension NSScrollView {
         contentInsets = insets
         if wasAtTop { scrollToTop() }
     }
+
+    /// A soft scroll edge, as macOS 26 and iPadOS draw under their bars: content scrolled up
+    /// under the title bar (`bar` high) fades out towards the window's top edge, to the pane's
+    /// own background, whatever it is (opaque or see-through), so no band is drawn over it and
+    /// no edge shows. The fade starts a little above the bar's bottom and eases in and out
+    /// (smoothstep), and is gone by the controls' middle, so they stand on clear background.
+    /// It masks the scroll view's own layer, whose bounds stay put as the content scrolls.
+    func fadeUnderTitlebar(_ bar: CGFloat) {
+        wantsLayer = true
+        guard let layer else { return }
+        guard bar > 0, bounds.height > bar else { layer.mask = nil; return }
+        let mask = layer.mask as? CAGradientLayer ?? CAGradientLayer()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        mask.frame = layer.bounds
+        mask.startPoint = CGPoint(x: 0.5, y: layer.isGeometryFlipped ? 0 : 1)     // the top
+        mask.endPoint = CGPoint(x: 0.5, y: layer.isGeometryFlipped ? 1 : 0)
+        let clear = Self.fadeClear, steps = 24, f = Double(bar / bounds.height)
+        let ts = (0...steps).map { Double($0) / Double(steps) }
+        mask.locations = (ts.map { $0 * f } + [1]).map { NSNumber(value: $0) }
+        mask.colors = (ts.map { t -> CGFloat in
+            let x = min(max((t - clear) / (1 - clear), 0), 1)
+            return x * x * (3 - 2 * x)
+        } + [1]).map { CGColor(gray: 0, alpha: $0) }
+        if layer.mask !== mask { layer.mask = mask }
+        CATransaction.commit()
+    }
+
+    /// The part of the bar, from its top, under which the content is wholly faded out.
+    static let fadeClear = 0.35
 
     /// Resting at the top, to within a point on screen (the clip view's units are the document's,
     /// scaled by any zoom).
