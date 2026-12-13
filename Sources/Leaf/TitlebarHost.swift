@@ -589,14 +589,13 @@ struct TitlebarHover: ViewModifier {
     /// Every title bar control's size, in whole points so that it lands on the pixel grid.
     static let size = CGSize(width: (32 * scale).rounded(), height: (30 * scale).rounded())
     /// The size of every icon on the bar: one page of the view switcher's book (`BookGlyph`), a
-    /// little taller than the traffic lights. Other icons are drawn with the same area of ink
-    /// (`TitlebarSymbol`), so a wide one is a little lower and a square one a little taller.
+    /// little taller than the traffic lights. Other icons are drawn with the same optical area
+    /// (`SymbolInk`), so a wide one is a little lower, a tall one a little narrower, and a heavy
+    /// one a little smaller.
     static let glyph = CGSize(width: 16.5, height: 14.5)
     /// How much larger an outlined sheet (the view switcher's, the sidebar's) is drawn: a thin
     /// outline reads smaller than a line drawing of the same size.
     static let outlineScale: CGFloat = 1.12
-    /// How much smaller a filled shape (Typeset's ▶) is drawn: solid ink reads larger.
-    static let filledScale: CGFloat = 0.85
     /// The bar's labels (the page).
     static let font = Font.system(size: 15.5)
     /// The status beside the title (`SyncBadge`), set as body text.
@@ -629,8 +628,8 @@ struct TitlebarHover: ViewModifier {
 /// it moves to one of another scale.
 struct TitlebarSymbol: View {
     let name: String
-    /// Each side's scale from the common area: `TitlebarHover.outlineScale` for an outlined
-    /// sheet, `filledScale` for a filled shape.
+    /// Each side's scale from the common optical area: `TitlebarHover.outlineScale` for an
+    /// outlined sheet.
     var scale: CGFloat = 1
     @Environment(\.displayScale) private var display
 
@@ -639,8 +638,13 @@ struct TitlebarSymbol: View {
     }
 }
 
-/// A symbol sized by its ink, at the area of `TitlebarHover.glyph` (each side times `scale`), and
-/// centred on its ink. The symbol is drawn once, large (`fine` times the text size), to find its ink;
+/// A symbol sized by its ink, at the optical area of `TitlebarHover.glyph` (each side times
+/// `scale`), and centred on its ink. How large a glyph reads goes with both the box its ink spans
+/// and how much ink fills it: a tall document reads larger than a square magnifier of the same box
+/// area, and a solid ▶ larger than an outline. So the optical area is the geometric mean of the
+/// two, box area A times √(coverage), and every icon gets the one of a line drawing of
+/// `TitlebarHover.glyph`'s box at `lineCoverage`: each side is √(glyph area / A) · (lineCoverage /
+/// coverage)^¼. The symbol is drawn once, large (`fine` times the text size), to measure its ink;
 /// each icon is that drawing, cropped to the ink and resampled to the display's pixels, so what is
 /// measured is what is shown, in the symbol's own proportions. (Drawing the symbol again at the
 /// small size let the system fit it to whole pixels, a little flatter or narrower each time.) The
@@ -648,16 +652,20 @@ struct TitlebarSymbol: View {
 /// anti-aliased edges are never cut.
 @MainActor enum SymbolInk {
     private static let fine: CGFloat = 8
-    private static var drawn: [String: (image: CGImage, ink: CGRect)] = [:]
+    /// The share of its box a regular-weight line drawing inks (the bar's magnifiers, palette and
+    /// » measure 0.26 to 0.34); a symbol at this coverage keeps the plain equal-box-area size.
+    private static let lineCoverage: CGFloat = 0.3
+    private static var drawn: [String: (image: CGImage, ink: CGRect, coverage: CGFloat)] = [:]
     private static var cache: [String: NSImage] = [:]
 
     static func image(_ name: String, scale larger: CGFloat = 1, display: CGFloat) -> NSImage {
         let key = "\(name)@\(larger)@\(display)"
         if let i = cache[key] { return i }
-        guard let (source, ink) = inked(name) else { return NSImage(size: NSSize(width: 1, height: 1)) }
-        // The ink's size in points, at one area for every symbol.
+        guard let (source, ink, coverage) = inked(name) else { return NSImage(size: NSSize(width: 1, height: 1)) }
+        // The ink's size in points, at one optical area for every symbol.
         let g = TitlebarHover.glyph
         let k = larger * (g.width * g.height / (ink.width * ink.height)).squareRoot()   // points per pixel of the large drawing
+            * pow(lineCoverage / coverage, 0.25)
         let inked = CGSize(width: ink.width * k, height: ink.height * k)
         let margin: CGFloat = 1                          // room for the edges' anti-aliasing
         let size = NSSize(width: (inked.width + 2 * margin).rounded(.up), height: (inked.height + 2 * margin).rounded(.up))
@@ -676,9 +684,10 @@ struct TitlebarSymbol: View {
         return image
     }
 
-    /// The symbol drawn `fine` times its text size, and its ink's bounds in its pixels.
-    private static func inked(_ name: String) -> (CGImage, CGRect)? {
-        if let d = drawn[name] { return (d.image, d.ink) }
+    /// The symbol drawn `fine` times its text size, its ink's bounds in its pixels, and the share
+    /// of those bounds its ink covers.
+    private static func inked(_ name: String) -> (CGImage, CGRect, CGFloat)? {
+        if let d = drawn[name] { return (d.image, d.ink, d.coverage) }
         // The symbol itself drawn large (its image at the default size is whole points, a little
         // off its proportions), one pixel per point.
         guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
@@ -694,17 +703,21 @@ struct TitlebarSymbol: View {
         NSGraphicsContext.current = context
         symbol.draw(in: NSRect(origin: .zero, size: symbol.size))
         NSGraphicsContext.restoreGraphicsState()
-        var minX = rep.pixelsWide, minY = rep.pixelsHigh, maxX = -1, maxY = -1
+        var minX = rep.pixelsWide, minY = rep.pixelsHigh, maxX = -1, maxY = -1, alpha = 0
         for y in 0..<rep.pixelsHigh {                    // rows from the top
-            for x in 0..<rep.pixelsWide where data[y * rep.bytesPerRow + x * 4 + 3] > 0 {
+            for x in 0..<rep.pixelsWide {
+                let a = Int(data[y * rep.bytesPerRow + x * 4 + 3])
+                guard a > 0 else { continue }
+                alpha += a
                 minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y)
             }
         }
         guard maxX >= 0, let image = rep.cgImage else { return nil }
         // Top-left origin, as CGImage cropping counts.
         let ink = CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1)
-        drawn[name] = (image, ink)
-        return (image, ink)
+        let coverage = CGFloat(alpha) / 255 / (ink.width * ink.height)
+        drawn[name] = (image, ink, coverage)
+        return (image, ink, coverage)
     }
 }
 
