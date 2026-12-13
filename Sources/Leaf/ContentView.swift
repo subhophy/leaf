@@ -104,9 +104,10 @@ struct ContentView: View {
             // The view switcher, centred over the panes it switches: it moves with the sidebar.
             .overlay(alignment: .top) {
                 if !focus {
-                    // It floats while pages it is over are scrolled.
+                    // It floats while pages under it are scrolled: only in PDF Only (beside the
+                    // editor it is over the divider, half over the editor, which has no pills).
                     TitlebarHost(.centre) { LayoutSwitcher(look: settings.prefs) }
-                        .titlebarFloats(over: layout.showsPDF ? [store.panePDF.scroll] : [])
+                        .titlebarFloats(over: pdfOnly ? [store.panePDF.scroll] : [])
                         .frame(height: max(bar, 28))
                         .ignoresSafeArea(.container, edges: .top)
                 }
