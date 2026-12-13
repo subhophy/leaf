@@ -159,14 +159,22 @@ final class LeafTextView: NSTextView {
     }
 
     /// A new width (a pane shown or hidden, the sidebar, a window resize) reflows every line:
-    /// keep the same text at the top, as a change of margin or font does.
+    /// keep the same text at the top, as a change of margin or font does. A new height alone
+    /// comes from laying out text that had only an estimated height (drawing a part not laid
+    /// out yet, or background layout); until you scroll, that too keeps the place, else the
+    /// clip view follows the height change and the text jumps until the next reflow.
     override func setFrameSize(_ newSize: NSSize) {
-        let place = newSize.width != frame.width ? self.place() : nil
+        let reflow = newSize.width != frame.width
+        let place = reflow || (newSize.height != frame.height && atKept) ? self.place() : nil
         super.setFrameSize(newSize)
         fitMarginView()
         if let place {
-            holding = place
-            if !inLiveResize { DispatchQueue.main.async { [weak self] in self?.holding = nil } }
+            // Only a reflow holds the place against AppKit's own scrolling (see `holding`): a
+            // height change can come from a scroll you asked for laying out where it goes.
+            if reflow {
+                holding = place
+                if !inLiveResize { DispatchQueue.main.async { [weak self] in self?.holding = nil } }
+            }
             restore(place)
             // The margin is drawn from the layout, which every line may have changed: redraw
             // all of it now, not only what AppKit finds newly exposed, so the numbers move with
@@ -230,10 +238,8 @@ final class LeafTextView: NSTextView {
 
     func restore(_ p: Place) {
         guard let scroll = enclosingScrollView, let y = scrollY(for: p) else { return }
-        let clip = scroll.contentView
-        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: y))
-        scroll.reflectScrolledClipView(clip)
-        kept = (p, clip.bounds.minY)
+        scrollClip(to: y)
+        kept = (p, scroll.contentView.bounds.minY)
     }
 
     /// The scroll offset that shows `p` at the top of the visible area (below the title bar).
@@ -834,21 +840,31 @@ final class LeafTextView: NSTextView {
     /// in view, clear of the title bar. AppKit animates this scroll, and a held arrow key restarted
     /// the animation on every repeat: the view lagged behind the caret, then sprang after it.
     override func scrollRangeToVisible(_ range: NSRange) {
-        guard let r = rect(for: range), let sv = enclosingScrollView else { return super.scrollRangeToVisible(range) }
-        let b = sv.contentView.bounds
-        let top = b.minY + sv.contentInsets.top, bottom = b.maxY - sv.contentInsets.bottom
-        if r.maxY > bottom { scrollClip(by: min(r.maxY - bottom, r.minY - top)) }
-        else if r.minY < top { scrollClip(by: r.minY - top) }
+        guard rect(for: range) != nil, enclosingScrollView != nil else { return super.scrollRangeToVisible(range) }
+        settle(range) { r, top, bottom in r.maxY > bottom ? min(r.maxY - bottom, r.minY - top) : min(r.minY - top, 0) }
     }
 
     /// Scroll so that `range` sits in the middle of the visible text (below the title bar), as
     /// far as the document's ends allow: where a jump from the PDF or to an error lands, so the
     /// lines around it are in view too.
     func centre(_ range: NSRange) {
-        guard let r = rect(for: range), let sv = enclosingScrollView else { return scrollRangeToVisible(range) }
-        let b = sv.contentView.bounds
-        let middle = (b.minY + sv.contentInsets.top + b.maxY - sv.contentInsets.bottom) / 2
-        scrollClip(by: r.midY - middle)
+        guard rect(for: range) != nil, enclosingScrollView != nil else { return scrollRangeToVisible(range) }
+        settle(range) { r, top, bottom in r.midY - (top + bottom) / 2 }
+    }
+
+    /// Scroll by `distance` (from `range`'s rect and the visible text's top and bottom, below the
+    /// title bar) until it is zero. Far from what is laid out, the rect is placed by estimated
+    /// line heights; scrolling there lays the text out, which moves it (by screens, in a long
+    /// file), so each step looks again. A few steps settle it; one that can't move stops.
+    private func settle(_ range: NSRange, distance: (NSRect, CGFloat, CGFloat) -> CGFloat) {
+        for _ in 0..<5 {
+            guard let r = rect(for: range), let sv = enclosingScrollView else { return }
+            let b = sv.contentView.bounds
+            let d = distance(r, b.minY + sv.contentInsets.top, b.maxY - sv.contentInsets.bottom)
+            guard abs(d) > 0.5 else { return }
+            scrollClip(by: d)
+            if sv.contentView.bounds.minY == b.minY { return }
+        }
     }
 
     /// The area `range` takes in this view: for a caret, its whole line.
@@ -871,9 +887,17 @@ final class LeafTextView: NSTextView {
     /// Scroll at once (no animation) by `dy`, within the document's ends.
     private func scrollClip(by dy: CGFloat) {
         guard let sv = enclosingScrollView, abs(dy) > 0.5 else { return }
+        scrollClip(to: sv.contentView.bounds.minY + dy)
+    }
+
+    /// Scroll at once to `y`, on a whole point, within the document's ends. Every scroll Leaf
+    /// makes itself comes here. A whole point because AppKit's wheel scrolling from a half point
+    /// loses one point per event (measured: 1 pt events moved nothing down, double up).
+    private func scrollClip(to y: CGFloat) {
+        guard let sv = enclosingScrollView else { return }
         let clip = sv.contentView
         var b = clip.bounds
-        b.origin.y += dy
+        b.origin.y = y.rounded()
         clip.scroll(to: clip.constrainBoundsRect(b).origin)
         sv.reflectScrolledClipView(clip)
     }
@@ -1164,11 +1188,13 @@ struct EditorView: NSViewRepresentable {
         /// The mark's line as it is now, the lines around it, and a way to replace it (one undo step).
         private func line(of mark: IssueMark, in tv: LeafTextView) -> IssueLine? {
             guard mark.range.location <= tv.nsString.length else { return nil }
-            let lines = tv.string.components(separatedBy: "\n")
-            return IssueLine(number: tv.lines().line(at: mark.range.location), lines: lines) { [weak tv] fix in
+            let index = tv.lines(), number = index.line(at: mark.range.location)
+            let first = max(1, number - IssueLine.reach), last = min(index.count, number + IssueLine.reach)
+            let lines = (first...last).compactMap { n in index.range(ofLine: n).map { tv.nsString.substring(with: $0) } }
+            return IssueLine(number: number, lines: lines, first: first) { [weak tv] fix in
                 // The line, if it still reads as it did.
-                guard let tv, lines.indices.contains(fix.number - 1), let range = tv.lines().range(ofLine: fix.number),
-                      tv.nsString.substring(with: range) == lines[fix.number - 1],
+                guard let tv, lines.indices.contains(fix.number - first), let range = tv.lines().range(ofLine: fix.number),
+                      tv.nsString.substring(with: range) == lines[fix.number - first],
                       tv.replace(range, with: fix.line, actionName: "Apply Fix") else { return NSSound.beep() }
                 tv.issueMarks.removeAll { $0.issue.id == mark.issue.id }
                 tv.setSelectedRange(NSRange(location: range.location + (fix.line as NSString).length, length: 0))

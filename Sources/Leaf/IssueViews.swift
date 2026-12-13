@@ -155,9 +155,16 @@ private struct IssueRow: View {
 /// An issue's file as the editor has it, where its line is now, and a way to replace a line
 /// (one undoable edit).
 struct IssueLine {
+    /// The issue's line, 1-based in its file.
     let number: Int
+    /// The lines around it (enough for any fix), the first being line `first` of the file:
+    /// a card costs the same in a long file as in a short one.
     let lines: [String]
+    let first: Int
     let replace: (IssueFix) -> Void
+
+    /// Lines around it this many either side.
+    static let reach = 50
 }
 
 /// An issue in full, beside its place in the text: TeX's message and the exact place, fixes for
