@@ -1,4 +1,5 @@
 import AppKit
+import CoreImage
 import SwiftUI
 
 /// Title bar with no backing of its own and no separator line or shadow under it, so the area
@@ -16,31 +17,128 @@ struct TitlebarClear: NSViewRepresentable {
     }
 }
 
-/// The title bar's scroll edge effect, in the hard style macOS gives a bar of backless controls
-/// and text (HIG, Scroll views: "a more opaque visual separation"): text and pages scrolled up
-/// under the bar vanish into the pane background, so the traffic lights, title, zoom controls and
-/// page number stand on a clear surface, never over half-legible text. The bar's bottom is a
-/// sharp edge: any fade there would show content half-there (a red link box as a pink smudge),
-/// and nothing at rest below the bar is touched. (The system's edge lets a trace of blurred
-/// content through; unblurred, any trace still reads as text, so none shows.) Only the content
-/// is hidden, so the bar is the pane background itself: the theme's colour, and see-through
-/// wherever the background is. It matches every theme and transparency with no band of its own.
+/// The title bar's scroll edge effect, in the soft style of macOS 26 windows (Safari, Notes,
+/// Preview): text and pages scrolled up under the bar are blurred and sink into the pane's colour,
+/// so the traffic lights, title and controls float over them, legible, with no band and no edge.
+/// The effect fades out toward the bar's bottom, so there is no line where it ends, and nothing
+/// at rest below the bar is touched (each scroll view rests its content below the bar, see
+/// `NSScrollView.fitUnderTitlebar`). Only the window's own content is blurred, never what is
+/// behind the window. Over a bare pane it leaves the pane's colour as it is. With Reduce
+/// Transparency the content under the bar is simply covered by the pane's colour.
 /// Both panes use this one edge, at the bar's full height. A pane with no title bar of its own
-/// (`underBar` false) hides nothing.
+/// (`underBar` false) has none.
 struct TitlebarEdge: ViewModifier {
+    var look: Look
     var underBar = true
     @State private var bar: CGFloat = 0
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     func body(content: Content) -> some View {
         content
-            .mask {
-                VStack(spacing: 0) {
-                    Color.clear.frame(height: underBar ? bar : 0)
-                    Color.black
+            .overlay(alignment: .top) {
+                if underBar && bar > 0 && TitlebarScrim.probe != "native" {
+                    TitlebarScrim(colour: look.palette.background, dark: look.palette.isDark,
+                                  cover: reduceTransparency ? 1 : 0.7,
+                                  blurred: !reduceTransparency)
+                        .frame(height: bar)
+                        .allowsHitTesting(false)
+                        .ignoresSafeArea()
                 }
-                .ignoresSafeArea()
             }
             .background(TitlebarHeight(height: $bar))
+    }
+}
+
+/// The layer under the title bar's controls: the content behind it, blurred, under the pane's
+/// colour at `cover`, at full strength over the top of the bar and fading out to nothing at its
+/// bottom edge.
+struct TitlebarScrim: NSViewRepresentable {
+    // PROBE (removed before merge): -titlebarEdgeProbe filter|material|native
+    static let probe = UserDefaults.standard.string(forKey: "titlebarEdgeProbe") ?? "filter"
+
+    var colour: NSColor
+    var dark: Bool
+    var cover: Double
+    var blurred: Bool
+
+    func makeNSView(context: Context) -> Scrim { Scrim() }
+    func updateNSView(_ v: Scrim, context: Context) {
+        v.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        v.tint.backgroundColor = colour.withAlphaComponent(cover).cgColor
+        v.blurred = blurred
+    }
+
+    final class Scrim: NSView {
+        /// How far the content is blurred, in points (the system's soft edge is of this order).
+        static let radius: CGFloat = 12
+        let tint = CALayer()
+        private let fade = CAGradientLayer()
+        private var material: NSVisualEffectView?
+        var blurred = true { didSet { if blurred != oldValue { configure() } } }
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+            layerUsesCoreImageFilters = true
+            if TitlebarScrim.probe == "material" {
+                let m = NSVisualEffectView()
+                m.blendingMode = .withinWindow
+                m.material = .titlebar
+                m.state = .active
+                m.autoresizingMask = [.width, .height]
+                addSubview(m)
+                material = m
+            }
+            fade.startPoint = CGPoint(x: 0.5, y: 1)     // top of the bar (layers are not flipped)
+            fade.endPoint = CGPoint(x: 0.5, y: 0)
+            configure()
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func makeBackingLayer() -> CALayer { CALayer() }
+
+        override func viewDidChangeBackingProperties() {
+            super.viewDidChangeBackingProperties()
+            configure()
+        }
+
+        override func layout() {
+            super.layout()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            fade.frame = bounds
+            tint.frame = bounds
+            CATransaction.commit()
+        }
+
+        private func configure() {
+            guard let layer else { return }
+            if tint.superlayer == nil { layer.addSublayer(tint) }
+            layer.mask = fade
+            layer.masksToBounds = true
+            let opaque = CGColor(gray: 0, alpha: 1), clear = CGColor(gray: 0, alpha: 0)
+            if blurred {
+                fade.colors = [opaque, opaque, clear]
+                fade.locations = [0, 0.45, 1]
+            } else {
+                fade.colors = [opaque, opaque]
+                fade.locations = [0, 1]
+            }
+            material?.isHidden = !blurred
+            if blurred && material == nil {
+                // Pixels, not points: the filter works on the backing store.
+                let r = Self.radius * (window?.backingScaleFactor ?? 2)
+                let clamp = CIFilter(name: "CIAffineClamp")!
+                clamp.setValue(NSAffineTransform(), forKey: kCIInputTransformKey)
+                let blur = CIFilter(name: "CIGaussianBlur")!
+                blur.setValue(r, forKey: kCIInputRadiusKey)
+                layer.backgroundFilters = [clamp, blur]
+            } else {
+                layer.backgroundFilters = nil
+            }
+        }
     }
 }
 

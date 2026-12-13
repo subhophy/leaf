@@ -86,13 +86,13 @@ struct ContentView: View {
                 // scroll view makes room for it at the top, so nothing starts hidden), hidden there
                 // so the title and controls stay clear.
                 .ignoresSafeArea(.container, edges: .top)
-                .modifier(TitlebarEdge())
+                .modifier(TitlebarEdge(look: look))
                 .overlay(alignment: .top) {
                     if layout.showsEditor && !controlsOverPDF { windowControls(layout) }
                 }
                 .environmentObject(store)       // each pane is its own hosting view
             } right: {
-                PDFPane(store: store, controls: store.panePDF,
+                PDFPane(store: store, look: look, controls: store.panePDF,
                         onCommandClick: { store.inverseSearch(pageIndex: $0, x: $1, y: $2) }) {
                     if layout.showsPDF { windowControls(layout) }
                 }
@@ -458,6 +458,8 @@ private struct TornEdge: Shape {
 /// title bar: its pages reach the window's top edge, all shown, and nothing is drawn over them.
 struct PDFPane<Titlebar: View>: View {
     @ObservedObject var store: ProjectStore
+    /// The window's look, for the title bar's edge.
+    let look: Look
     /// This view's zoom and page, for its title bar controls.
     let controls: PDFControls
     var onCommandClick: (Int, Double, Double) -> Void
@@ -475,7 +477,7 @@ struct PDFPane<Titlebar: View>: View {
                 if store.pdfURL == nil { Text("Press ⌘B to typeset").foregroundStyle(.tertiary) }
             }
             .ignoresSafeArea(.container, edges: .top)
-            .modifier(TitlebarEdge(underBar: !focus))
+            .modifier(TitlebarEdge(look: look, underBar: !focus))
             .overlay(alignment: .top) { if !focus { titlebar } }
     }
 }
