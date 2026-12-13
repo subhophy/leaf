@@ -62,7 +62,7 @@ final class LeafPDFView: PDFView {
     }
 
     /// Back to the page fitted to the width, as a new PDF opens.
-    func fitToWidth() { keepingTop { autoScales = true } }
+    func fitToWidth() { keepingPlace { autoScales = true } }
 
     deinit { if let gestureWatcher { NSEvent.removeMonitor(gestureWatcher) } }
 
@@ -77,7 +77,7 @@ final class LeafPDFView: PDFView {
     override func layout() {
         super.layout()
         fitUnderTitlebar()
-        if holdingTop { scrollToTop() }
+        held?()
     }
 
     /// The pages run under a title bar of the PDF's own (none in Focus Mode, see `PDFPane`).
@@ -93,29 +93,46 @@ final class LeafPDFView: PDFView {
     // MARK: Reading position
 
     // When the pages are laid out again (the view resized, which in fit-to-width mode rescales
-    // them, or a new PDF), PDFKit keeps the point at the view's top edge where it was, as in
-    // Preview. A reader at the top is the one exception: that point lies in the margin above the
-    // first page, which scales with the zoom, so the page would drift. That reader stays at the
-    // top instead, through the layout and PDFKit's own deferred one.
+    // them, or a new zoom), the point of the page at the top of the visible area stays there, as
+    // in Preview. (PDFKit's own anchoring doesn't count the title-bar inset, so a page drifted a
+    // little with each rescale.) A reader at the top stays at the top: the point there lies in
+    // the margin above the first page, which scales with the zoom. Either way the place is held
+    // through the layout and PDFKit's own deferred one.
 
-    private var holdingTop = false
+    /// Puts the reader back at the place a `keepingPlace` change began from.
+    private var held: (() -> Void)?
 
-    /// Make `change`, keeping a reader who is at the top there.
-    func keepingTop(_ change: () -> Void) {
-        guard scrollView?.isAtTop ?? true else { return change() }
+    /// Make `change`, keeping the reader's place (see above).
+    func keepingPlace(_ change: () -> Void) {
+        let back = readingPlace()
         change()
-        scrollToTop()
-        guard !holdingTop else { return }
-        holdingTop = true
+        back()
+        let first = held == nil
+        held = back
+        guard first else { return }
         DispatchQueue.main.async { [weak self] in
-            self?.holdingTop = false
-            self?.scrollToTop()
+            let back = self?.held
+            self?.held = nil
+            back?()
+        }
+    }
+
+    /// Returns what puts the reader back where they are now.
+    private func readingPlace() -> () -> Void {
+        guard let sv = scrollView, !sv.isAtTop else { return { [weak self] in self?.scrollToTop() } }
+        let fromTop = sv.contentInsets.top
+        let top = NSPoint(x: bounds.midX, y: isFlipped ? bounds.minY + fromTop : bounds.maxY - fromTop)
+        guard let page = page(for: top, nearest: true) else { return {} }
+        let p = convert(top, to: page)
+        return { [weak self] in
+            guard let self, page.document === self.document else { return }
+            self.place(p, on: page, fromTop: fromTop)
         }
     }
 
     override func setFrameSize(_ newSize: NSSize) {
         guard newSize != frame.size else { return super.setFrameSize(newSize) }
-        keepingTop { super.setFrameSize(newSize) }
+        keepingPlace { super.setFrameSize(newSize) }
     }
 
     /// Scroll so that point `p` on `page` sits `fromTop` points below this view's top edge, as far
@@ -207,7 +224,7 @@ struct PDFPreview: NSViewRepresentable {
             v.layoutDocumentView()
         }
         guard !(v.scrollView?.isAtTop ?? true), let pageIndex, let page = doc.page(at: min(pageIndex, max(doc.pageCount - 1, 0))) else {
-            return v.keepingTop(load)
+            return v.keepingPlace(load)
         }
         let destination = pointOnPage.map { PDFDestination(page: page, at: $0) }
         func restore() {
