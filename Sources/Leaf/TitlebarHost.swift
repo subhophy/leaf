@@ -360,8 +360,12 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         /// pages is light, so the controls take the light appearance and dark ink meanwhile.
         func float(_ on: Bool) {
             guard floating.on != on else { return }
+            // The ink changes at once, in an update of its own (in the glass's animation, ink
+            // drawn as a shape, such as the book, would fade through the wrong colour).
             appearance = on ? NSAppearance(named: .aqua) : nil
-            withAnimation(.spring(duration: 0.35, bounce: 0)) { floating.on = on }
+            DispatchQueue.main.async { [floating] in
+                withAnimation(.spring(duration: 0.35, bounce: 0)) { floating.on = on }
+            }
         }
 
         // MARK: Pointer
@@ -550,17 +554,27 @@ private struct TitlebarFloating: ViewModifier {
 
 /// A group of title bar controls on a pill of Liquid Glass while they float (see `TitlebarHost`),
 /// plain on the bar otherwise (`.identity` glass, so the change is the system's own animation).
-/// The glass keeps its key-window look in an inactive window: unlike the ink, which fades as the
-/// system's does, the glass is what keeps the controls legible over a page.
+/// In an inactive window the system draws glass flat, which lets the page show through sharply,
+/// so there the pill is the light window background instead.
 struct TitlebarGlass: ViewModifier {
     @Environment(\.titlebarFloating) private var floating
+    @Environment(\.controlActiveState) private var state
 
     func body(content: Content) -> some View {
-        if #available(macOS 26.0, *) {
-            content.glassEffect(floating ? .regular : .identity, in: Capsule())
-                .environment(\.controlActiveState, .key)
-        } else {
-            content.background(.regularMaterial.opacity(floating ? 1 : 0), in: Capsule())
+        let active = state != .inactive
+        content
+            .modifier(Glass(shown: floating && active))
+            .background(.background.opacity(floating && !active ? 0.92 : 0), in: Capsule())
+    }
+
+    private struct Glass: ViewModifier {
+        var shown: Bool
+        func body(content: Content) -> some View {
+            if #available(macOS 26.0, *) {
+                content.glassEffect(shown ? .regular : .identity, in: Capsule())
+            } else {
+                content.background(.regularMaterial.opacity(shown ? 1 : 0), in: Capsule())
+            }
         }
     }
 }

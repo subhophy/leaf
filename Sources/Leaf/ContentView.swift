@@ -122,7 +122,7 @@ struct ContentView: View {
         .overlay(alignment: .top) {
             if titled {
                 // In PDF Only the title and the status are over the pages: while they are
-                // scrolled, the status floats and the title fades out (back at the top, both return).
+                // scrolled, both fade out (back at the top, both return).
                 PDFScrolled(pdf: store.panePDF) { scrolled in
                     TitlebarHost(.afterTitle, floating: pdfOnly && scrolled) {
                         SyncBadge(onOpenSettings: { showSyncSettings = true }).environmentObject(store)
