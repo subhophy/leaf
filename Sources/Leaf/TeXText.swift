@@ -35,9 +35,9 @@ enum TeXChar {
 /// Where each line of a text starts, to go between 1-based line numbers and UTF-16 offsets.
 struct LineIndex {
     /// The offset each line starts at; the first is 0.
-    let starts: [Int]
+    private(set) var starts: [Int]
     /// The text's length.
-    let length: Int
+    private(set) var length: Int
 
     init<C: Collection>(_ utf16: C) where C.Element == UInt16 {
         var starts = [0], i = 0
@@ -50,6 +50,26 @@ struct LineIndex {
 
     var count: Int { starts.count }
 
+    /// Follow an edit of `text` (now holding it): `edited` is the new text's range, `delta` the
+    /// change in length. Only the edited characters are read; the lines after them move.
+    mutating func edit(_ edited: NSRange, delta: Int, in text: NSString) {
+        let oldEnd = NSMaxRange(edited) - delta
+        // The lines that started inside the old text (after a line break in it) go, the new
+        // text's come in, and those after it shift.
+        func firstStart(after x: Int) -> Int {
+            var lo = 0, hi = starts.count
+            while lo < hi { let mid = (lo + hi) / 2; if starts[mid] <= x { lo = mid + 1 } else { hi = mid } }
+            return lo
+        }
+        let lo = firstStart(after: edited.location), hi = firstStart(after: oldEnd)
+        var units = [UInt16](repeating: 0, count: edited.length), new: [Int] = []
+        text.getCharacters(&units, range: edited)
+        for (k, c) in units.enumerated() where c == TeXChar.newline { new.append(edited.location + k + 1) }
+        for k in hi..<starts.count { starts[k] += delta }
+        starts.replaceSubrange(lo..<hi, with: new)
+        length += delta
+    }
+
     /// The 1-based line the character at `offset` is on.
     func line(at offset: Int) -> Int {
         var lo = 0, hi = starts.count - 1
@@ -60,11 +80,32 @@ struct LineIndex {
         return lo + 1
     }
 
+    /// Where the line of the character at `offset` starts.
+    func start(ofLineAt offset: Int) -> Int { starts[line(at: offset) - 1] }
+
     /// Line `n`'s characters, without its line break; nil if there is no such line.
     func range(ofLine n: Int) -> NSRange? {
         guard n >= 1, n <= starts.count else { return nil }
         let end = n < starts.count ? starts[n] - 1 : length
         return NSRange(location: starts[n - 1], length: end - starts[n - 1])
+    }
+}
+
+extension NSRange {
+    /// The part of this range inside `other` (an empty range: itself, if it lies in `other`); nil if none.
+    func clipped(to other: NSRange) -> NSRange? {
+        if length == 0 { return NSLocationInRange(location, other) ? self : nil }
+        let r = NSIntersectionRange(self, other)
+        return r.length > 0 ? r : nil
+    }
+}
+
+extension NSString {
+    /// The characters, as UTF-16 code units (one copy, without making a `String`).
+    var utf16Units: [UInt16] {
+        var u = [UInt16](repeating: 0, count: length)
+        getCharacters(&u, range: NSRange(location: 0, length: length))
+        return u
     }
 }
 

@@ -62,7 +62,7 @@ final class LeafPDFView: PDFView {
     }
 
     /// Back to the page fitted to the width, as a new PDF opens.
-    func fitToWidth() { keepingTop { autoScales = true } }
+    func fitToWidth() { keepingPlace { autoScales = true } }
 
     deinit { if let gestureWatcher { NSEvent.removeMonitor(gestureWatcher) } }
 
@@ -77,10 +77,13 @@ final class LeafPDFView: PDFView {
     override func layout() {
         super.layout()
         fitUnderTitlebar()
-        if holdingTop { scrollToTop() }
+        held?()
     }
 
-    func fitUnderTitlebar() { scrollView?.fitUnderTitlebar(self) }
+    /// The pages run under a title bar of the PDF's own (none in Focus Mode, see `PDFPane`).
+    var underTitlebar = true { didSet { if underTitlebar != oldValue { needsLayout = true } } }
+
+    func fitUnderTitlebar() { scrollView?.fitUnderTitlebar(self, titled: underTitlebar) }
 
     /// PDFKit makes its scroll view with the first document, and no layout pass need follow
     /// (beside the editor none did, so the first page rested under the title bar): fit it now.
@@ -90,29 +93,46 @@ final class LeafPDFView: PDFView {
     // MARK: Reading position
 
     // When the pages are laid out again (the view resized, which in fit-to-width mode rescales
-    // them, or a new PDF), PDFKit keeps the point at the view's top edge where it was, as in
-    // Preview. A reader at the top is the one exception: that point lies in the margin above the
-    // first page, which scales with the zoom, so the page would drift. That reader stays at the
-    // top instead, through the layout and PDFKit's own deferred one.
+    // them, or fitted to the width again), the point of the page at the top of the visible area stays there, as
+    // in Preview. (PDFKit's own anchoring doesn't count the title-bar inset, so a page drifted a
+    // little with each rescale.) A reader at the top stays at the top: the point there lies in
+    // the margin above the first page, which scales with the zoom. Either way the place is held
+    // through the layout and PDFKit's own deferred one.
 
-    private var holdingTop = false
+    /// Puts the reader back at the place a `keepingPlace` change began from.
+    private var held: (() -> Void)?
 
-    /// Make `change`, keeping a reader who is at the top there.
-    func keepingTop(_ change: () -> Void) {
-        guard scrollView?.isAtTop ?? true else { return change() }
+    /// Make `change`, keeping the reader's place (see above).
+    func keepingPlace(_ change: () -> Void) {
+        let back = readingPlace()
         change()
-        scrollToTop()
-        guard !holdingTop else { return }
-        holdingTop = true
+        back()
+        let first = held == nil
+        held = back
+        guard first else { return }
         DispatchQueue.main.async { [weak self] in
-            self?.holdingTop = false
-            self?.scrollToTop()
+            let back = self?.held
+            self?.held = nil
+            back?()
+        }
+    }
+
+    /// Returns what puts the reader back where they are now.
+    private func readingPlace() -> () -> Void {
+        guard let sv = scrollView, !sv.isAtTop else { return { [weak self] in self?.scrollToTop() } }
+        let fromTop = sv.contentInsets.top
+        let top = NSPoint(x: bounds.midX, y: isFlipped ? bounds.minY + fromTop : bounds.maxY - fromTop)
+        guard let page = page(for: top, nearest: true) else { return {} }
+        let p = convert(top, to: page)
+        return { [weak self] in
+            guard let self, page.document === self.document else { return }
+            self.place(p, on: page, fromTop: fromTop)
         }
     }
 
     override func setFrameSize(_ newSize: NSSize) {
         guard newSize != frame.size else { return super.setFrameSize(newSize) }
-        keepingTop { super.setFrameSize(newSize) }
+        keepingPlace { super.setFrameSize(newSize) }
     }
 
     /// Scroll so that point `p` on `page` sits `fromTop` points below this view's top edge, as far
@@ -141,7 +161,9 @@ struct PDFPreview: NSViewRepresentable {
     var highlight: SyncTeXTarget?
     /// The title bar's zoom buttons and page counter for this view.
     let controls: PDFControls
-    var onCommandClick: (Int, Double, Double) -> Void
+    /// See `LeafPDFView.underTitlebar`.
+    var underTitlebar = true
+    var onCommandClick: ((Int, Double, Double) -> Void)?
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -157,6 +179,7 @@ struct PDFPreview: NSViewRepresentable {
 
     func updateNSView(_ v: LeafPDFView, context: Context) {
         v.onCommandClick = onCommandClick
+        v.underTitlebar = underTitlebar
         reloadIfNeeded(v, context.coordinator)
         // PDFKit's own scroll view paints a grey backdrop even with a clear backgroundColor;
         // turn it off so the window's pane background shows around the pages.
@@ -175,7 +198,13 @@ struct PDFPreview: NSViewRepresentable {
         c.loadedRevision = revision
         c.loadedURL = url
 
-        guard let url, let doc = PDFDocument(url: url) else { v.document = nil; return }
+        // The page count and the view's visibility follow what loaded, nothing included: an empty
+        // PDFView paints a white backdrop, and setting no document again posts no change.
+        defer {
+            v.isHidden = v.document == nil
+            controls.refresh()
+        }
+        guard let url, let doc = PDFDocument.open(url) else { v.document = nil; return }
 
         // Remember where the reader was: the page point at the view's top-left corner, taken from
         // the page actually under that corner (`currentPage` and `currentDestination` can name
@@ -195,7 +224,7 @@ struct PDFPreview: NSViewRepresentable {
             v.layoutDocumentView()
         }
         guard !(v.scrollView?.isAtTop ?? true), let pageIndex, let page = doc.page(at: min(pageIndex, max(doc.pageCount - 1, 0))) else {
-            return v.keepingTop(load)
+            return v.keepingPlace(load)
         }
         let destination = pointOnPage.map { PDFDestination(page: page, at: $0) }
         func restore() {
@@ -239,6 +268,17 @@ struct PDFPreview: NSViewRepresentable {
         var loadedURL: URL?
         var shownHighlight: UUID?
         var marks: [PDFAnnotation] = []
+    }
+}
+
+extension PDFDocument {
+    /// A PDF, or an image as a one-page document, so that one view shows both.
+    static func open(_ url: URL) -> PDFDocument? {
+        if let doc = PDFDocument(url: url) { return doc }
+        guard let image = NSImage(contentsOf: url), let page = PDFPage(image: image) else { return nil }
+        let doc = PDFDocument()
+        doc.insert(page, at: 0)
+        return doc
     }
 }
 
@@ -288,7 +328,7 @@ final class PDFControls: ObservableObject {
     }
 
     /// Publishes only a real change, so scrolling within a page redraws nothing in the title bar.
-    private func refresh() {
+    func refresh() {
         let doc = view?.document
         let count = doc?.pageCount ?? 0
         let now = view?.currentPage.flatMap { doc?.index(for: $0) }.map { $0 + 1 } ?? 0

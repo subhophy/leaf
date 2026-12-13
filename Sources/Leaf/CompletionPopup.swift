@@ -43,12 +43,12 @@ final class Completer {
     func update(opening: Bool, explicit: Bool = false) {
         guard isShowing || explicit || automatic else { return }
         guard let tv = textView, tv.selectedRange().length == 0, let table = table(),
-              let found = CompletionContext.at(tv.selectedRange().location, in: tv.string as NSString) else { return close() }
+              let found = CompletionContext.at(tv.selectedRange().location, in: tv.nsString) else { return close() }
         let wanted = explicit || isShowing || (tv.window?.firstResponder === tv
             && (found.inArgument && found.range.length == 0 || opening && (found.inArgument || !found.typed.isEmpty)))
         guard wanted else { return close() }
         guard found != context else { return }
-        let ns = tv.string as NSString
+        let ns = tv.nsString
         let items = table.matches(for: found, first: found.command == "end" ? tv.structure().environment(openAt: found.range.location)?.name : nil)
         // Nothing left to add to what is there; nothing matches a name being typed. An empty
         // argument (or Esc) with nothing to offer says so, so the list's silence isn't a mystery.
@@ -110,7 +110,7 @@ final class Completer {
     private func accept(_ item: Completion) -> Bool {
         guard let tv = textView, let context else { return false }
         close()
-        let ns = tv.string as NSString
+        let ns = tv.nsString
         var range = context.range, insert = item.name
         var caret = range.location + insert.utf16.count
         if context.inArgument {
@@ -129,6 +129,7 @@ final class Completer {
         guard tv.replace(range, with: insert, actionName: "Completion") else { return true }
         tv.setSelectedRange(NSRange(location: caret, length: 0))
         tv.scrollRangeToVisible(tv.selectedRange())
+        tv.suggestion.update()                          // what usually follows the name, if anything
         return true
     }
 
@@ -143,7 +144,7 @@ final class Completer {
         guard rest.allSatisfy(\.isWhitespace), let begin = head.range(of: "\\begin", options: .backwards) else { return nil }
         let start = line.location + head[..<begin.lowerBound].utf16.count
         let completed = ns.replacingCharacters(in: range, with: insert) as NSString
-        if let mark = Delimiters(completed).mark(at: start + 1), mark.range.location == start { return nil }
+        if let mark = TeXStructure(completed).mark(at: start + 1), mark.range.location == start { return nil }
         return String(head.prefix { $0 == " " || $0 == "\t" })
     }
 
@@ -200,7 +201,7 @@ final class CompletionList: NSView {
         var mark = NSColor.controlAccentColor, selection = NSColor.selectedTextBackgroundColor
     }
     var style = Style() { didSet { needsDisplay = true } }
-    var items: [Completion] = [] { didSet { selected = 0; top = 0; needsDisplay = true } }
+    var items: [Completion] = [] { didSet { selected = 0; top = 0; scrolled = 0; needsDisplay = true } }
     /// Shown, dimmed, in place of rows when there are none.
     var note = ""
     /// Shown before each name: a backslash for commands.
@@ -297,9 +298,16 @@ final class CompletionList: NSView {
         onPick?(i)
     }
 
+    /// Scrolled distance not yet a whole row (a trackpad sends many small steps).
+    private var scrolled: CGFloat = 0
+
     override func scrollWheel(with event: NSEvent) {
-        let step = event.hasPreciseScrollingDeltas ? Int((-event.scrollingDeltaY / rowHeight).rounded()) : Int(-event.scrollingDeltaY.rounded())
-        guard step != 0, items.count > Self.rows else { return }
+        guard items.count > Self.rows else { return }
+        if event.phase == .began { scrolled = 0 }
+        scrolled -= event.hasPreciseScrollingDeltas ? event.scrollingDeltaY / rowHeight : event.scrollingDeltaY
+        let step = Int(scrolled.rounded(.towardZero))
+        guard step != 0 else { return }
+        scrolled -= CGFloat(step)
         top = min(max(top + step, 0), items.count - Self.rows)
         needsDisplay = true
     }

@@ -16,30 +16,26 @@ struct TitlebarClear: NSViewRepresentable {
     }
 }
 
-/// Dims the panes' content under the title bar, as macOS 26's soft scroll edge does: text and
-/// pages scrolled up there stay faintly visible (about a fifth) but sit well back from the traffic
-/// lights, toolbar buttons and title. Only the content is dimmed, so it recedes into the pane
-/// background: darker in a dark theme, lighter in a light one, and see-through wherever the
-/// background is. The title bar thus matches every theme and transparency with no band or edge of
-/// its own. The dimming eases back to full strength over the bar's last few points, so the band
-/// reads as the whole bar, with its controls in the middle, and nothing at rest below it is dimmed.
-struct TitlebarFade: ViewModifier {
-    /// How much of the content shows under the controls.
-    static let underBar = 0.22
-    /// The points at the bar's bottom over which the dimming eases off.
-    static let ease: CGFloat = 4
+/// The title bar's scroll edge effect, in the hard style macOS gives a bar of backless controls
+/// and text (HIG, Scroll views: "a more opaque visual separation"): text and pages scrolled up
+/// under the bar vanish into the pane background, so the traffic lights, title, zoom controls and
+/// page number stand on a clear surface, never over half-legible text. The bar's bottom is a
+/// sharp edge: any fade there would show content half-there (a red link box as a pink smudge),
+/// and nothing at rest below the bar is touched. (The system's edge lets a trace of blurred
+/// content through; unblurred, any trace still reads as text, so none shows.) Only the content
+/// is hidden, so the bar is the pane background itself: the theme's colour, and see-through
+/// wherever the background is. It matches every theme and transparency with no band of its own.
+/// Both panes use this one edge, at the bar's full height. A pane with no title bar of its own
+/// (`underBar` false) hides nothing.
+struct TitlebarEdge: ViewModifier {
+    var underBar = true
     @State private var bar: CGFloat = 0
 
     func body(content: Content) -> some View {
         content
             .mask {
                 VStack(spacing: 0) {
-                    LinearGradient(stops: [.init(color: .black.opacity(Self.underBar), location: 0),
-                                           .init(color: .black.opacity(Self.underBar),
-                                                 location: bar > Self.ease ? 1 - Self.ease / bar : 0),
-                                           .init(color: .black, location: 1)],
-                                   startPoint: .top, endPoint: .bottom)
-                        .frame(height: bar)
+                    Color.clear.frame(height: underBar ? bar : 0)
                     Color.black
                 }
                 .ignoresSafeArea()
@@ -54,10 +50,11 @@ extension NSScrollView {
     /// inset is exactly the part of `area` (the view this scroll view fills) that the bar covers,
     /// so it holds for any window size, full screen, page size or zoom; call it on every layout.
     /// A view resting at the top stays at the top. (AppKit's automatic insets don't apply here:
-    /// the panes run under a see-through title bar.)
-    func fitUnderTitlebar(_ area: NSView) {
+    /// the panes run under a see-through title bar.) Without a title bar of its own (`titled`
+    /// false), the content rests at the area's top edge.
+    func fitUnderTitlebar(_ area: NSView, titled: Bool = true) {
         guard let w = area.window else { return }
-        let covered = max(0, area.convert(area.bounds, to: nil).maxY - w.contentLayoutRect.maxY)
+        let covered = titled ? max(0, area.convert(area.bounds, to: nil).maxY - w.contentLayoutRect.maxY) : 0
         guard automaticallyAdjustsContentInsets || abs(contentInsets.top - covered) > 0.5 else { return }
         let wasAtTop = isAtTop
         automaticallyAdjustsContentInsets = false
@@ -129,62 +126,37 @@ struct TitlebarHeight: NSViewRepresentable {
     }
 }
 
-/// Blur of whatever lies behind a non-opaque window, at a chosen radius.
-///
-/// AppKit's materials have a fixed blur, and fading them to show more of the desktop also fades
-/// the blur. The window server can blur the backdrop at any radius; AppKit exposes no call for
-/// it, so this uses the window server's own function (as iTerm2 does), looked up at run time.
-/// If it is missing, `available` is false and the editor falls back to a standard material.
-enum WindowBlur {
-    private typealias MainConnection = @convention(c) () -> Int32
-    private typealias SetRadius = @convention(c) (Int32, Int, Int32) -> Int32
-    private static let fns: (MainConnection, SetRadius)? = {
-        guard let h = dlopen(nil, RTLD_NOW),
-              let a = dlsym(h, "CGSMainConnectionID"),
-              let b = dlsym(h, "CGSSetWindowBackgroundBlurRadius") else { return nil }
-        return (unsafeBitCast(a, to: MainConnection.self), unsafeBitCast(b, to: SetRadius.self))
-    }()
-    static var available: Bool { fns != nil }
-    static func set(_ w: NSWindow, radius: Int) {
-        guard let (conn, set) = fns, w.windowNumber > 0 else { return }
-        _ = set(conn(), w.windowNumber, Int32(radius))
-    }
-}
-
-/// Makes the hosting window non-opaque while the look is see-through, so views that draw nothing
-/// (or are partly transparent) show the desktop behind the window, blurred by the look's radius.
+/// Makes the hosting window non-opaque while the look is see-through, so the panes' material
+/// shows the desktop behind the window.
 struct WindowClearBackground: NSViewRepresentable {
     var look: Look
     func makeNSView(context: Context) -> NSView { NSView() }
     func updateNSView(_ v: NSView, context: Context) {
-        let clear = look.isClear, radius = WindowBlur.available ? look.blurRadius : 0
+        let clear = look.isClear
         DispatchQueue.main.async {                       // the window is attached after creation
             guard let w = v.window else { return }
             w.isOpaque = !clear
             w.backgroundColor = clear ? .clear : .windowBackgroundColor
-            WindowBlur.set(w, radius: radius)
         }
     }
 }
 
 /// The one surface behind both panes: the theme's colour, part see-through over the blurred
-/// desktop when the look is clear. Without the window server's blur, a standard material
-/// stands in for it.
+/// desktop when the look is clear.
+///
+/// The blur is the system's own material at full strength, and the background setting only sets
+/// how much theme colour lies over it. (A window-server blur at a chosen radius was tried: when
+/// anything behind the window changed, the server re-blurred just a rectangle around the change,
+/// which then showed as a sharp-edged smudge for seconds. The material updates as a whole.)
 struct PaneBackground: View {
     var look: Look
 
     var body: some View {
         let colour = Color(nsColor: look.palette.background)
-        if let t = look.transparency {
-            if WindowBlur.available {
+        if look.isClear {
+            ZStack {
+                MaterialBackground(dark: look.palette.isDark)
                 colour.opacity(look.paneOpacity)
-            } else {
-                ZStack {
-                    // Fading the material lets the plain desktop through; the theme colour grows as
-                    // the frosting fades, so faint colours keep some contrast over a busy wallpaper.
-                    MaterialBackground(dark: look.palette.isDark, opacity: 1 - 0.85 * t)
-                    colour.opacity(0.08 + 0.3 * t)
-                }
             }
         } else {
             colour
@@ -192,28 +164,24 @@ struct PaneBackground: View {
     }
 }
 
-/// A standard macOS material (NSVisualEffectView) for the content layer. Apple's guidelines keep
-/// Liquid Glass for controls and navigation; content such as the editor uses these instead.
+/// A standard macOS material (NSVisualEffectView) blurring the desktop behind the window, for
+/// the content layer. Apple's guidelines keep Liquid Glass for controls and navigation; content
+/// such as the editor uses materials instead.
 struct MaterialBackground: NSViewRepresentable {
-    // .sidebar is the most see-through of the standard materials; .underWindowBackground,
-    // tried first, renders nearly opaque grey on macOS 26.
-    var material: NSVisualEffectView.Material = .sidebar
-    var blending: NSVisualEffectView.BlendingMode = .behindWindow
     var dark: Bool
-    /// Below 1, the unblurred desktop shows through the material (needs a non-opaque window).
-    var opacity: CGFloat = 1
 
     func makeNSView(context: Context) -> NSVisualEffectView {
         let v = NSVisualEffectView()
+        // .sidebar is the most see-through of the standard materials; .underWindowBackground
+        // renders nearly opaque grey on macOS 26.
+        v.material = .sidebar
+        v.blendingMode = .behindWindow
         v.state = .active                // the same in background windows as in the key window
         return v
     }
 
     func updateNSView(_ v: NSVisualEffectView, context: Context) {
-        v.material = material
-        v.blendingMode = blending
         v.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)   // match the theme's text colours
-        v.alphaValue = opacity
     }
 }
 
@@ -225,6 +193,15 @@ extension View {
         if #available(macOS 15.0, *) {
             self.toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
                 .windowToolbarFullScreenVisibility(.onHover)
+        } else {
+            self
+        }
+    }
+
+    /// The window's title, or none (macOS 15+): the window keeps its name in the Window menu.
+    @ViewBuilder func windowTitle(shown: Bool) -> some View {
+        if #available(macOS 15.0, *) {
+            self.toolbar(removing: shown ? nil : .title)
         } else {
             self
         }

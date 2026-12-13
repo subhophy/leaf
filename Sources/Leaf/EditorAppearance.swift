@@ -94,10 +94,6 @@ struct Look: Equatable {
 
     var isClear: Bool { transparency != nil }
 
-    /// The window server's blur of the desktop behind the window: stronger as more shows through,
-    /// so text stays legible (24 … 64 pt).
-    var blurRadius: Int { transparency.map { Int(24 + 40 * $0) } ?? 0 }
-
     init(theme: EditorThemeChoice, colors: EditorColors = .seaside, background: EditorBackground, scheme: ColorScheme,
          reduceTransparency: Bool, increaseContrast: Bool) {
         let base = colors.palette(dark: theme.isDark(for: scheme))
@@ -156,8 +152,10 @@ final class LookPrefs: ObservableObject {
         get { choice(EditorDefaults.font) ?? .ibmPlexMono }
         set { set(newValue.rawValue, EditorDefaults.font) }
     }
+    /// The text size before any is chosen.
+    static let standardFontSize: Double = 14
     var fontSize: Double {
-        get { number(EditorDefaults.fontSize) ?? 14 }
+        get { number(EditorDefaults.fontSize) ?? Self.standardFontSize }
         set { set(min(max(newValue, 10), 24), EditorDefaults.fontSize) }
     }
     /// How close the editor's text comes to its left and right edges, in points. Lines always
@@ -323,8 +321,9 @@ enum EditorMargin: Double, CaseIterable, Identifiable {
     }
 }
 
-/// Aids in the editor, each turned on or off in Settings or the View menu. Only Autocomplete
-/// changes the text, and only when you take a name it offers; the structure aids apply to LaTeX files.
+/// Aids in the editor, each turned on or off in Settings or the View menu. Only Autocomplete and
+/// Inline Suggestions change the text, and only when you take what they offer; the structure aids
+/// apply to LaTeX files.
 struct EditorAids: OptionSet, Hashable {
     let rawValue: Int
     /// A number beside each line (one per line, however many rows it wraps to).
@@ -341,6 +340,8 @@ struct EditorAids: OptionSet, Hashable {
     /// A list of the project's names (commands, environments, labels, citations, packages, files)
     /// that opens as you type one.
     static let autocomplete = EditorAids(rawValue: 1 << 5)
+    /// Ghost text after the caret that finishes the line as the project's LaTeX usually goes on; Tab takes it.
+    static let inlineSuggestions = EditorAids(rawValue: 1 << 6)
 
     struct Item: Identifiable {
         let aid: EditorAids, label: String, key: String
@@ -354,6 +355,7 @@ struct EditorAids: OptionSet, Hashable {
         Item(aid: .environmentGuides, label: "Environment Guides", key: "editorEnvironmentGuides"),
         Item(aid: .matchingBrackets, label: "Matching Brackets", key: "editorMatchingBrackets"),
         Item(aid: .autocomplete, label: "Autocomplete", key: "editorAutocomplete"),
+        Item(aid: .inlineSuggestions, label: "Inline Suggestions", key: "editorInlineSuggestions"),
     ]
 }
 
