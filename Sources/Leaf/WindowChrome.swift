@@ -16,28 +16,27 @@ struct TitlebarClear: NSViewRepresentable {
     }
 }
 
-/// The title bar's scroll edge effect, in the soft style of macOS 26 windows (Safari, Notes,
-/// Preview): text and pages scrolled up under the bar are blurred and sink into the pane's colour,
-/// so the traffic lights, title and controls float over them, legible, with no band and no edge.
-/// The effect fades out toward the bar's bottom, so there is no line where it ends, and nothing
-/// at rest below the bar is touched (each scroll view rests its content below the bar, see
+/// The editor's scroll edge effect under the title bar, in the soft style of macOS 26 windows:
+/// text scrolled up under the bar is blurred and sinks into the pane's colour, so the traffic
+/// lights, title and controls stand clear over it, with no band and no edge. The blur and the
+/// colour hold past the title and controls, then ease out to nothing at the bar's bottom, and
+/// nothing at rest below the bar is touched (the text rests below it, see
 /// `NSScrollView.fitUnderTitlebar`). Only the window's own content is blurred, never what is
-/// behind the window. Over a bare pane it leaves the pane's colour as it is. With Reduce
-/// Transparency the content under the bar is simply covered by the pane's colour.
-/// Both panes use this one edge, at the bar's full height. A pane with no title bar of its own
-/// (`underBar` false) has none.
+/// behind the window, and the colour is never more solid than the pane's own. With Reduce
+/// Transparency the text under the bar is simply covered by the pane's colour.
+/// (The PDF has no edge: its controls float on glass while pages are under them, see
+/// `TitlebarStrip.floating`.)
 struct TitlebarEdge: ViewModifier {
     var look: Look
-    var underBar = true
     @State private var bar: CGFloat = 0
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     func body(content: Content) -> some View {
         content
             .overlay(alignment: .top) {
-                if underBar && bar > 0 {
+                if bar > 0 {
                     TitlebarScrim(colour: look.palette.background, dark: look.palette.isDark,
-                                  cover: reduceTransparency ? 1 : TitlebarScrim.probeCover * look.paneOpacity,
+                                  cover: reduceTransparency ? 1 : 0.8 * look.paneOpacity,
                                   blurred: !reduceTransparency)
                         .frame(height: bar)
                         .allowsHitTesting(false)
@@ -50,13 +49,9 @@ struct TitlebarEdge: ViewModifier {
 
 /// The layer under the title bar's controls: the content behind it, blurred by the system's
 /// material (within the window), under a wash of the pane's colour. The blur stays at full
-/// strength down past the title and controls, then fades out to nothing at the bar's bottom;
-/// the wash is strongest at the top edge and thins out smoothly all the way down. Both fades
-/// are eased, so there is no line where the effect ends, over text or over a white page.
+/// strength and the wash at `cover` down past the title and controls (`hold`), then both ease
+/// out to nothing at the bar's bottom, so there is no line where the effect ends.
 struct TitlebarScrim: NSViewRepresentable {
-    // PROBE (removed before merge): -titlebarEdgeCover x -titlebarEdgeFade y
-    static var probeCover: Double { UserDefaults.standard.object(forKey: "titlebarEdgeCover") == nil ? 0.8 : UserDefaults.standard.double(forKey: "titlebarEdgeCover") }
-    static var probeFade: Double { UserDefaults.standard.object(forKey: "titlebarEdgeFade") == nil ? 0.7 : UserDefaults.standard.double(forKey: "titlebarEdgeFade") }
 
     var colour: NSColor
     var dark: Bool
@@ -111,17 +106,20 @@ struct TitlebarScrim: NSViewRepresentable {
         func update(colour: NSColor, cover: Double, blurred: Bool) {
             material.isHidden = !blurred
             // The blur: whole from the top to `start`, then eased out to nothing at the bottom.
-            let start = TitlebarScrim.probeFade
+            let start = Self.hold
             let steps = 8
             let ys = (0...steps).map { start + (1 - start) * Double($0) / Double(steps) }
             blurFade.locations = ([0] + ys).map { NSNumber(value: $0) }
             blurFade.colors = ([1] + ys.map { 1 - Self.ease(($0 - start) / (1 - start)) })
                 .map { CGColor(gray: 0, alpha: $0) }
-            // The wash: `cover` down to the same point, eased out the same way (whole without blur).
+            // The wash: `cover` to the same point, eased out the same way (whole without blur).
             wash.locations = blurFade.locations
             wash.colors = ([1] + ys.map { 1 - Self.ease(($0 - start) / (1 - start)) })
                 .map { colour.withAlphaComponent(blurred ? cover * $0 : 1).cgColor }
         }
+
+        /// The part of the bar, from its top, over which the effect is whole.
+        static let hold = 0.7
 
         /// Smoothstep: starts and ends with zero slope, so neither end of a fade shows an edge.
         static func ease(_ t: Double) -> Double { let t = min(max(t, 0), 1); return t * t * (3 - 2 * t) }

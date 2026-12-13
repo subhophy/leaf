@@ -288,6 +288,8 @@ extension PDFDocument {
 final class PDFControls: ObservableObject {
     @Published private(set) var page = 0
     @Published private(set) var pageCount = 0
+    /// Pages are scrolled up under the title bar (the view is not resting at the top).
+    @Published private(set) var scrolled = false
     private let observers = Observers()
 
     weak var view: LeafPDFView? {
@@ -299,6 +301,7 @@ final class PDFControls: ObservableObject {
                     self?.refresh()
                 }
             }
+            watchScrolling()
         }
     }
 
@@ -334,5 +337,32 @@ final class PDFControls: ObservableObject {
         let now = view?.currentPage.flatMap { doc?.index(for: $0) }.map { $0 + 1 } ?? 0
         if pageCount != count { pageCount = count }
         if page != now { page = now }
+        watchScrolling()
+    }
+
+    /// The clip view watched for `scrolled`. PDFKit makes its scroll view with the first document.
+    private weak var clip: NSClipView?
+    private let clipObserver = Observers()
+
+    /// Every scroll, zoom or resize moves the clip view's bounds; `scrolled` changes only when
+    /// the view leaves or reaches its resting place at the top.
+    private func watchScrolling() {
+        let now = view?.scrollView?.contentView
+        if now !== clip {
+            clip = now
+            clipObserver.removeAll()
+            if let now {
+                now.postsBoundsChangedNotifications = true
+                clipObserver.observe(NSView.boundsDidChangeNotification, object: now) { [weak self] _ in
+                    self?.updateScrolled()
+                }
+            }
+        }
+        updateScrolled()
+    }
+
+    private func updateScrolled() {
+        let now = view.map { $0.underTitlebar && !($0.scrollView?.isAtTop ?? true) } ?? false
+        if scrolled != now { scrolled = now }
     }
 }

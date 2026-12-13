@@ -92,7 +92,7 @@ struct ContentView: View {
                 }
                 .environmentObject(store)       // each pane is its own hosting view
             } right: {
-                PDFPane(store: store, look: look, controls: store.panePDF,
+                PDFPane(store: store, controls: store.panePDF,
                         onCommandClick: { store.inverseSearch(pageIndex: $0, x: $1, y: $2) }) {
                     if layout.showsPDF { windowControls(layout) }
                 }
@@ -453,13 +453,13 @@ private struct TornEdge: Shape {
 }
 
 /// A project's PDF, as a pane: beside the editor, or alone (PDF Only, or its own window,
-/// `PDFWindow`). Its pages scroll up under its part of the title bar, with `titlebar` (controls
-/// in a `TitlebarStrip`) on it, as the text does, hidden there. In Focus Mode the PDF has no
-/// title bar: its pages reach the window's top edge, all shown, and nothing is drawn over them.
+/// `PDFWindow`). At rest its pages start below its part of the title bar, with `titlebar`
+/// (controls in a `TitlebarStrip`) on it. Scrolled, the pages run up to the window's top edge,
+/// all shown, and the controls float over them on glass (`TitlebarStrip.floating`), back on the
+/// plain bar once the pages are at the top again. In Focus Mode the PDF has no title bar: its
+/// pages reach the window's top edge, and nothing is drawn over them.
 struct PDFPane<Titlebar: View>: View {
     @ObservedObject var store: ProjectStore
-    /// The window's look, for the title bar's edge.
-    let look: Look
     /// This view's zoom and page, for its title bar controls.
     let controls: PDFControls
     var onCommandClick: (Int, Double, Double) -> Void
@@ -477,8 +477,17 @@ struct PDFPane<Titlebar: View>: View {
                 if store.pdfURL == nil { Text("Press ⌘B to typeset").foregroundStyle(.tertiary) }
             }
             .ignoresSafeArea(.container, edges: .top)
-            .modifier(TitlebarEdge(look: look, underBar: !focus))
-            .overlay(alignment: .top) { if !focus { titlebar } }
+            .overlay(alignment: .top) {
+                if !focus { titlebar.modifier(FloatingWhenScrolled(controls: controls)) }
+            }
+    }
+}
+
+/// The pane's title bar controls float while its pages are scrolled under them.
+private struct FloatingWhenScrolled: ViewModifier {
+    @ObservedObject var controls: PDFControls
+    func body(content: Content) -> some View {
+        content.environment(\.titlebarFloating, controls.scrolled)
     }
 }
 

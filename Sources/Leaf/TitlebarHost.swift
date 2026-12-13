@@ -494,23 +494,52 @@ protocol TitlebarLayer: NSView {
 /// A pane's controls in the title bar: `content`, in a row at the pane's trailing end (see
 /// `TitlebarHost`). Every pane's controls share this spacing (and `TitlebarInk`).
 /// (The window moves from its whole bar, `TitlebarDragBand`.)
+///
+/// While its pane's content is scrolled under a bar that has no edge of its own (the PDF's), the
+/// row floats: it stands on a pill of glass, which comes up from the plain bar as the content
+/// leaves its resting place and settles back into it when the content returns (`floating`, from
+/// the environment's `titlebarFloating`). Glass adapts to what is under it, light or dark.
 struct TitlebarStrip<Content: View>: View {
     /// Space between two groups of controls.
     static var spacing: CGFloat { 10 }
     /// The title bar's height, toolbar included (see `TitlebarHeight`).
     let height: CGFloat
     @ViewBuilder let content: Content
+    @Environment(\.titlebarFloating) private var floating
 
     var body: some View {
         TitlebarHost {
             HStack(spacing: Self.spacing) { content }
-                .padding(.leading, 8)
-                .padding(.trailing, 10)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .background { TitlebarPill(shown: floating) }
+                .padding(.leading, 2)
+                .padding(.trailing, 4)
         }
             .frame(maxWidth: .infinity)
             .frame(height: max(height, 28))
             .ignoresSafeArea(.container, edges: .top)
     }
+}
+
+/// The glass under a floating row of title bar controls: it rises out of the bar (fading in from a
+/// slightly smaller pill) and sinks back into it, on a critically damped spring, so it never
+/// overshoots and a reversal mid-way carries on from where it is.
+private struct TitlebarPill: View {
+    var shown: Bool
+
+    var body: some View {
+        Color.clear
+            .floatingGlass(in: Capsule())
+            .scaleEffect(shown ? 1 : 0.94)
+            .opacity(shown ? 1 : 0)
+            .animation(.spring(duration: 0.35, bounce: 0), value: shown)
+    }
+}
+
+extension EnvironmentValues {
+    /// The title bar controls here float over content scrolled under the bar (see `TitlebarStrip`).
+    @Entry var titlebarFloating = false
 }
 
 /// Title bar controls that belong together, side by side, plain on the bar.
