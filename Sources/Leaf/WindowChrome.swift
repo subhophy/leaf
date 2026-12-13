@@ -52,7 +52,6 @@ struct TitlebarEdge: ViewModifier {
 /// strength and the wash at `cover` down past the title and controls (`hold`), then both ease
 /// out to nothing at the bar's bottom, so there is no line where the effect ends.
 struct TitlebarScrim: NSViewRepresentable {
-
     var colour: NSColor
     var dark: Bool
     /// How much of the pane's colour covers the content at the bar's top edge (1 = all).
@@ -109,13 +108,12 @@ struct TitlebarScrim: NSViewRepresentable {
             let start = Self.hold
             let steps = 8
             let ys = (0...steps).map { start + (1 - start) * Double($0) / Double(steps) }
+            let strength = [1] + ys.map { 1 - Self.ease(($0 - start) / (1 - start)) }
             blurFade.locations = ([0] + ys).map { NSNumber(value: $0) }
-            blurFade.colors = ([1] + ys.map { 1 - Self.ease(($0 - start) / (1 - start)) })
-                .map { CGColor(gray: 0, alpha: $0) }
+            blurFade.colors = strength.map { CGColor(gray: 0, alpha: $0) }
             // The wash: `cover` to the same point, eased out the same way (whole without blur).
             wash.locations = blurFade.locations
-            wash.colors = ([1] + ys.map { 1 - Self.ease(($0 - start) / (1 - start)) })
-                .map { colour.withAlphaComponent(blurred ? cover * $0 : 1).cgColor }
+            wash.colors = strength.map { colour.withAlphaComponent(blurred ? cover * $0 : 1).cgColor }
         }
 
         /// The part of the bar, from its top, over which the effect is whole.
