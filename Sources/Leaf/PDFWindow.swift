@@ -3,7 +3,7 @@ import SwiftUI
 
 /// The PDF in a window of its own, for the Separate Windows layout: the project's PDF on the same
 /// background and look as its editor window, with the same title bar controls as the PDF beside
-/// the editor. ⌘-click jumps to the source in the editor window, and the menus act on the project
+/// the editor, and the view switcher. ⌘-click jumps to the source in the editor window, and the menus act on the project
 /// from here too. Closing this window keeps
 /// the layout: typesetting (⌘B) or choosing Separate Windows again brings it back. Closing the
 /// project window closes this one.
@@ -42,6 +42,18 @@ private struct PDFWindowContent: View {
         }
             .modifier(StatusNotice(store: store))
             .overlay(alignment: .top) { TitlebarDragBand(height: bar) }
+            // The view switcher too, the one control in both windows: either window can join
+            // the book again.
+            .overlay(alignment: .top) {
+                if !focus {
+                    TitlebarHost(.centre) { LayoutSwitcher(look: settings.prefs) }
+                        .titlebarFloats(over: [store.windowPDF.scroll])
+                        .frame(height: max(bar, 28))
+                        .ignoresSafeArea(.container, edges: .top)
+                }
+            }
+            // The window buttons and the title are over the pages: on glass while they are scrolled.
+            .background(TitlebarBacking().titlebarFloats(over: [store.windowPDF.scroll]))
             .background { PaneBackground(look: look).ignoresSafeArea() }
             .frame(minWidth: 360, minHeight: 400)
             .background(WindowClearBackground(look: look))
