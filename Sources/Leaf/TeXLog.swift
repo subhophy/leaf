@@ -20,12 +20,13 @@ struct CompileIssue: Identifiable, Hashable {
     var line: Int
     /// What went wrong, in TeX's words without its boilerplate.
     let message: String
-    /// TeX's own explanation of an error, without what only applies at its interactive prompt.
-    var help = ""
     /// The part of the line TeX had read when it stopped (its `l.N` context); the error is at its end.
     var readTo: String?
     /// For an argument TeX read to the end of a paragraph or file (a missing `}`): how it starts.
     var runaway: String?
+    /// The control sequence TeX was reading when it stopped, inside an argument or a macro (the
+    /// end of its innermost context), when that context isn't the `l.N` line itself.
+    var reading: String?
     /// The characters the issue points at, as UTF-16 offsets into the line; nil: the whole line.
     var span: NSRange?
     /// Those characters, as they were when the issue was located.
@@ -51,6 +52,8 @@ enum TeXLog {
     /// `./ch1.tex:42: Undefined control sequence.` (`-file-line-error`), or `! Emergency stop.`
     private static let errorLine = re(#"^(?:(\S[^:]*):(\d+): |! )(.+)$"#)
     private static let contextLine = re(#"^l\.(\d+) (.*)$"#)
+    /// The last command of a context line of text TeX read (not of what it inserted itself).
+    private static let innerCommand = re(#"^(?!<inserted text>|<to be read again>).*(\\[A-Za-z@]+)\s*$"#)
     private static let warningLine = re(
         #"^((?:La|pdf|Xe|Lua)?TeX|LaTeX Font|LaTeX3|(?:Package|Class|Module) \S+) [Ww]arning(?: \([^)]*\))?: (.*)$"#)
     private static let boxLine = re(
@@ -122,8 +125,8 @@ enum TeXLog {
     }
 
     /// An error from its first line at `start`: its message (with a package's continuation lines),
-    /// the `l.N` context that says how far TeX had read, and the help after it. Returns where the
-    /// log goes on.
+    /// and the `l.N` context that says how far TeX had read. Returns where the log goes on, past
+    /// TeX's help.
     private static func error(_ m: [String?], at start: Int, in lines: [String], file current: String)
         -> (CompileIssue, Int) {
         var message = m[3]!
@@ -138,12 +141,11 @@ enum TeXLog {
                 if issue.line == 0 { issue.line = Int(c[1]!) ?? 0 }
                 issue.readTo = c[2]!
                 // Then the rest of the line, indented, and TeX's help, up to a blank line.
-                var help: [String] = []
                 var k = j + 2
-                while k < lines.count, !lines[k].trimmingCharacters(in: .whitespaces).isEmpty { help.append(lines[k]); k += 1 }
-                issue.help = promptless(help.joined(separator: " "))
+                while k < lines.count, !lines[k].trimmingCharacters(in: .whitespaces).isEmpty { k += 1 }
                 return (issue, k)
             }
+            if j == i, let m = match(innerCommand, lines[j]) { issue.reading = m[1] }
             j += 1
         }
         return (issue, i)
@@ -187,15 +189,6 @@ enum TeXLog {
             .trimmingCharacters(in: .whitespaces)
         if s.hasSuffix("."), !s.hasSuffix("..") { s.removeLast() }
         return s.trimmingCharacters(in: .whitespaces)
-    }
-
-    /// Help text without the sentences about TeX's interactive prompt, which Leaf doesn't show.
-    private static func promptless(_ help: String) -> String {
-        let ns = help as NSString
-        return re(#".+?(?:[.!?](?=\s+[A-Z(])|$)"#).matches(in: help, range: whole(help))
-            .map { ns.substring(with: $0.range).trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty && match(re(#"(?i)\btyp(e|ing)\b|<return>"#), $0) == nil }
-            .joined(separator: " ")
     }
 
     // MARK: BibTeX and Biber
@@ -252,6 +245,25 @@ enum TeXLog {
             let r = line.range(of: shown, options: readTo.hasPrefix("...") ? .backwards : .anchored)
             if r.location != NSNotFound { stop = NSMaxRange(r) }
         }
+        func moved(to at: Int, _ span: NSRange) -> CompileIssue {
+            issue.line = at + 1
+            issue.readTo = nil
+            issue.span = span
+            issue.token = (lines[at] as NSString).substring(with: span)
+            return issue
+        }
+        // TeX inserted what it found missing (a `$`, a `}`), or read an argument to its end, where
+        // a paragraph ended (a blank line, or a command such as \section that ends it): a `$` or
+        // `{` left open in that paragraph is the mistake.
+        if issue.message.hasSuffix(" inserted") || issue.runaway != nil,
+           endsParagraph(line.substring(to: stop ?? line.length)),
+           let (at, span) = unclosed(before: issue.line, in: lines) {
+            return moved(to: at, span)
+        }
+        // A command TeX was reading inside an argument: where it last is, up to where TeX stopped.
+        if let command = issue.reading, let (at, span) = last(command, before: issue.line, upTo: stop ?? line.length, in: lines) {
+            return moved(to: at, span)
+        }
         let limit = stop ?? line.length
         let named = terms(in: issue.message).compactMap { term -> NSRange? in
             let r = line.range(of: term, options: stop != nil ? .backwards : [], range: NSRange(location: 0, length: limit))
@@ -272,6 +284,50 @@ enum TeXLog {
         }
         issue.token = issue.span.map { line.substring(with: $0) }
         return issue
+    }
+
+    /// Whether what TeX read of a line ends a paragraph: nothing, or one command with its arguments.
+    private static func endsParagraph(_ read: String) -> Bool {
+        read.allSatisfy(\.isWhitespace) || match(paragraphEnd, read) != nil
+    }
+    private static let paragraphEnd = re(#"^\s*\\[A-Za-z@]+\*?(?:\[[^\]]*\]|\{[^{}]*\})*\s*$"#)
+
+    /// The 0-based lines of the paragraph just before `line` (1-based), up to a blank line.
+    static func paragraph(before line: Int, in lines: [String]) -> Range<Int> {
+        var start = min(line - 1, lines.count)
+        while start > 0, !lines[start - 1].allSatisfy(\.isWhitespace) { start -= 1 }
+        return start..<min(line - 1, lines.count)
+    }
+
+    /// Where `command` last is in the paragraph up to column `end` of `line` (1-based): the
+    /// line (0-based) and the command, as TeX marks an undefined one: without its arguments.
+    private static func last(_ command: String, before line: Int, upTo end: Int, in lines: [String]) -> (Int, NSRange)? {
+        let pattern = re(NSRegularExpression.escapedPattern(for: command) + "(?![A-Za-z@])")
+        for at in ([line - 1] + paragraph(before: line, in: lines).reversed()) {
+            let ns = lines[at] as NSString
+            let r = pattern.matches(in: lines[at], range: NSRange(location: 0, length: at == line - 1 ? min(end, ns.length) : ns.length))
+            if let r = r.last?.range { return (at, r) }
+        }
+        return nil
+    }
+
+    /// The first `$` or `{` left open in the paragraph before `line`, where it is (a 0-based line),
+    /// with the command a `{` belongs to and the text up to the next space: `$x^2`, `\ref{sec`.
+    private static func unclosed(before line: Int, in lines: [String]) -> (Int, NSRange)? {
+        let para = paragraph(before: line, in: lines)
+        guard !para.isEmpty else { return nil }
+        let text = Array(lines[para].joined(separator: "\n").utf16)
+        guard let at = DelimiterFixes.Scan(text).unmatched.filter({ text[$0] != TeXChar.closeBrace }).min() else { return nil }
+        let index = LineIndex(text), row = index.line(at: at) - 1
+        let ns = lines[para.lowerBound + row] as NSString
+        var start = at - index.starts[row]
+        let rest = ns.substring(from: start)
+        let end = start + (rest.rangeOfCharacter(from: .whitespaces)?.lowerBound.utf16Offset(in: rest) ?? rest.utf16.count)
+        if text[at] == TeXChar.openBrace,
+           let r = re(#"\\[A-Za-z@]+\*?(?:\[[^\]]*\])?$"#).firstMatch(in: ns.substring(to: start), range: NSRange(location: 0, length: start)) {
+            start = r.range.location
+        }
+        return (para.lowerBound + row, NSRange(location: start, length: end - start))
     }
 
     /// What a message names: quoted names and control sequences.
@@ -315,6 +371,7 @@ enum TeXLog {
                 if c == 125 { depth += 1 } else if c == 123 { depth -= 1 }
                 i -= 1
             } while depth > 0 && i >= 0
+            guard depth == 0 else { return NSRange(location: last, length: 1) }   // a `}` with no `{`
             start = i + 1
             // back over further arguments and the command itself
             let before = line.substring(to: start) as NSString

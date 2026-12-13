@@ -73,7 +73,7 @@ enum DelimiterFixes {
         // `$…$` around the spot, first: math typed as text. Its paragraph may be unbalanced
         // elsewhere, so this one isn't held to balance.
         var wrapped: [UInt16]?
-        if let wrap = scan.chunk(around: spot) {
+        if let wrap = scan.chunk(around: spot), !text[wrap].contains(dollar) {
             wrapped = Array(text[..<wrap.lowerBound]) + [dollar] + text[wrap] + [dollar] + text[wrap.upperBound...]
         }
         if let lone = scan.unmatched.first {
@@ -123,7 +123,7 @@ enum DelimiterFixes {
     }
 
     /// A paragraph read as TeX reads its delimiters: `\$`, `\{`, `\}` and comments don't count.
-    private struct Scan {
+    struct Scan {
         /// Where a delimiter could go: between tokens, outside comments.
         var boundaries: [Int] = []
         /// Those without a partner.

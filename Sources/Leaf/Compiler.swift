@@ -126,19 +126,28 @@ enum Compiler {
 
     /// Pin each issue to the characters it is about, in its file as it is now. A path TeX printed
     /// in full that lies in the project becomes relative to it; a runaway argument with no open
-    /// file ran to the end of the main one.
+    /// file ran to the end of the main one. An error at the very place of an earlier one, or
+    /// pinned to nothing at a paragraph's end after an earlier error in that paragraph, is its
+    /// echo (TeX's repair of the first, such as an inserted `$`, went wrong) and is left out.
     private static func locate(_ issues: [CompileIssue], root: URL, main: String) -> [CompileIssue] {
         var lines: [String: [String]] = [:]   // each file read and split once, however many issues it has
-        return issues.map { issue in
-            var issue = issue
+        var located: [CompileIssue] = []
+        for var issue in issues {
             if issue.file.hasPrefix("/"), let rel = URL(fileURLWithPath: issue.file).path(inside: root) { issue.file = rel }
             if issue.file.isEmpty, issue.runaway != nil { issue.file = main }
-            guard issue.isInProject else { return issue }
-            if lines[issue.file] == nil {
+            if issue.isInProject, lines[issue.file] == nil {
                 lines[issue.file] = String(textFile: root.appendingPathComponent(issue.file))?.components(separatedBy: "\n")
             }
-            return lines[issue.file].map { TeXLog.locate(issue, lines: $0) } ?? issue
+            guard let text = issue.isInProject ? lines[issue.file] : nil else { located.append(issue); continue }
+            issue = TeXLog.locate(issue, lines: text)
+            let para = TeXLog.paragraph(before: issue.line, in: text)
+            let echo = issue.severity == .error && located.contains {
+                $0.severity == .error && $0.file == issue.file
+                    && (issue.span == nil ? para.contains($0.line - 1) : ($0.line, $0.span) == (issue.line, issue.span))
+            }
+            if !echo { located.append(issue) }
         }
+        return located
     }
 }
 
