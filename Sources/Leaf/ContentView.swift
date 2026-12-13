@@ -261,25 +261,29 @@ struct AppearanceItems: View {
 /// The switcher in the middle of the title bar: one book, the editor its left page and the PDF
 /// its right, with the pages the window shows filled (`TitlebarInk`'s colour). Each page is a
 /// toggle: a click shows or hides it, and the window shows the pages that are on (the last one
-/// on stays on). The spine between them tears the book apart, Separate Windows (the PDF in a
-/// window of its own), and joins it again, Editor and PDF; torn, the editor's page stays on,
-/// as its window holds the title bar. Short of room, the book leaves the bar (`TitlebarFit`);
-/// the View menu has every view.
+/// on stays on). The spine between them, a solid bar, tears the book apart, Separate Windows
+/// (the PDF in a window of its own), and joins it again, Editor and PDF; torn, the editor's page
+/// stays on, as its window holds the title bar. Each part takes the clicks over what it draws
+/// (`BookGlyph.Metrics.zones`). Short of room, the book leaves the bar (`TitlebarFit`); the
+/// View menu has every view.
 struct LayoutSwitcher: View {
     @ObservedObject var look: LookPrefs
+    @Environment(\.displayScale) private var scale
 
     private var torn: Bool { look.layout == .windows }
     private var editor: Bool { look.layout.showsEditor }
     private var pdf: Bool { look.layout != .editor }
 
     var body: some View {
+        let zones = BookGlyph.Metrics(scale: scale).zones
         TitlebarFit(steps: 1) { step in
             if step == 0 {
                 HStack(spacing: 0) {
-                    zone(page(.editor), help: page(.editor).map { help(.editor, $0) } ?? "Editor")
-                    zone(torn ? .split : .windows, help: torn ? "Join: \(PaneLayout.split.label) (⌥⌘\(PaneLayout.split.number))"
-                                                     : "Tear Apart: \(PaneLayout.windows.label) (⌥⌘\(PaneLayout.windows.number))")
-                    zone(page(.pdf), help: page(.pdf).map { help(.pdf, $0) } ?? "PDF")
+                    zone(page(.editor), width: zones.page, help: page(.editor).map { help(.editor, $0) } ?? "Editor")
+                    zone(torn ? .split : .windows, width: zones.spine,
+                         help: torn ? "Join: \(PaneLayout.split.label) (⌥⌘\(PaneLayout.split.number))"
+                                    : "Tear Apart: \(PaneLayout.windows.label) (⌥⌘\(PaneLayout.windows.number))")
+                    zone(page(.pdf), width: zones.page, help: page(.pdf).map { help(.pdf, $0) } ?? "PDF")
                 }
                 .overlay { BookGlyph(left: editor, right: pdf, torn: torn).allowsHitTesting(false) }
                 .modifier(TitlebarHover())
@@ -296,11 +300,11 @@ struct LayoutSwitcher: View {
         return editor && pdf ? .split : editor ? .editor : pdf ? .pdf : nil
     }
 
-    /// One third of the control (a page, or the spine), showing `target` on a click.
-    private func zone(_ target: PaneLayout?, help: String) -> some View {
+    /// One part of the control (a page, or the spine), showing `target` on a click.
+    private func zone(_ target: PaneLayout?, width: CGFloat, help: String) -> some View {
         Button { if let target { look.layout = target } } label: {
             Color.clear
-                .frame(width: (TitlebarHover.size.width + 10) / 3, height: TitlebarHover.size.height)
+                .frame(width: width, height: TitlebarHover.size.height)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -315,9 +319,9 @@ struct LayoutSwitcher: View {
 }
 
 /// The view switcher's book, lying open: two pages whose top edges dip to the spine and whose
-/// bottom edges hang down to it, each filled when shown, outlined when not; `torn`, the two pages
-/// apart with jagged edges where the spine was. One page is a title bar icon's size, outlined
-/// (`TitlebarHover.outlineScale`).
+/// bottom edges hang down to it, each filled when shown, outlined when not, and between them the
+/// spine, a solid bar; `torn`, the bar split down its length with jagged edges. One page is a
+/// title bar icon's size, outlined (`TitlebarHover.outlineScale`).
 struct BookGlyph: View {
     var left: Bool
     var right: Bool
@@ -325,35 +329,45 @@ struct BookGlyph: View {
     @Environment(\.displayScale) private var scale
 
     /// The book's measures, on the display's pixels: its edges, the spine and the fills' insets
-    /// fall on whole pixels, so at 1x both pages come out alike and the fills clear the spine.
-    private struct Metrics {
-        let page: CGFloat, height: CGFloat, stroke: CGFloat, inset: CGFloat, tooth: CGFloat, gap: CGFloat
-        /// A torn page: the two of them and the gap between take the book's width.
-        let tornPage: CGFloat
-        var width: CGFloat { 2 * page - stroke }
+    /// fall on whole pixels, so at 1x both pages come out alike.
+    struct Metrics {
+        let page: CGFloat, height: CGFloat, stroke: CGFloat, inset: CGFloat
+        /// The spine: its width, the gap either side, where it starts (level with the top of
+        /// the pages' spine edges), each half of it when torn, and the depth of the tear.
+        let spine: CGFloat, gap: CGFloat, spineTop: CGFloat, half: CGFloat, tooth: CGFloat
+        var width: CGFloat { 2 * page + 2 * gap + spine }
+
+        /// The control's clicks, split where the gaps are halved: each page and the spine take
+        /// what they draw, the pages also the control's margin (`TitlebarHover.size`).
+        var zones: (page: CGFloat, spine: CGFloat) {
+            let margin = (max(TitlebarHover.size.width, width + 10) - width) / 2
+            return (margin + page + gap / 2, spine + gap)
+        }
 
         init(scale: CGFloat) {
             func snap(_ v: CGFloat) -> CGFloat { max((v * scale).rounded(), 1) / scale }
             let h = TitlebarHover.glyph.height * TitlebarHover.outlineScale
             height = snap(h)
             stroke = snap(1.3 * h / 15)
-            // Two pages overlap by one stroke at the spine, the book 1.6 times as wide as tall.
-            page = snap((1.6 * h + stroke) / 2)
+            page = snap(0.8 * h + stroke / 2)
             inset = snap(stroke + 1)
-            tooth = snap(2.2 * h / 15)
-            gap = snap(2.6 * h / 15)
-            tornPage = ((2 * page - stroke - gap) * scale / 2).rounded(.down) / scale
+            spine = snap(5 * h / 15)
+            gap = snap(1.5 * h / 15)
+            spineTop = snap(OpenPage.dip * (height - stroke))
+            // Torn, at least a pixel stays open between the halves.
+            half = ((spine * scale - 1) / 2).rounded(.down) / scale
+            tooth = snap(0.8 * h / 15)
         }
     }
 
-    /// The shapes are a mask for one fill, so the two pages' outlines don't stack at the spine
-    /// (drawn each in the translucent label colour, they would be brighter there).
+    /// The shapes are a mask for one fill, so all parts come out in one ink.
     var body: some View {
         let m = Metrics(scale: scale)
         Rectangle()
             .mask {
-                HStack(spacing: torn ? m.gap : -m.stroke) {
+                HStack(spacing: m.gap) {
                     page(left, m).scaleEffect(x: -1)
+                    spine(m)
                     page(right, m)
                 }
             }
@@ -363,32 +377,45 @@ struct BookGlyph: View {
 
     /// A right-hand page (the left one is its mirror image): its outline, and its fill.
     private func page(_ shown: Bool, _ m: Metrics) -> some View {
-        OpenPage(tooth: torn ? m.tooth : 0)
-            .stroke(style: StrokeStyle(lineWidth: m.stroke, lineJoin: .round))
-            .padding(m.stroke / 2)
-            .background {
-                OpenPage()
-                    .padding(m.inset)
-                    // A pixel more at the spine, where the other page's outline meets this one's.
-                    .padding(.leading, (torn ? m.tooth : 0) + 1 / scale)
-                    .opacity(shown ? 1 : 0)
+        // Insetting the shape itself, not padding the view: layout rounds a half-pixel padding,
+        // which would set a 1 px outline across two pixels at 1x.
+        OpenPage()
+            .strokeBorder(style: StrokeStyle(lineWidth: m.stroke, lineJoin: .round))
+            .background { OpenPage().inset(by: m.inset).opacity(shown ? 1 : 0) }
+            .frame(width: m.page, height: m.height)
+    }
+
+    /// The spine: a bar from the top of the pages' spine edges to the bottom; torn, its two
+    /// halves with jagged inner edges.
+    private func spine(_ m: Metrics) -> some View {
+        Group {
+            if torn {
+                HStack(spacing: m.spine - 2 * m.half) {
+                    TornEdge(tooth: m.tooth)
+                    TornEdge(tooth: m.tooth).scaleEffect(x: -1)
+                }
+            } else {
+                RoundedRectangle(cornerRadius: m.stroke)
             }
-            .frame(width: torn ? m.tornPage : m.page, height: m.height)
+        }
+        .frame(width: m.spine, height: m.height - m.spineTop)
+        .frame(height: m.height, alignment: .bottom)
     }
 }
 
 /// A right-hand page of an open book, its spine at the leading edge: the top edge rises from the
 /// spine (`dip` of the height below the top) to the outer corner, the bottom edge from the outer
 /// corner (`hang` above the bottom) down to the spine, both as a quarter sine, steep at the spine
-/// and level at the outer edge. With a `tooth` depth, the spine edge is torn.
-private struct OpenPage: Shape {
-    var tooth: CGFloat = 0
-    var dip: CGFloat = 0.2
-    var hang: CGFloat = 0.16
-    var teeth = 3
+/// and level at the outer edge.
+private struct OpenPage: InsettableShape {
+    static let dip: CGFloat = 0.2
+    static let hang: CGFloat = 0.16
+    var inset: CGFloat = 0
 
-    func path(in r: CGRect) -> Path {
-        let w = r.width, d = dip * r.height, h = hang * r.height
+    func inset(by amount: CGFloat) -> OpenPage { OpenPage(inset: inset + amount) }
+
+    func path(in rect: CGRect) -> Path {
+        let r = rect.insetBy(dx: inset, dy: inset), w = r.width, d = Self.dip * r.height, h = Self.hang * r.height
         // A quarter sine from 0 to 1 as one cubic: slope π/2 at the start, level at the end.
         let k: CGFloat = .pi / 6
         return Path { p in
@@ -400,13 +427,26 @@ private struct OpenPage: Shape {
             p.addCurve(to: CGPoint(x: r.minX, y: r.maxY),
                        control1: CGPoint(x: r.minX + 2 * w / 3, y: r.maxY - h),
                        control2: CGPoint(x: r.minX + w / 3, y: r.maxY - h * k))
-            if tooth > 0 {
-                let top = r.minY + d, span = r.maxY - top
-                for i in 1..<(2 * teeth) {
-                    p.addLine(to: CGPoint(x: r.minX + (i % 2 == 1 ? tooth : 0),
-                                          y: r.maxY - CGFloat(i) * span / CGFloat(2 * teeth)))
-                }
+            p.closeSubpath()
+        }
+    }
+}
+
+/// The left half of a torn spine: a bar whose trailing edge is jagged, `teeth` notches `tooth` deep.
+private struct TornEdge: Shape {
+    var tooth: CGFloat
+    var teeth = 3
+
+    func path(in r: CGRect) -> Path {
+        Path { p in
+            p.move(to: CGPoint(x: r.minX, y: r.minY))
+            p.addLine(to: CGPoint(x: r.maxX, y: r.minY))
+            for i in 1..<(2 * teeth) {
+                p.addLine(to: CGPoint(x: r.maxX - (i % 2 == 1 ? tooth : 0),
+                                      y: r.minY + CGFloat(i) * r.height / CGFloat(2 * teeth)))
             }
+            p.addLine(to: CGPoint(x: r.maxX, y: r.maxY))
+            p.addLine(to: CGPoint(x: r.minX, y: r.maxY))
             p.closeSubpath()
         }
     }
