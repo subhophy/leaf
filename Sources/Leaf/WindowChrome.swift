@@ -35,7 +35,7 @@ struct TitlebarEdge: ViewModifier {
         content
             .overlay(alignment: .top) {
                 if bar > 0 {
-                    TitlebarScrim(colour: look.palette.background, dark: look.palette.isDark,
+                    TitlebarScrim(colour: look.palette.background, dark: look.palette.isDark, seeThrough: look.isClear,
                                   cover: reduceTransparency ? 1 : 0.8 * look.paneOpacity,
                                   blurred: !reduceTransparency)
                         .frame(height: bar)
@@ -54,6 +54,8 @@ struct TitlebarEdge: ViewModifier {
 struct TitlebarScrim: NSViewRepresentable {
     var colour: NSColor
     var dark: Bool
+    /// The pane is see-through (`PaneBackground`): the blur takes the pane's own material.
+    var seeThrough: Bool
     /// How much of the pane's colour covers the content at the bar's top edge (1 = all).
     var cover: Double
     var blurred: Bool
@@ -61,7 +63,7 @@ struct TitlebarScrim: NSViewRepresentable {
     func makeNSView(context: Context) -> Scrim { Scrim() }
     func updateNSView(_ v: Scrim, context: Context) {
         v.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        v.update(colour: colour, cover: blurred ? cover : 1, blurred: blurred)
+        v.update(colour: colour, cover: blurred ? cover : 1, blurred: blurred, seeThrough: seeThrough)
     }
 
     final class Scrim: NSView {
@@ -72,10 +74,8 @@ struct TitlebarScrim: NSViewRepresentable {
         override init(frame: NSRect) {
             super.init(frame: frame)
             wantsLayer = true
-            // The window's own content, never the desktop. Of the system's materials, the HUD's
-            // tints the least (a few levels on any theme colour), so the bar keeps the pane's colour.
+            // The window's own content, never the desktop.
             material.blendingMode = .withinWindow
-            material.material = .hudWindow
             material.state = .active
             material.autoresizingMask = [.width, .height]
             addSubview(material)
@@ -102,8 +102,12 @@ struct TitlebarScrim: NSViewRepresentable {
             CATransaction.commit()
         }
 
-        func update(colour: NSColor, cover: Double, blurred: Bool) {
+        func update(colour: NSColor, cover: Double, blurred: Bool, seeThrough: Bool) {
             material.isHidden = !blurred
+            // Over an opaque pane, the HUD's material, which tints the least (a few levels on any
+            // theme colour); over a see-through pane, the pane's own (`MaterialBackground`), whose
+            // tint the pane already shows, so the bar matches it.
+            material.material = seeThrough ? .sidebar : .hudWindow
             // The blur: whole from the top to `start`, then eased out to nothing at the bottom.
             let start = Self.hold
             let steps = 8
