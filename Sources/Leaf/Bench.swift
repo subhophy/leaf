@@ -57,8 +57,8 @@ final class Bench: NSObject {
         results["scroll_pdf"] = await phase("scroll_pdf") {
             await self.scroll(pdf.documentView?.enclosingScrollView, in: window, seconds: 6)
         }
-        // The same, as a trackpad does it: scroll-wheel events through the window, so they take
-        // AppKit's own path (hit-testing, responsive scrolling, PDFKit's tiling) as your scrolls do.
+        // The same, as a trackpad does it: scroll-wheel events to the view, so they take AppKit's
+        // own path from there (responsive scrolling, PDFKit's tiling) as your scrolls do.
         results["wheel_editor"] = await phase("wheel_editor") { await self.wheel(tv, in: window, seconds: 6) }
         results["wheel_pdf"] = await phase("wheel_pdf") { await self.wheel(pdf, in: window, seconds: 6) }
         results["divider"] = await phase("divider") { await self.dragDivider(tv, in: window) }
@@ -369,11 +369,9 @@ final class Bench: NSObject {
             guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
                                    wheel1: delta, wheel2: 0, wheel3: 0) else { return }
             cg.location = location
-            // Addressed to the window, so AppKit reads the location in it (else the screen point
-            // is taken as a window point, and the events land elsewhere).
-            cg.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(window.windowNumber))
-            cg.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(window.windowNumber))
-            if let e = NSEvent(cgEvent: cg) { window.sendEvent(e) }
+            // Straight to the view under the pointer: an event made here has no window, and the
+            // window took its screen point for a window point, so it never reached the editor.
+            if let e = NSEvent(cgEvent: cg) { view.scrollWheel(with: e) }
         }
         r["moved_frames"] = moved                               // frames in which the view did scroll
         return r
