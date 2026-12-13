@@ -570,7 +570,7 @@ struct WindowTitlebarControls: View {
         Button { store.compile() } label: {
             // Same size typesetting or not, so nothing beside it shifts.
             ZStack {
-                TitlebarSymbol(name: "play.fill", scale: TitlebarHover.filledScale).opacity(store.isCompiling ? 0 : 1)
+                TitlebarSymbol(name: "play.fill").opacity(store.isCompiling ? 0 : 1)
                 if store.isCompiling { ProgressView().controlSize(.small).scaleEffect(0.6) }
             }
         }
