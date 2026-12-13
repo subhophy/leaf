@@ -58,8 +58,10 @@ struct ContentView: View {
                 .navigationSplitViewColumnWidth(min: 180, ideal: 240, max: 480)
         } detail: {
             // Both panes always exist; the layout only hides one (see `SplitPane`), so switching
-            // keeps the caret, scroll and undo in the editor and the page and zoom in the PDF.
-            SplitPane(showLeft: layout.showsEditor, showRight: layout.showsPDF, sidebar: sidebar != .detailOnly) {
+            // keeps the caret, scroll and undo in the editor and the page and zoom in the PDF. As
+            // the panes change, the page zooms with its pane, as in Preview; the text rewraps once.
+            SplitPane(showLeft: layout.showsEditor, showRight: layout.showsPDF, sidebar: sidebar != .detailOnly,
+                      live: [false, true]) {
                 EditorView(text: store.text, revision: store.textRevision, document: store.selection,
                            onEdit: store.edited,
                            jumpToLine: $store.jumpToLine,
