@@ -78,26 +78,15 @@ private struct TitlebarFloats: ViewModifier {
     }
 }
 
-/// The pill under what leads the title bar while the first pane's controls float
-/// (`titlebarFloats`): the sidebar button (`TitlebarBacking.Mark`), the title, which the system
-/// draws, and the controls after it (`TitlebarPlacement.afterTitle`), all on one pill, as a group
-/// of controls is. It is the same pill as theirs (`TitlebarGlass`), lying under everything on the
-/// bar. (The window buttons need none: the content fades out under them, see
-/// `NSScrollView.fadeUnderTitlebar`.)
+/// The pill under what leads the title bar while its controls float over pages
+/// (`titlebarFloats`): the title, which the system draws, and the controls after it
+/// (`TitlebarPlacement.afterTitle`), on one pill, as a group of controls is. It is the same pill
+/// as theirs (`TitlebarGlass`), lying under everything on the bar. (The window buttons need none:
+/// the content fades out under them, see `NSScrollView.fadeUnderTitlebar`.)
 struct TitlebarBacking: NSViewRepresentable {
     func makeNSView(context: Context) -> Anchor { Anchor() }
     func updateNSView(_ v: Anchor, context: Context) {
         v.float(context.environment.titlebarFloating)
-    }
-
-    /// Marks a title bar control that leads the bar, for the pill to take in.
-    struct Mark: NSViewRepresentable {
-        func makeNSView(context: Context) -> MarkView { MarkView() }
-        func updateNSView(_ v: MarkView, context: Context) {}
-    }
-
-    final class MarkView: NSView {
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 
     final class Anchor: NSView {
@@ -137,7 +126,7 @@ struct TitlebarBacking: NSViewRepresentable {
             guard let w = window, let bar = w.standardWindowButton(.closeButton)?.superview else { return }
             func local(_ v: NSView) -> NSRect { bar.convert(v.bounds, from: v) }
             let icon = (TitlebarHover.size.width - TitlebarHover.glyph.width) / 2
-            var ink = bar.descendants(MarkView.self).map { local($0).insetBy(dx: icon, dy: 0) }
+            var ink: [NSRect] = []
             if let t = TitleMenu.titleField(in: w) {
                 var r = local(t)
                 r.size.width = min(t.attributedStringValue.size().width, r.width)
@@ -169,12 +158,6 @@ struct TitlebarBacking: NSViewRepresentable {
     }
 }
 
-private extension NSView {
-    /// Every view of type `T` in this view's tree.
-    func descendants<T: NSView>(_ type: T.Type) -> [T] {
-        subviews.flatMap { v in (v as? T).map { [$0] } ?? v.descendants(type) }
-    }
-}
 
 extension NSScrollView {
     /// Make room for the window's title bar: content still scrolls up under the bar, but at rest

@@ -79,17 +79,16 @@ struct ContentView: View {
                                AnyView(IssueCard(issue: issue, line: line, find: store.fixes,
                                                  showLog: { close(); store.showLog = true }, close: close))
                            },
-                           names: store.names,
-                           scroll: store.editorScroll)
+                           names: store.names)
                 .opacity(store.shownFile == nil ? 1 : 0)
                 .overlay { if let file = store.shownFile { FileView(url: file, revision: store.shownFileRevision, controls: store.filePDF) } }
                 // Run under the title bar, as macOS 26 windows do: the text scrolls beneath it (the
-                // scroll view makes room for it at the top, so nothing starts hidden), and the
-                // bar's controls float over it on glass meanwhile (`titlebarFloats`).
+                // scroll view makes room for it at the top, so nothing starts hidden) and fades
+                // out there, so the bar's controls stay plain over it (only pages get pills).
                 .ignoresSafeArea(.container, edges: .top)
                 .overlay(alignment: .top) {
                     if layout.showsEditor && !controlsOverPDF {
-                        windowControls(layout).titlebarFloats(over: [store.editorScroll])
+                        windowControls(layout)
                     }
                 }
                 .environmentObject(store)       // each pane is its own hosting view
@@ -105,10 +104,9 @@ struct ContentView: View {
             // The view switcher, centred over the panes it switches: it moves with the sidebar.
             .overlay(alignment: .top) {
                 if !focus {
-                    // It floats while either pane it is over is scrolled.
+                    // It floats while pages it is over are scrolled.
                     TitlebarHost(.centre) { LayoutSwitcher(look: settings.prefs) }
-                        .titlebarFloats(over: (layout.showsEditor ? [store.editorScroll] : [])
-                                              + (layout.showsPDF ? [store.panePDF.scroll] : []))
+                        .titlebarFloats(over: layout.showsPDF ? [store.panePDF.scroll] : [])
                         .frame(height: max(bar, 28))
                         .ignoresSafeArea(.container, edges: .top)
                 }
@@ -130,7 +128,7 @@ struct ContentView: View {
                     SyncBadge(onOpenSettings: { showSyncSettings = true }).environmentObject(store)
                 }
                 .background(TitlebarBacking())
-                .titlebarFloats(over: [titleScroll])
+                .titlebarFloats(over: titleScroll)
                 .frame(height: max(bar, 28))
                 .ignoresSafeArea(.container, edges: .top)
             }
@@ -139,7 +137,6 @@ struct ContentView: View {
         // The sidebar button: Leaf's own, plain like the other title bar controls (the system's
         // has Liquid Glass, and is taken off in `Sidebar`), and none in PDF Only or Focus Mode.
         .toolbar { TitlebarToolbar(columns: pdfOnly || focus ? nil : $columns) }
-        .titlebarFloats(over: [titleScroll])        // the sidebar button, over the first pane
         .background(TitlebarClear())
         .background(TitlebarHeight(height: $bar))
         .navigationTitle(pdfOnly ? (store.pdfURL?.lastPathComponent ?? store.root?.lastPathComponent ?? "PDF")
@@ -174,9 +171,9 @@ struct ContentView: View {
         .sheet(isPresented: $store.showConflicts) { ConflictSheet(sync: store.sync).environmentObject(store) }
     }
 
-    /// The pane under the title: the editor, or the PDF in PDF Only.
-    private var titleScroll: TitlebarScroll {
-        settings.prefs.layout == .pdf ? store.panePDF.scroll : store.editorScroll
+    /// The pages under the title, in PDF Only (over the editor the title stays plain).
+    private var titleScroll: [TitlebarScroll] {
+        settings.prefs.layout == .pdf ? [store.panePDF.scroll] : []
     }
 
     /// The window's title bar actions, at the end of the pane that ends the title bar.
@@ -209,9 +206,6 @@ struct TitlebarToolbar: ToolbarContent {
                     Button { withAnimation(PaneSlide.animation) { columns.wrappedValue = columns.wrappedValue == .detailOnly ? .all : .detailOnly } } label: {
                         TitlebarSymbol(name: "sidebar.left", scale: TitlebarHover.outlineScale)
                     }
-                    // On the title's pill while the content under it is scrolled (the system fades
-                    // the toolbar's ink in an inactive window).
-                    .background(TitlebarBacking.Mark())
                     .titlebarHelp(columns.wrappedValue == .detailOnly ? "Show Sidebar" : "Hide Sidebar")
                 } else {
                     Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
