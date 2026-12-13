@@ -1,7 +1,7 @@
 #!/bin/sh
 # Bench typing and scrolling at several commits, each built as its own app (bundle id
 # local.leaf.bench, so its settings never touch your Leaf's). Runs in the background (open -g).
-#   sh probe/bisect.sh OUTDIR "opaque clear" commit...
+#   [PROJS=lines-50k] sh probe/bisect.sh OUTDIR "opaque clear" commit...
 # Writes OUTDIR/<commit>-<project>-<background>.json and prints a summary line for each.
 set -u
 OUT=$1; BGS=$2; shift 2
@@ -29,7 +29,7 @@ for c in "$@"; do
         -c "Add :CFBundlePackageType string APPL" -c "Add :NSHighResolutionCapable bool true" \
         "$APP/Contents/Info.plist" > /dev/null
     codesign --force --sign - "$APP" > /dev/null 2>&1
-    for proj in lines-50k paper; do
+    for proj in ${PROJS:-lines-50k paper}; do
         for bg in $BGS; do
             RUN=/tmp/leaf-bisect-run
             rm -rf "$RUN"; cp -R "$STRESS/$proj" "$RUN"
