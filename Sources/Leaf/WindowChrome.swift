@@ -148,9 +148,14 @@ extension NSScrollView {
 
     /// Resting at the top, to within a point on screen (the clip view's units are the document's,
     /// scaled by any zoom).
-    var isAtTop: Bool {
+    var isAtTop: Bool { abs(scrolledFromTop) < 1 }
+
+    /// How far the content is scrolled up from its resting place at the top, in points on screen;
+    /// negative while it is pulled down past it (the elastic edge).
+    var scrolledFromTop: CGFloat {
         let pointsPerUnit = contentView.bounds.height > 0 ? contentView.frame.height / contentView.bounds.height : 1
-        return abs(contentView.bounds.origin.y - topRest.y) * pointsPerUnit < 1
+        let down = contentView.bounds.origin.y - topRest.y
+        return (contentView.isFlipped ? down : -down) * pointsPerUnit
     }
 
     /// Where the clip view settles at the very top, after the elastic edge lets go.

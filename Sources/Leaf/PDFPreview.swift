@@ -288,7 +288,7 @@ extension PDFDocument {
 final class PDFControls: ObservableObject {
     @Published private(set) var page = 0
     @Published private(set) var pageCount = 0
-    /// Pages are scrolled up under the title bar (the view is not resting at the top).
+    /// Pages are scrolled up under the title bar's controls.
     @Published private(set) var scrolled = false
     private let observers = Observers()
 
@@ -362,7 +362,12 @@ final class PDFControls: ObservableObject {
     }
 
     private func updateScrolled() {
-        let now = view.map { $0.underTitlebar && !($0.scrollView?.isAtTop ?? true) } ?? false
+        // The controls are centred in the bar (the top inset), so pages scrolled by less than the
+        // space below them, or pulled down past the top, are clear of them.
+        let now = view.map { v in
+            guard v.underTitlebar, let sv = v.scrollView else { return false }
+            return sv.scrolledFromTop >= max(1, (sv.contentInsets.top - TitlebarHover.size.height) / 2)
+        } ?? false
         if scrolled != now { scrolled = now }
     }
 }

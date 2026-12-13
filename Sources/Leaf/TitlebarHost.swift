@@ -563,6 +563,7 @@ struct TitlebarGlass: ViewModifier {
     func body(content: Content) -> some View {
         let active = state != .inactive
         content
+            .modifier(TitlebarInk.Fade(on: floating))
             .modifier(Glass(shown: floating && active))
             .background(.background.opacity(floating && !active ? 0.92 : 0), in: Capsule())
     }
@@ -608,12 +609,22 @@ struct TitlebarGroup<Content: View>: View {
 /// are, when the window is not the key window. The fade is an opacity, not a colour, because a
 /// menu's label (the sync status, the settings) is drawn by AppKit in the label colour whatever
 /// SwiftUI's foreground style.
+/// Floating controls fade on their pill, not with it (`TitlebarGlass`).
 struct TitlebarInk: ViewModifier {
-    @Environment(\.controlActiveState) private var state
-    @Environment(\.colorScheme) private var scheme
+    @Environment(\.titlebarFloating) private var floating
 
     func body(content: Content) -> some View {
-        content.foregroundStyle(.primary).opacity(state == .inactive ? Self.fade(scheme) : 1)
+        content.foregroundStyle(.primary).modifier(Fade(on: !floating))
+    }
+
+    struct Fade: ViewModifier {
+        var on: Bool
+        @Environment(\.controlActiveState) private var state
+        @Environment(\.colorScheme) private var scheme
+
+        func body(content: Content) -> some View {
+            content.opacity(on && state == .inactive ? TitlebarInk.fade(scheme) : 1)
+        }
     }
 
     /// The tertiary label colour's strength over the label colour's, in the scheme's appearance.
