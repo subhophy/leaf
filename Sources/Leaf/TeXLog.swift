@@ -41,8 +41,9 @@ struct CompileIssue: Identifiable, Hashable {
 /// it is about.
 enum TeXLog {
     /// Stops TeX wrapping its log at 79 characters, so each message, file name and `l.N` context
-    /// stays on one line, and widens the context TeX shows around an error.
-    static let environment = ["max_print_line": "100000", "error_line": "254", "half_error_line": "238"]
+    /// stays on one line, and widens the context TeX shows around an error. Every program of the
+    /// typeset reads it, and BibTeX stops at once unless lines are shorter than its 20,000-character buffer.
+    static let environment = ["max_print_line": "19999", "error_line": "254", "half_error_line": "238"]
 
     // MARK: TeX's log
 
