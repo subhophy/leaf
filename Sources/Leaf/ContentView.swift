@@ -124,12 +124,13 @@ struct ContentView: View {
         .overlay(alignment: .top) { TitlebarDragBand(height: bar) }
         .overlay(alignment: .top) {
             if titled {
-                // The title, the status and (with the sidebar hidden) the window buttons are over
-                // the first pane: they float on glass while it is scrolled (`TitlebarBacking`).
+                // The title and the status are over the first pane: they float on glass while it
+                // is scrolled (`TitlebarBacking`); so do the window buttons over pages (the text
+                // fades out under them).
                 TitlebarHost(.afterTitle) {
                     SyncBadge(onOpenSettings: { showSyncSettings = true }).environmentObject(store)
                 }
-                .background(TitlebarBacking(buttons: sidebar == .detailOnly))
+                .background(TitlebarBacking(buttons: pdfOnly))
                 .titlebarFloats(over: [titleScroll], light: pdfOnly)
                 .frame(height: max(bar, 28))
                 .ignoresSafeArea(.container, edges: .top)
@@ -141,7 +142,6 @@ struct ContentView: View {
         .toolbar { TitlebarToolbar(columns: pdfOnly || focus ? nil : $columns) }
         .titlebarFloats(over: [titleScroll])        // the sidebar button, over the first pane
         .background(TitlebarClear())
-        .modifier(SoftEdge())
         .background(TitlebarHeight(height: $bar))
         .navigationTitle(pdfOnly ? (store.pdfURL?.lastPathComponent ?? store.root?.lastPathComponent ?? "PDF")
                                  : ((store.shownFile ?? store.selection)?.lastPathComponent ?? store.root?.lastPathComponent ?? "Leaf"))
@@ -782,13 +782,3 @@ struct EmptyStateView: View {
     }
 }
 
-/// PROBE: asks for the soft scroll edge where the system draws one (`SystemEdge`).
-struct SoftEdge: ViewModifier {
-    func body(content: Content) -> some View {
-        if #available(macOS 26.0, *), SystemEdge.on {
-            content.scrollEdgeEffectStyle(.soft, for: .top)
-        } else {
-            content
-        }
-    }
-}

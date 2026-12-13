@@ -22,7 +22,7 @@ final class OverlayScrollView: NSScrollView {
     // The text scrolls up under the title bar, but at rest the first line sits below it.
     override func layout() {
         super.layout()
-        fitUnderTitlebar(self)
+        fitUnderTitlebar(self, fades: true)
     }
 
     override func viewDidMoveToWindow() {

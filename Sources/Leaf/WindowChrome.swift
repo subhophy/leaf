@@ -10,22 +10,11 @@ struct TitlebarClear: NSViewRepresentable {
     func updateNSView(_ v: NSView, context: Context) {
         DispatchQueue.main.async {
             guard let w = v.window else { return }
-            w.titlebarAppearsTransparent = !SystemEdge.on
+            w.titlebarAppearsTransparent = true
             w.styleMask.insert(.fullSizeContentView)
             w.titlebarSeparatorStyle = .none        // no line or shadow under the toolbar
         }
     }
-}
-
-/// PROBE (launch with -LeafSystemEdge YES): the title bar is the system's, opaque-styled, and
-/// the scroll views take the system's insets, so AppKit draws its own scroll edge under the bar.
-enum SystemEdge {
-    static let on = UserDefaults.standard.bool(forKey: "LeafSystemEdge")
-    /// PROBE (-LeafEdgeFade YES): Leaf's own soft edge, content fading out under the bar
-    /// (`NSScrollView.fadeUnderTitlebar`).
-    static let fade = UserDefaults.standard.bool(forKey: "LeafEdgeFade")
-    /// PROBE (-LeafNoPills YES): the controls never float on pills.
-    static let noPills = UserDefaults.standard.bool(forKey: "LeafNoPills")
 }
 
 /// Whether a scroll view's content is scrolled up under the title bar's controls (`scrolled`),
@@ -86,7 +75,7 @@ private struct TitlebarFloats: ViewModifier {
     }
 
     private func update() {
-        let now = !SystemEdge.noPills && scrolls.contains { $0.scrolled }
+        let now = scrolls.contains { $0.scrolled }
         if floating != now { withAnimation(TitlebarGlass.animation) { floating = now } }
     }
 }
@@ -102,7 +91,7 @@ struct TitlebarBacking: NSViewRepresentable {
 
     func makeNSView(context: Context) -> Anchor { Anchor() }
     func updateNSView(_ v: Anchor, context: Context) {
-        v.buttons = buttons && !SystemEdge.on && !SystemEdge.fade     // PROBE: the soft edge clears them
+        v.buttons = buttons
         v.float(context.environment.titlebarFloating, light: context.environment.titlebarFloatsLight)
     }
 
@@ -212,17 +201,12 @@ extension NSScrollView {
     /// so it holds for any window size, full screen, page size or zoom; call it on every layout.
     /// A view resting at the top stays at the top. (AppKit's automatic insets don't apply here:
     /// the panes run under a see-through title bar.) Without a title bar of its own (`titled`
-    /// false), the content rests at the area's top edge.
-    func fitUnderTitlebar(_ area: NSView, titled: Bool = true) {
+    /// false), the content rests at the area's top edge. Content that `fades` goes softly out
+    /// under the bar (`fadeUnderTitlebar`).
+    func fitUnderTitlebar(_ area: NSView, titled: Bool = true, fades: Bool = false) {
         guard let w = area.window else { return }
-        if SystemEdge.on {                       // the system's own insets and scroll edge
-            scrollerStyle = .overlay
-            automaticallyAdjustsContentInsets = titled
-            if !titled { contentInsets.top = 0 }
-            return
-        }
         let covered = titled ? max(0, area.convert(area.bounds, to: nil).maxY - w.contentLayoutRect.maxY) : 0
-        fadeUnderTitlebar(SystemEdge.fade ? covered : 0)
+        fadeUnderTitlebar(fades ? covered : 0)
         guard automaticallyAdjustsContentInsets || abs(contentInsets.top - covered) > 0.5 else { return }
         let wasAtTop = isAtTop
         automaticallyAdjustsContentInsets = false
