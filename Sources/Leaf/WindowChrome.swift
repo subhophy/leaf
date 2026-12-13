@@ -192,10 +192,10 @@ extension NSScrollView {
     }
 
     /// A soft scroll edge, as macOS 26 and iPadOS draw under their bars: content scrolled up
-    /// under the title bar (`bar` high) fades out towards the window's top edge, to the pane's
+    /// under the title bar (`bar` high) fades towards the window's top edge, to the pane's
     /// own background, whatever it is (opaque or see-through), so no band is drawn over it and
-    /// no edge shows. The fade starts a little above the bar's bottom and eases in and out
-    /// (smoothstep), and is gone by the controls' middle, so they stand on clear background.
+    /// no edge shows. The fade eases in and out (smoothstep) over the bar, down to `fadeFloor`
+    /// at the top, so the blurred content stays in view.
     /// It masks the scroll view's own layer, whose bounds stay put as the content scrolls.
     func fadeUnderTitlebar(_ bar: CGFloat) {
         wantsLayer = true
@@ -207,13 +207,11 @@ extension NSScrollView {
         mask.frame = layer.bounds
         mask.startPoint = CGPoint(x: 0.5, y: layer.isGeometryFlipped ? 0 : 1)     // the top
         mask.endPoint = CGPoint(x: 0.5, y: layer.isGeometryFlipped ? 1 : 0)
-        let clear = Self.fadeClear, steps = 24, f = Double(bar / bounds.height)
-        let ts = (0...steps).map { Double($0) / Double(steps) }
+        let floor = Self.fadeFloor, steps = 24, f = Double(bar / bounds.height)
+        let ts = (0...steps).map { Double($0) / Double(steps) }        // from the top
         mask.locations = (ts.map { $0 * f } + [1]).map { NSNumber(value: $0) }
-        mask.colors = (ts.map { t -> CGFloat in
-            let x = min(max((t - clear) / (1 - clear), 0), 1)
-            return x * x * (3 - 2 * x)
-        } + [1]).map { CGColor(gray: 0, alpha: $0) }
+        mask.colors = (ts.map { t -> CGFloat in floor + (1 - floor) * t * t * (3 - 2 * t) } + [1])
+            .map { CGColor(gray: 0, alpha: $0) }
         if layer.mask !== mask { layer.mask = mask }
         CATransaction.commit()
     }
@@ -236,8 +234,9 @@ extension NSScrollView {
         view.frame = NSRect(x: 0, y: isFlipped ? 0 : bounds.height - h, width: bounds.width, height: h)
     }
 
-    /// The part of the bar, from its top, under which the content is wholly faded out.
-    static let fadeClear = 0.5
+    /// How much of the content still shows at the window's top edge: it stays in view, blurred,
+    /// as under the system's own glass bars.
+    static let fadeFloor = 0.35
 
     /// Resting at the top, to within a point on screen (the clip view's units are the document's,
     /// scaled by any zoom).
