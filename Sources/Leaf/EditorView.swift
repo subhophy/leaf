@@ -63,6 +63,10 @@ final class LeafTextView: NSTextView {
     /// A TextKit 1 text view whose text container follows its width.
     init(size: NSSize) {
         let layout = NSLayoutManager()
+        // Lay out only what is asked for (what shows, where you jump), not the whole text before
+        // it: in a long file a new width, a jump to the end or a find highlight otherwise laid
+        // out every line first, for seconds. Heights below are estimates until shown.
+        layout.allowsNonContiguousLayout = true
         let container = NSTextContainer(size: NSSize(width: size.width, height: .greatestFiniteMagnitude))
         container.widthTracksTextView = true
         texStorage.addLayoutManager(layout)
@@ -148,6 +152,8 @@ final class LeafTextView: NSTextView {
         super.setFrameSize(newSize)
         fitMarginView()
         if let place {
+            holding = place
+            if !inLiveResize { DispatchQueue.main.async { [weak self] in self?.holding = nil } }
             restore(place)
             // The margin is drawn from the layout, which every line may have changed: redraw
             // all of it now, not only what AppKit finds newly exposed, so the numbers move with
@@ -165,14 +171,26 @@ final class LeafTextView: NSTextView {
     private var kept: (place: Place, y: CGFloat)?
     private var scrollY: CGFloat? { enclosingScrollView?.contentView.bounds.minY }
 
+    /// Whether the view is still where the last reflow left it. Within a point, not exactly:
+    /// AppKit rounds the clip's position when the width changes by a fraction (1675.0000000000005
+    /// becomes 1675), and that alone must not count as you having scrolled.
+    private var atKept: Bool {
+        guard let kept, let y = scrollY else { return false }
+        return abs(kept.y - y) < 1
+    }
+
+    /// Taken before AppKit starts the resize: starting one (a split view's collapse animation
+    /// does) lays out the text above, which can move the view before Leaf sees a reflow.
     override func viewWillStartLiveResize() {
+        if !atKept { kept = visiblePlace().map { ($0, scrollY ?? 0) } }
         super.viewWillStartLiveResize()
-        if kept?.y != scrollY { kept = visiblePlace().map { ($0, scrollY ?? 0) } }
+        if let kept { restore(kept.place) }
     }
 
     override func viewDidEndLiveResize() {
         super.viewDidEndLiveResize()
         if let kept { restore(kept.place) }
+        holding = nil
     }
 
     /// Where you are in the text: the character at the top of the visible area, and how far
@@ -181,8 +199,9 @@ final class LeafTextView: NSTextView {
 
     /// Where you are, to keep across a reflow: the place the last one kept, if you haven't moved
     /// since (see `kept`), else what is at the top now.
+    /// While the editor is hidden (PDF Only), the place it had when last shown.
     func place() -> Place? {
-        if let kept, inLiveResize || kept.y == scrollY { return kept.place }
+        if let kept, inLiveResize || atKept || isHiddenOrHasHiddenAncestor { return kept.place }
         return visiblePlace()
     }
 
@@ -197,19 +216,43 @@ final class LeafTextView: NSTextView {
     }
 
     func restore(_ p: Place) {
-        guard let scroll = enclosingScrollView, let lm = layoutManager else { return }
-        let n = nsString.length
-        guard n > 0 else { return }
-        let i = min(p.index, n - 1)
-        lm.ensureLayout(forCharacterRange: NSRange(location: 0, length: i + 1))
+        guard let scroll = enclosingScrollView, let y = scrollY(for: p) else { return }
+        let clip = scroll.contentView
+        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: y))
+        scroll.reflectScrolledClipView(clip)
+        kept = (p, clip.bounds.minY)
+    }
+
+    /// The scroll offset that shows `p` at the top of the visible area (below the title bar).
+    private func scrollY(for p: Place) -> CGFloat? {
+        guard let scroll = enclosingScrollView, let lm = layoutManager, nsString.length > 0 else { return nil }
+        let i = min(p.index, nsString.length - 1)
+        lm.ensureLayout(forCharacterRange: NSRange(location: i, length: 1))
         let line = lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: i), effectiveRange: nil)
         let clip = scroll.contentView
         let minY = -scroll.contentInsets.top
         let maxY = max(minY, frame.height - clip.bounds.height + scroll.contentInsets.bottom)
-        let y = line.minY + textContainerOrigin.y + min(max(p.offset, 0), line.height) - scroll.contentInsets.top
-        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: min(max(y, minY), maxY)))
-        scroll.reflectScrolledClipView(clip)
-        kept = (p, clip.bounds.minY)
+        let y = line.minY + textContainerOrigin.y + min(p.offset, line.height) - scroll.contentInsets.top
+        return min(max(y, minY), maxY)
+    }
+
+    /// Scrolls so that `point` is at the top of the visible area, below the title bar. NSView's
+    /// own puts it at the clip view's top, under the bar; laying out only what shows, AppKit
+    /// calls it to keep the text in place after a reflow, and the text rose by the bar's height.
+    override func scroll(_ point: NSPoint) {
+        super.scroll(NSPoint(x: point.x, y: point.y - (enclosingScrollView?.contentInsets.top ?? 0)))
+    }
+
+    /// The place a reflow keeps until the window has shown it (through a live resize, to its
+    /// end). Laying out only what shows, AppKit also moves the text after a new width, by its own
+    /// anchor, which leaves out the title bar's inset (measured: the text rose by exactly the inset
+    /// for the whole of a divider drag). Every scroll of the clip view is put to the document view
+    /// here first, so the place wins.
+    private var holding: Place?
+
+    override func adjustScroll(_ newVisible: NSRect) -> NSRect {
+        guard let p = holding, let y = scrollY(for: p) else { return super.adjustScroll(newVisible) }
+        return NSRect(x: newVisible.minX, y: y, width: newVisible.width, height: newVisible.height)
     }
 
     /// The text changed (from any source), `edited` being the new text's range and `delta` the
@@ -673,12 +716,12 @@ final class LeafTextView: NSTextView {
 
     /// Lay `r` out again after folds in it changed.
     private func relayout(_ r: NSRange) {
-        guard let lm = layoutManager, let tc = textContainer else { return }
+        guard let lm = layoutManager else { return }
         let n = nsString.length
         let start = min(r.location, n), range = NSRange(location: start, length: min(NSMaxRange(r), n) - start)
         lm.invalidateGlyphs(forCharacterRange: range, changeInLength: 0, actualCharacterRange: nil)
         lm.invalidateLayout(forCharacterRange: range, actualCharacterRange: nil)
-        lm.ensureLayout(for: tc)
+        lm.ensureLayout(forCharacterRange: range)
         sizeToFit()
         needsDisplay = true
         marginView.setNeedsDisplay(marginView.visibleRect)

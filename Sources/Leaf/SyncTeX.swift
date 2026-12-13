@@ -89,32 +89,24 @@ extension SyncTeX {
 
     struct EnvSpan { let name: String; let begin: Int; let end: Int }   // 1-based lines
 
-    /// All collecting environments in `text`, outermost first for equal starts.
+    /// All collecting environments in `text`, outermost first for equal starts: one pass of one
+    /// pattern over the text with its comments blanked, whatever its length.
     static func collectingSpans(in text: String) -> [EnvSpan] {
-        let lines = text.components(separatedBy: "\n")
-        let re = try! NSRegularExpression(pattern: #"\\(begin|end)\{([^}]+)\}"#)
+        let code = TeXChar.uncommented(text) as NSString
+        let index = LineIndex(code)
+        let re = try! NSRegularExpression(pattern: #"\\(begin|end)\{([^}\n]+)\}"#)
         var stack: [(String, Int)] = [], spans: [EnvSpan] = []
-        for (idx, raw) in lines.enumerated() {
-            var line = raw
-            if let r = line.range(of: #"(?<!\\)%.*$"#, options: .regularExpression) { line.removeSubrange(r) }
-            let ns = line as NSString
-            for m in re.matches(in: line, range: NSRange(location: 0, length: ns.length)) {
-                let kind = ns.substring(with: m.range(at: 1)), name = ns.substring(with: m.range(at: 2))
-                guard collectingEnvironments.contains(name) else { continue }
-                if kind == "begin" { stack.append((name, idx + 1)) }
-                else if let k = stack.lastIndex(where: { $0.0 == name }) {
-                    spans.append(EnvSpan(name: name, begin: stack[k].1, end: idx + 1))
-                    stack.removeSubrange(k...)
-                }
+        for m in re.matches(in: code as String, range: NSRange(location: 0, length: code.length)) {
+            let kind = code.substring(with: m.range(at: 1)), name = code.substring(with: m.range(at: 2))
+            guard collectingEnvironments.contains(name) else { continue }
+            let line = index.line(at: m.range.location)
+            if kind == "begin" { stack.append((name, line)) }
+            else if let k = stack.lastIndex(where: { $0.0 == name }) {
+                spans.append(EnvSpan(name: name, begin: stack[k].1, end: line))
+                stack.removeSubrange(k...)
             }
         }
         return spans.sorted { $0.begin < $1.begin || ($0.begin == $1.begin && $0.end > $1.end) }
-    }
-
-    /// Forward search: SyncTeX only knows the outermost collecting environment around `line`,
-    /// so ask about its `\end` line. Returns `line` itself outside such environments.
-    static func anchorLine(for line: Int, in text: String) -> Int {
-        collectingSpans(in: text).first { $0.begin <= line && line <= $0.end }?.end ?? line
     }
 
     /// Inverse search landed on `line`; if that is the `\end` of a collecting environment,
@@ -156,26 +148,39 @@ extension SyncTeX {
         } else if let s = try? String(contentsOf: plain, encoding: .utf8) {
             body = s
         } else { return [:] }
+        // A .synctex runs to millions of lines: read its bytes, not Characters.
         let wanted = file.standardizedFileURL.resolvingSymlinksInPath().path
+        let b = Array(body.utf8), n = b.count
         var tags = Set<Int>(), page = -1, out: [Int: ClosedRange<Int>] = [:]
-        for raw in body.split(separator: "\n", omittingEmptySubsequences: true) {
-            guard let c = raw.first else { continue }
-            if raw.hasPrefix("Input:") {
-                let parts = raw.dropFirst(6).split(separator: ":", maxSplits: 1)
-                if parts.count == 2, let tag = Int(parts[0]),
-                   URL(fileURLWithPath: String(parts[1])).standardizedFileURL.resolvingSymlinksInPath().path == wanted {
+        /// The number at `i` (digits only) and the index after it.
+        func number(at i: Int) -> (Int, Int)? {
+            var k = i, v = 0
+            while k < n, b[k] >= 48, b[k] <= 57 { v = v * 10 + Int(b[k] - 48); k += 1 }
+            return k > i ? (v, k) : nil
+        }
+        let records: Set<UInt8> = Set("[(hvxkg$".utf8), input = Array("Input:".utf8)
+        var i = 0
+        while i < n {
+            let start = i
+            while i < n, b[i] != 10 { i += 1 }
+            let end = i
+            i += 1
+            guard end > start else { continue }
+            let c = b[start]
+            if end - start > input.count, Array(b[start..<start + input.count]) == input {
+                // "Input:<tag>:<path>"
+                if let (tag, k) = number(at: start + input.count), k < end, b[k] == 58,
+                   URL(fileURLWithPath: String(decoding: b[(k + 1)..<end], as: UTF8.self))
+                       .standardizedFileURL.resolvingSymlinksInPath().path == wanted {
                     tags.insert(tag)
                 }
                 continue
             }
-            if c == "{", let n = Int(raw.dropFirst()) { page = n - 1; continue }
-            if c == "}" { page = -1; continue }
-            guard page >= 0, "[(hvxkg$".contains(c) else { continue }
+            if c == 123 { if let (p, _) = number(at: start + 1) { page = p - 1 }; continue }     // {
+            if c == 125 { page = -1; continue }                                               // }
             // "<type><tag>,<line>:…"
-            let rest = raw.dropFirst()
-            guard let comma = rest.firstIndex(of: ","), let tag = Int(rest[..<comma]), tags.contains(tag) else { continue }
-            let after = rest[rest.index(after: comma)...]
-            guard let line = Int(after.prefix { $0.isNumber }), line > 0 else { continue }
+            guard page >= 0, records.contains(c), let (tag, k) = number(at: start + 1), k < end, b[k] == 44,
+                  tags.contains(tag), let (line, _) = number(at: k + 1), line > 0 else { continue }
             if let r = out[page] { out[page] = min(r.lowerBound, line)...max(r.upperBound, line) }
             else { out[page] = line...line }
         }

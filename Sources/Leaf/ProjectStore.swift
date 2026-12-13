@@ -391,12 +391,13 @@ final class ProjectStore: ObservableObject {
     func select(_ url: URL) {
         guard url.isFolderOnDisk == false else { return }
         // Leaf's copy of the typeset PDF beside the main .tex is the PDF it already shows.
-        if url == pdfCopy { return showPDF() }
+        if let pdfCopy, Projects.key(url) == Projects.key(pdfCopy) { return showPDF() }
         guard Self.isTextFile(url) else { return show(url) }
         show(nil)
         // Selecting the open file again (the sidebar re-asserts its selection when it redraws)
         // must not reload it: that used to reset the caret and scroll position while you typed.
-        if url == selection { return }
+        // The same file however it is named (a symlinked folder, SyncTeX's resolved paths).
+        if let selection, Projects.key(url) == Projects.key(selection) { return }
         saveNow()
         selection = url
         let s = String(textFile: url) ?? ""
@@ -701,8 +702,13 @@ final class ProjectStore: ObservableObject {
         guard let pdf = pdfURL else { return flash("No PDF yet. Typeset (⌘B), then ⌘-click again.") }
         saveNow()
         let heights = PDFPageHeights(url: pdf)
-        let anchor = SyncTeX.anchorLine(for: line, in: text)
+        let text = self.text
         Task {
+            // SyncTeX credits a collecting environment (a display, a frame) whole, to its \end line:
+            // ask about that line. The environments are read off the main thread (the whole file).
+            let spans = await Task.detached(priority: .userInitiated) { SyncTeX.collectingSpans(in: text) }.value
+            let span = spans.last { $0.begin <= line && line <= $0.end }
+            let anchor = spans.first { $0.begin <= line && line <= $0.end }?.end ?? line
             guard let t = await SyncTeX.forward(file: file, line: anchor, pdf: pdf, root: root,
                                                 pageHeight: heights.height(of:)) else {
                 flash("No PDF location for line \(line). Typeset (⌘B) and try again."); return
@@ -718,7 +724,6 @@ final class ProjectStore: ObservableObject {
             // 2. A line that prints nothing: the nearest following (else preceding) line that does.
             if let p = pages.first, let model = await layoutPage(p, pdf: pdf, root: root, file: file) {
                 let shown = model.shownLines
-                let span = SyncTeX.collectingSpans(in: text).last { $0.begin <= line && line <= $0.end }
                 let hi = span?.end ?? line + 40, lo = span?.begin ?? line - 40
                 if let next = shown.filter({ $0 > line && $0 <= hi }).min() ?? shown.filter({ $0 < line && $0 >= lo }).max() {
                     pdfHighlight = SyncTeXTarget(pageIndex: p, rects: model.rects(for: next), pages: pages); return
@@ -746,7 +751,10 @@ final class ProjectStore: ObservableObject {
                 if let l = model.line(at: p, on: page) { jumpToLine = l; return }
             }
             // No alignment for this page: SyncTeX's own answer, or the start of the frame/display it names.
-            jumpToLine = SyncTeX.refinementRange(forResultLine: line, in: text)?.lowerBound ?? line
+            let text = self.text
+            jumpToLine = await Task.detached(priority: .userInitiated) {
+                SyncTeX.refinementRange(forResultLine: line, in: text)?.lowerBound ?? line
+            }.value
         }
     }
 
@@ -762,7 +770,7 @@ final class ProjectStore: ObservableObject {
     /// whole frames and displays, and back to the start of the first paragraph (SyncTeX credits a
     /// paragraph's text to the line where the paragraph ends, so the true lines can lie before).
     func layoutPage(_ pageIndex: Int, pdf: URL, root: URL, file: URL) async -> LayoutPage? {
-        let key = "\(pdfRevision)|\(file.path)|\(text.hashValue)"
+        let key = "\(pdfRevision)|\(Projects.key(file))|\(text.hashValue)"
         if key != layoutCacheKey { layoutCache = [:]; layoutCacheKey = key }
         if let m = layoutCache[pageIndex] { return m }
         let text = self.text
@@ -773,9 +781,11 @@ final class ProjectStore: ObservableObject {
         guard !real.isEmpty else { return nil }
         // Every line SyncTeX records on this page, from the .synctex file itself (once per PDF);
         // else, if that can't be read, what `synctex edit` says for a sample of the page's glyphs.
-        if pageRangesKey != key {
+        // They depend on the PDF and the file only, not on edits since.
+        let rangesKey = "\(pdfRevision)|\(Projects.key(file))"
+        if pageRangesKey != rangesKey {
             pageRanges = await SyncTeX.pageLineRanges(pdf: pdf, file: file, root: root)
-            pageRangesKey = key
+            pageRangesKey = rangesKey
         }
         var found: [Int] = pageRanges[pageIndex].map { [$0.lowerBound, $0.upperBound] } ?? []
         if found.isEmpty {
@@ -799,15 +809,15 @@ final class ProjectStore: ObservableObject {
             }
         }
         guard var lo = found.min(), var hi = found.max() else { return nil }
-        for s in SyncTeX.collectingSpans(in: text) {
-            if (s.begin <= lo && lo <= s.end) { lo = min(lo, s.begin) }
-            if (s.begin <= hi && hi <= s.end) { hi = max(hi, s.end) }
-        }
-        lo = SyncTeX.paragraphStart(of: lo, in: text)
-        let range = lo...hi
+        // Off the main thread: these read the whole file.
         let model = await Task.detached(priority: .userInitiated) { () -> LayoutPage? in
+            for s in SyncTeX.collectingSpans(in: text) {
+                if (s.begin <= lo && lo <= s.end) { lo = min(lo, s.begin) }
+                if (s.begin <= hi && hi <= s.end) { hi = max(hi, s.end) }
+            }
+            lo = SyncTeX.paragraphStart(of: lo, in: text)
             guard let d = PDFDocument(url: pdf), let pg = d.page(at: pageIndex) else { return nil }
-            return LayoutPage.build(page: pg, pageIndex: pageIndex, text: text, range: range)
+            return LayoutPage.build(page: pg, pageIndex: pageIndex, text: text, range: lo...hi)
         }.value
         if key == layoutCacheKey, let model { layoutCache[pageIndex] = model }
         return model

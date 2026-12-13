@@ -98,14 +98,16 @@ enum Compiler {
     /// in full that lies in the project becomes relative to it; a runaway argument with no open
     /// file ran to the end of the main one.
     private static func locate(_ issues: [CompileIssue], root: URL, main: String) -> [CompileIssue] {
-        var texts: [String: String] = [:]
+        var lines: [String: [String]] = [:]   // each file read and split once, however many issues it has
         return issues.map { issue in
             var issue = issue
             if issue.file.hasPrefix("/"), let rel = URL(fileURLWithPath: issue.file).path(inside: root) { issue.file = rel }
             if issue.file.isEmpty, issue.runaway != nil { issue.file = main }
             guard issue.isInProject else { return issue }
-            if texts[issue.file] == nil { texts[issue.file] = String(textFile: root.appendingPathComponent(issue.file)) }
-            return texts[issue.file].map { TeXLog.locate(issue, in: $0) } ?? issue
+            if lines[issue.file] == nil {
+                lines[issue.file] = String(textFile: root.appendingPathComponent(issue.file))?.components(separatedBy: "\n")
+            }
+            return lines[issue.file].map { TeXLog.locate(issue, lines: $0) } ?? issue
         }
     }
 }
