@@ -17,9 +17,10 @@ struct TitlebarClear: NSViewRepresentable {
 }
 
 /// The editor's scroll edge effect under the title bar, in the soft style of macOS 26 windows:
-/// text scrolled up under the bar is blurred and sinks into the pane's colour, so the traffic
-/// lights, title and controls stand clear over it, with no band and no edge. The blur and the
-/// colour hold past the title and controls, then ease out to nothing at the bar's bottom, and
+/// text scrolled up under the bar stays in view, blurred, under a light veil of the pane's
+/// colour, so the traffic lights, title and controls stand clear over it, with no band and no
+/// edge. The blur holds past the title and controls, then eases out to nothing at the bar's
+/// bottom, as the veil does over the whole bar, and
 /// nothing at rest below the bar is touched (the text rests below it, see
 /// `NSScrollView.fitUnderTitlebar`). Only the window's own content is blurred, never what is
 /// behind the window, and the colour is never more solid than the pane's own. With Reduce
@@ -36,7 +37,7 @@ struct TitlebarEdge: ViewModifier {
             .overlay(alignment: .top) {
                 if bar > 0 {
                     TitlebarScrim(colour: look.palette.background, dark: look.palette.isDark, seeThrough: look.isClear,
-                                  cover: reduceTransparency ? 1 : 0.8 * look.paneOpacity,
+                                  cover: reduceTransparency ? 1 : 0.3 * look.paneOpacity,
                                   blurred: !reduceTransparency)
                         .frame(height: bar)
                         .allowsHitTesting(false)
@@ -48,9 +49,9 @@ struct TitlebarEdge: ViewModifier {
 }
 
 /// The layer under the title bar's controls: the content behind it, blurred by the system's
-/// material (within the window), under a wash of the pane's colour. The blur stays at full
-/// strength and the wash at `cover` down past the title and controls (`hold`), then both ease
-/// out to nothing at the bar's bottom, so there is no line where the effect ends.
+/// material (within the window), under a light wash of the pane's colour. The blur stays at full
+/// strength down past the title and controls (`hold`), then eases out to nothing at the bar's
+/// bottom; the wash eases out from `cover` over the whole bar. No line shows where either ends.
 struct TitlebarScrim: NSViewRepresentable {
     var colour: NSColor
     var dark: Bool
@@ -112,12 +113,15 @@ struct TitlebarScrim: NSViewRepresentable {
             let start = Self.hold
             let steps = 8
             let ys = (0...steps).map { start + (1 - start) * Double($0) / Double(steps) }
-            let strength = [1] + ys.map { 1 - Self.ease(($0 - start) / (1 - start)) }
             blurFade.locations = ([0] + ys).map { NSNumber(value: $0) }
-            blurFade.colors = strength.map { CGColor(gray: 0, alpha: $0) }
-            // The wash: `cover` to the same point, eased out the same way (whole without blur).
-            wash.locations = blurFade.locations
-            wash.colors = strength.map { colour.withAlphaComponent(blurred ? cover * $0 : 1).cgColor }
+            blurFade.colors = ([1] + ys.map { 1 - Self.ease(($0 - start) / (1 - start)) })
+                .map { CGColor(gray: 0, alpha: $0) }
+            // The wash: a light veil of the pane's colour, `cover` at the top edge and eased out
+            // over the whole bar, so the blurred content stays in view under the controls
+            // (whole without blur).
+            let all = (0...steps).map { Double($0) / Double(steps) }
+            wash.locations = all.map { NSNumber(value: $0) }
+            wash.colors = all.map { colour.withAlphaComponent(blurred ? cover * (1 - Self.ease($0)) : 1).cgColor }
         }
 
         /// The part of the bar, from its top, over which the effect is whole.
