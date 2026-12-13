@@ -63,6 +63,10 @@ final class LeafTextView: NSTextView {
     /// A TextKit 1 text view whose text container follows its width.
     init(size: NSSize) {
         let layout = NSLayoutManager()
+        // Lay out only what is asked for (what shows, where you jump), not the whole text before
+        // it: in a long file a new width, a jump to the end or a find highlight otherwise laid
+        // out every line first, for seconds. Heights below are estimates until shown.
+        layout.allowsNonContiguousLayout = true
         let container = NSTextContainer(size: NSSize(width: size.width, height: .greatestFiniteMagnitude))
         container.widthTracksTextView = true
         texStorage.addLayoutManager(layout)
@@ -201,7 +205,7 @@ final class LeafTextView: NSTextView {
         let n = nsString.length
         guard n > 0 else { return }
         let i = min(p.index, n - 1)
-        lm.ensureLayout(forCharacterRange: NSRange(location: 0, length: i + 1))
+        lm.ensureLayout(forCharacterRange: NSRange(location: i, length: 1))
         let line = lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: i), effectiveRange: nil)
         let clip = scroll.contentView
         let minY = -scroll.contentInsets.top
@@ -673,12 +677,12 @@ final class LeafTextView: NSTextView {
 
     /// Lay `r` out again after folds in it changed.
     private func relayout(_ r: NSRange) {
-        guard let lm = layoutManager, let tc = textContainer else { return }
+        guard let lm = layoutManager else { return }
         let n = nsString.length
         let start = min(r.location, n), range = NSRange(location: start, length: min(NSMaxRange(r), n) - start)
         lm.invalidateGlyphs(forCharacterRange: range, changeInLength: 0, actualCharacterRange: nil)
         lm.invalidateLayout(forCharacterRange: range, actualCharacterRange: nil)
-        lm.ensureLayout(for: tc)
+        lm.ensureLayout(forCharacterRange: range)
         sizeToFit()
         needsDisplay = true
         marginView.setNeedsDisplay(marginView.visibleRect)
