@@ -496,9 +496,10 @@ protocol TitlebarLayer: NSView {
 /// (The window moves from its whole bar, `TitlebarDragBand`.)
 ///
 /// While its pane's content is scrolled under a bar that has no edge of its own (the PDF's), the
-/// row floats: it stands on a pill of glass, which comes up from the plain bar as the content
-/// leaves its resting place and settles back into it when the content returns (`floating`, from
-/// the environment's `titlebarFloating`). Glass adapts to what is under it, light or dark.
+/// row floats (`floating`, from the environment's `titlebarFloating`): every control stands on
+/// Liquid Glass (`TitlebarGlass`), and controls closer than `merge` flow together into one pill.
+/// The glass comes up out of the plain bar as the content leaves its resting place and settles
+/// back into it when the content returns. Glass adapts to what is under it, light or dark.
 struct TitlebarStrip<Content: View>: View {
     /// Space between two groups of controls.
     static var spacing: CGFloat { 10 }
@@ -506,15 +507,18 @@ struct TitlebarStrip<Content: View>: View {
     let height: CGFloat
     @ViewBuilder let content: Content
     @Environment(\.titlebarFloating) private var floating
+    // PROBE (removed before merge): -titlebarPills groups|row
+    static var merge: CGFloat { UserDefaults.standard.string(forKey: "titlebarPills") == "groups" ? 12 : 40 }
 
     var body: some View {
         TitlebarHost {
-            HStack(spacing: Self.spacing) { content }
-                .padding(.horizontal, 6)
-                .padding(.vertical, 3)
-                .background { TitlebarPill(shown: floating) }
-                .padding(.leading, 2)
-                .padding(.trailing, 4)
+            TitlebarGlassRow(merge: Self.merge) {
+                HStack(spacing: Self.spacing) { content }
+            }
+            .environment(\.titlebarFloating, floating)       // the host has an environment of its own
+            .animation(.spring(duration: 0.35, bounce: 0), value: floating)
+            .padding(.leading, 8)
+            .padding(.trailing, 10)
         }
             .frame(maxWidth: .infinity)
             .frame(height: max(height, 28))
@@ -522,18 +526,33 @@ struct TitlebarStrip<Content: View>: View {
     }
 }
 
-/// The glass under a floating row of title bar controls: it rises out of the bar (fading in from a
-/// slightly smaller pill) and sinks back into it, on a critically damped spring, so it never
-/// overshoots and a reversal mid-way carries on from where it is.
-private struct TitlebarPill: View {
-    var shown: Bool
+/// A row of title bar controls whose glass (`TitlebarGlass`) flows together where controls are
+/// closer than `merge`.
+private struct TitlebarGlassRow<Content: View>: View {
+    var merge: CGFloat
+    @ViewBuilder var content: Content
 
     var body: some View {
-        Color.clear
-            .floatingGlass(in: Capsule())
-            .scaleEffect(shown ? 1 : 0.94)
-            .opacity(shown ? 1 : 0)
-            .animation(.spring(duration: 0.35, bounce: 0), value: shown)
+        if #available(macOS 26.0, *) {
+            GlassEffectContainer(spacing: merge) { content }
+        } else {
+            content
+        }
+    }
+}
+
+/// A title bar control's glass while its row floats (see `TitlebarStrip`), none otherwise. The
+/// glass changes between the two by the system's own animation (from `.identity`, no effect),
+/// on a critically damped spring, so it never overshoots and a reversal carries on smoothly.
+struct TitlebarGlass: ViewModifier {
+    @Environment(\.titlebarFloating) private var floating
+
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content.glassEffect(floating ? .regular : .identity, in: Capsule())
+        } else {
+            content.background(.regularMaterial.opacity(floating ? 1 : 0), in: Capsule())
+        }
     }
 }
 
@@ -641,6 +660,7 @@ struct TitlebarHover: ViewModifier {
         content
             .frame(minWidth: Self.size.width, minHeight: Self.size.height)
             .contentShape(Capsule())
+            .modifier(TitlebarGlass())
             .background(GeometryReader { g in
                 let cell = g.frame(in: .named(TitlebarCells.space))
                 let lit = isEnabled && pointer.location.map { cell.contains($0) } == true

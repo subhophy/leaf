@@ -706,6 +706,9 @@ private struct PageField: View {
             Text("of \(pdf.pageCount)")
         }
         .font(.body.monospacedDigit())
+        .padding(.horizontal, 6)
+        .frame(minHeight: TitlebarHover.size.height)
+        .modifier(TitlebarGlass())
         .onAppear { text = "\(pdf.page)" }
         .onChange(of: pdf.page) { _, p in if !editing { text = "\(p)" } }
         .onChange(of: editing) { _, on in if !on { text = "\(pdf.page)" } }
