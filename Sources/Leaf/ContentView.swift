@@ -78,7 +78,9 @@ struct ContentView: View {
                            issueCard: { issue, line, close in
                                AnyView(IssueCard(issue: issue, line: line, find: store.fixes, close: close))
                            },
-                           names: store.names)
+                           names: store.names,
+                           root: store.root,
+                           mainFile: store.mainFile)
                 .opacity(store.shownFile == nil ? 1 : 0)
                 .overlay { if let file = store.shownFile { FileView(url: file, revision: store.shownFileRevision, controls: store.filePDF) } }
                 // Run under the title bar, as macOS 26 windows do: the text scrolls beneath it (the

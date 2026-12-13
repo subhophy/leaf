@@ -39,6 +39,9 @@ struct ProjectNames: Sendable {
     /// The LaTeX of the project's own sources as written (comments blanked), which inline
     /// suggestions learn from (see `Predictor`).
     private(set) var writing: [String] = []
+    /// The commands the project's sources define, with their bodies (completion offers them for
+    /// their expansions too).
+    private(set) var macros: [String: Promote.Definition] = [:]
 
     func contains(_ name: String, _ kind: Kind) -> Bool { names[kind]?[name] != nil }
     func all(_ kind: Kind) -> [String: About] { names[kind] ?? [:] }
@@ -54,6 +57,7 @@ struct ProjectNames: Sendable {
         for (kind, counts) in other.uses { uses[kind, default: [:]].merge(counts, uniquingKeysWith: +) }
         files += other.files
         writing += other.writing
+        macros.merge(other.macros) { mine, _ in mine }
     }
 
     // MARK: Fixing a misspelt name
@@ -172,6 +176,7 @@ struct ProjectNames: Sendable {
         let ns = text as NSString, all = NSRange(location: 0, length: ns.length)
         let origin = file
         for name in Self.captures(Self.commandDefinition, in: text) { add(name, .command, About(text: origin)) }
+        for d in Promote.definitions(in: Promote.Source(file: file, text: text)) where macros[d.name] == nil { macros[d.name] = d }
         for name in Self.captures(Self.environmentDefinition, in: text) { add(name, .environment, About(text: origin)) }
         // \usepackage{a,b} and \documentclass{c}: the packages and class the project loads itself.
         for m in Self.loads.matches(in: text, range: all) {

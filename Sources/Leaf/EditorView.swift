@@ -783,6 +783,24 @@ final class LeafTextView: NSTextView {
         setSelectedRange(NSRange(location: 0, length: 0))
     }
 
+    /// Edit ▸ Promote to Macro (⌃⌘M): make the selection a command (see `PromoteCard`); nil
+    /// where the file isn't a LaTeX source.
+    var onPromote: (() -> Void)?
+    @objc func promoteToMacro(_ sender: Any?) {
+        guard selectedRange().length > 0, let onPromote else { return NSSound.beep() }
+        onPromote()
+    }
+
+    /// The standard menu, with Promote to Macro first when there is a selection in a LaTeX source.
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = super.menu(for: event)
+        if let menu, onPromote != nil, selectedRange().length > 0 {
+            menu.insertItem(.separator(), at: 0)
+            menu.insertItem(NSMenuItem(title: "Promote to Macro…", action: #selector(promoteToMacro(_:)), keyEquivalent: ""), at: 0)
+        }
+        return menu
+    }
+
     /// Edit ▸ Toggle Comment (⌘/): comment out the lines the selection touches (the caret's line
     /// if nothing is selected), or uncomment them if every non-blank one is already a comment.
     /// As in Xcode and VS Code, "% " goes in at the block's smallest indentation, so indentation
@@ -950,6 +968,9 @@ struct EditorView: NSViewRepresentable {
     var issueCard: (CompileIssue, IssueLine?, @escaping () -> Void) -> AnyView
     /// The names completion offers.
     var names: NameIndex?
+    /// The project and its main file, for Promote to Macro.
+    var root: URL?
+    var mainFile: URL?
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -1067,6 +1088,7 @@ struct EditorView: NSViewRepresentable {
             tv.issueMarks = IssueMark.marks(for: issues, in: tv.nsString)
         }
         tv.onIssueClick = { [weak tv, weak c] mark in if let tv { c?.show(mark, in: tv) } }
+        tv.onPromote = Promote.isSource(document?.path ?? "") ? { [weak tv, weak c] in if let tv { c?.promote(in: tv) } } : nil
         if let issue = shownIssue {
             if let mark = tv.issueMarks.first(where: { $0.issue.id == issue.id }) {
                 c.go(to: mark, in: tv)
@@ -1182,6 +1204,33 @@ struct EditorView: NSViewRepresentable {
             host.sizingOptions = .preferredContentSize
             popover.contentViewController = host
             popover.show(relativeTo: tv.anchor(for: mark), of: tv, preferredEdge: .maxY)
+            card = popover
+        }
+
+        /// The Promote to Macro card, under the selection.
+        @MainActor func promote(in tv: LeafTextView) {
+            guard let root = parent.root, let file = parent.document?.path(inside: root), let names = parent.names else {
+                return NSSound.beep()
+            }
+            card?.close()
+            let selection = tv.selectedRange()
+            let model = MacroPromotion(root: root, main: parent.mainFile?.path(inside: root),
+                                       open: Promote.Source(file: file, text: tv.string), selection: selection, names: names.names)
+            let popover = NSPopover()
+            popover.behavior = .transient
+            let host = NSHostingController(rootView: PromoteCard(model: model, commit: { [weak tv, weak popover] in
+                popover?.performClose(nil)
+                guard let tv else { return }
+                tv.breakUndoCoalescing()
+                let placed = model.commit(current: tv.string, undo: tv.undoManager) { edits in
+                    edits.allSatisfy { tv.replace($0.0, with: $0.1, actionName: "Promote to Macro") }
+                }
+                if let placed { tv.setSelectedRange(placed) } else { NSSound.beep() }
+            }, close: { [weak popover] in popover?.performClose(nil) }))
+            host.sizingOptions = .preferredContentSize
+            popover.contentViewController = host
+            let anchor = tv.rowRects(selection).last?.rect ?? .zero
+            popover.show(relativeTo: anchor, of: tv, preferredEdge: .maxY)
             card = popover
         }
 
