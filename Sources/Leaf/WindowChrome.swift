@@ -207,6 +207,7 @@ extension NSScrollView {
     func fadeUnderTitlebar(_ bar: CGFloat) {
         wantsLayer = true
         guard let layer else { return }
+        blurUnderTitlebar(bar)
         guard bar > 0, bounds.height > bar else { layer.mask = nil; return }
         let mask = layer.mask as? CAGradientLayer ?? CAGradientLayer()
         CATransaction.begin()
@@ -223,6 +224,17 @@ extension NSScrollView {
         } + [1]).map { CGColor(gray: 0, alpha: $0) }
         if layer.mask !== mask { layer.mask = mask }
         CATransaction.commit()
+    }
+
+    /// The soft edge's blur (`SoftEdgeBlur`), over the content at the top, `bar` high and a
+    /// little more, and under the scroll view's fade (it is inside the scroll view).
+    private func blurUnderTitlebar(_ bar: CGFloat) {
+        let blur = subviews.lazy.compactMap { $0 as? SoftEdgeBlur }.first
+        guard SoftEdgeBlur.on, bar > 0 else { blur?.removeFromSuperview(); return }
+        let view = blur ?? SoftEdgeBlur()
+        if blur == nil { addSubview(view, positioned: .above, relativeTo: contentView) }
+        let h = min(bounds.height, (bar * SoftEdgeBlur.reach).rounded())
+        view.frame = NSRect(x: 0, y: isFlipped ? 0 : bounds.height - h, width: bounds.width, height: h)
     }
 
     /// The part of the bar, from its top, under which the content is wholly faded out.
@@ -386,92 +398,71 @@ extension View {
     }
 }
 
-/// PROBE (launch with -LeafVariableBlur YES): the soft scroll edge's blur, as Apple's own apps
-/// draw it: the content under the bar blurs progressively towards the window's top edge, with
-/// no edge where it starts. AppKit has no public variable blur, so this uses Core Animation's
-/// private backdrop layer and `variableBlur` filter; without them it draws nothing (the text's
-/// fade, `NSScrollView.fadeUnderTitlebar`, is the fallback).
-struct TitlebarBlur: NSViewRepresentable {
+/// The soft scroll edge's blur (`NSScrollView.fadeUnderTitlebar`), as Apple's own bars draw
+/// it: what scrolls under it blurs more and more towards the window's top edge, with no edge
+/// where it starts. It lies inside the scroll view, over the content and under the scroll
+/// view's fade, so the content is blurred first and then faded: a page never bleeds up into
+/// the bar. AppKit has no public variable blur, so this is Core Animation's backdrop layer with
+/// its `variableBlur` filter (private); where they are missing it draws nothing and the fade
+/// alone remains. PROBE: on only with -LeafVariableBlur YES.
+final class SoftEdgeBlur: NSView {
     static let on = UserDefaults.standard.bool(forKey: "LeafVariableBlur")
     /// The blur's radius at the window's top edge, in points.
-    var radius: CGFloat = 12
+    static let radius: CGFloat = 12
+    /// How far below the bar the blur eases out, as a part of the bar's height.
+    static let reach: CGFloat = 1.3
 
-    func makeNSView(context: Context) -> Backdrop { Backdrop(radius: radius) }
-    func updateNSView(_ v: Backdrop, context: Context) {}
+    private let backdrop = SoftEdgeBlur.makeBackdrop()
 
-    final class Backdrop: NSView {
-        private let backdrop: CALayer?
-
-        init(radius: CGFloat) {
-            backdrop = Self.makeBackdrop(radius: radius)
-            super.init(frame: .zero)
-            wantsLayer = true
-            if let backdrop { layer?.addSublayer(backdrop) }
-        }
-
-        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-        override func layout() {
-            super.layout()
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            backdrop?.frame = bounds
-            CATransaction.commit()
-        }
-
-        override func viewDidChangeBackingProperties() {
-            super.viewDidChangeBackingProperties()
-            backdrop?.contentsScale = window?.backingScaleFactor ?? 2
-        }
-
-        /// A backdrop layer (it filters what lies under it in the window) with a variable blur:
-        /// whole at the top, easing out to nothing at the bottom (smoothstep).
-        private static func makeBackdrop(radius: CGFloat) -> CALayer? {
-            guard let Backdrop = NSClassFromString("CABackdropLayer") as? CALayer.Type,
-                  let Filter = NSClassFromString("CAFilter") as? NSObject.Type else { return nil }
-            let make = NSSelectorFromString("filterWithType:")
-            guard Filter.responds(to: make),
-                  let filter = Filter.perform(make, with: "variableBlur")?.takeUnretainedValue() as? NSObject,
-                  let mask = gradient() else { return nil }
-            filter.setValue(radius, forKey: "inputRadius")
-            filter.setValue(mask, forKey: "inputMaskImage")
-            filter.setValue(true, forKey: "inputNormalizeEdges")
-            let layer = Backdrop.init()
-            layer.filters = [filter]
-            return layer
-        }
-
-        /// The blur's strength from top (row 0) to bottom, as a mask image's alpha.
-        private static func gradient() -> CGImage? {
-            let h = 64
-            var px = [UInt8](repeating: 0, count: h)
-            for y in 0..<h {
-                let t = 1 - Double(y) / Double(h - 1)
-                px[y] = UInt8((255 * t * t * (3 - 2 * t)).rounded())
-            }
-            guard let provider = CGDataProvider(data: Data(px) as CFData) else { return nil }
-            return CGImage(width: 1, height: h, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: 1,
-                           space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.alphaOnly.rawValue),
-                           provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
-        }
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        if let backdrop { layer?.addSublayer(backdrop) }
     }
-}
 
-/// The soft scroll edge's blur over a pane that runs under the title bar (`TitlebarBlur`), a
-/// little deeper than the bar, so it eases out below the controls.
-struct TitlebarSoftEdge: ViewModifier {
-    var on = true
-    @State private var bar: CGFloat = 0
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    func body(content: Content) -> some View {
-        content
-            .overlay(alignment: .top) {
-                if on && TitlebarBlur.on && bar > 0 {
-                    TitlebarBlur().frame(height: bar * 1.3).ignoresSafeArea().allowsHitTesting(false)
-                }
-            }
-            .background(TitlebarHeight(height: $bar))
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        backdrop?.frame = bounds
+        CATransaction.commit()
+    }
+
+    /// A backdrop layer (it filters what lies under it in the window) with a variable blur.
+    private static func makeBackdrop() -> CALayer? {
+        guard on, let Backdrop = NSClassFromString("CABackdropLayer") as? CALayer.Type,
+              let Filter = NSClassFromString("CAFilter") as? NSObject.Type else { return nil }
+        let make = NSSelectorFromString("filterWithType:")
+        guard Filter.responds(to: make),
+              let filter = Filter.perform(make, with: "variableBlur")?.takeUnretainedValue() as? NSObject,
+              let mask = strength() else { return nil }
+        filter.setValue(radius, forKey: "inputRadius")
+        filter.setValue(mask, forKey: "inputMaskImage")
+        filter.setValue(true, forKey: "inputNormalizeEdges")
+        let layer = Backdrop.init()
+        layer.filters = [filter]
+        return layer
+    }
+
+    /// The blur's strength from the top (row 0) to the bottom, in an image's alpha: whole at
+    /// the top, easing out to nothing (smoothstep). (Core Graphics makes no alpha-only image in
+    /// a grey colour space, so this is RGBA.)
+    private static func strength() -> CGImage? {
+        let h = 64
+        var px = [UInt8](repeating: 0, count: 4 * h)
+        for y in 0..<h {
+            let t = 1 - Double(y) / Double(h - 1)
+            let a = UInt8((255 * t * t * (3 - 2 * t)).rounded())
+            for c in 0..<4 { px[4 * y + c] = a }                 // premultiplied: grey = alpha
+        }
+        guard let provider = CGDataProvider(data: Data(px) as CFData) else { return nil }
+        return CGImage(width: 1, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 4,
+                       space: CGColorSpaceCreateDeviceRGB(),
+                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                       provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
     }
 }

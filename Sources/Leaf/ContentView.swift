@@ -87,7 +87,6 @@ struct ContentView: View {
                 // scroll view makes room for it at the top, so nothing starts hidden), and the
                 // bar's controls float over it on glass meanwhile (`titlebarFloats`).
                 .ignoresSafeArea(.container, edges: .top)
-                .modifier(TitlebarSoftEdge())
                 .overlay(alignment: .top) {
                     if layout.showsEditor && !controlsOverPDF {
                         windowControls(layout).titlebarFloats(over: [store.editorScroll])
@@ -498,7 +497,6 @@ struct PDFPane<Titlebar: View>: View {
                 if store.pdfURL == nil { Text("Press ⌘B to typeset").foregroundStyle(.tertiary) }
             }
             .ignoresSafeArea(.container, edges: .top)
-            .modifier(TitlebarSoftEdge(on: !focus))
             .overlay(alignment: .top) {
                 if !focus { titlebar.titlebarFloats(over: [controls.scroll]) }
             }
