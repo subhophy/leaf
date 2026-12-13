@@ -565,7 +565,7 @@ struct TitlebarGlass: ViewModifier {
         content
             .modifier(TitlebarInk.Fade(on: floating))
             .modifier(Glass(shown: floating && active))
-            .background(.background.opacity(floating && !active ? 0.92 : 0), in: Capsule())
+            .background(.background.opacity(floating && !active ? 1 : 0), in: Capsule())
     }
 
     private struct Glass: ViewModifier {
