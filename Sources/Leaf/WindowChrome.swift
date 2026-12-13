@@ -260,7 +260,7 @@ extension NSScrollView {
     }
 
     /// The part of the bar, from its top, under which the content is wholly faded out.
-    static let fadeClear = 0.35
+    static let fadeClear = 0.5
 
     /// Resting at the top, to within a point on screen (the clip view's units are the document's,
     /// scaled by any zoom).
