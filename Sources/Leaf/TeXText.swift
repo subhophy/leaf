@@ -80,11 +80,23 @@ struct LineIndex {
         return lo + 1
     }
 
+    /// Where the line of the character at `offset` starts.
+    func start(ofLineAt offset: Int) -> Int { starts[line(at: offset) - 1] }
+
     /// Line `n`'s characters, without its line break; nil if there is no such line.
     func range(ofLine n: Int) -> NSRange? {
         guard n >= 1, n <= starts.count else { return nil }
         let end = n < starts.count ? starts[n] - 1 : length
         return NSRange(location: starts[n - 1], length: end - starts[n - 1])
+    }
+}
+
+extension NSRange {
+    /// The part of this range inside `other` (an empty range: itself, if it lies in `other`); nil if none.
+    func clipped(to other: NSRange) -> NSRange? {
+        if length == 0 { return NSLocationInRange(location, other) ? self : nil }
+        let r = NSIntersectionRange(self, other)
+        return r.length > 0 ? r : nil
     }
 }
 

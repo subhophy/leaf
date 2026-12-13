@@ -376,6 +376,9 @@ final class LeafTextView: NSTextView {
     }
 
     /// The area `chars` takes on each row it covers, with that row's baseline, in this view.
+    /// Asking for rows lays out the text down to them: drawing asks only for the part of a range
+    /// on the rows it draws (`NSRange.clipped(to: shownCharacters(in:))`), so that a redraw costs
+    /// what is shown, never what the file holds.
     func rowRects(_ chars: NSRange) -> [(rect: NSRect, baseline: CGFloat)] {
         guard let lm = layoutManager, let tc = textContainer else { return [] }
         let o = textContainerOrigin
@@ -389,13 +392,15 @@ final class LeafTextView: NSTextView {
         return out
     }
 
-    /// The environments with a guide on the rows `rect` covers, with their top and bottom.
+    /// The environments with a guide on the rows `rect` covers, with the top and bottom of their
+    /// part on those rows.
     private func shownBlocks(in rect: NSRect) -> [(block: Block, top: CGFloat, bottom: CGFloat)] {
         guard let shown = shownCharacters(in: rect) else { return [] }
-        return structureBlocks()
-            .filter { $0.depth < Self.barLevels && !folds.hides($0.range.location)
-                && (NSIntersectionRange($0.range, shown).length > 0 || NSLocationInRange(shown.location, $0.range)) }
-            .map { ($0, row(of: $0.range.location).minY, row(of: NSMaxRange($0.range) - 1).maxY) }
+        return structureBlocks().compactMap { b in
+            guard b.depth < Self.barLevels, !folds.hides(b.range.location), let part = b.range.clipped(to: shown),
+                  part.length > 0 else { return nil }
+            return (b, row(of: part.location).minY, row(of: NSMaxRange(part) - 1).maxY)
+        }
     }
 
     /// Behind the text: a placeholder after each fold's first line, and the rules above sections.
@@ -455,7 +460,7 @@ final class LeafTextView: NSTextView {
         let starts = lines().starts, n = nsString.length
         let nf = numberFont(font)
         let attrs: [NSAttributedString.Key: Any] = [.font: nf, .foregroundColor: color]
-        let flagged = issueLines()
+        let flagged = issueLines(in: chars)
         var baseline = font.ascender
         // From the first line that starts at or before the drawn text.
         for i in (lines().line(at: chars.location) - 1)..<starts.count {
@@ -474,7 +479,7 @@ final class LeafTextView: NSTextView {
             let label = String(i + 1) as NSString
             let size = label.size(withAttributes: attrs)
             var a = attrs
-            if let severity = flagged[s], severity != .layout { a[.foregroundColor] = severity.color }   // see `issueLines`
+            if let severity = flagged[s]?.issue.severity, severity != .layout { a[.foregroundColor] = severity.color }   // see `issueLines`
             label.draw(at: NSPoint(x: textLeft - font.pointSize - barsWidth - size.width, y: frag.minY + baseline - nf.ascender),
                        withAttributes: a)
         }

@@ -210,13 +210,11 @@ extension LeafTextView {
 
     /// The boxes around a delimiter's characters, one per row it covers, among the rows `area`
     /// shows: as wide as its glyphs and as tall as the font (not the row, which may hold space
-    /// above a paragraph). A partner far off screen has none: its rows may not be laid out yet,
-    /// and laying out a long file down to them took a second.
+    /// above a paragraph). Only rows among those shown are measured (see `rowRects`).
     private func matchBoxes(_ chars: NSRange, in area: NSRect) -> [NSRect] {
         guard let font, NSMaxRange(chars) <= nsString.length, !folds.hides(chars.location),
-              let shown = shownCharacters(in: area),
-              NSIntersectionRange(chars, shown).length > 0 || NSLocationInRange(chars.location, shown) else { return [] }
-        return rowRects(chars).map {
+              let shown = shownCharacters(in: area), let part = chars.clipped(to: shown) else { return [] }
+        return rowRects(part).map {
             NSRect(x: $0.rect.minX - 1, y: ($0.baseline - font.ascender).rounded(.down) - 1,
                    width: $0.rect.width + 2, height: (font.ascender - font.descender).rounded(.up) + 2)
         }
