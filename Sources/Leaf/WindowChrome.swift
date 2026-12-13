@@ -37,7 +37,7 @@ struct TitlebarEdge: ViewModifier {
             .overlay(alignment: .top) {
                 if underBar && bar > 0 {
                     TitlebarScrim(colour: look.palette.background, dark: look.palette.isDark,
-                                  cover: reduceTransparency ? 1 : TitlebarScrim.probeCover,
+                                  cover: reduceTransparency ? 1 : TitlebarScrim.probeCover * look.paneOpacity,
                                   blurred: !reduceTransparency)
                         .frame(height: bar)
                         .allowsHitTesting(false)
@@ -55,8 +55,8 @@ struct TitlebarEdge: ViewModifier {
 /// are eased, so there is no line where the effect ends, over text or over a white page.
 struct TitlebarScrim: NSViewRepresentable {
     // PROBE (removed before merge): -titlebarEdgeCover x -titlebarEdgeFade y
-    static var probeCover: Double { UserDefaults.standard.object(forKey: "titlebarEdgeCover") == nil ? 0.6 : UserDefaults.standard.double(forKey: "titlebarEdgeCover") }
-    static var probeFade: Double { UserDefaults.standard.object(forKey: "titlebarEdgeFade") == nil ? 0.5 : UserDefaults.standard.double(forKey: "titlebarEdgeFade") }
+    static var probeCover: Double { UserDefaults.standard.object(forKey: "titlebarEdgeCover") == nil ? 0.8 : UserDefaults.standard.double(forKey: "titlebarEdgeCover") }
+    static var probeFade: Double { UserDefaults.standard.object(forKey: "titlebarEdgeFade") == nil ? 0.7 : UserDefaults.standard.double(forKey: "titlebarEdgeFade") }
 
     var colour: NSColor
     var dark: Bool
@@ -117,10 +117,10 @@ struct TitlebarScrim: NSViewRepresentable {
             blurFade.locations = ([0] + ys).map { NSNumber(value: $0) }
             blurFade.colors = ([1] + ys.map { 1 - Self.ease(($0 - start) / (1 - start)) })
                 .map { CGColor(gray: 0, alpha: $0) }
-            // The wash: `cover` at the top, eased out to nothing at the bottom (whole without blur).
-            let all = (0...steps).map { Double($0) / Double(steps) }
-            wash.locations = all.map { NSNumber(value: $0) }
-            wash.colors = all.map { colour.withAlphaComponent(blurred ? cover * (1 - Self.ease($0)) : 1).cgColor }
+            // The wash: `cover` down to the same point, eased out the same way (whole without blur).
+            wash.locations = blurFade.locations
+            wash.colors = ([1] + ys.map { 1 - Self.ease(($0 - start) / (1 - start)) })
+                .map { colour.withAlphaComponent(blurred ? cover * $0 : 1).cgColor }
         }
 
         /// Smoothstep: starts and ends with zero slope, so neither end of a fade shows an edge.
