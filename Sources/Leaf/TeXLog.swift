@@ -225,14 +225,13 @@ enum TeXLog {
 
     // MARK: Pinning issues to characters
 
-    /// Each issue's `span` and `token`, from its file's text: the term the message quotes or names
+    /// Each issue's `span` and `token`, from its file's lines: the term the message quotes or names
     /// (`\item`, “sec:intro”), where the line has it; else, for an error, the token TeX had just
     /// read (with its arguments) when it stopped; else the whole line.
     /// An issue with no line but a runaway argument is placed where the command it names is
-    /// followed by the argument's start, if `text` has that.
-    static func locate(_ issue: CompileIssue, in text: String) -> CompileIssue {
+    /// followed by the argument's start, if `lines` (its file's, split at newlines) have that.
+    static func locate(_ issue: CompileIssue, lines: [String]) -> CompileIssue {
         var issue = issue
-        let lines = text.components(separatedBy: "\n")
         if issue.line == 0, let runaway = issue.runaway, let command = terms(in: issue.message).first(where: { $0.hasPrefix("\\") }) {
             let start = runaway.prefix { !$0.isWhitespace && $0 != "\\" }
             if let at = lines.firstIndex(where: { $0.contains(command + start) }) {
