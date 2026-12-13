@@ -93,7 +93,7 @@ final class LeafPDFView: PDFView {
     // MARK: Reading position
 
     // When the pages are laid out again (the view resized, which in fit-to-width mode rescales
-    // them, or a new zoom), the point of the page at the top of the visible area stays there, as
+    // them, or fitted to the width again), the point of the page at the top of the visible area stays there, as
     // in Preview. (PDFKit's own anchoring doesn't count the title-bar inset, so a page drifted a
     // little with each rescale.) A reader at the top stays at the top: the point there lies in
     // the margin above the first page, which scales with the zoom. Either way the place is held

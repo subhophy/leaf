@@ -456,9 +456,12 @@ final class PaneView: NSView {
         let ends: (left: CGFloat, right: CGFloat) = showing != nil
             ? (shared(full), room - shared(full))
             : (goal[0] ? full : l.frame.width, goal[1] ? full : r.frame.width)
-        // A pane that comes or goes sits against the divider; one that stays, against its outer edge.
+        // A pane that comes or goes sits against the divider; one that stays, against its outer
+        // edge. In a swap the sidebar comes or goes at the left: the pane sits against its right
+        // edge, so it holds still on screen while the sidebar covers or uncovers it.
         let comes = [showing == .left || hiding == .left, showing == .right || hiding == .right]
-        l.pinned = live[0] && !comes[0] ? nil : (ends.left, comes[0])
+        let swap = showing == nil && hiding == nil
+        l.pinned = live[0] && !comes[0] ? nil : (ends.left, comes[0] || swap)
         r.pinned = live[1] && !comes[1] ? nil : (ends.right, !comes[1])
     }
 
