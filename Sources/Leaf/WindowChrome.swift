@@ -21,6 +21,8 @@ struct TitlebarClear: NSViewRepresentable {
 /// the scroll views take the system's insets, so AppKit draws its own scroll edge under the bar.
 enum SystemEdge {
     static let on = UserDefaults.standard.bool(forKey: "LeafSystemEdge")
+    /// PROBE (-LeafNoPills YES): the controls never float on pills.
+    static let noPills = UserDefaults.standard.bool(forKey: "LeafNoPills")
 }
 
 /// Whether a scroll view's content is scrolled up under the title bar's controls (`scrolled`),
@@ -81,7 +83,7 @@ private struct TitlebarFloats: ViewModifier {
     }
 
     private func update() {
-        let now = scrolls.contains { $0.scrolled }
+        let now = !SystemEdge.noPills && scrolls.contains { $0.scrolled }
         if floating != now { withAnimation(TitlebarGlass.animation) { floating = now } }
     }
 }
