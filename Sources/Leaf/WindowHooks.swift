@@ -138,28 +138,16 @@ enum TitleMenu {
 
     static func menu(for doc: URL, project: URL?) -> NSMenu {
         let m = NSMenu()
-        m.addItem(ActionItem("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([doc]) })
-        m.addItem(ActionItem("Copy Path") {
+        m.addItem(MenuAction("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([doc]) })
+        m.addItem(MenuAction("Copy Path") {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(doc.path, forType: .string)
         })
         if let project {
             m.addItem(.separator())
-            m.addItem(ActionItem("Open Project Folder") { NSWorkspace.shared.open(project) })
+            m.addItem(MenuAction("Open Project Folder") { NSWorkspace.shared.open(project) })
         }
         return m
-    }
-
-    /// A menu item that runs a closure.
-    final class ActionItem: NSMenuItem {
-        private let handler: () -> Void
-        init(_ title: String, _ handler: @escaping () -> Void) {
-            self.handler = handler
-            super.init(title: title, action: #selector(run), keyEquivalent: "")
-            target = self
-        }
-        required init(coder: NSCoder) { fatalError("not used") }
-        @objc private func run() { handler() }
     }
 }
 

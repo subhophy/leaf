@@ -697,7 +697,8 @@ final class ProjectStore: ObservableObject {
     /// alignment (`LayoutAlign`). A line that prints nothing itself (`\begin{itemize}`, `\pause`)
     /// shows the next line that does.
     func forwardSearch(line: Int) {
-        guard let root, let file = selection, let pdf = pdfURL else { return }
+        guard let root, let file = selection else { return }
+        guard let pdf = pdfURL else { return flash("No PDF yet. Typeset (⌘B), then ⌘-click again.") }
         saveNow()
         let heights = PDFPageHeights(url: pdf)
         let anchor = SyncTeX.anchorLine(for: line, in: text)

@@ -152,8 +152,10 @@ final class LookPrefs: ObservableObject {
         get { choice(EditorDefaults.font) ?? .ibmPlexMono }
         set { set(newValue.rawValue, EditorDefaults.font) }
     }
+    /// The text size before any is chosen.
+    static let standardFontSize: Double = 14
     var fontSize: Double {
-        get { number(EditorDefaults.fontSize) ?? 14 }
+        get { number(EditorDefaults.fontSize) ?? Self.standardFontSize }
         set { set(min(max(newValue, 10), 24), EditorDefaults.fontSize) }
     }
     /// How close the editor's text comes to its left and right edges, in points. Lines always

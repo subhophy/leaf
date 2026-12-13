@@ -704,6 +704,13 @@ final class LeafTextView: NSTextView {
         if let place { restore(place) }
     }
 
+    /// New text, with the caret at its start, where a file opens (setting `string` alone leaves
+    /// the caret at the end, where typing would land out of sight).
+    func load(_ text: String) {
+        string = text
+        setSelectedRange(NSRange(location: 0, length: 0))
+    }
+
     /// Edit ▸ Toggle Comment (⌘/): comment out the lines the selection touches (the caret's line
     /// if nothing is selected), or uncomment them if every non-blank one is already a comment.
     /// As in Xcode and VS Code, "% " goes in at the block's smallest indentation, so indentation
@@ -906,7 +913,7 @@ struct EditorView: NSViewRepresentable {
         tv.layoutManager?.delegate = tv.folds
         scroll.documentView = tv
         tv.textStorage?.delegate = context.coordinator
-        tv.string = text
+        tv.load(text)
         context.coordinator.revision = revision
         context.coordinator.document = document
         context.coordinator.applyAppearance(to: tv, scroll: scroll)
@@ -943,7 +950,7 @@ struct EditorView: NSViewRepresentable {
             let sameFile = document == c.document
             let place = sameFile ? tv.place() : nil
             let caret = tv.selectedRange()
-            tv.string = text
+            tv.load(text)
             c.revision = revision
             c.document = document
             tv.undoManager?.removeAllActions()

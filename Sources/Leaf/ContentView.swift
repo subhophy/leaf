@@ -58,8 +58,10 @@ struct ContentView: View {
                 .navigationSplitViewColumnWidth(min: 180, ideal: 240, max: 480)
         } detail: {
             // Both panes always exist; the layout only hides one (see `SplitPane`), so switching
-            // keeps the caret, scroll and undo in the editor and the page and zoom in the PDF.
-            SplitPane(showLeft: layout.showsEditor, showRight: layout.showsPDF) {
+            // keeps the caret, scroll and undo in the editor and the page and zoom in the PDF. As
+            // the panes change, the page zooms with its pane, as in Preview; the text rewraps once.
+            SplitPane(showLeft: layout.showsEditor, showRight: layout.showsPDF, sidebar: sidebar != .detailOnly,
+                      live: [false, true]) {
                 EditorView(text: store.text, revision: store.textRevision, document: store.selection,
                            onEdit: store.edited,
                            jumpToLine: $store.jumpToLine,
@@ -94,19 +96,10 @@ struct ContentView: View {
                         onCommandClick: { store.inverseSearch(pageIndex: $0, x: $1, y: $2) }) {
                     if layout.showsPDF { windowControls(layout) }
                 }
-                    .overlay(alignment: .bottom) {
-                        if let msg = store.statusMessage {
-                            Text(msg).font(.callout)
-                                .padding(.horizontal, 12).padding(.vertical, 6)
-                                .floatingGlass(in: Capsule())
-                                .padding(12)
-                                .transition(.opacity)
-                        }
-                    }
-                    .animation(.easeInOut(duration: 0.2), value: store.statusMessage)
                     .environmentObject(store)
             }
             .ignoresSafeArea(.container, edges: .top)
+            .modifier(StatusNotice(store: store))
             // The view switcher, centred over the panes it switches: it moves with the sidebar.
             .overlay(alignment: .top) {
                 if !focus {
@@ -147,7 +140,7 @@ struct ContentView: View {
         // one, say): unanimated, AppKit widens the window by the sidebar instead of narrowing the
         // panes. What the split view itself changes (a drag) is the window's own choice.
         .onChange(of: sidebar) { _, s in
-            if shownColumns != s { withAnimation { shownColumns = s } }
+            if shownColumns != s { withAnimation(PaneSlide.animation) { shownColumns = s } }
         }
         .onChange(of: shownColumns) { _, s in if !pdfOnly { columns = s } }
         // Separate Windows: the PDF gets its own window, opened now and closed with the layout.
@@ -193,14 +186,19 @@ struct TitlebarToolbar: ToolbarContent {
 
     private var item: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
-            if let columns {
-                Button { withAnimation { columns.wrappedValue = columns.wrappedValue == .detailOnly ? .all : .detailOnly } } label: {
-                    TitlebarSymbol(name: "sidebar.left", scale: TitlebarHover.outlineScale)
+            // The button comes back at once, in place: not carried along by the animation of the
+            // change that brings it (PDF Only to another view, with the sidebar sliding in).
+            Group {
+                if let columns {
+                    Button { withAnimation(PaneSlide.animation) { columns.wrappedValue = columns.wrappedValue == .detailOnly ? .all : .detailOnly } } label: {
+                        TitlebarSymbol(name: "sidebar.left", scale: TitlebarHover.outlineScale)
+                    }
+                    .titlebarHelp(columns.wrappedValue == .detailOnly ? "Show Sidebar" : "Hide Sidebar")
+                } else {
+                    Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
                 }
-                .help(columns.wrappedValue == .detailOnly ? "Show Sidebar" : "Hide Sidebar")
-            } else {
-                Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
             }
+            .transaction { $0.animation = nil }
         }
     }
 }
@@ -306,8 +304,7 @@ struct LayoutSwitcher: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(help)
-        .accessibilityLabel(help)
+        .titlebarHelp(help)
     }
 
     /// What a click on `page` does, with the shortcut for the view it leads to.
@@ -317,80 +314,98 @@ struct LayoutSwitcher: View {
     }
 }
 
-/// The view switcher's book: two pages sharing a spine, each filled when shown, outlined when
-/// not; `torn`, two pages with jagged edges where the spine was. One sheet of it is a title bar
-/// icon's size, outlined (`TitlebarHover.outlineScale`).
+/// The view switcher's book, lying open: two pages whose top edges dip to the spine and whose
+/// bottom edges hang down to it, each filled when shown, outlined when not; `torn`, the two pages
+/// apart with jagged edges where the spine was. One page is a title bar icon's size, outlined
+/// (`TitlebarHover.outlineScale`).
 struct BookGlyph: View {
     var left: Bool
     var right: Bool
     var torn = false
+    @Environment(\.displayScale) private var scale
 
-    private static let height = (TitlebarHover.glyph.height * TitlebarHover.outlineScale * 2).rounded() / 2
-    private static let width = (height * 1.6).rounded()
-    private static let stroke = 1.3 * height / 15
-    private static let radius: CGFloat = 3.5
-    /// Space between a page's fill and the outline or the spine.
-    private static let inset = stroke + 1.2
-    /// How deep a torn edge's teeth are (few and deep, to read as torn on a 1x screen too), and
-    /// the gap between the torn pages.
-    private static let tooth = 2.2 * height / 15, gap = 3.2 * height / 15
+    /// The book's measures, on the display's pixels: its edges, the spine and the fills' insets
+    /// fall on whole pixels, so at 1x both pages come out alike and the fills clear the spine.
+    private struct Metrics {
+        let page: CGFloat, height: CGFloat, stroke: CGFloat, inset: CGFloat, tooth: CGFloat, gap: CGFloat
+        /// A torn page: the two of them and the gap between take the book's width.
+        let tornPage: CGFloat
+        var width: CGFloat { 2 * page - stroke }
 
-    /// The shapes are a mask for one fill, so the spine and the outline don't stack where they
-    /// meet (drawn each in the translucent label colour, they would be brighter there).
+        init(scale: CGFloat) {
+            func snap(_ v: CGFloat) -> CGFloat { max((v * scale).rounded(), 1) / scale }
+            let h = TitlebarHover.glyph.height * TitlebarHover.outlineScale
+            height = snap(h)
+            stroke = snap(1.3 * h / 15)
+            // Two pages overlap by one stroke at the spine, the book 1.6 times as wide as tall.
+            page = snap((1.6 * h + stroke) / 2)
+            inset = snap(stroke + 1)
+            tooth = snap(2.2 * h / 15)
+            gap = snap(2.6 * h / 15)
+            tornPage = ((2 * page - stroke - gap) * scale / 2).rounded(.down) / scale
+        }
+    }
+
+    /// The shapes are a mask for one fill, so the two pages' outlines don't stack at the spine
+    /// (drawn each in the translucent label colour, they would be brighter there).
     var body: some View {
+        let m = Metrics(scale: scale)
         Rectangle()
-            .mask { if torn { tornShapes } else { shapes } }
-            .frame(width: Self.width, height: Self.height)
+            .mask {
+                HStack(spacing: torn ? m.gap : -m.stroke) {
+                    page(left, m).scaleEffect(x: -1)
+                    page(right, m)
+                }
+            }
+            .frame(width: m.width, height: m.height)
             .accessibilityHidden(true)
     }
 
-    private var shapes: some View {
-        HStack(spacing: 0) {
-            fill(left)
-            Rectangle().frame(width: 1)
-            fill(right)
-        }
-        .padding(.horizontal, Self.stroke)
-        .overlay { RoundedRectangle(cornerRadius: Self.radius, style: .continuous).strokeBorder(lineWidth: Self.stroke) }
-    }
-
-    private var tornShapes: some View {
-        HStack(spacing: Self.gap) {
-            tornPage(left)
-            tornPage(right).scaleEffect(x: -1)
-        }
-    }
-
-    /// A page torn along its trailing edge: its outline, and its fill clear of the teeth.
-    private func tornPage(_ shown: Bool) -> some View {
-        TornPage(radius: Self.radius, tooth: Self.tooth)
-            .stroke(style: StrokeStyle(lineWidth: Self.stroke, lineJoin: .round))
-            .padding(Self.stroke / 2)
-            .background(fill(shown).padding(.trailing, Self.tooth).padding(.leading, Self.stroke))
-    }
-
-    private func fill(_ shown: Bool) -> some View {
-        RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-            .padding(Self.inset - Self.stroke / 2)
-            .opacity(shown ? 1 : 0)
+    /// A right-hand page (the left one is its mirror image): its outline, and its fill.
+    private func page(_ shown: Bool, _ m: Metrics) -> some View {
+        OpenPage(tooth: torn ? m.tooth : 0)
+            .stroke(style: StrokeStyle(lineWidth: m.stroke, lineJoin: .round))
+            .padding(m.stroke / 2)
+            .background {
+                OpenPage()
+                    .padding(m.inset)
+                    // A pixel more at the spine, where the other page's outline meets this one's.
+                    .padding(.leading, (torn ? m.tooth : 0) + 1 / scale)
+                    .opacity(shown ? 1 : 0)
+            }
+            .frame(width: torn ? m.tornPage : m.page, height: m.height)
     }
 }
 
-/// A page with rounded leading corners and a torn trailing edge, `tooth` deep.
-private struct TornPage: Shape {
-    var radius: CGFloat
-    var tooth: CGFloat
+/// A right-hand page of an open book, its spine at the leading edge: the top edge rises from the
+/// spine (`dip` of the height below the top) to the outer corner, the bottom edge from the outer
+/// corner (`hang` above the bottom) down to the spine, both as a quarter sine, steep at the spine
+/// and level at the outer edge. With a `tooth` depth, the spine edge is torn.
+private struct OpenPage: Shape {
+    var tooth: CGFloat = 0
+    var dip: CGFloat = 0.2
+    var hang: CGFloat = 0.16
     var teeth = 3
 
     func path(in r: CGRect) -> Path {
-        Path { p in
-            p.move(to: CGPoint(x: r.maxX, y: r.minY))
-            p.addArc(tangent1End: CGPoint(x: r.minX, y: r.minY), tangent2End: CGPoint(x: r.minX, y: r.maxY), radius: radius)
-            p.addArc(tangent1End: CGPoint(x: r.minX, y: r.maxY), tangent2End: CGPoint(x: r.maxX, y: r.maxY), radius: radius)
-            p.addLine(to: CGPoint(x: r.maxX, y: r.maxY))
-            for i in 1..<(2 * teeth) {
-                p.addLine(to: CGPoint(x: i % 2 == 1 ? r.maxX - tooth : r.maxX,
-                                      y: r.maxY - CGFloat(i) * r.height / CGFloat(2 * teeth)))
+        let w = r.width, d = dip * r.height, h = hang * r.height
+        // A quarter sine from 0 to 1 as one cubic: slope π/2 at the start, level at the end.
+        let k: CGFloat = .pi / 6
+        return Path { p in
+            p.move(to: CGPoint(x: r.minX, y: r.minY + d))
+            p.addCurve(to: CGPoint(x: r.maxX, y: r.minY),
+                       control1: CGPoint(x: r.minX + w / 3, y: r.minY + d * (1 - k)),
+                       control2: CGPoint(x: r.minX + 2 * w / 3, y: r.minY))
+            p.addLine(to: CGPoint(x: r.maxX, y: r.maxY - h))
+            p.addCurve(to: CGPoint(x: r.minX, y: r.maxY),
+                       control1: CGPoint(x: r.minX + 2 * w / 3, y: r.maxY - h),
+                       control2: CGPoint(x: r.minX + w / 3, y: r.maxY - h * k))
+            if tooth > 0 {
+                let top = r.minY + d, span = r.maxY - top
+                for i in 1..<(2 * teeth) {
+                    p.addLine(to: CGPoint(x: r.minX + (i % 2 == 1 ? tooth : 0),
+                                          y: r.maxY - CGFloat(i) * span / CGFloat(2 * teeth)))
+                }
             }
             p.closeSubpath()
         }
@@ -422,6 +437,26 @@ struct PDFPane<Titlebar: View>: View {
             .ignoresSafeArea(.container, edges: .top)
             .modifier(TitlebarEdge(underBar: !focus))
             .overlay(alignment: .top) { if !focus { titlebar } }
+    }
+}
+
+/// A short notice from the project (`ProjectStore.statusMessage`) at the bottom of the window,
+/// over whichever panes it shows: every window of the project shows it, so it is seen in any view.
+struct StatusNotice: ViewModifier {
+    @ObservedObject var store: ProjectStore
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: .bottom) {
+                if let msg = store.statusMessage {
+                    Text(msg).font(.callout)
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .floatingGlass(in: Capsule())
+                        .padding(12)
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeInOut(duration: 0.2), value: store.statusMessage)
     }
 }
 
@@ -504,7 +539,7 @@ struct WindowTitlebarControls: View {
             }
         }
         .buttonStyle(TitlebarButtonStyle())
-        .help("Typeset (⌘B)")
+        .titlebarHelp("Typeset (⌘B)")
         .disabled(store.mainFile == nil)
     }
 }
@@ -580,7 +615,7 @@ struct PDFActions: View {
     static func button(_ symbol: String, _ help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) { TitlebarSymbol(name: symbol) }
             .buttonStyle(TitlebarButtonStyle())
-            .help(help)
+            .titlebarHelp(help)
     }
 
     /// The same, as menu items (a row's » menu).
@@ -663,7 +698,7 @@ struct EmptyStateView: View {
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
             HStack(spacing: 12) {
-                Button("Open Folder…") { store.chooseFolder() }
+                Button("Open Project…") { store.chooseFolder() }
                     .keyboardShortcut("o")
                 Button("Open from Overleaf…") { store.showOverleafPicker = true }
             }
