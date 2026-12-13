@@ -38,7 +38,7 @@ struct TitlebarEdge: ViewModifier {
             .overlay(alignment: .top) {
                 if underBar && bar > 0 && TitlebarScrim.probe != "native" {
                     TitlebarScrim(colour: look.palette.background, dark: look.palette.isDark,
-                                  cover: reduceTransparency ? 1 : 0.7,
+                                  cover: reduceTransparency ? 1 : TitlebarScrim.probeCover,
                                   blurred: !reduceTransparency)
                         .frame(height: bar)
                         .allowsHitTesting(false)
@@ -55,6 +55,7 @@ struct TitlebarEdge: ViewModifier {
 struct TitlebarScrim: NSViewRepresentable {
     // PROBE (removed before merge): -titlebarEdgeProbe filter|material|native
     static let probe = UserDefaults.standard.string(forKey: "titlebarEdgeProbe") ?? "filter"
+    static let probeCover = UserDefaults.standard.object(forKey: "titlebarEdgeCover") as? Double ?? 0.7
 
     var colour: NSColor
     var dark: Bool
@@ -71,7 +72,8 @@ struct TitlebarScrim: NSViewRepresentable {
     final class Scrim: NSView {
         /// How far the content is blurred, in points (the system's soft edge is of this order).
         static let radius: CGFloat = 12
-        let tint = CALayer()
+        private let tintView = NSView()
+        var tint: CALayer { tintView.layer! }
         private let fade = CAGradientLayer()
         private var material: NSVisualEffectView?
         var blurred = true { didSet { if blurred != oldValue { configure() } } }
@@ -89,6 +91,9 @@ struct TitlebarScrim: NSViewRepresentable {
                 addSubview(m)
                 material = m
             }
+            tintView.wantsLayer = true
+            tintView.autoresizingMask = [.width, .height]
+            addSubview(tintView)              // above the material
             fade.startPoint = CGPoint(x: 0.5, y: 1)     // top of the bar (layers are not flipped)
             fade.endPoint = CGPoint(x: 0.5, y: 0)
             configure()
@@ -109,13 +114,11 @@ struct TitlebarScrim: NSViewRepresentable {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             fade.frame = bounds
-            tint.frame = bounds
             CATransaction.commit()
         }
 
         private func configure() {
             guard let layer else { return }
-            if tint.superlayer == nil { layer.addSublayer(tint) }
             layer.mask = fade
             layer.masksToBounds = true
             let opaque = CGColor(gray: 0, alpha: 1), clear = CGColor(gray: 0, alpha: 0)
@@ -130,13 +133,11 @@ struct TitlebarScrim: NSViewRepresentable {
             if blurred && material == nil {
                 // Pixels, not points: the filter works on the backing store.
                 let r = Self.radius * (window?.backingScaleFactor ?? 2)
-                let clamp = CIFilter(name: "CIAffineClamp")!
-                clamp.setValue(NSAffineTransform(), forKey: kCIInputTransformKey)
                 let blur = CIFilter(name: "CIGaussianBlur")!
                 blur.setValue(r, forKey: kCIInputRadiusKey)
-                layer.backgroundFilters = [clamp, blur]
+                backgroundFilters = [blur]     // the view's, which AppKit keeps on its layer
             } else {
-                layer.backgroundFilters = nil
+                backgroundFilters = []
             }
         }
     }
