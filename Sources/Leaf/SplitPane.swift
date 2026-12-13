@@ -304,10 +304,14 @@ struct SplitPane<Left: View, Right: View>: NSViewRepresentable {
 /// every frame of the slide (text rewrapped, the PDF refitted), only once, before or after.
 final class PaneView: NSView {
     let content: NSView
-    /// The width the content keeps, and whether at the pane's trailing edge; nil to fill it. A
-    /// new width this way (the one layout of a slide) crossfades from the old, so the text's
-    /// rewrap or the PDF's new scale eases in rather than jumping in one frame.
-    var pinned: (width: CGFloat, trailing: Bool)? { didSet { place(fading: pinned != nil) } }
+    /// The width the content keeps, whether at the pane's trailing edge, and whether the pane
+    /// stays (laid out at the larger of its widths, uncovered or covered); nil to fill it. The
+    /// content's one new layout of a slide, as it's pinned or as a pane that stays fills its side
+    /// again, crossfades from the old, so the text's rewrap or the PDF's new scale eases in
+    /// rather than jumping in one frame.
+    var pinned: (width: CGFloat, trailing: Bool, stays: Bool)? {
+        didSet { place(fading: pinned != nil || oldValue?.stays == true) }
+    }
 
     init(_ content: NSView) {
         self.content = content
@@ -439,10 +443,10 @@ final class PaneView: NSView {
         guard let l = split.arrangedSubviews[0] as? PaneView, let r = split.arrangedSubviews[1] as? PaneView else { return }
         let full = end, room = full - split.dividerThickness
         switch (showing, hiding) {
-        case (.left?, _):  l.pinned = (shared(full), true);   r.pinned = (full, true)
-        case (.right?, _): l.pinned = (full, false);          r.pinned = (room - shared(full), false)
-        case (_, .right?): l.pinned = (full, false);          r.pinned = (leaving, false)
-        default:           l.pinned = (leaving, true);        r.pinned = (full, true)
+        case (.left?, _):  l.pinned = (shared(full), true, false);   r.pinned = (full, true, true)
+        case (.right?, _): l.pinned = (full, false, true);           r.pinned = (room - shared(full), false, false)
+        case (_, .right?): l.pinned = (full, false, true);           r.pinned = (leaving, false, false)
+        default:           l.pinned = (leaving, true, false);        r.pinned = (full, true, true)
         }
     }
 
@@ -484,7 +488,7 @@ final class PaneView: NSView {
             else { p = q }
         }
         if !follows { p = Self.progress(elapsed) }
-        split.setPosition(position(in: split), ofDividerAt: 0)
+        split.needsLayout = true                        // placed there in the split view's layout
         if p >= 1 { finish() }
     }
 
