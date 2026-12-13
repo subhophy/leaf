@@ -69,13 +69,13 @@ final class LeafSplitView: NSSplitView {
     /// the hidden pane again.
     var heldShare: CGFloat?
     var holdUntil = Date.distantPast
-    /// Where a sliding divider is (see `PaneSlide`), held through layouts meanwhile (the sidebar
-    /// coming or going lays the split view out again, keeping its share).
-    var slidePosition: CGFloat? { didSet { if slidePosition != nil { needsLayout = true } } }
+    /// A sliding divider (see `PaneSlide`): placed in each layout, so in the same pass as the
+    /// sidebar when that comes or goes too (which lays the split view out again).
+    weak var slide: PaneSlide? { didSet { needsLayout = true } }
 
     override func layout() {
         super.layout()
-        if let x = slidePosition {
+        if let x = slide?.position(in: self) {
             if let first = arrangedSubviews.first, abs(first.frame.width - x) > 0.5 { setPosition(x, ofDividerAt: 0) }
         } else if let share = heldShare, Date() < holdUntil, !arrangedSubviews.contains(where: \.isHidden) {
             let x = ((bounds.width - dividerThickness) * share).rounded()
@@ -307,7 +307,7 @@ final class PaneView: NSView {
     /// The width the content keeps, and whether at the pane's trailing edge; nil to fill it. A
     /// new width this way (the one layout of a slide) crossfades from the old, so the text's
     /// rewrap or the PDF's new scale eases in rather than jumping in one frame.
-    var pinned: (width: CGFloat, trailing: Bool)? { didSet { place(fading: true) } }
+    var pinned: (width: CGFloat, trailing: Bool)? { didSet { place(fading: pinned != nil) } }
 
     init(_ content: NSView) {
         self.content = content
@@ -361,6 +361,8 @@ final class PaneView: NSView {
     /// Keeping step with the sidebar; off (back to the spring, from rest) if it hasn't started to
     /// move within 0.1 s. Ends at 1.5 s at the latest, should the sidebar stop short.
     private var follows = false
+    /// How far along the spring is, when not keeping step with the sidebar.
+    private var p: CGFloat = 0
     private var link: CADisplayLink?
     static let duration: CFTimeInterval = 0.45
     /// The spring's rate: (1 + ωT) e^-ωT = 0.001 at T = `duration`.
@@ -395,7 +397,8 @@ final class PaneView: NSView {
             split.adjustSubviews()
         }
         split.heldShare = nil
-        move(split, to: from)
+        split.slide = self
+        split.layoutSubtreeIfNeeded()
         let link = split.displayLink(target: self, selector: #selector(step(_:)))
         link.add(to: .main, forMode: .common)
         self.link = link
@@ -408,9 +411,10 @@ final class PaneView: NSView {
         while let s = v, !(s is NSSplitView) { v = s.superview }
         guard let outer = v as? NSSplitView, let shown, let side = outer.arrangedSubviews.first,
               !split.isDescendant(of: side) else { return nil }
-        let now = side.isHidden || outer.isSubviewCollapsed(side) ? 0 : side.frame.width
-        if now > 0 { sidebarWidth = now }
-        let to = shown ? sidebarWidth : 0
+        let gone = side.isHidden || outer.isSubviewCollapsed(side)
+        // A collapsed subview keeps the size it had (NSSplitView), the width it comes back at.
+        if side.frame.width > 0 { sidebarWidth = side.frame.width }
+        let now = gone ? 0 : side.frame.width, to = shown ? sidebarWidth : 0
         return abs(now - to) > 0.5 ? (outer, side, now, to) : nil
     }
     private static var sidebarWidth: CGFloat = 240
@@ -442,10 +446,17 @@ final class PaneView: NSView {
         }
     }
 
-    /// The divider to `x`, held there through the split view's own layout (see `LeafSplitView`).
-    private func move(_ split: LeafSplitView, to x: CGFloat) {
-        split.slidePosition = x
-        split.setPosition(x, ofDividerAt: 0)
+    /// Where the divider is now: along the spring, or as far along as the sidebar is in this
+    /// very layout (see `LeafSplitView.layout`), so the two never part by a frame.
+    func position(in split: LeafSplitView) -> CGFloat {
+        from + (target(split) - from) * (follows ? sidebarProgress ?? p : p)
+    }
+
+    /// How far the sidebar has come or gone, as laid out now.
+    private var sidebarProgress: CGFloat? {
+        guard let s = sidebar else { return nil }
+        let now = s.view.isHidden || s.outer.isSubviewCollapsed(s.view) ? 0 : s.view.frame.width
+        return min(max((now - s.from) / (s.to - s.from), 0), 1)
     }
 
     /// How far along the divider is at time `t` after the start: a critically damped spring from
@@ -466,16 +477,14 @@ final class PaneView: NSView {
         // Placed for the moment this frame shows, so the motion keeps pace with the display.
         if let last { elapsed += min(link.targetTimestamp - last, 1.0 / 30) }
         last = link.targetTimestamp
-        var p: CGFloat = 0
-        if follows, let s = sidebar {
+        if follows, let q = sidebarProgress {
             // In step with the sidebar, however the system moves it; done when it is.
-            let now = s.view.isHidden || s.outer.isSubviewCollapsed(s.view) ? 0 : s.view.frame.width
-            p = min(max((now - s.from) / (s.to - s.from), 0), 1)
-            if elapsed > 1.5 { p = 1 }
-            else if p == 0, elapsed > 0.1 { follows = false; elapsed = 0 }
+            if elapsed > 1.5 { follows = false }                    // the spring is at its end by then
+            else if q == 0, elapsed > 0.1 { follows = false; elapsed = 0 }
+            else { p = q }
         }
         if !follows { p = Self.progress(elapsed) }
-        move(split, to: from + (target(split) - from) * p)
+        split.setPosition(position(in: split), ofDividerAt: 0)
         if p >= 1 { finish() }
     }
 
@@ -485,7 +494,7 @@ final class PaneView: NSView {
         guard let link else { return }
         link.invalidate()
         self.link = nil
-        split?.slidePosition = nil
+        split?.slide = nil
         holder?.slide = nil
         done()
     }
