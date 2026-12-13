@@ -15,7 +15,17 @@ final class OverlayScrollView: NSScrollView {
         observers.observe(NSScroller.preferredScrollerStyleDidChangeNotification) { [weak self] _ in
             self?.scrollerStyle = .overlay
         }
+        observers.observe(NSScrollView.willStartLiveScrollNotification, object: self) { [weak self] _ in
+            self?.isLiveScrolling = true
+        }
+        // AppKit settles the text where it is as the gesture ends, just after this: still yours.
+        observers.observe(NSScrollView.didEndLiveScrollNotification, object: self) { [weak self] _ in
+            DispatchQueue.main.async { self?.isLiveScrolling = false }
+        }
     }
+
+    /// You are scrolling it (a gesture, its momentum included).
+    private(set) var isLiveScrolling = false
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
@@ -242,8 +252,13 @@ final class LeafTextView: NSTextView {
     /// Scrolls so that `point` is at the top of the visible area, below the title bar. NSView's
     /// own puts it at the clip view's top, under the bar; laying out only what shows, AppKit
     /// calls it to keep the text in place after a reflow, and the text rose by the bar's height.
+    /// While you scroll, AppKit's own calls (it settles the text where it is as a gesture ends)
+    /// are taken as they are: moved by the inset, the text dropped by the bar's height.
     override func scroll(_ point: NSPoint) {
-        super.scroll(NSPoint(x: point.x, y: point.y - (enclosingScrollView?.contentInsets.top ?? 0)))
+        guard let scroll = enclosingScrollView, !((scroll as? OverlayScrollView)?.isLiveScrolling ?? false) else {
+            return super.scroll(point)
+        }
+        super.scroll(NSPoint(x: point.x, y: point.y - scroll.contentInsets.top))
     }
 
     /// The place a reflow keeps until the window has shown it (through a live resize, to its
