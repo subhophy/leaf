@@ -88,6 +88,11 @@ struct ContentView: View {
                 // bar's controls float over it on glass meanwhile (`titlebarFloats`).
                 .ignoresSafeArea(.container, edges: .top)
                 .overlay(alignment: .top) {
+                    if TitlebarBlur.on {       // PROBE: the blur reaches a little below the bar
+                        TitlebarBlur().frame(height: bar * 1.3).ignoresSafeArea().allowsHitTesting(false)
+                    }
+                }
+                .overlay(alignment: .top) {
                     if layout.showsEditor && !controlsOverPDF {
                         windowControls(layout).titlebarFloats(over: [store.editorScroll])
                     }
