@@ -25,7 +25,7 @@ final class OverlayScrollView: NSScrollView {
     // The text scrolls up under the title bar, but at rest the first line sits below it.
     override func layout() {
         super.layout()
-        fitUnderTitlebar(self, fades: fades)
+        fitUnderTitlebar(self, blurs: fades, fades: fades)
         // Text resting at the top stays there through a resize (the text reflowing to the new
         // width can leave the clip view a few points down, under the bar).
         if restsAtTop, !isAtTop { scrollToTop() }

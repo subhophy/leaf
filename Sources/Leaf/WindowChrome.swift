@@ -166,11 +166,14 @@ extension NSScrollView {
     /// so it holds for any window size, full screen, page size or zoom; call it on every layout.
     /// A view resting at the top stays at the top. (AppKit's automatic insets don't apply here:
     /// the panes run under a see-through title bar.) Without a title bar of its own (`titled`
-    /// false), the content rests at the area's top edge. Content that `fades` goes softly out
-    /// under the bar (`fadeUnderTitlebar`).
-    func fitUnderTitlebar(_ area: NSView, titled: Bool = true, fades: Bool = false) {
+    /// false), the content rests at the area's top edge. Under the bar, content `blurs`
+    /// (`blurUnderTitlebar`) and, if it `fades`, goes softly out to the pane's background
+    /// (`fadeUnderTitlebar`). Pages only blur: faded, a white page would turn the theme's colour
+    /// under the bar, a tinted band.
+    func fitUnderTitlebar(_ area: NSView, titled: Bool = true, blurs: Bool = false, fades: Bool = false) {
         guard let w = area.window else { return }
         let covered = titled ? max(0, area.convert(area.bounds, to: nil).maxY - w.contentLayoutRect.maxY) : 0
+        blurUnderTitlebar(blurs ? covered : 0)
         fadeUnderTitlebar(fades ? covered : 0)
         guard automaticallyAdjustsContentInsets || abs(contentInsets.top - covered) > 0.5 else { return }
         let wasAtTop = isAtTop
@@ -190,7 +193,6 @@ extension NSScrollView {
     func fadeUnderTitlebar(_ bar: CGFloat) {
         wantsLayer = true
         guard let layer else { return }
-        blurUnderTitlebar(bar)
         guard bar > 0, bounds.height > bar else { layer.mask = nil; return }
         let mask = layer.mask as? CAGradientLayer ?? CAGradientLayer()
         CATransaction.begin()
