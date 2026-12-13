@@ -26,18 +26,6 @@ final class OverlayScrollView: NSScrollView {
     override func layout() {
         super.layout()
         fitUnderTitlebar(self, blurs: fades, fades: fades)
-        // Text resting at the top stays there through a resize (the text reflowing to the new
-        // width can leave the clip view a few points down, under the bar).
-        if restsAtTop, !isAtTop { scrollToTop() }
-        restsAtTop = false
-    }
-
-    /// The text rested at the top when the size last changed.
-    private var restsAtTop = false
-
-    override func setFrameSize(_ newSize: NSSize) {
-        if newSize != frame.size { restsAtTop = restsAtTop || isAtTop }
-        super.setFrameSize(newSize)
     }
 
     override func viewDidMoveToWindow() {
