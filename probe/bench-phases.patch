@@ -1,0 +1,16 @@
+diff --git a/Sources/Leaf/Bench.swift b/Sources/Leaf/Bench.swift
+index eed1c5b..d34a4f2 100644
+--- a/Sources/Leaf/Bench.swift
++++ b/Sources/Leaf/Bench.swift
+@@ -79,7 +79,10 @@ final class Bench: NSObject {
+     /// Wall-clock start and end of each phase, so outside samplers (WindowServer CPU, GPU) can be
+     /// lined up with them.
+     private var phases: [String: [Double]] = [:]
+-    private func phase<T>(_ name: String, _ body: () async -> T) async -> T {
++    /// `-LeafBenchPhases typing,scroll_editor` runs only the phases named (all when absent).
++    private let only = UserDefaults.standard.string(forKey: "LeafBenchPhases").map { Set($0.split(separator: ",").map(String.init)) }
++    private func phase<T>(_ name: String, _ body: () async -> T) async -> T? {
++        if let only, !only.contains(name) { return nil }
+         let t0 = Date().timeIntervalSince1970
+         let r = await body()
+         phases[name] = [t0, Date().timeIntervalSince1970]
