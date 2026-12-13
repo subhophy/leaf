@@ -15,17 +15,7 @@ final class OverlayScrollView: NSScrollView {
         observers.observe(NSScroller.preferredScrollerStyleDidChangeNotification) { [weak self] _ in
             self?.scrollerStyle = .overlay
         }
-        observers.observe(NSScrollView.willStartLiveScrollNotification, object: self) { [weak self] _ in
-            self?.isLiveScrolling = true
-        }
-        // AppKit settles the text where it is as the gesture ends, just after this: still yours.
-        observers.observe(NSScrollView.didEndLiveScrollNotification, object: self) { [weak self] _ in
-            DispatchQueue.main.async { self?.isLiveScrolling = false }
-        }
     }
-
-    /// You are scrolling it (a gesture, its momentum included).
-    private(set) var isLiveScrolling = false
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
@@ -255,16 +245,25 @@ final class LeafTextView: NSTextView {
         return min(max(y, minY), maxY)
     }
 
-    /// Scrolls so that `point` is at the top of the visible area, below the title bar. NSView's
-    /// own puts it at the clip view's top, under the bar; laying out only what shows, AppKit
-    /// calls it to keep the text in place after a reflow, and the text rose by the bar's height.
-    /// While you scroll, AppKit's own calls (it settles the text where it is as a gesture ends)
-    /// are taken as they are: moved by the inset, the text dropped by the bar's height.
+    /// What you can read: the visible area below the title bar. Text under the bar shows through
+    /// it, blurred, but AppKit works out every scroll of its own from this rect (Page Up and Down,
+    /// a line, keeping the text in place as it lays out more), and those must go by what you can
+    /// read, as they do in a window whose bar hides what is under it.
+    override var visibleRect: NSRect {
+        var r = super.visibleRect
+        guard let scroll = enclosingScrollView else { return r }
+        let under = scroll.contentView.bounds.minY + scroll.contentInsets.top - r.minY
+        if under > 0 { r.origin.y += min(under, r.height); r.size.height = max(0, r.height - under) }
+        return r
+    }
+
+    /// All that is on screen, the part under the title bar too: what a redraw must cover.
+    var shownRect: NSRect { super.visibleRect }
+
+    /// Scrolls so that `point` is at the top of the visible area, below the title bar (see
+    /// `visibleRect`). NSView's own puts it at the clip view's top, under the bar.
     override func scroll(_ point: NSPoint) {
-        guard let scroll = enclosingScrollView, !((scroll as? OverlayScrollView)?.isLiveScrolling ?? false) else {
-            return super.scroll(point)
-        }
-        super.scroll(NSPoint(x: point.x, y: point.y - scroll.contentInsets.top))
+        super.scroll(NSPoint(x: point.x, y: point.y - (enclosingScrollView?.contentInsets.top ?? 0)))
     }
 
     /// The place a reflow keeps until the window has shown it (through a live resize, to its
@@ -291,7 +290,7 @@ final class LeafTextView: NSTextView {
         blocks = nil
         headings = nil
         readStructure()
-        if shownMatch != nil { shownMatch = nil; setNeedsDisplay(visibleRect) }   // it may have moved
+        if shownMatch != nil { shownMatch = nil; setNeedsDisplay(shownRect) }   // it may have moved
         // Not while the text storage is processing the edit: the layout manager hasn't taken it yet.
         if let opened = folds.textEdited(edited, delta: delta) { DispatchQueue.main.async { self.relayout(opened) } }
         // Not while the text storage is still processing the edit: changing the inset relays it out.
