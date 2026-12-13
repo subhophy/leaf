@@ -225,6 +225,13 @@ final class LeafTextView: NSTextView {
         return min(max(y, minY), maxY)
     }
 
+    /// Scrolls so that `point` is at the top of the visible area, below the title bar. NSView's
+    /// own puts it at the clip view's top, under the bar; laying out only what shows, AppKit
+    /// calls it to keep the text in place after a reflow, and the text rose by the bar's height.
+    override func scroll(_ point: NSPoint) {
+        super.scroll(NSPoint(x: point.x, y: point.y - (enclosingScrollView?.contentInsets.top ?? 0)))
+    }
+
     /// The place a reflow keeps until the window has shown it (through a live resize, to its
     /// end). Laying out only what shows, AppKit also moves the text after a new width, by its own
     /// anchor, which leaves out the title bar's inset (measured: the text rose by exactly the inset
