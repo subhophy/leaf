@@ -320,8 +320,8 @@ struct LayoutSwitcher: View {
 
 /// The view switcher's book, lying open: two pages whose top edges dip to the spine and whose
 /// bottom edges hang down to it, each filled when shown, outlined when not, and between them the
-/// spine, a solid bar; `torn`, the bar split down its length with jagged edges. One page is a
-/// title bar icon's size, outlined (`TitlebarHover.outlineScale`).
+/// spine, a bar, filled when `torn` (Separate Windows), outlined when not. One page is a title
+/// bar icon's size, outlined (`TitlebarHover.outlineScale`).
 struct BookGlyph: View {
     var left: Bool
     var right: Bool
@@ -332,9 +332,9 @@ struct BookGlyph: View {
     /// fall on whole pixels, so at 1x both pages come out alike.
     struct Metrics {
         let page: CGFloat, height: CGFloat, stroke: CGFloat, inset: CGFloat
-        /// The spine: its width, the gap either side, where it starts (level with the top of
-        /// the pages' spine edges), each half of it when torn, and the depth of the tear.
-        let spine: CGFloat, gap: CGFloat, spineTop: CGFloat, half: CGFloat, tooth: CGFloat
+        /// The spine: its width, the gap either side, and where it starts (level with the top
+        /// of the pages' spine edges).
+        let spine: CGFloat, gap: CGFloat, spineTop: CGFloat
         var width: CGFloat { 2 * page + 2 * gap + spine }
 
         /// The control's clicks, split where the gaps are halved: each page and the spine take
@@ -354,9 +354,6 @@ struct BookGlyph: View {
             spine = snap(5 * h / 15)
             gap = snap(1.5 * h / 15)
             spineTop = snap(OpenPage.dip * (height - stroke))
-            // Torn, at least a pixel stays open between the halves.
-            half = ((spine * scale - 1) / 2).rounded(.down) / scale
-            tooth = snap(0.8 * h / 15)
         }
     }
 
@@ -385,21 +382,14 @@ struct BookGlyph: View {
             .frame(width: m.page, height: m.height)
     }
 
-    /// The spine: a bar from the top of the pages' spine edges to the bottom; torn, its two
-    /// halves with jagged inner edges.
+    /// The spine: a bar from the top of the pages' spine edges to the bottom, outlined, and
+    /// filled when torn. Too narrow for a page's inset fill, it fills solid.
     private func spine(_ m: Metrics) -> some View {
-        Group {
-            if torn {
-                HStack(spacing: m.spine - 2 * m.half) {
-                    TornEdge(tooth: m.tooth)
-                    TornEdge(tooth: m.tooth).scaleEffect(x: -1)
-                }
-            } else {
-                RoundedRectangle(cornerRadius: m.stroke)
-            }
-        }
-        .frame(width: m.spine, height: m.height - m.spineTop)
-        .frame(height: m.height, alignment: .bottom)
+        let bar = RoundedRectangle(cornerRadius: m.stroke)
+        return bar.strokeBorder(lineWidth: m.stroke)
+            .background { bar.opacity(torn ? 1 : 0) }
+            .frame(width: m.spine, height: m.height - m.spineTop)
+            .frame(height: m.height, alignment: .bottom)
     }
 }
 
@@ -427,26 +417,6 @@ private struct OpenPage: InsettableShape {
             p.addCurve(to: CGPoint(x: r.minX, y: r.maxY),
                        control1: CGPoint(x: r.minX + 2 * w / 3, y: r.maxY - h),
                        control2: CGPoint(x: r.minX + w / 3, y: r.maxY - h * k))
-            p.closeSubpath()
-        }
-    }
-}
-
-/// The left half of a torn spine: a bar whose trailing edge is jagged, `teeth` notches `tooth` deep.
-private struct TornEdge: Shape {
-    var tooth: CGFloat
-    var teeth = 3
-
-    func path(in r: CGRect) -> Path {
-        Path { p in
-            p.move(to: CGPoint(x: r.minX, y: r.minY))
-            p.addLine(to: CGPoint(x: r.maxX, y: r.minY))
-            for i in 1..<(2 * teeth) {
-                p.addLine(to: CGPoint(x: r.maxX - (i % 2 == 1 ? tooth : 0),
-                                      y: r.minY + CGFloat(i) * r.height / CGFloat(2 * teeth)))
-            }
-            p.addLine(to: CGPoint(x: r.maxX, y: r.maxY))
-            p.addLine(to: CGPoint(x: r.minX, y: r.maxY))
             p.closeSubpath()
         }
     }
