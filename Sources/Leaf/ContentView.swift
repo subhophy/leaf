@@ -59,7 +59,7 @@ struct ContentView: View {
         } detail: {
             // Both panes always exist; the layout only hides one (see `SplitPane`), so switching
             // keeps the caret, scroll and undo in the editor and the page and zoom in the PDF.
-            SplitPane(showLeft: layout.showsEditor, showRight: layout.showsPDF) {
+            SplitPane(showLeft: layout.showsEditor, showRight: layout.showsPDF, sidebar: sidebar != .detailOnly) {
                 EditorView(text: store.text, revision: store.textRevision, document: store.selection,
                            onEdit: store.edited,
                            jumpToLine: $store.jumpToLine,
@@ -362,7 +362,8 @@ struct BookGlyph: View {
             .background {
                 OpenPage()
                     .padding(m.inset)
-                    .padding(.leading, torn ? m.tooth : 0)
+                    // A pixel more at the spine, where the other page's outline meets this one's.
+                    .padding(.leading, (torn ? m.tooth : 0) + 1 / scale)
                     .opacity(shown ? 1 : 0)
             }
             .frame(width: torn ? m.tornPage : m.page, height: m.height)
