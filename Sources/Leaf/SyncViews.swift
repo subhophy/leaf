@@ -29,7 +29,7 @@ private struct SyncBadgeContent: View {
         }
         .padding(.horizontal, TitlebarHover.textInset)
         .modifier(TitlebarHover())
-        .modifier(TitlebarGlass())
+        .modifier(TitlebarGlass(pill: false))           // on the title's pill
         .help(help)
     }
 

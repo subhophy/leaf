@@ -80,22 +80,40 @@ private struct TitlebarFloats: ViewModifier {
     }
 }
 
-/// Glass under what the system draws on the title bar, the window buttons and the title, as the
-/// controls float (`titlebarFloats`): the same pills as theirs, coming and going with them. The
-/// pills lie under everything on the bar, in the window's own appearance (the system draws the
-/// title in it). The buttons get one only where they are over the content (`buttons`), not over
-/// the sidebar.
+/// The pill under what leads the title bar while the first pane's controls float
+/// (`titlebarFloats`): the window buttons (where they are over the content, `buttons`, not over
+/// the sidebar), the sidebar button (`TitlebarBacking.Mark`), the title, which the system draws,
+/// and the controls after it (`TitlebarPlacement.afterTitle`), all on one pill, as a group of
+/// controls is. It is the same pill as theirs (`TitlebarGlass`), lying under everything on the
+/// bar; floating light (`titlebarFloatsLight`, over pages), the title takes dark ink with it.
 struct TitlebarBacking: NSViewRepresentable {
     var buttons: Bool
 
     func makeNSView(context: Context) -> Anchor { Anchor() }
     func updateNSView(_ v: Anchor, context: Context) {
-        let floating = context.environment.titlebarFloating
-        v.show(buttons: buttons && floating, title: floating)
+        v.buttons = buttons
+        v.float(context.environment.titlebarFloating, light: context.environment.titlebarFloatsLight)
+    }
+
+    /// Marks a title bar control that leads the bar, for the pill to take in.
+    struct Mark: NSViewRepresentable {
+        func makeNSView(context: Context) -> MarkView { MarkView() }
+        func updateNSView(_ v: MarkView, context: Context) {}
+    }
+
+    final class MarkView: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 
     final class Anchor: NSView {
-        private let buttonsPill = Pill(), titlePill = Pill()
+        var buttons = false
+        private let floating = TitlebarFloat()
+        private lazy var pill: NSHostingView<Pill> = {
+            let v = NSHostingView(rootView: Pill(state: floating))
+            v.sizingOptions = []                  // sized to what it backs, not to its content
+            return v
+        }()
+        private weak var title: NSTextField?
         private let observers = Observers()
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -103,82 +121,70 @@ struct TitlebarBacking: NSViewRepresentable {
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             observers.removeAll()
-            guard let w = window else { [buttonsPill, titlePill].forEach { $0.removeFromSuperview() }; return }
-            // The title moves with the sidebar and the toolbar; the hosts announce each move.
+            guard let w = window else { pill.removeFromSuperview(); return }
+            // What it backs moves with the sidebar and the toolbar; the hosts announce each move.
             for name in [NSWindow.didResizeNotification, NSWindow.didEnterFullScreenNotification,
                          NSWindow.didExitFullScreenNotification, .titlebarControlsMoved] {
                 observers.observe(name, object: w) { [weak self] _ in self?.place() }
             }
-        }
-
-        func show(buttons: Bool, title: Bool) {
             place()
-            buttonsPill.shown = buttons
-            titlePill.shown = title
         }
 
-        /// Each pill as tall as a control and centred on what it backs, a control's inset wider.
-        private func place() {
-            guard let w = window, !w.styleMask.contains(.fullScreen),
-                  let bar = w.standardWindowButton(.closeButton)?.superview else { return }
-            func pill(_ p: Pill, around r: NSRect?) {
-                guard let r else { p.isHidden = true; return }
-                if p.superview !== bar { bar.addSubview(p, positioned: .below, relativeTo: nil) }
-                let h = TitlebarHover.size.height, inset = (h - 16) / 2
-                p.frame = NSRect(x: r.minX - inset, y: r.midY - h / 2, width: r.width + 2 * inset, height: h).integral
-                p.isHidden = false
+        /// As a host's controls do (`TitlebarHost.Host.float`): the ink first, then the glass.
+        func float(_ on: Bool, light: Bool) {
+            place()
+            let appearance = on && light ? NSAppearance(named: .aqua) : nil
+            pill.appearance = appearance
+            title?.appearance = appearance
+            guard floating.on != on else { return }
+            DispatchQueue.main.async { [floating] in
+                withAnimation(TitlebarGlass.animation) { floating.on = on }
             }
-            let buttons = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton]
-                .compactMap { w.standardWindowButton($0) }.map { bar.convert($0.bounds, from: $0) }
-            pill(buttonsPill, around: buttons.isEmpty ? nil : buttons.reduce(buttons[0]) { $0.union($1) })
-            pill(titlePill, around: TitleMenu.titleField(in: w).map { t in
-                var r = bar.convert(t.bounds, from: t)
+        }
+
+        /// A control's height, centred in the bar, from the first thing it backs to the last.
+        private func place() {
+            guard let w = window, let bar = w.standardWindowButton(.closeButton)?.superview else { return }
+            let inset = (TitlebarHover.size.height - 16) / 2
+            func local(_ v: NSView) -> NSRect { bar.convert(v.bounds, from: v) }
+            var spans: [NSRect] = []
+            if buttons {
+                spans += [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton]
+                    .compactMap { w.standardWindowButton($0) }.map { local($0).insetBy(dx: -inset, dy: 0) }
+            }
+            spans += bar.descendants(MarkView.self).map(local)
+            title = TitleMenu.titleField(in: w)
+            if let t = title {
+                var r = local(t)
                 r.size.width = min(t.attributedStringValue.size().width, r.width)
-                return r
-            })
+                spans.append(r.insetBy(dx: -TitlebarHover.textInset, dy: 0))
+            }
+            spans += bar.subviews.compactMap { $0 as? any TitlebarLayer }
+                .filter { $0.placement == .afterTitle && $0.frame.width > 0 }.map(\.frame)
+            guard let minX = spans.map(\.minX).min(), let maxX = spans.map(\.maxX).max() else {
+                pill.isHidden = true; return
+            }
+            if pill.superview !== bar { bar.addSubview(pill, positioned: .below, relativeTo: nil) }
+            let h = TitlebarHover.size.height
+            pill.frame = bar.backingAlignedRect(NSRect(x: minX, y: bar.bounds.midY - h / 2, width: maxX - minX, height: h),
+                                                options: .alignAllEdgesNearest)
+            pill.isHidden = false
         }
     }
 
-    /// A capsule of glass that fades in and out on the controls' spring.
-    final class Pill: NSView {
-        private let glass: NSView
-
-        override init(frame: NSRect) {
-            if #available(macOS 26.0, *) {
-                glass = NSGlassEffectView()
-            } else {
-                let v = NSVisualEffectView()
-                v.material = .hudWindow
-                v.blendingMode = .withinWindow
-                v.state = .active
-                glass = v
-            }
-            super.init(frame: frame)
-            glass.autoresizingMask = [.width, .height]
-            addSubview(glass)
-            alphaValue = 0
+    /// The pill itself: nothing but the controls' own glass.
+    struct Pill: View {
+        @ObservedObject var state: TitlebarFloat
+        var body: some View {
+            Color.clear.modifier(TitlebarGlass()).environment(\.titlebarFloating, state.on)
         }
+    }
+}
 
-        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-        override func layout() {
-            super.layout()
-            if #available(macOS 26.0, *) { (glass as? NSGlassEffectView)?.cornerRadius = bounds.height / 2 }
-            else { glass.wantsLayer = true; glass.layer?.cornerRadius = bounds.height / 2; glass.layer?.masksToBounds = true }
-        }
-
-        var shown = false {
-            didSet {
-                guard shown != oldValue else { return }
-                NSAnimationContext.runAnimationGroup { c in
-                    c.duration = 0.3
-                    c.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                    animator().alphaValue = shown ? 1 : 0
-                }
-            }
-        }
+private extension NSView {
+    /// Every view of type `T` in this view's tree.
+    func descendants<T: NSView>(_ type: T.Type) -> [T] {
+        subviews.flatMap { v in (v as? T).map { [$0] } ?? v.descendants(type) }
     }
 }
 

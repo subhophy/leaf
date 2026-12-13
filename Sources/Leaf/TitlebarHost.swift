@@ -558,17 +558,17 @@ struct TitlebarGlass: ViewModifier {
     /// reversal carries on from where it is.
     static let animation = Animation.spring(duration: 0.35, bounce: 0)
 
-    /// Whether this control can float at all.
-    var applies = true
+    /// On a pill of its own; or, false, on the title's (`TitlebarBacking`), taking only the ink.
+    var pill = true
     @Environment(\.titlebarFloating) private var titlebarFloating
     @Environment(\.controlActiveState) private var state
 
     func body(content: Content) -> some View {
-        let floating = applies && titlebarFloating, active = state != .inactive
+        let floating = titlebarFloating, backed = pill && floating, active = state != .inactive
         content
             .modifier(TitlebarInk.Fade(on: floating))
-            .modifier(Glass(shown: floating && active))
-            .background(.background.opacity(floating && !active ? 1 : 0), in: Capsule())
+            .modifier(Glass(shown: backed && active))
+            .background(.background.opacity(backed && !active ? 1 : 0), in: Capsule())
     }
 
     private struct Glass: ViewModifier {

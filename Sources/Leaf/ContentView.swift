@@ -130,7 +130,7 @@ struct ContentView: View {
                     SyncBadge(onOpenSettings: { showSyncSettings = true }).environmentObject(store)
                 }
                 .background(TitlebarBacking(buttons: sidebar == .detailOnly))
-                .titlebarFloats(over: [titleScroll])
+                .titlebarFloats(over: [titleScroll], light: pdfOnly)
                 .frame(height: max(bar, 28))
                 .ignoresSafeArea(.container, edges: .top)
             }
@@ -209,8 +209,9 @@ struct TitlebarToolbar: ToolbarContent {
                     Button { withAnimation(PaneSlide.animation) { columns.wrappedValue = columns.wrappedValue == .detailOnly ? .all : .detailOnly } } label: {
                         TitlebarSymbol(name: "sidebar.left", scale: TitlebarHover.outlineScale)
                     }
-                    // On glass while the content under it floats (over the sidebar it needs none).
-                    .modifier(TitlebarGlass(applies: columns.wrappedValue == .detailOnly))
+                    // On the title's pill while the content under it is scrolled.
+                    .modifier(TitlebarGlass(pill: false))
+                    .background(TitlebarBacking.Mark())
                     .titlebarHelp(columns.wrappedValue == .detailOnly ? "Show Sidebar" : "Hide Sidebar")
                 } else {
                     Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
