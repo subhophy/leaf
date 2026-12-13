@@ -97,7 +97,7 @@ struct TitlebarBacking: NSViewRepresentable {
 
     func makeNSView(context: Context) -> Anchor { Anchor() }
     func updateNSView(_ v: Anchor, context: Context) {
-        v.buttons = buttons
+        v.buttons = buttons && !SystemEdge.on      // PROBE: the soft edge clears them
         v.float(context.environment.titlebarFloating, light: context.environment.titlebarFloatsLight)
     }
 
