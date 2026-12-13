@@ -146,9 +146,12 @@ final class LeafTextView: NSTextView {
     }
 
     /// A new width (a pane shown or hidden, the sidebar, a window resize) reflows every line:
-    /// keep the same text at the top, as a change of margin or font does.
+    /// keep the same text at the top, as a change of margin or font does. A new height alone
+    /// comes from laying out text that had only an estimated height (drawing a part not laid
+    /// out yet, or background layout); until you scroll, that too keeps the place, else the
+    /// clip view follows the height change and the text jumps until the next reflow.
     override func setFrameSize(_ newSize: NSSize) {
-        let place = newSize.width != frame.width ? self.place() : nil
+        let place = newSize.width != frame.width || (newSize.height != frame.height && atKept) ? self.place() : nil
         super.setFrameSize(newSize)
         fitMarginView()
         if let place {
