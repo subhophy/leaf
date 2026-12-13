@@ -674,7 +674,7 @@ struct TitlebarCells: PreferenceKey {
 
 /// The hit area and highlight of a title bar control: a capsule at least `size`, the whole
 /// of which takes the click (not only the glyph's pixels; see `TitlebarHost.Host`), lit under
-/// the pointer and when pressed.
+/// the pointer and when pressed (on glass, the control grows and shrinks instead).
 struct TitlebarHover: ViewModifier {
     /// The controls' scale (their hover area).
     static let scale: CGFloat = 1.1
@@ -699,18 +699,26 @@ struct TitlebarHover: ViewModifier {
     var pressed = false
     @EnvironmentObject private var pointer: TitlebarPointer
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.titlebarFloating) private var floating
+    @State private var cell = CGRect.zero
 
     func body(content: Content) -> some View {
+        let lit = isEnabled && pointer.location.map { cell.contains($0) } == true
         content
             .frame(minWidth: Self.size.width, minHeight: Self.size.height)
             .contentShape(Capsule())
+            // On glass the control itself answers the pointer, a little larger under it and
+            // smaller while pressed, as glass controls do: a lit capsule there would be a pill
+            // inside the pill.
+            .scaleEffect(floating ? (pressed ? 0.94 : lit ? 1.06 : 1) : 1)
+            .animation(.spring(duration: 0.2, bounce: 0), value: lit)
+            .animation(.spring(duration: 0.2, bounce: 0), value: pressed)
             .background(GeometryReader { g in
-                let cell = g.frame(in: .named(TitlebarCells.space))
-                let lit = isEnabled && pointer.location.map { cell.contains($0) } == true
                 Capsule()
-                    .fill(.primary.opacity(pressed ? 0.16 : lit ? 0.08 : 0))
-                    .preference(key: TitlebarCells.self, value: [cell])
+                    .fill(.primary.opacity(floating ? 0 : pressed ? 0.16 : lit ? 0.08 : 0))
+                    .preference(key: TitlebarCells.self, value: [g.frame(in: .named(TitlebarCells.space))])
             })
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TitlebarCells.space)) } action: { cell = $0 }
     }
 }
 
