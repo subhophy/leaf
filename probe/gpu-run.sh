@@ -15,6 +15,7 @@ W=/tmp/leaf-gpu-src
 cd "$W" && git fetch -q origin '+refs/heads/*:refs/remotes/origin/*'
 export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk
 git checkout -q --force "$C" && git clean -qfd Sources
+C=$(git rev-parse --short HEAD)                 # file names: a branch name may hold a slash
 swift build -c release --build-system native > "$OUT/$C-build.log" 2>&1 || { echo "$C: build failed (see $OUT/$C-build.log)"; exit 1; }
 APP=/tmp/leaf-gpu-app/Leaf.app
 rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
