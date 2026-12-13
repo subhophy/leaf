@@ -1,5 +1,4 @@
 import AppKit
-import CoreImage
 import SwiftUI
 
 /// Title bar with no backing of its own and no separator line or shadow under it, so the area
@@ -36,7 +35,7 @@ struct TitlebarEdge: ViewModifier {
     func body(content: Content) -> some View {
         content
             .overlay(alignment: .top) {
-                if underBar && bar > 0 && TitlebarScrim.probe != "native" {
+                if underBar && bar > 0 {
                     TitlebarScrim(colour: look.palette.background, dark: look.palette.isDark,
                                   cover: reduceTransparency ? 1 : TitlebarScrim.probeCover,
                                   blurred: !reduceTransparency)
@@ -53,9 +52,11 @@ struct TitlebarEdge: ViewModifier {
 /// colour at `cover`, at full strength over the top of the bar and fading out to nothing at its
 /// bottom edge.
 struct TitlebarScrim: NSViewRepresentable {
-    // PROBE (removed before merge): -titlebarEdgeProbe filter|material|native
-    static let probe = UserDefaults.standard.string(forKey: "titlebarEdgeProbe") ?? "filter"
-    static let probeCover = UserDefaults.standard.object(forKey: "titlebarEdgeCover") as? Double ?? 0.7
+    // PROBE (removed before merge): -titlebarEdgeMaterial n -titlebarEdgeCover x -titlebarEdgeFade y
+    static let probe = "material"
+    static var probeCover: Double { UserDefaults.standard.object(forKey: "titlebarEdgeCover") == nil ? 0.85 : UserDefaults.standard.double(forKey: "titlebarEdgeCover") }
+    static var probeFade: Double { UserDefaults.standard.object(forKey: "titlebarEdgeFade") == nil ? 0.7 : UserDefaults.standard.double(forKey: "titlebarEdgeFade") }
+    static var probeMaterial: NSVisualEffectView.Material { NSVisualEffectView.Material(rawValue: UserDefaults.standard.integer(forKey: "titlebarEdgeMaterial")).flatMap { $0.rawValue == 0 ? nil : $0 } ?? .titlebar }
 
     var colour: NSColor
     var dark: Bool
@@ -70,30 +71,23 @@ struct TitlebarScrim: NSViewRepresentable {
     }
 
     final class Scrim: NSView {
-        /// How far the content is blurred, in points (the system's soft edge is of this order).
-        static let radius: CGFloat = 12
+        private let material = NSVisualEffectView()
         private let tintView = NSView()
         var tint: CALayer { tintView.layer! }
         private let fade = CAGradientLayer()
-        private var material: NSVisualEffectView?
         var blurred = true { didSet { if blurred != oldValue { configure() } } }
 
         override init(frame: NSRect) {
             super.init(frame: frame)
             wantsLayer = true
-            layerUsesCoreImageFilters = true
-            if TitlebarScrim.probe == "material" {
-                let m = NSVisualEffectView()
-                m.blendingMode = .withinWindow
-                m.material = .titlebar
-                m.state = .active
-                m.autoresizingMask = [.width, .height]
-                addSubview(m)
-                material = m
-            }
+            material.blendingMode = .withinWindow       // the window's own content, never the desktop
+            material.material = TitlebarScrim.probeMaterial
+            material.state = .active
             tintView.wantsLayer = true
-            tintView.autoresizingMask = [.width, .height]
-            addSubview(tintView)              // above the material
+            for v in [material, tintView] {
+                v.autoresizingMask = [.width, .height]
+                addSubview(v)
+            }
             fade.startPoint = CGPoint(x: 0.5, y: 1)     // top of the bar (layers are not flipped)
             fade.endPoint = CGPoint(x: 0.5, y: 0)
             configure()
@@ -102,12 +96,6 @@ struct TitlebarScrim: NSViewRepresentable {
         required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
-        override func makeBackingLayer() -> CALayer { CALayer() }
-
-        override func viewDidChangeBackingProperties() {
-            super.viewDidChangeBackingProperties()
-            configure()
-        }
 
         override func layout() {
             super.layout()
@@ -120,25 +108,10 @@ struct TitlebarScrim: NSViewRepresentable {
         private func configure() {
             guard let layer else { return }
             layer.mask = fade
-            layer.masksToBounds = true
             let opaque = CGColor(gray: 0, alpha: 1), clear = CGColor(gray: 0, alpha: 0)
-            if blurred {
-                fade.colors = [opaque, opaque, clear]
-                fade.locations = [0, 0.45, 1]
-            } else {
-                fade.colors = [opaque, opaque]
-                fade.locations = [0, 1]
-            }
-            material?.isHidden = !blurred
-            if blurred && material == nil {
-                // Pixels, not points: the filter works on the backing store.
-                let r = Self.radius * (window?.backingScaleFactor ?? 2)
-                let blur = CIFilter(name: "CIGaussianBlur")!
-                blur.setValue(r, forKey: kCIInputRadiusKey)
-                backgroundFilters = [blur]     // the view's, which AppKit keeps on its layer
-            } else {
-                backgroundFilters = []
-            }
+            fade.colors = blurred ? [opaque, opaque, clear] : [opaque, opaque]
+            fade.locations = blurred ? [0, NSNumber(value: TitlebarScrim.probeFade), 1] : [0, 1]
+            material.isHidden = !blurred
         }
     }
 }
