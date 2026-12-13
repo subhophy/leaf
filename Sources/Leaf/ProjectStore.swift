@@ -56,6 +56,8 @@ final class ProjectStore: ObservableObject {
     let sync = SyncEngine()
     /// The PDF beside the editor, and the PDF in its own window (Separate Windows).
     let panePDF = PDFControls(), windowPDF = PDFControls()
+    /// Whether the editor's text is scrolled under the title bar (see `TitlebarScroll`).
+    let editorScroll = TitlebarScroll()
     /// The view of `shownFile`.
     let filePDF = PDFControls()
     /// The PDF this window's layout shows, for the View menu's zoom.

@@ -17,7 +17,6 @@ private struct SyncBadgeContent: View {
     var onOpenSettings: () -> Void
     var onResolve: () -> Void
     var onPutOnOverleaf: (() -> Void)?
-    @Environment(\.titlebarFloating) private var floating
 
     /// The dot sits beside the menu, not in its label: a menu's label shows only text and images.
     /// The whole badge is one control: a click on the dot opens the menu too (see `TitlebarHost`).
@@ -30,10 +29,8 @@ private struct SyncBadgeContent: View {
         }
         .padding(.horizontal, TitlebarHover.textInset)
         .modifier(TitlebarHover())
+        .modifier(TitlebarGlass())
         .help(help)
-        // It belongs to the title: where the title fades out over pages (`TitleFade`), so does it.
-        .opacity(floating ? 0 : 1)
-        .allowsHitTesting(!floating)
     }
 
     private var menu: some View {

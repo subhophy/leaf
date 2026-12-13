@@ -865,6 +865,8 @@ struct EditorView: NSViewRepresentable {
     var issueCard: (CompileIssue, IssueLine?, @escaping () -> Void) -> AnyView
     /// The names completion offers.
     var names: NameIndex?
+    /// Told whether the text is scrolled under the title bar.
+    var scroll: TitlebarScroll?
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -916,6 +918,7 @@ struct EditorView: NSViewRepresentable {
         tv.defaultParagraphStyle = para
 
         tv.layoutManager?.delegate = tv.folds
+        self.scroll?.watch(scroll)
         scroll.documentView = tv
         tv.textStorage?.delegate = context.coordinator
         tv.load(text)

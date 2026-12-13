@@ -288,8 +288,8 @@ extension PDFDocument {
 final class PDFControls: ObservableObject {
     @Published private(set) var page = 0
     @Published private(set) var pageCount = 0
-    /// Pages are scrolled up under the title bar's controls.
-    @Published private(set) var scrolled = false
+    /// Whether pages are scrolled up under the title bar's controls.
+    let scroll = TitlebarScroll()
     private let observers = Observers()
 
     weak var view: LeafPDFView? {
@@ -340,34 +340,9 @@ final class PDFControls: ObservableObject {
         watchScrolling()
     }
 
-    /// The clip view watched for `scrolled`. PDFKit makes its scroll view with the first document.
-    private weak var clip: NSClipView?
-    private let clipObserver = Observers()
-
-    /// Every scroll, zoom or resize moves the clip view's bounds; `scrolled` changes only when
-    /// the view leaves or reaches its resting place at the top.
+    /// PDFKit makes its scroll view with the first document; in Focus Mode there is no title bar.
     private func watchScrolling() {
-        let now = view?.scrollView?.contentView
-        if now !== clip {
-            clip = now
-            clipObserver.removeAll()
-            if let now {
-                now.postsBoundsChangedNotifications = true
-                clipObserver.observe(NSView.boundsDidChangeNotification, object: now) { [weak self] _ in
-                    self?.updateScrolled()
-                }
-            }
-        }
-        updateScrolled()
-    }
-
-    private func updateScrolled() {
-        // The controls are centred in the bar (the top inset), so pages scrolled by less than the
-        // space below them, or pulled down past the top, are clear of them.
-        let now = view.map { v in
-            guard v.underTitlebar, let sv = v.scrollView else { return false }
-            return sv.scrolledFromTop >= max(1, (sv.contentInsets.top - TitlebarHover.size.height) / 2)
-        } ?? false
-        if scrolled != now { scrolled = now }
+        scroll.titled = view?.underTitlebar ?? false
+        scroll.watch(view?.scrollView)
     }
 }

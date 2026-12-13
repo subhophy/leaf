@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 /// Title bar with no backing of its own and no separator line or shadow under it, so the area
@@ -16,77 +17,146 @@ struct TitlebarClear: NSViewRepresentable {
     }
 }
 
-/// The editor's scroll edge effect under the title bar, in the soft style of macOS 26 windows:
-/// text scrolled up under the bar stays in view, blurred, under a light veil of the pane's
-/// colour, so the traffic lights, title and controls stand clear over it, with no band and no
-/// edge. The blur holds past the title and controls, then eases out to nothing at the bar's
-/// bottom, as the veil does over the whole bar, and
-/// nothing at rest below the bar is touched (the text rests below it, see
-/// `NSScrollView.fitUnderTitlebar`). Only the window's own content is blurred, never what is
-/// behind the window, and the colour is never more solid than the pane's own. With Reduce
-/// Transparency the text under the bar is simply covered by the pane's colour.
-/// (The PDF has no edge: its controls float on glass while pages are under them, see
-/// `TitlebarStrip.floating`.)
-struct TitlebarEdge: ViewModifier {
-    var look: Look
-    @State private var bar: CGFloat = 0
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+/// Whether a scroll view's content is scrolled up under the title bar's controls (`scrolled`),
+/// published only when that changes. While it is, the title bar gives way: its controls float
+/// on glass over the content (`titlebarFloating`); at rest the bar is plain, all one colour.
+/// The controls are centred in the bar (the scroll view's top inset), so content scrolled by less
+/// than the room below them, or pulled down past the top by the elastic edge, is clear of them.
+@MainActor
+final class TitlebarScroll: ObservableObject {
+    @Published private(set) var scrolled = false
+    /// The content runs under a title bar (none in Focus Mode's PDF).
+    var titled = true { didSet { if titled != oldValue { update() } } }
+    private weak var clip: NSClipView?
+    private let observers = Observers()
 
-    func body(content: Content) -> some View {
-        content
-            .overlay(alignment: .top) {
-                if bar > 0 {
-                    TitlebarScrim(colour: look.palette.background, dark: look.palette.isDark, seeThrough: look.isClear,
-                                  cover: reduceTransparency ? 1 : 0.3 * look.paneOpacity,
-                                  blurred: !reduceTransparency)
-                        .frame(height: bar)
-                        .allowsHitTesting(false)
-                        .ignoresSafeArea()
-                }
+    /// Watches `scrollView` (every scroll, zoom or resize moves its clip view's bounds).
+    func watch(_ scrollView: NSScrollView?) {
+        let now = scrollView?.contentView
+        if now !== clip {
+            clip = now
+            observers.removeAll()
+            if let now {
+                now.postsBoundsChangedNotifications = true
+                observers.observe(NSView.boundsDidChangeNotification, object: now) { [weak self] _ in self?.update() }
             }
-            .background(TitlebarHeight(height: $bar))
+        }
+        update()
+    }
+
+    private func update() {
+        let now = titled && clip?.enclosingScrollView.map {
+            $0.scrolledFromTop >= max(1, ($0.contentInsets.top - TitlebarHover.size.height) / 2)
+        } == true
+        if scrolled != now { scrolled = now }
     }
 }
 
-/// The layer under the title bar's controls: the content behind it, blurred by the system's
-/// material (within the window), under a light wash of the pane's colour. The blur stays at full
-/// strength down past the title and controls (`hold`), then eases out to nothing at the bar's
-/// bottom; the wash eases out from `cover` over the whole bar. No line shows where either ends.
-struct TitlebarScrim: NSViewRepresentable {
-    var colour: NSColor
-    var dark: Bool
-    /// The pane is see-through (`PaneBackground`): the blur takes the pane's own material.
-    var seeThrough: Bool
-    /// How much of the pane's colour covers the content at the bar's top edge (1 = all).
-    var cover: Double
-    var blurred: Bool
+extension View {
+    /// The title bar controls in this view float while content is scrolled under them in any of
+    /// `scrolls`, on light glass (`light`, over pages) or in the window's own appearance.
+    func titlebarFloats(over scrolls: [TitlebarScroll], light: Bool = false) -> some View {
+        modifier(TitlebarFloats(scrolls: scrolls, light: light))
+    }
+}
 
-    func makeNSView(context: Context) -> Scrim { Scrim() }
-    func updateNSView(_ v: Scrim, context: Context) {
-        v.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        v.update(colour: colour, cover: blurred ? cover : 1, blurred: blurred, seeThrough: seeThrough)
+private struct TitlebarFloats: ViewModifier {
+    let scrolls: [TitlebarScroll]
+    let light: Bool
+    @State private var floating = false
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.titlebarFloating, floating)
+            .environment(\.titlebarFloatsLight, light)
+            .onAppear(perform: update)
+            // After the change: `@Published` announces a change before making it.
+            .onReceive(Publishers.MergeMany(scrolls.map(\.$scrolled)).receive(on: DispatchQueue.main)) { _ in update() }
     }
 
-    final class Scrim: NSView {
-        private let material = NSVisualEffectView()
-        private let blurFade = CAGradientLayer()
-        private let wash = CAGradientLayer()
+    private func update() {
+        let now = scrolls.contains { $0.scrolled }
+        if floating != now { withAnimation(TitlebarGlass.animation) { floating = now } }
+    }
+}
+
+/// Glass under what the system draws on the title bar, the window buttons and the title, as the
+/// controls float (`titlebarFloats`): the same pills as theirs, coming and going with them. The
+/// pills lie under everything on the bar, in the window's own appearance (the system draws the
+/// title in it). The buttons get one only where they are over the content (`buttons`), not over
+/// the sidebar.
+struct TitlebarBacking: NSViewRepresentable {
+    var buttons: Bool
+
+    func makeNSView(context: Context) -> Anchor { Anchor() }
+    func updateNSView(_ v: Anchor, context: Context) {
+        let floating = context.environment.titlebarFloating
+        v.show(buttons: buttons && floating, title: floating)
+    }
+
+    final class Anchor: NSView {
+        private let buttonsPill = Pill(), titlePill = Pill()
+        private let observers = Observers()
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            observers.removeAll()
+            guard let w = window else { [buttonsPill, titlePill].forEach { $0.removeFromSuperview() }; return }
+            // The title moves with the sidebar and the toolbar; the hosts announce each move.
+            for name in [NSWindow.didResizeNotification, NSWindow.didEnterFullScreenNotification,
+                         NSWindow.didExitFullScreenNotification, .titlebarControlsMoved] {
+                observers.observe(name, object: w) { [weak self] _ in self?.place() }
+            }
+        }
+
+        func show(buttons: Bool, title: Bool) {
+            place()
+            buttonsPill.shown = buttons
+            titlePill.shown = title
+        }
+
+        /// Each pill as tall as a control and centred on what it backs, a control's inset wider.
+        private func place() {
+            guard let w = window, !w.styleMask.contains(.fullScreen),
+                  let bar = w.standardWindowButton(.closeButton)?.superview else { return }
+            func pill(_ p: Pill, around r: NSRect?) {
+                guard let r else { p.isHidden = true; return }
+                if p.superview !== bar { bar.addSubview(p, positioned: .below, relativeTo: nil) }
+                let h = TitlebarHover.size.height, inset = (h - 16) / 2
+                p.frame = NSRect(x: r.minX - inset, y: r.midY - h / 2, width: r.width + 2 * inset, height: h).integral
+                p.isHidden = false
+            }
+            let buttons = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton]
+                .compactMap { w.standardWindowButton($0) }.map { bar.convert($0.bounds, from: $0) }
+            pill(buttonsPill, around: buttons.isEmpty ? nil : buttons.reduce(buttons[0]) { $0.union($1) })
+            pill(titlePill, around: TitleMenu.titleField(in: w).map { t in
+                var r = bar.convert(t.bounds, from: t)
+                r.size.width = min(t.attributedStringValue.size().width, r.width)
+                return r
+            })
+        }
+    }
+
+    /// A capsule of glass that fades in and out on the controls' spring.
+    final class Pill: NSView {
+        private let glass: NSView
 
         override init(frame: NSRect) {
-            super.init(frame: frame)
-            wantsLayer = true
-            // The window's own content, never the desktop.
-            material.blendingMode = .withinWindow
-            material.state = .active
-            material.autoresizingMask = [.width, .height]
-            addSubview(material)
-            material.wantsLayer = true
-            material.layer?.mask = blurFade
-            for g in [blurFade, wash] {
-                g.startPoint = CGPoint(x: 0.5, y: 1)    // top of the bar (layers are not flipped)
-                g.endPoint = CGPoint(x: 0.5, y: 0)
+            if #available(macOS 26.0, *) {
+                glass = NSGlassEffectView()
+            } else {
+                let v = NSVisualEffectView()
+                v.material = .hudWindow
+                v.blendingMode = .withinWindow
+                v.state = .active
+                glass = v
             }
-            layer?.addSublayer(wash)
+            super.init(frame: frame)
+            glass.autoresizingMask = [.width, .height]
+            addSubview(glass)
+            alphaValue = 0
         }
 
         required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -95,40 +165,20 @@ struct TitlebarScrim: NSViewRepresentable {
 
         override func layout() {
             super.layout()
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            blurFade.frame = bounds
-            wash.frame = bounds
-            wash.zPosition = 1                         // over the material
-            CATransaction.commit()
+            if #available(macOS 26.0, *) { (glass as? NSGlassEffectView)?.cornerRadius = bounds.height / 2 }
+            else { glass.wantsLayer = true; glass.layer?.cornerRadius = bounds.height / 2; glass.layer?.masksToBounds = true }
         }
 
-        func update(colour: NSColor, cover: Double, blurred: Bool, seeThrough: Bool) {
-            material.isHidden = !blurred
-            // Over an opaque pane, the HUD's material, which tints the least (a few levels on any
-            // theme colour); over a see-through pane, the pane's own (`MaterialBackground`), whose
-            // tint the pane already shows, so the bar matches it.
-            material.material = seeThrough ? .sidebar : .hudWindow
-            // The blur: whole from the top to `start`, then eased out to nothing at the bottom.
-            let start = Self.hold
-            let steps = 8
-            let ys = (0...steps).map { start + (1 - start) * Double($0) / Double(steps) }
-            blurFade.locations = ([0] + ys).map { NSNumber(value: $0) }
-            blurFade.colors = ([1] + ys.map { 1 - Self.ease(($0 - start) / (1 - start)) })
-                .map { CGColor(gray: 0, alpha: $0) }
-            // The wash: a light veil of the pane's colour, `cover` at the top edge and eased out
-            // over the whole bar, so the blurred content stays in view under the controls
-            // (whole without blur).
-            let all = (0...steps).map { Double($0) / Double(steps) }
-            wash.locations = all.map { NSNumber(value: $0) }
-            wash.colors = all.map { colour.withAlphaComponent(blurred ? cover * (1 - Self.ease($0)) : 1).cgColor }
+        var shown = false {
+            didSet {
+                guard shown != oldValue else { return }
+                NSAnimationContext.runAnimationGroup { c in
+                    c.duration = 0.3
+                    c.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                    animator().alphaValue = shown ? 1 : 0
+                }
+            }
         }
-
-        /// The part of the bar, from its top, over which the effect is whole.
-        static let hold = 0.7
-
-        /// Smoothstep: starts and ends with zero slope, so neither end of a fade shows an edge.
-        static func ease(_ t: Double) -> Double { let t = min(max(t, 0), 1); return t * t * (3 - 2 * t) }
     }
 }
 
@@ -214,27 +264,6 @@ struct TitlebarHeight: NSViewRepresentable {
             DispatchQueue.main.async { [weak self] in        // never change state during a view update
                 guard let self, let w = self.window else { return }
                 self.report?(max(0, w.frame.height - w.contentLayoutRect.height))
-            }
-        }
-    }
-}
-
-/// Fades the window's title out (`hidden`) and back in, as the title bar's controls float over
-/// content scrolled under a bar with no edge (see `TitlebarHost`): a title on the bare page would
-/// collide with it. The title keeps its place, so nothing after it moves.
-struct TitleFade: NSViewRepresentable {
-    var hidden: Bool
-
-    func makeNSView(context: Context) -> NSView { NSView() }
-    func updateNSView(_ v: NSView, context: Context) {
-        let hidden = hidden
-        DispatchQueue.main.async {                       // the title is laid out with the window
-            guard let w = v.window, let title = TitleMenu.titleField(in: w) else { return }
-            let alpha: CGFloat = hidden ? 0 : 1
-            guard title.alphaValue != alpha else { return }
-            NSAnimationContext.runAnimationGroup { c in
-                c.duration = 0.25
-                title.animator().alphaValue = alpha
             }
         }
     }
