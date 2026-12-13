@@ -549,8 +549,10 @@ private struct TitlebarFloating: ViewModifier {
 }
 
 /// A group of title bar controls on a pill of Liquid Glass while they float (see `TitlebarHost`):
-/// the clear variant, the most see-through, so the page shows under it. Plain on the bar
-/// otherwise (`.identity` glass, so the change is the system's own animation).
+/// regular glass in the light appearance (controls float only over pages), frosted enough to
+/// keep its own light tint where a pill reaches past a page's edge (the view switcher, over the
+/// divider). Plain on the bar otherwise (`.identity` glass, so the change is the system's own
+/// animation).
 /// In an inactive window the system draws glass flat, which lets the page show through sharply,
 /// so there the pill is the light window background instead.
 struct TitlebarGlass: ViewModifier {
@@ -577,7 +579,7 @@ struct TitlebarGlass: ViewModifier {
         var shown: Bool
         func body(content: Content) -> some View {
             if #available(macOS 26.0, *) {
-                content.glassEffect(shown ? .clear : .identity, in: Capsule())
+                content.glassEffect(shown ? .regular : .identity, in: Capsule())
             } else {
                 content.background(.ultraThinMaterial.opacity(shown ? 1 : 0), in: Capsule())
             }
