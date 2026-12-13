@@ -152,7 +152,8 @@ final class LeafTextView: NSTextView {
         super.setFrameSize(newSize)
         fitMarginView()
         if let place {
-            hold(place)
+            holding = place
+            if !inLiveResize { DispatchQueue.main.async { [weak self] in self?.holding = nil } }
             restore(place)
             // The margin is drawn from the layout, which every line may have changed: redraw
             // all of it now, not only what AppKit finds newly exposed, so the numbers move with
@@ -177,7 +178,8 @@ final class LeafTextView: NSTextView {
 
     override func viewDidEndLiveResize() {
         super.viewDidEndLiveResize()
-        if let kept { hold(kept.place); restore(kept.place) }
+        if let kept { restore(kept.place) }
+        holding = nil
     }
 
     /// Where you are in the text: the character at the top of the visible area, and how far
@@ -186,8 +188,9 @@ final class LeafTextView: NSTextView {
 
     /// Where you are, to keep across a reflow: the place the last one kept, if you haven't moved
     /// since (see `kept`), else what is at the top now.
+    /// While the editor is hidden (PDF Only), the place it had when last shown.
     func place() -> Place? {
-        if let kept, inLiveResize || kept.y == scrollY { return kept.place }
+        if let kept, inLiveResize || kept.y == scrollY || isHiddenOrHasHiddenAncestor { return kept.place }
         return visiblePlace()
     }
 
@@ -222,25 +225,16 @@ final class LeafTextView: NSTextView {
         return min(max(y, minY), maxY)
     }
 
-    /// The place a reflow keeps while widths settle: through a live resize, and for as long as a
-    /// view change's slide lasts after the last new width. Laying out only what shows, AppKit also
-    /// moves the text after a new width, by its own anchor, which leaves out the title bar's inset
-    /// (measured: the text rose by exactly the inset for the whole of a divider drag). Every scroll
-    /// of the clip view is put to the document view here first, so the place wins. Your own
-    /// scrolling, and the editor's (the caret, a match, a jump), let it go.
-    private var holding: (place: Place, until: CFTimeInterval)?
-
-    private func hold(_ p: Place) { holding = (p, CACurrentMediaTime() + PaneSlide.duration) }
+    /// The place a reflow keeps until the window has shown it (through a live resize, to its
+    /// end). Laying out only what shows, AppKit also moves the text after a new width, by its own
+    /// anchor, which leaves out the title bar's inset (measured: the text rose by exactly the inset
+    /// for the whole of a divider drag). Every scroll of the clip view is put to the document view
+    /// here first, so the place wins.
+    private var holding: Place?
 
     override func adjustScroll(_ newVisible: NSRect) -> NSRect {
-        guard let h = holding, inLiveResize || CACurrentMediaTime() < h.until, let y = scrollY(for: h.place)
-        else { holding = nil; return super.adjustScroll(newVisible) }
+        guard let p = holding, let y = scrollY(for: p) else { return super.adjustScroll(newVisible) }
         return NSRect(x: newVisible.minX, y: y, width: newVisible.width, height: newVisible.height)
-    }
-
-    override func scrollWheel(with event: NSEvent) {
-        holding = nil
-        super.scrollWheel(with: event)
     }
 
     /// The text changed (from any source), `edited` being the new text's range and `delta` the
@@ -841,7 +835,6 @@ final class LeafTextView: NSTextView {
     /// Scroll at once (no animation) by `dy`, within the document's ends.
     private func scrollClip(by dy: CGFloat) {
         guard let sv = enclosingScrollView, abs(dy) > 0.5 else { return }
-        holding = nil
         let clip = sv.contentView
         var b = clip.bounds
         b.origin.y += dy

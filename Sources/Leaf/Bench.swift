@@ -361,16 +361,22 @@ final class Bench: NSObject {
                 ?? (view as? PDFView)?.documentView?.enclosingScrollView else { return ["error": "no scroll view"] }
         let mid = window.convertPoint(toScreen: view.convert(NSPoint(x: view.visibleRect.midX, y: view.visibleRect.midY), to: nil))
         let location = CGPoint(x: mid.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - mid.y)   // CG: top-left origin
-        var delta: Int32 = -15, lastY = CGFloat.nan
-        return await frames(in: window, seconds: seconds) {
+        var delta: Int32 = -15, lastY = CGFloat.nan, moved = 0
+        var r = await frames(in: window, seconds: seconds) {
             let y = sv.contentView.bounds.minY
-            if y == lastY { delta = -delta }                    // at an end: go back the other way
+            if y == lastY { delta = -delta } else { moved += 1 }   // at an end: go back the other way
             lastY = y
             guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
                                    wheel1: delta, wheel2: 0, wheel3: 0) else { return }
             cg.location = location
+            // Addressed to the window, so AppKit reads the location in it (else the screen point
+            // is taken as a window point, and the events land elsewhere).
+            cg.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(window.windowNumber))
+            cg.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(window.windowNumber))
             if let e = NSEvent(cgEvent: cg) { window.sendEvent(e) }
         }
+        r["moved_frames"] = moved                               // frames in which the view did scroll
+        return r
     }
 
     /// Drag the divider between the panes as a pointer does: down on it, 3 pt to the right each
@@ -424,7 +430,7 @@ final class Bench: NSObject {
         for (i, n) in names.enumerated() { moved[n] = after.map { abs($0[i] - last[i]) }.max() ?? 0 }
         let firstChange = after.firstIndex { a in zip(a, last).contains { abs($0 - $1) > 0.01 } }
         let drift = during.map { abs($0[5] - before[5]) }.max() ?? 0
-        return ["after_release": moved, "anchor_drift_during": drift, "first_change_frame": firstChange ?? -1, "before": before,
+        return ["after_release": moved, "anchor_drift_during": drift, "anchor_moved": abs((after.last?[5] ?? before[5]) - before[5]), "first_change_frame": firstChange ?? -1, "before": before,
                 "pane_width_start_end": [during.first?[4] ?? 0, last[4]], "last_during": last, "after": after.prefix(10).map { $0 }]
     }
 

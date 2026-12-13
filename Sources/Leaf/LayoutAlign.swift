@@ -84,7 +84,7 @@ enum LayoutAlign {
     /// The line up to its comment (an unescaped %), by a plain scan: it runs on every line of
     /// the file, where a pattern compiled per line took seconds.
     static func stripComment(_ line: String) -> String {
-        guard line.contains("%") else { return line }
+        guard line.utf8.contains(UInt8(TeXChar.percent)) else { return line }
         let u = Array(line.utf16)
         var i = 0
         while i < u.count {
