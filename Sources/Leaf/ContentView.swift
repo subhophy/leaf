@@ -83,12 +83,13 @@ struct ContentView: View {
                 .opacity(store.shownFile == nil ? 1 : 0)
                 .overlay { if let file = store.shownFile { FileView(url: file, revision: store.shownFileRevision, controls: store.filePDF) } }
                 // Run under the title bar, as macOS 26 windows do: the text scrolls beneath it (the
-                // scroll view makes room for it at the top, so nothing starts hidden), hidden there
-                // so the title and controls stay clear.
+                // scroll view makes room for it at the top, so nothing starts hidden) and fades
+                // out there, so the bar's controls stay plain over it (only pages get pills).
                 .ignoresSafeArea(.container, edges: .top)
-                .modifier(TitlebarEdge())
                 .overlay(alignment: .top) {
-                    if layout.showsEditor && !controlsOverPDF { windowControls(layout) }
+                    if layout.showsEditor && !controlsOverPDF {
+                        windowControls(layout)
+                    }
                 }
                 .environmentObject(store)       // each pane is its own hosting view
             } right: {
@@ -103,7 +104,9 @@ struct ContentView: View {
             // The view switcher, centred over the panes it switches: it moves with the sidebar.
             .overlay(alignment: .top) {
                 if !focus {
+                    // It floats while pages under it, or beside it, are scrolled.
                     TitlebarHost(.centre) { LayoutSwitcher(look: settings.prefs) }
+                        .titlebarFloats(over: layout.showsPDF ? [store.panePDF.scroll] : [])
                         .frame(height: max(bar, 28))
                         .ignoresSafeArea(.container, edges: .top)
                 }
@@ -118,9 +121,14 @@ struct ContentView: View {
         .overlay(alignment: .top) { TitlebarDragBand(height: bar) }
         .overlay(alignment: .top) {
             if titled {
+                // The title and the status are over the first pane: they float on glass while it
+                // is scrolled (`TitlebarBacking`); so do the window buttons over pages (the text
+                // fades out under them).
                 TitlebarHost(.afterTitle) {
                     SyncBadge(onOpenSettings: { showSyncSettings = true }).environmentObject(store)
                 }
+                .background(TitlebarBacking())
+                .titlebarFloats(over: titleScroll)
                 .frame(height: max(bar, 28))
                 .ignoresSafeArea(.container, edges: .top)
             }
@@ -161,6 +169,11 @@ struct ContentView: View {
         }
         .sheet(isPresented: $store.showLog) { LogView(log: store.log) }
         .sheet(isPresented: $store.showConflicts) { ConflictSheet(sync: store.sync).environmentObject(store) }
+    }
+
+    /// The pages under the title, in PDF Only (over the editor the title stays plain).
+    private var titleScroll: [TitlebarScroll] {
+        settings.prefs.layout == .pdf ? [store.panePDF.scroll] : []
     }
 
     /// The window's title bar actions, at the end of the pane that ends the title bar.
@@ -287,6 +300,7 @@ struct LayoutSwitcher: View {
                 }
                 .overlay { BookGlyph(left: editor, right: pdf, torn: torn).allowsHitTesting(false) }
                 .modifier(TitlebarHover())
+                .modifier(TitlebarGlass())
                 .animation(.snappy(duration: 0.2), value: look.layout)
             }
         }
@@ -320,7 +334,8 @@ struct LayoutSwitcher: View {
 
 /// The view switcher's book, lying open: two pages whose top edges dip to the spine and whose
 /// bottom edges hang down to it, each filled when shown, outlined when not, and between them the
-/// spine, a bar, filled when `torn` (Separate Windows), outlined when not. One page is a title
+/// spine, a bar, filled while the book is whole (one window), empty when `torn` (Separate
+/// Windows). One page is a title
 /// bar icon's size, outlined (`TitlebarHover.outlineScale`).
 struct BookGlyph: View {
     var left: Bool
@@ -383,11 +398,11 @@ struct BookGlyph: View {
     }
 
     /// The spine: a bar from the top of the pages' spine edges to the bottom, outlined, and
-    /// filled when torn. Too narrow for a page's inset fill, it fills solid.
+    /// filled while the book is whole. Too narrow for a page's inset fill, it fills solid.
     private func spine(_ m: Metrics) -> some View {
         let bar = RoundedRectangle(cornerRadius: m.stroke)
         return bar.strokeBorder(lineWidth: m.stroke)
-            .background { bar.opacity(torn ? 1 : 0) }
+            .background { bar.opacity(torn ? 0 : 1) }
             .frame(width: m.spine, height: m.height - m.spineTop)
             .frame(height: m.height, alignment: .bottom)
     }
@@ -423,9 +438,11 @@ private struct OpenPage: InsettableShape {
 }
 
 /// A project's PDF, as a pane: beside the editor, or alone (PDF Only, or its own window,
-/// `PDFWindow`). Its pages scroll up under its part of the title bar, with `titlebar` (controls
-/// in a `TitlebarStrip`) on it, as the text does, hidden there. In Focus Mode the PDF has no
-/// title bar: its pages reach the window's top edge, all shown, and nothing is drawn over them.
+/// `PDFWindow`). At rest its pages start below its part of the title bar, with `titlebar`
+/// (controls in a `TitlebarStrip`) on it. Scrolled, the pages run up to the window's top edge,
+/// all shown, and the controls float over them on glass (`TitlebarStrip.floating`), back on the
+/// plain bar once the pages are at the top again. In Focus Mode the PDF has no title bar: its
+/// pages reach the window's top edge, and nothing is drawn over them.
 struct PDFPane<Titlebar: View>: View {
     @ObservedObject var store: ProjectStore
     /// This view's zoom and page, for its title bar controls.
@@ -445,8 +462,9 @@ struct PDFPane<Titlebar: View>: View {
                 if store.pdfURL == nil { Text("Press ⌘B to typeset").foregroundStyle(.tertiary) }
             }
             .ignoresSafeArea(.container, edges: .top)
-            .modifier(TitlebarEdge(underBar: !focus))
-            .overlay(alignment: .top) { if !focus { titlebar } }
+            .overlay(alignment: .top) {
+                if !focus { titlebar.titlebarFloats(over: [controls.scroll]) }
+            }
     }
 }
 
@@ -490,8 +508,8 @@ enum FocusMode {
     static let key = "titlebarFocus"
 }
 
-/// The project window's title bar actions, at its end: the PDF's zoom and page (when the window
-/// shows the PDF), Export and Present, the window's appearance, then Typeset (only Typeset in
+/// The project window's title bar actions, at its end: the PDF's zoom, page, Export and Present
+/// (when the window shows the PDF), the window's appearance, then Typeset (only Typeset in
 /// `FocusMode`). The appearance menu changes this window's look only (see `LookPrefs`); the rest
 /// is in the menu bar and Settings. Short of room, the appearance, then Export and Present, then
 /// zoom and page go into the » menu (`TitlebarFit`); Typeset stays.
@@ -511,7 +529,9 @@ struct WindowTitlebarControls: View {
             }
             if actions {
                 TitlebarGroup {
-                    PDFActions()
+                    // The PDF's own controls only where the PDF is: in Separate Windows they are
+                    // in its window (and the File and View menus), not repeated here.
+                    if layout.showsPDF { PDFActions() }
                     if appearance {
                         TitlebarMenu(help: "Appearance of this window") { appearanceItems } label: {
                             TitlebarSymbol(name: "paintpalette")
@@ -523,7 +543,7 @@ struct WindowTitlebarControls: View {
             if !focus && gone > 0 {
                 TitlebarOverflow {
                     if !navigation && layout.showsPDF { PDFNavigation.items(pdf: store.panePDF); Divider() }
-                    if !actions { PDFActions.items(store: store); Divider() }
+                    if !actions && layout.showsPDF { PDFActions.items(store: store); Divider() }
                     Menu("Appearance of This Window") { appearanceItems }
                 }
                 TitlebarDivider()
@@ -539,8 +559,14 @@ struct WindowTitlebarControls: View {
         FontPicker(settings: settings)
     }
 
-    @ViewBuilder private var typeset: some View {
-        IssuesButton()
+    private var typeset: some View {
+        TitlebarGroup {
+            IssuesButton()
+            typesetButton
+        }
+    }
+
+    private var typesetButton: some View {
         Button { store.compile() } label: {
             // Same size typesetting or not, so nothing beside it shifts.
             ZStack {
@@ -584,12 +610,14 @@ struct PDFNavigation: View {
 
     var body: some View {
         TitlebarGroup {
-            PDFActions.button("minus.magnifyingglass", "Zoom Out (⌥⌘−)") { pdf.zoom(in: false) }
-            PDFActions.button(PDFActions.fitSymbol, "Fit to Width (⌥⌘0)") { pdf.fitToWidth() }
-            PDFActions.button("plus.magnifyingglass", "Zoom In (⌥⌘+)") { pdf.zoom(in: true) }
+            Group {
+                PDFActions.button("minus.magnifyingglass", "Zoom Out (⌥⌘−)") { pdf.zoom(in: false) }
+                PDFActions.button(PDFActions.fitSymbol, "Fit to Width (⌥⌘0)") { pdf.fitToWidth() }
+                PDFActions.button("plus.magnifyingglass", "Zoom In (⌥⌘+)") { pdf.zoom(in: true) }
+            }
+            .disabled(store.pdfURL == nil)
+            if pdf.pageCount > 0 { PageField(pdf: pdf) }
         }
-        .disabled(store.pdfURL == nil)
-        if pdf.pageCount > 0 { PageField(pdf: pdf) }
     }
 
     /// The same, as menu items (a row's » menu).
@@ -665,6 +693,7 @@ private struct PageField: View {
             Text("of \(pdf.pageCount)")
         }
         .font(.body.monospacedDigit())
+        .padding(.horizontal, 8)
         .onAppear { text = "\(pdf.page)" }
         .onChange(of: pdf.page) { _, p in if !editing { text = "\(p)" } }
         .onChange(of: editing) { _, on in if !on { text = "\(pdf.page)" } }
@@ -718,3 +747,4 @@ struct EmptyStateView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
+

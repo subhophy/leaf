@@ -288,6 +288,8 @@ extension PDFDocument {
 final class PDFControls: ObservableObject {
     @Published private(set) var page = 0
     @Published private(set) var pageCount = 0
+    /// Whether pages are scrolled up under the title bar's controls.
+    let scroll = TitlebarScroll()
     private let observers = Observers()
 
     weak var view: LeafPDFView? {
@@ -299,6 +301,7 @@ final class PDFControls: ObservableObject {
                     self?.refresh()
                 }
             }
+            watchScrolling()
         }
     }
 
@@ -334,5 +337,12 @@ final class PDFControls: ObservableObject {
         let now = view?.currentPage.flatMap { doc?.index(for: $0) }.map { $0 + 1 } ?? 0
         if pageCount != count { pageCount = count }
         if page != now { page = now }
+        watchScrolling()
+    }
+
+    /// PDFKit makes its scroll view with the first document; in Focus Mode there is no title bar.
+    private func watchScrolling() {
+        scroll.titled = view?.underTitlebar ?? false
+        scroll.watch(view?.scrollView)
     }
 }

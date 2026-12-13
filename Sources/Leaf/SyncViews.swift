@@ -29,6 +29,7 @@ private struct SyncBadgeContent: View {
         }
         .padding(.horizontal, TitlebarHover.textInset)
         .modifier(TitlebarHover())
+        .modifier(TitlebarGlass(pill: false))           // on the title's pill
         .help(help)
     }
 
@@ -51,7 +52,7 @@ private struct SyncBadgeContent: View {
             Text(label).font(Font(TitlebarHover.statusFont))
         }
         .menuStyle(.button)
-        .buttonStyle(.borderless)
+        .buttonStyle(.plain)            // no bezel room around the text: the badge pads it evenly
         .menuIndicator(.hidden)
         .fixedSize()
     }
