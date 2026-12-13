@@ -455,7 +455,7 @@ final class Bench: NSObject {
             return starts
         }
         func visibleGlyphs() -> NSRange {
-            let r = tv.visibleRect.offsetBy(dx: -tv.textContainerOrigin.x, dy: -tv.textContainerOrigin.y)
+            let r = tv.shownRect.offsetBy(dx: -tv.textContainerOrigin.x, dy: -tv.textContainerOrigin.y)
             return lm.glyphRange(forBoundingRect: r, in: tc)
         }
         /// Visible rows whose breaks differ from a fresh layout at the container's width.
