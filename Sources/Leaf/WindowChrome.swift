@@ -113,11 +113,17 @@ struct TitlebarBacking: NSViewRepresentable {
             place()
         }
 
-        /// As a host's controls do (`TitlebarHost.Host.float`).
+        /// As a host's controls do (`TitlebarHost.Host.float`): light glass over pages, and the
+        /// title in dark ink on it.
         func float(_ on: Bool) {
             place()
             guard floating.on != on else { return }
-            withAnimation(TitlebarGlass.animation) { floating.on = on }
+            let appearance = on ? NSAppearance(named: .aqua) : nil
+            pill.appearance = appearance
+            if let w = window { TitleMenu.titleField(in: w)?.appearance = appearance }
+            DispatchQueue.main.async { [floating] in
+                withAnimation(TitlebarGlass.animation) { floating.on = on }
+            }
         }
 
         /// A control's height, centred in the bar, from the ink of the first thing it backs to

@@ -354,10 +354,16 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         let floating = TitlebarFloat()
 
         /// Floating, the glass comes and goes by the system's own animation on a critically damped
-        /// spring (it never overshoots, and a reversal carries on from where it is).
+        /// spring (it never overshoots, and a reversal carries on from where it is). Controls
+        /// float only over pages, so on light glass, with the light appearance's dark ink.
         func float(_ on: Bool) {
             guard floating.on != on else { return }
-            withAnimation(TitlebarGlass.animation) { floating.on = on }
+            // The ink changes at once, in an update of its own (in the glass's animation, ink
+            // drawn as a shape, such as the book, would fade through the wrong colour).
+            appearance = on ? NSAppearance(named: .aqua) : nil
+            DispatchQueue.main.async { [floating] in
+                withAnimation(TitlebarGlass.animation) { floating.on = on }
+            }
         }
 
         // MARK: Pointer
