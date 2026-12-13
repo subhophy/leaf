@@ -537,8 +537,8 @@ enum FocusMode {
     static let key = "titlebarFocus"
 }
 
-/// The project window's title bar actions, at its end: the PDF's zoom and page (when the window
-/// shows the PDF), Export and Present, the window's appearance, then Typeset (only Typeset in
+/// The project window's title bar actions, at its end: the PDF's zoom, page, Export and Present
+/// (when the window shows the PDF), the window's appearance, then Typeset (only Typeset in
 /// `FocusMode`). The appearance menu changes this window's look only (see `LookPrefs`); the rest
 /// is in the menu bar and Settings. Short of room, the appearance, then Export and Present, then
 /// zoom and page go into the » menu (`TitlebarFit`); Typeset stays.
@@ -558,7 +558,9 @@ struct WindowTitlebarControls: View {
             }
             if actions {
                 TitlebarGroup {
-                    PDFActions()
+                    // The PDF's own controls only where the PDF is: in Separate Windows they are
+                    // in its window (and the File and View menus), not repeated here.
+                    if layout.showsPDF { PDFActions() }
                     if appearance {
                         TitlebarMenu(help: "Appearance of this window") { appearanceItems } label: {
                             TitlebarSymbol(name: "paintpalette")
@@ -570,7 +572,7 @@ struct WindowTitlebarControls: View {
             if !focus && gone > 0 {
                 TitlebarOverflow {
                     if !navigation && layout.showsPDF { PDFNavigation.items(pdf: store.panePDF); Divider() }
-                    if !actions { PDFActions.items(store: store); Divider() }
+                    if !actions && layout.showsPDF { PDFActions.items(store: store); Divider() }
                     Menu("Appearance of This Window") { appearanceItems }
                 }
                 TitlebarDivider()
