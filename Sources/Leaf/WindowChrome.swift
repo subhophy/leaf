@@ -221,7 +221,7 @@ extension NSScrollView {
     /// (it is inside the scroll view).
     private func blurUnderTitlebar(_ bar: CGFloat) {
         let blur = subviews.lazy.compactMap { $0 as? SoftEdgeBlur }.first
-        guard SoftEdgeBlur.on, bar > 0 else { blur?.removeFromSuperview(); return }
+        guard bar > 0 else { blur?.removeFromSuperview(); return }
         let view = blur ?? SoftEdgeBlur()
         if blur == nil {
             if let scroller = verticalScroller, scroller.superview === self {
@@ -402,9 +402,8 @@ extension View {
 /// view's fade, so the content is blurred first and then faded: a page never bleeds up into
 /// the bar. AppKit has no public variable blur, so this is Core Animation's backdrop layer with
 /// its `variableBlur` filter (private); where they are missing it draws nothing and the fade
-/// alone remains. PROBE: on only with -LeafVariableBlur YES.
+/// alone remains.
 final class SoftEdgeBlur: NSView {
-    static let on = UserDefaults.standard.bool(forKey: "LeafVariableBlur")
     /// The blur's radius at the window's top edge, in points.
     static let radius: CGFloat = 6
 
@@ -430,7 +429,7 @@ final class SoftEdgeBlur: NSView {
 
     /// A backdrop layer (it filters what lies under it in the window) with a variable blur.
     private static func makeBackdrop() -> CALayer? {
-        guard on, let Backdrop = NSClassFromString("CABackdropLayer") as? CALayer.Type,
+        guard let Backdrop = NSClassFromString("CABackdropLayer") as? CALayer.Type,
               let Filter = NSClassFromString("CAFilter") as? NSObject.Type else { return nil }
         let make = NSSelectorFromString("filterWithType:")
         guard Filter.responds(to: make),
