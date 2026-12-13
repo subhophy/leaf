@@ -28,9 +28,12 @@ import SwiftUI
 struct TitlebarHost<Content: View>: NSViewRepresentable {
     let content: Content
     var placement: TitlebarPlacement
+    /// The controls float on glass over content scrolled under a bar with no edge (`TitlebarGlass`).
+    var floating: Bool
 
-    init(_ placement: TitlebarPlacement = .trailing, @ViewBuilder content: () -> Content) {
+    init(_ placement: TitlebarPlacement = .trailing, floating: Bool = false, @ViewBuilder content: () -> Content) {
         self.placement = placement
+        self.floating = floating
         self.content = content()
     }
 
@@ -44,12 +47,14 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
     func updateNSView(_ v: Anchor, context: Context) {
         let host = v.host
         host.placement = placement
+        host.float(floating)
         // Offered their room (see `Host.room`), at the size they take in it: the host is sized to
         // fit them. When they change size (a page field appears, the sync status changes, a row
         // steps down), place them again.
         v.host.content = AnyView(content
             .modifier(TitlebarInk())
             .modifier(TitlebarActive(window: host.keyState))
+            .modifier(TitlebarFloating(state: host.floating))
             .onGeometryChange(for: CGSize.self, of: \.size) { [weak v] _ in
                 DispatchQueue.main.async { v?.place() }
             }
@@ -347,6 +352,17 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         let pointer = TitlebarPointer()
         /// Whether the window these controls belong to is key (see `TitlebarWindow`).
         let keyState = TitlebarWindow()
+        /// Whether the controls float (see `TitlebarGlass`).
+        let floating = TitlebarFloat()
+
+        /// Floating, the glass comes and goes by the system's own animation on a critically damped
+        /// spring (it never overshoots, and a reversal carries on from where it is). Glass over
+        /// pages is light, so the controls take the light appearance and dark ink meanwhile.
+        func float(_ on: Bool) {
+            guard floating.on != on else { return }
+            appearance = on ? NSAppearance(named: .aqua) : nil
+            withAnimation(.spring(duration: 0.35, bounce: 0)) { floating.on = on }
+        }
 
         // MARK: Pointer
 
@@ -476,7 +492,7 @@ struct TitlebarOverflow<Items: View>: View {
     @ViewBuilder let items: Items
 
     var body: some View {
-        TitlebarMenu(help: "More") { items } label: { TitlebarSymbol(name: "chevron.right.2") }
+        TitlebarGroup { TitlebarMenu(help: "More") { items } label: { TitlebarSymbol(name: "chevron.right.2") } }
     }
 }
 
@@ -496,10 +512,9 @@ protocol TitlebarLayer: NSView {
 /// (The window moves from its whole bar, `TitlebarDragBand`.)
 ///
 /// While its pane's content is scrolled under a bar that has no edge of its own (the PDF's), the
-/// row floats (`floating`, from the environment's `titlebarFloating`): every control stands on
-/// Liquid Glass (`TitlebarGlass`), and controls closer than `merge` flow together into one pill.
-/// The glass comes up out of the plain bar as the content leaves its resting place and settles
-/// back into it when the content returns. Glass adapts to what is under it, light or dark.
+/// row floats (`floating`, from the environment's `titlebarFloating`): each group of controls
+/// stands on its own pill of Liquid Glass (`TitlebarGlass`), which comes up out of the plain bar
+/// as the content leaves its resting place and settles back into it when the content returns.
 struct TitlebarStrip<Content: View>: View {
     /// Space between two groups of controls.
     static var spacing: CGFloat { 10 }
@@ -507,18 +522,12 @@ struct TitlebarStrip<Content: View>: View {
     let height: CGFloat
     @ViewBuilder let content: Content
     @Environment(\.titlebarFloating) private var floating
-    // PROBE (removed before merge): -titlebarPills groups|row
-    static var merge: CGFloat { UserDefaults.standard.string(forKey: "titlebarPills") == "groups" ? 12 : 40 }
 
     var body: some View {
-        TitlebarHost {
-            TitlebarGlassRow(merge: Self.merge) {
-                HStack(spacing: Self.spacing) { content }
-            }
-            .environment(\.titlebarFloating, floating)       // the host has an environment of its own
-            .animation(.spring(duration: 0.35, bounce: 0), value: floating)
-            .padding(.leading, 8)
-            .padding(.trailing, 10)
+        TitlebarHost(floating: floating) {
+            HStack(spacing: Self.spacing) { content }
+                .padding(.leading, 8)
+                .padding(.trailing, 10)
         }
             .frame(maxWidth: .infinity)
             .frame(height: max(height, 28))
@@ -526,48 +535,57 @@ struct TitlebarStrip<Content: View>: View {
     }
 }
 
-/// A row of title bar controls whose glass (`TitlebarGlass`) flows together where controls are
-/// closer than `merge`.
-private struct TitlebarGlassRow<Content: View>: View {
-    var merge: CGFloat
-    @ViewBuilder var content: Content
+/// Whether a title bar host's controls float; changed inside an animation (`Host.float`).
+final class TitlebarFloat: ObservableObject {
+    @Published var on = false
+}
 
-    var body: some View {
-        if #available(macOS 26.0, *) {
-            GlassEffectContainer(spacing: merge) { content }
-        } else {
-            content
-        }
+/// Hands a host's floating state to its controls, in the animation it changed in.
+private struct TitlebarFloating: ViewModifier {
+    @ObservedObject var state: TitlebarFloat
+    func body(content: Content) -> some View {
+        content.environment(\.titlebarFloating, state.on)
     }
 }
 
-/// A title bar control's glass while its row floats (see `TitlebarStrip`), none otherwise. The
-/// glass changes between the two by the system's own animation (from `.identity`, no effect),
-/// on a critically damped spring, so it never overshoots and a reversal carries on smoothly.
+/// A group of title bar controls on a pill of Liquid Glass while they float (see `TitlebarHost`),
+/// plain on the bar otherwise (`.identity` glass, so the change is the system's own animation).
+/// The glass keeps its key-window look in an inactive window: unlike the ink, which fades as the
+/// system's does, the glass is what keeps the controls legible over a page.
 struct TitlebarGlass: ViewModifier {
     @Environment(\.titlebarFloating) private var floating
 
     func body(content: Content) -> some View {
         if #available(macOS 26.0, *) {
             content.glassEffect(floating ? .regular : .identity, in: Capsule())
+                .environment(\.controlActiveState, .key)
         } else {
             content.background(.regularMaterial.opacity(floating ? 1 : 0), in: Capsule())
         }
     }
 }
 
-extension EnvironmentValues {
-    /// The title bar controls here float over content scrolled under the bar (see `TitlebarStrip`).
-    @Entry var titlebarFloating = false
+private struct TitlebarFloatingKey: EnvironmentKey {
+    static let defaultValue = false
 }
 
-/// Title bar controls that belong together, side by side, plain on the bar.
+extension EnvironmentValues {
+    /// The title bar controls here float over content scrolled under the bar (see `TitlebarHost`).
+    var titlebarFloating: Bool {
+        get { self[TitlebarFloatingKey.self] }
+        set { self[TitlebarFloatingKey.self] = newValue }
+    }
+}
+
+/// Title bar controls that belong together, side by side, plain on the bar (on one pill of glass
+/// while they float).
 struct TitlebarGroup<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
         HStack(spacing: 0) { content }
             .font(TitlebarHover.font)
+            .modifier(TitlebarGlass())
     }
 }
 
@@ -597,8 +615,10 @@ struct TitlebarInk: ViewModifier {
 
 /// A thin line between groups of title bar controls.
 struct TitlebarDivider: View {
+    @Environment(\.titlebarFloating) private var floating
     var body: some View {
         Rectangle().fill(.separator).frame(width: 1, height: 18)
+            .opacity(floating ? 0 : 1)          // floating groups are apart on their own pills
     }
 }
 
@@ -660,7 +680,6 @@ struct TitlebarHover: ViewModifier {
         content
             .frame(minWidth: Self.size.width, minHeight: Self.size.height)
             .contentShape(Capsule())
-            .modifier(TitlebarGlass())
             .background(GeometryReader { g in
                 let cell = g.frame(in: .named(TitlebarCells.space))
                 let lit = isEnabled && pointer.location.map { cell.contains($0) } == true

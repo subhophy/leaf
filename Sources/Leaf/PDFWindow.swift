@@ -42,6 +42,8 @@ private struct PDFWindowContent: View {
         }
             .modifier(StatusNotice(store: store))
             .overlay(alignment: .top) { TitlebarDragBand(height: bar) }
+            // The title is over the pages: it fades out while they are scrolled (see `TitleFade`).
+            .background(PDFScrolled(pdf: store.windowPDF) { TitleFade(hidden: $0) })
             .background { PaneBackground(look: look).ignoresSafeArea() }
             .frame(minWidth: 360, minHeight: 400)
             .background(WindowClearBackground(look: look))

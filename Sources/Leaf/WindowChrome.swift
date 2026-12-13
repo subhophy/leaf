@@ -208,6 +208,27 @@ struct TitlebarHeight: NSViewRepresentable {
     }
 }
 
+/// Fades the window's title out (`hidden`) and back in, as the title bar's controls float over
+/// content scrolled under a bar with no edge (see `TitlebarHost`): a title on the bare page would
+/// collide with it. The title keeps its place, so nothing after it moves.
+struct TitleFade: NSViewRepresentable {
+    var hidden: Bool
+
+    func makeNSView(context: Context) -> NSView { NSView() }
+    func updateNSView(_ v: NSView, context: Context) {
+        let hidden = hidden
+        DispatchQueue.main.async {                       // the title is laid out with the window
+            guard let w = v.window, let title = TitleMenu.titleField(in: w) else { return }
+            let alpha: CGFloat = hidden ? 0 : 1
+            guard title.alphaValue != alpha else { return }
+            NSAnimationContext.runAnimationGroup { c in
+                c.duration = 0.25
+                title.animator().alphaValue = alpha
+            }
+        }
+    }
+}
+
 /// Makes the hosting window non-opaque while the look is see-through, so the panes' material
 /// shows the desktop behind the window.
 struct WindowClearBackground: NSViewRepresentable {

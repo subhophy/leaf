@@ -103,7 +103,10 @@ struct ContentView: View {
             // The view switcher, centred over the panes it switches: it moves with the sidebar.
             .overlay(alignment: .top) {
                 if !focus {
-                    TitlebarHost(.centre) { LayoutSwitcher(look: settings.prefs) }
+                    // It floats while pages are under it: the PDF beside it or alone is scrolled.
+                    PDFScrolled(pdf: store.panePDF) { scrolled in
+                        TitlebarHost(.centre, floating: layout.showsPDF && scrolled) { LayoutSwitcher(look: settings.prefs) }
+                    }
                         .frame(height: max(bar, 28))
                         .ignoresSafeArea(.container, edges: .top)
                 }
@@ -118,8 +121,13 @@ struct ContentView: View {
         .overlay(alignment: .top) { TitlebarDragBand(height: bar) }
         .overlay(alignment: .top) {
             if titled {
-                TitlebarHost(.afterTitle) {
-                    SyncBadge(onOpenSettings: { showSyncSettings = true }).environmentObject(store)
+                // In PDF Only the title and the status are over the pages: while they are
+                // scrolled, the status floats and the title fades out (back at the top, both return).
+                PDFScrolled(pdf: store.panePDF) { scrolled in
+                    TitlebarHost(.afterTitle, floating: pdfOnly && scrolled) {
+                        SyncBadge(onOpenSettings: { showSyncSettings = true }).environmentObject(store)
+                    }
+                    .background(TitleFade(hidden: pdfOnly && scrolled))
                 }
                 .frame(height: max(bar, 28))
                 .ignoresSafeArea(.container, edges: .top)
@@ -287,6 +295,7 @@ struct LayoutSwitcher: View {
                 }
                 .overlay { BookGlyph(left: editor, right: pdf, torn: torn).allowsHitTesting(false) }
                 .modifier(TitlebarHover())
+                .modifier(TitlebarGlass())
                 .animation(.snappy(duration: 0.2), value: look.layout)
             }
         }
@@ -478,17 +487,17 @@ struct PDFPane<Titlebar: View>: View {
             }
             .ignoresSafeArea(.container, edges: .top)
             .overlay(alignment: .top) {
-                if !focus { titlebar.modifier(FloatingWhenScrolled(controls: controls)) }
+                if !focus { PDFScrolled(pdf: controls) { titlebar.environment(\.titlebarFloating, $0) } }
             }
     }
 }
 
-/// The pane's title bar controls float while its pages are scrolled under them.
-private struct FloatingWhenScrolled: ViewModifier {
-    @ObservedObject var controls: PDFControls
-    func body(content: Content) -> some View {
-        content.environment(\.titlebarFloating, controls.scrolled)
-    }
+/// Content that changes with whether a PDF view's pages are scrolled under the title bar
+/// (`PDFControls.scrolled`): only it is updated when that changes.
+struct PDFScrolled<Content: View>: View {
+    @ObservedObject var pdf: PDFControls
+    @ViewBuilder var content: (Bool) -> Content
+    var body: some View { content(pdf.scrolled) }
 }
 
 /// A short notice from the project (`ProjectStore.statusMessage`) at the bottom of the window,
@@ -580,8 +589,14 @@ struct WindowTitlebarControls: View {
         FontPicker(settings: settings)
     }
 
-    @ViewBuilder private var typeset: some View {
-        IssuesButton()
+    private var typeset: some View {
+        TitlebarGroup {
+            IssuesButton()
+            typesetButton
+        }
+    }
+
+    private var typesetButton: some View {
         Button { store.compile() } label: {
             // Same size typesetting or not, so nothing beside it shifts.
             ZStack {
@@ -625,12 +640,14 @@ struct PDFNavigation: View {
 
     var body: some View {
         TitlebarGroup {
-            PDFActions.button("minus.magnifyingglass", "Zoom Out (⌥⌘−)") { pdf.zoom(in: false) }
-            PDFActions.button(PDFActions.fitSymbol, "Fit to Width (⌥⌘0)") { pdf.fitToWidth() }
-            PDFActions.button("plus.magnifyingglass", "Zoom In (⌥⌘+)") { pdf.zoom(in: true) }
+            Group {
+                PDFActions.button("minus.magnifyingglass", "Zoom Out (⌥⌘−)") { pdf.zoom(in: false) }
+                PDFActions.button(PDFActions.fitSymbol, "Fit to Width (⌥⌘0)") { pdf.fitToWidth() }
+                PDFActions.button("plus.magnifyingglass", "Zoom In (⌥⌘+)") { pdf.zoom(in: true) }
+            }
+            .disabled(store.pdfURL == nil)
+            if pdf.pageCount > 0 { PageField(pdf: pdf) }
         }
-        .disabled(store.pdfURL == nil)
-        if pdf.pageCount > 0 { PageField(pdf: pdf) }
     }
 
     /// The same, as menu items (a row's » menu).
@@ -706,9 +723,7 @@ private struct PageField: View {
             Text("of \(pdf.pageCount)")
         }
         .font(.body.monospacedDigit())
-        .padding(.horizontal, 6)
-        .frame(minHeight: TitlebarHover.size.height)
-        .modifier(TitlebarGlass())
+        .padding(.horizontal, 8)
         .onAppear { text = "\(pdf.page)" }
         .onChange(of: pdf.page) { _, p in if !editing { text = "\(p)" } }
         .onChange(of: editing) { _, on in if !on { text = "\(pdf.page)" } }
