@@ -573,7 +573,11 @@ final class ProjectStore: ObservableObject {
     func fixes(for issue: CompileIssue, in line: IssueLine) async -> [IssueFix] {
         guard let root, let main = mainFile, let rel = main.path(inside: root), issue.severity != .layout else { return [] }
         await names.ready()
-        let (named, candidates) = await Self.candidates(for: issue, lines: line.lines, number: line.number, names: names.names)
+        // Worked out on the lines around the issue, then numbered as in the file.
+        let (nearNamed, nearCandidates) = await Self.candidates(for: issue, lines: line.lines, number: line.number - line.first + 1,
+                                                                names: names.names)
+        let inFile = { (f: IssueFix) in IssueFix(number: f.number + line.first - 1, line: f.line, label: f.label) }
+        let named = nearNamed.map(inFile), candidates = nearCandidates.map(inFile)
         if !named.isEmpty || issue.severity != .error { return named }
         saveNow()
         let before = Set(issues.filter { $0.severity == .error }.map(\.id)), engine = engine

@@ -1148,11 +1148,13 @@ struct EditorView: NSViewRepresentable {
         /// The mark's line as it is now, the lines around it, and a way to replace it (one undo step).
         private func line(of mark: IssueMark, in tv: LeafTextView) -> IssueLine? {
             guard mark.range.location <= tv.nsString.length else { return nil }
-            let lines = tv.string.components(separatedBy: "\n")
-            return IssueLine(number: tv.lines().line(at: mark.range.location), lines: lines) { [weak tv] fix in
+            let index = tv.lines(), number = index.line(at: mark.range.location)
+            let first = max(1, number - IssueLine.reach), last = min(index.count, number + IssueLine.reach)
+            let lines = (first...last).compactMap { n in index.range(ofLine: n).map { tv.nsString.substring(with: $0) } }
+            return IssueLine(number: number, lines: lines, first: first) { [weak tv] fix in
                 // The line, if it still reads as it did.
-                guard let tv, lines.indices.contains(fix.number - 1), let range = tv.lines().range(ofLine: fix.number),
-                      tv.nsString.substring(with: range) == lines[fix.number - 1],
+                guard let tv, lines.indices.contains(fix.number - first), let range = tv.lines().range(ofLine: fix.number),
+                      tv.nsString.substring(with: range) == lines[fix.number - first],
                       tv.replace(range, with: fix.line, actionName: "Apply Fix") else { return NSSound.beep() }
                 tv.issueMarks.removeAll { $0.issue.id == mark.issue.id }
                 tv.setSelectedRange(NSRange(location: range.location + (fix.line as NSString).length, length: 0))
