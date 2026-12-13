@@ -151,12 +151,17 @@ final class LeafTextView: NSTextView {
     /// out yet, or background layout); until you scroll, that too keeps the place, else the
     /// clip view follows the height change and the text jumps until the next reflow.
     override func setFrameSize(_ newSize: NSSize) {
-        let place = newSize.width != frame.width || (newSize.height != frame.height && atKept) ? self.place() : nil
+        let reflow = newSize.width != frame.width
+        let place = reflow || (newSize.height != frame.height && atKept) ? self.place() : nil
         super.setFrameSize(newSize)
         fitMarginView()
         if let place {
-            holding = place
-            if !inLiveResize { DispatchQueue.main.async { [weak self] in self?.holding = nil } }
+            // Only a reflow holds the place against AppKit's own scrolling (see `holding`): a
+            // height change can come from a scroll you asked for laying out where it goes.
+            if reflow {
+                holding = place
+                if !inLiveResize { DispatchQueue.main.async { [weak self] in self?.holding = nil } }
+            }
             restore(place)
             // The margin is drawn from the layout, which every line may have changed: redraw
             // all of it now, not only what AppKit finds newly exposed, so the numbers move with
