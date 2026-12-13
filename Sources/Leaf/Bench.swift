@@ -1,5 +1,6 @@
 import AppKit
 import Darwin
+import IOKit
 import PDFKit
 import QuartzCore
 import SwiftUI
@@ -49,6 +50,7 @@ final class Bench: NSObject {
         results["idle"] = await phase("idle") { await self.idle(seconds: 10) }
         results["memory_mb_after_launch"] = Self.footprintMB()
         results["top_edges"] = await phase("top_edges") { await self.topEdges(tv, pdf) }
+        results["raster"] = await phase("raster") { self.raster(tv, pdf) }
 
         // Scroll each pane at a steady 15 pt per frame, bouncing between its ends.
         results["scroll_editor"] = await phase("scroll_editor") {
@@ -339,6 +341,25 @@ final class Bench: NSObject {
         let c0 = Self.cpuSeconds(), t0 = CACurrentMediaTime()
         try? await Task.sleep(for: .seconds(seconds))
         return ["cpu_percent": 100 * (Self.cpuSeconds() - c0) / (CACurrentMediaTime() - t0)]
+    }
+
+    /// What drawing one window-full of each pane costs the CPU: the visible part drawn afresh into
+    /// a bitmap, 20 times (the first includes laying out and caching glyphs). Set against the
+    /// work per frame while scrolling or typing, this says how much of that work is drawing,
+    /// the part a GPU renderer could take over, and whether scrolling draws anew or moves what
+    /// is already drawn.
+    private func raster(_ tv: NSTextView, _ pdf: PDFView) -> [String: Any] {
+        func cost(_ v: NSView?) -> [String: Any] {
+            guard let v, let rep = v.bitmapImageRepForCachingDisplay(in: v.visibleRect) else { return ["error": "no view"] }
+            let ms = (0..<20).map { _ in
+                let t0 = CACurrentMediaTime()
+                v.cacheDisplay(in: v.visibleRect, to: rep)
+                return (CACurrentMediaTime() - t0) * 1000
+            }
+            return ["first_ms": ms[0], "ms_p50": Self.percentile(ms, 0.5), "ms_max": ms.max() ?? 0,
+                    "pixels": rep.pixelsWide * rep.pixelsHigh]
+        }
+        return ["editor": cost(tv), "pdf": cost(pdf.documentView)]
     }
 
     private func scroll(_ sv: NSScrollView?, in window: NSWindow, seconds: Double) async -> [String: Any] {
@@ -932,7 +953,7 @@ final class Bench: NSObject {
     private func frames(in window: NSWindow, seconds: Double, count: Int = .max,
                         step: @escaping () -> Void) async -> [String: Any] {
         let c0 = Self.cpuSeconds(), t0 = CACurrentMediaTime()
-        var intervals: [Double] = [], work: [Double] = []
+        var intervals: [Double] = [], work: [Double] = [], gpu: [Double] = []
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             let ticker = Ticker()
             var last: CFTimeInterval?
@@ -943,6 +964,7 @@ final class Bench: NSObject {
                 step()
                 window.displayIfNeeded()
                 work.append((CACurrentMediaTime() - w0) * 1000)
+                if let g = Self.gpuBusy() { gpu.append(g) }
                 if work.count >= count || CACurrentMediaTime() - t0 >= seconds {
                     ticker.stop()
                     done.resume()
@@ -964,6 +986,7 @@ final class Bench: NSObject {
             "work_ms_p95": Self.percentile(work, 0.95),
             "work_ms_max": work.max() ?? 0,
             "cpu_percent": 100 * (Self.cpuSeconds() - c0) / elapsed,
+            "gpu_percent": gpu.isEmpty ? -1 : gpu.reduce(0, +) / Double(gpu.count),
         ]
     }
 
@@ -1011,6 +1034,23 @@ final class Bench: NSObject {
         guard !xs.isEmpty else { return 0 }
         let s = xs.sorted()
         return s[min(s.count - 1, Int((Double(s.count - 1) * p).rounded()))]
+    }
+
+    /// How busy the GPU is (all apps together, so run with nothing else on screen), in percent:
+    /// the driver's own figure, which Activity Monitor's GPU History also shows.
+    private static func gpuBusy() -> Double? {
+        var services: io_iterator_t = 0
+        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOAccelerator"), &services) == KERN_SUCCESS
+        else { return nil }
+        defer { IOObjectRelease(services) }
+        var busy: Double?
+        while case let s = IOIteratorNext(services), s != 0 {
+            defer { IOObjectRelease(s) }
+            let stats = IORegistryEntryCreateCFProperty(s, "PerformanceStatistics" as CFString, kCFAllocatorDefault, 0)?
+                .takeRetainedValue() as? [String: Any]
+            if let u = (stats?["Device Utilization %"] as? NSNumber)?.doubleValue { busy = max(busy ?? 0, u) }
+        }
+        return busy
     }
 
     /// User + system CPU time of this process, in seconds.
