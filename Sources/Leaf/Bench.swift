@@ -64,6 +64,7 @@ final class Bench: NSObject {
         results["divider"] = await phase("divider") { await self.dragDivider(tv, in: window) }
         results["arrows"] = await phase("arrows") { await self.arrows(tv, in: window) }
         results["typing"] = await phase("typing") { await self.type(into: tv, keystrokes: 300) }
+        results["interactions"] = await phase("interactions") { await self.interactions(tv, in: window) }
         results["stability"] = await phase("stability") { await self.stability(tv) }
         results["idle_after"] = await phase("idle_after") { await self.idle(seconds: 5) }
         results["memory_mb_end"] = Self.footprintMB()
@@ -79,7 +80,10 @@ final class Bench: NSObject {
     /// Wall-clock start and end of each phase, so outside samplers (WindowServer CPU, GPU) can be
     /// lined up with them.
     private var phases: [String: [Double]] = [:]
-    private func phase<T>(_ name: String, _ body: () async -> T) async -> T {
+    /// `-LeafBenchPhases typing,scroll_editor` runs only the phases named (all when absent).
+    private let only = UserDefaults.standard.string(forKey: "LeafBenchPhases").map { Set($0.split(separator: ",").map(String.init)) }
+    private func phase<T>(_ name: String, _ body: () async -> T) async -> T? {
+        if let only, !only.contains(name) { return nil }
         let t0 = Date().timeIntervalSince1970
         let r = await body()
         phases[name] = [t0, Date().timeIntervalSince1970]
@@ -607,6 +611,105 @@ final class Bench: NSObject {
         return ["timing": timing, "editor_width": tv.frame.width, "backwards": backwards, "scrolls": moves.count,
                 "jump_max": moves.max() ?? 0, "line_height": line,
                 "jumps_over_2_lines": moves.filter { $0 > 2 * line * 1.25 }.count]
+    }
+
+    /// How quickly the window answers what you do, beyond typing and scrolling: each action is
+    /// done as its menu item or click does it, and the window followed frame by frame until it
+    /// settles. Per action: `sync_ms` (the main thread held by the action itself), `frame_ms`
+    /// (until the next frame showed), `done_ms` (until its result was there, for those that
+    /// finish later), and `max_frame_ms` and `slow_frames` (frames over 25 ms) meanwhile.
+    private func interactions(_ tv: NSTextView, in window: NSWindow) async -> [String: Any] {
+        guard let store = ProjectStore.current, let leaf = tv as? LeafTextView else { return ["error": "no project"] }
+        var r: [String: Any] = [:]
+        func act(_ name: String, seconds: Double = 0.8, _ action: () -> Void, until done: (() -> Bool)? = nil) async {
+            try? await Task.sleep(for: .milliseconds(400))                   // start from a still window
+            let t0 = CACurrentMediaTime()
+            action()
+            let sync = CACurrentMediaTime() - t0
+            var first: Double?, finished: Double?, last = CACurrentMediaTime(), longest = 0.0, slow = 0
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                let ticker = Ticker()
+                ticker.onFrame = { _ in
+                    let now = CACurrentMediaTime()
+                    if first == nil { first = now - t0 }
+                    longest = max(longest, now - last)
+                    if now - last > 0.025 { slow += 1 }
+                    last = now
+                    if finished == nil, let done, done() { finished = now - t0 }
+                    if now - t0 >= seconds && (done == nil || finished != nil || now - t0 >= Self.typesetTimeout) {
+                        ticker.stop(); cont.resume()
+                    }
+                }
+                ticker.start(on: window.contentView!)
+            }
+            var m: [String: Double] = ["sync_ms": sync * 1000, "frame_ms": (first ?? -1) * 1000,
+                                       "max_frame_ms": longest * 1000, "slow_frames": Double(slow)]
+            if let finished { m["done_ms"] = finished * 1000 }
+            r[name] = m
+        }
+        window.makeFirstResponder(tv)
+        let ns = tv.string as NSString
+        func command(_ s: Selector) { tv.doCommand(by: s) }
+
+        // Moving through the file.
+        await act("caret_to_end") { command(#selector(NSResponder.moveToEndOfDocument(_:))) }
+        await act("caret_to_start") { command(#selector(NSResponder.moveToBeginningOfDocument(_:))) }
+        await act("page_down") { command(#selector(NSResponder.pageDown(_:))) }
+        await act("select_all") { command(#selector(NSResponder.selectAll(_:))) }
+        await act("caret_to_start_again") { command(#selector(NSResponder.moveToBeginningOfDocument(_:))) }
+
+        // The outline: its last item, then its first, as a click in the sidebar goes there.
+        if let lastItem = store.outline.items.last, let firstItem = store.outline.items.first {
+            await act("outline_last") { store.goTo(lastItem) }
+            await act("outline_first") { store.goTo(firstItem) }
+        }
+
+        // Views: each change animates the panes (and the sidebar, around PDF Only).
+        let layout = store.look.layout
+        for l in [PaneLayout.editor, .split, .pdf, .split] {
+            await act("view_\(l.rawValue)", seconds: 1.2) { store.look.layout = l }
+        }
+        store.look.layout = layout
+
+        // Find: the find bar with a common word, then the next match a few times.
+        NSPasteboard(name: .find).clearContents()
+        NSPasteboard(name: .find).setString("the", forType: .string)
+        func find(_ a: NSTextFinder.Action) { let item = NSMenuItem(); item.tag = a.rawValue; tv.performTextFinderAction(item) }
+        await act("find_bar", seconds: 1.2) { find(.showFindInterface) }
+        for k in 1...3 { await act("find_next_\(k)") { find(.nextMatch) } }
+        await act("find_close") { find(.hideFindInterface) }
+
+        // Autocomplete: a command name typed at the end of a line deep in the file opens the list.
+        let deep = NSMaxRange(ns.lineRange(for: NSRange(location: ns.length * 3 / 4, length: 0))) - 1
+        tv.setSelectedRange(NSRange(location: max(0, deep), length: 0))
+        tv.scrollRangeToVisible(tv.selectedRange())
+        tv.insertText(" \\se", replacementRange: tv.selectedRange())
+        await act("autocomplete_open") { tv.insertText("c", replacementRange: tv.selectedRange()) }
+        leaf.completer.close()
+        tv.undoManager?.removeAllActions()
+
+        // The error card of the file's last issue, as a click on its mark opens it.
+        if let issue = store.issues.last(where: { $0.isInProject && $0.line > 0 }) {
+            await act("issue_card") { store.reveal(issue) }
+            window.makeFirstResponder(tv)
+        }
+
+        // ⌘-click: from a line deep in the file to the PDF, then from the PDF's last page back.
+        let before = store.pdfHighlight.map { "\($0)" }
+        let line = leaf.lines().count * 3 / 4
+        await act("jump_to_pdf", seconds: 0.5, { store.forwardSearch(line: line) },
+                  until: { store.pdfHighlight.map { "\($0)" } != before })
+        let pages = store.panePDF.pageCount
+        if pages > 0 {
+            let caret = tv.selectedRange()
+            await act("jump_to_source", seconds: 0.5, { store.inverseSearch(pageIndex: pages - 1, x: 200, y: 300) },
+                      until: { tv.selectedRange() != caret })
+        }
+
+        // Typesetting: the window must stay smooth while it runs and when the new PDF arrives.
+        let rev = store.pdfRevision
+        await act("typeset", seconds: 1, { store.compile() }, until: { store.pdfRevision != rev })
+        return r
     }
 
     private func type(into tv: NSTextView, keystrokes: Int, freshParagraph: Bool = false) async -> [String: Any] {
