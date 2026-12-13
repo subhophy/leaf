@@ -232,7 +232,7 @@ final class LeafTextView: NSTextView {
         let clip = scroll.contentView
         let minY = -scroll.contentInsets.top
         let maxY = max(minY, frame.height - clip.bounds.height + scroll.contentInsets.bottom)
-        let y = line.minY + textContainerOrigin.y + min(max(p.offset, 0), line.height) - scroll.contentInsets.top
+        let y = line.minY + textContainerOrigin.y + min(p.offset, line.height) - scroll.contentInsets.top
         return min(max(y, minY), maxY)
     }
 
