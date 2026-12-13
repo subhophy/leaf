@@ -377,10 +377,11 @@ struct BookGlyph: View {
 
     /// A right-hand page (the left one is its mirror image): its outline, and its fill.
     private func page(_ shown: Bool, _ m: Metrics) -> some View {
+        // Insetting the shape itself, not padding the view: layout rounds a half-pixel padding,
+        // which would set a 1 px outline across two pixels at 1x.
         OpenPage()
-            .stroke(style: StrokeStyle(lineWidth: m.stroke, lineJoin: .round))
-            .padding(m.stroke / 2)
-            .background { OpenPage().padding(m.inset).opacity(shown ? 1 : 0) }
+            .strokeBorder(style: StrokeStyle(lineWidth: m.stroke, lineJoin: .round))
+            .background { OpenPage().inset(by: m.inset).opacity(shown ? 1 : 0) }
             .frame(width: m.page, height: m.height)
     }
 
@@ -406,12 +407,15 @@ struct BookGlyph: View {
 /// spine (`dip` of the height below the top) to the outer corner, the bottom edge from the outer
 /// corner (`hang` above the bottom) down to the spine, both as a quarter sine, steep at the spine
 /// and level at the outer edge.
-private struct OpenPage: Shape {
+private struct OpenPage: InsettableShape {
     static let dip: CGFloat = 0.2
     static let hang: CGFloat = 0.16
+    var inset: CGFloat = 0
 
-    func path(in r: CGRect) -> Path {
-        let w = r.width, d = Self.dip * r.height, h = Self.hang * r.height
+    func inset(by amount: CGFloat) -> OpenPage { OpenPage(inset: inset + amount) }
+
+    func path(in rect: CGRect) -> Path {
+        let r = rect.insetBy(dx: inset, dy: inset), w = r.width, d = Self.dip * r.height, h = Self.hang * r.height
         // A quarter sine from 0 to 1 as one cubic: slope π/2 at the start, level at the end.
         let k: CGFloat = .pi / 6
         return Path { p in
