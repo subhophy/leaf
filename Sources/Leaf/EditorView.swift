@@ -171,9 +171,20 @@ final class LeafTextView: NSTextView {
     private var kept: (place: Place, y: CGFloat)?
     private var scrollY: CGFloat? { enclosingScrollView?.contentView.bounds.minY }
 
+    /// Whether the view is still where the last reflow left it. Within a point, not exactly:
+    /// AppKit rounds the clip's position when the width changes by a fraction (1675.0000000000005
+    /// becomes 1675), and that alone must not count as you having scrolled.
+    private var atKept: Bool {
+        guard let kept, let y = scrollY else { return false }
+        return abs(kept.y - y) < 1
+    }
+
+    /// Taken before AppKit starts the resize: starting one (a split view's collapse animation
+    /// does) lays out the text above, which can move the view before Leaf sees a reflow.
     override func viewWillStartLiveResize() {
+        if !atKept { kept = visiblePlace().map { ($0, scrollY ?? 0) } }
         super.viewWillStartLiveResize()
-        if kept?.y != scrollY { kept = visiblePlace().map { ($0, scrollY ?? 0) } }
+        if let kept { restore(kept.place) }
     }
 
     override func viewDidEndLiveResize() {
@@ -190,7 +201,7 @@ final class LeafTextView: NSTextView {
     /// since (see `kept`), else what is at the top now.
     /// While the editor is hidden (PDF Only), the place it had when last shown.
     func place() -> Place? {
-        if let kept, inLiveResize || kept.y == scrollY || isHiddenOrHasHiddenAncestor { return kept.place }
+        if let kept, inLiveResize || atKept || isHiddenOrHasHiddenAncestor { return kept.place }
         return visiblePlace()
     }
 
