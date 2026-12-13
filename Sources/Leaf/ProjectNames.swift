@@ -36,6 +36,9 @@ struct ProjectNames: Sendable {
     private(set) var uses: [Kind: [String: Int]] = [:]
     /// The project's files, relative to it.
     private(set) var files: [String] = []
+    /// The LaTeX of the project's own sources as written (comments blanked), which inline
+    /// suggestions learn from (see `Predictor`).
+    private(set) var writing: [String] = []
 
     func contains(_ name: String, _ kind: Kind) -> Bool { names[kind]?[name] != nil }
     func all(_ kind: Kind) -> [String: About] { names[kind] ?? [:] }
@@ -50,6 +53,7 @@ struct ProjectNames: Sendable {
         for (kind, list) in other.names { for (name, about) in list { add(name, kind, about) } }
         for (kind, counts) in other.uses { uses[kind, default: [:]].merge(counts, uniquingKeysWith: +) }
         files += other.files
+        writing += other.writing
     }
 
     // MARK: Fixing a misspelt name
@@ -155,7 +159,10 @@ struct ProjectNames: Sendable {
         known.add((file as NSString).deletingPathExtension, .file)
         switch (file as NSString).pathExtension.lowercased() {
         case "bib": known.addEntries(fromBib: text)
-        case "tex", "sty", "cls", "ltx": known.addDefinitions(fromTeX: TeXChar.uncommented(text), file: file)
+        case "tex", "sty", "cls", "ltx":
+            let uncommented = TeXChar.uncommented(text)
+            known.addDefinitions(fromTeX: uncommented, file: file)
+            known.writing = [uncommented]
         default: break
         }
         return known

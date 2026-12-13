@@ -17,9 +17,14 @@ import SwiftUI
 ///
 /// Where the controls go (`TitlebarPlacement`): at this view's trailing end, just after the
 /// window's title, on its line, or centred over this view (the view switcher, centred over the
-/// panes it switches, so it moves with the sidebar's edge). The centrepiece yields to the others,
-/// as a toolbar's centred item does: it stays between what follows the title and the controls at
-/// the end, and leaves the middle when there is no room there.
+/// panes it switches, so it moves with the sidebar's edge).
+///
+/// The bar is one line, shared as a toolbar's is, by priority: the title and what follows it
+/// first, then each pane's trailing controls (up to the title, within their pane), then the
+/// centrepiece (between the two). Each row is offered the room it has left (`room`), and a row
+/// that is short of room steps down to a smaller form (`TitlebarFit`): its least needed controls
+/// go into a » menu, and the centrepiece leaves the bar. So nothing overlaps,
+/// at any width; everything the bar does is in the menu bar too.
 struct TitlebarHost<Content: View>: NSViewRepresentable {
     let content: Content
     var placement: TitlebarPlacement
@@ -39,9 +44,10 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
     func updateNSView(_ v: Anchor, context: Context) {
         let host = v.host
         host.placement = placement
-        // At their ideal size: the host is sized to fit them, and nothing in a row may be squeezed.
-        // When they change size (a page field appears, the sync status changes), place them again.
-        v.host.rootView = AnyView(content.fixedSize()
+        // Offered their room (see `Host.room`), at the size they take in it: the host is sized to
+        // fit them. When they change size (a page field appears, the sync status changes, a row
+        // steps down), place them again.
+        v.host.content = AnyView(content
             .modifier(TitlebarInk())
             .modifier(TitlebarActive(window: host.keyState))
             .onGeometryChange(for: CGSize.self, of: \.size) { [weak v] _ in
@@ -105,9 +111,10 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             observers.observe(NSMenu.didEndTrackingNotification, queue: nil) { [weak self] _ in
                 self?.menuClosed()
             }
-            // The controls it keeps clear of moved (they never move for it, so this ends).
+            // Controls with a higher priority moved: the room left here changed. (The title's
+            // follower ranks first and moves for none, so this ends.)
             observers.observe(.titlebarControlsMoved, object: w) { [weak self] _ in
-                if self?.placement == .centre { self?.place() }
+                if self?.placement != .afterTitle { self?.place() }
             }
             // A divider or the sidebar moved: the panes, and this view with them, moved too.
             observers.observe(NSSplitView.didResizeSubviewsNotification) { [weak self] n in
@@ -238,18 +245,37 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             }
         }
 
-        /// Where the centrepiece goes from `x`, its centred place: as near it as there is room
-        /// for, after the title and what follows it, before the trailing controls (which win).
-        private func clear(_ x: CGFloat, width: CGFloat, in parent: NSView) -> CGFloat {
-            let gap = TitlebarStrip<EmptyView>.spacing
+        /// What comes before these controls in priority, in `parent`'s coordinates: the end of
+        /// the window buttons, the title and what follows it (`lead`), and, for the centrepiece,
+        /// the start of the trailing controls (`trail`).
+        private func obstacles(in parent: NSView) -> (lead: CGFloat, trail: CGFloat?) {
             let others = parent.subviews.compactMap { $0 as? TitlebarLayer }.filter { $0 !== host }
-            let lead = (others.filter { $0.placement == .afterTitle }.map(\.frame.maxX)
-                        + [titleText(in: parent)?.rect.maxX].compactMap { $0 }).max()
-            let trail = others.filter { $0.placement == .trailing }.map(\.frame.minX).min()
-            var x = x
-            if let lead { x = max(x, lead + gap) }
-            if let trail { x = min(x, trail - gap - width) }
-            return x
+            let buttons = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].compactMap {
+                window?.standardWindowButton($0).map { b in parent.convert(b.bounds, from: b).maxX }
+            }
+            let lead = (buttons + [titleText(in: parent)?.rect.maxX].compactMap { $0 }
+                        + others.filter { $0.placement == .afterTitle }.map(\.frame.maxX)).max() ?? parent.bounds.minX
+            let trail = placement == .centre
+                ? others.filter { $0.placement == .trailing && $0.frame.width > 0 }.map(\.frame.minX).min() : nil
+            return (lead, trail)
+        }
+
+        /// The room these controls have in the title bar (`full` is this view's rect there), and
+        /// where they go in it from `x`, their own place: trailing controls take their pane's
+        /// width from the title on; the centrepiece takes what is left between the title and the
+        /// trailing controls, as near its centred place as it can.
+        private func fit(_ x: CGFloat, width: CGFloat, full: NSRect, in parent: NSView) -> (room: CGFloat?, x: CGFloat) {
+            let gap = TitlebarStrip<EmptyView>.spacing
+            let (lead, trail) = obstacles(in: parent)
+            switch placement {
+            case .afterTitle:
+                return (nil, x)
+            case .trailing:
+                return (full.maxX - max(full.minX, lead + gap), x)
+            case .centre:
+                let from = lead + gap, to = (trail ?? parent.bounds.maxX) - gap
+                return (to - from, min(max(x, from), to - width))
+            }
         }
 
         /// Moves the controls into the title bar view (or here, when there is none) at their
@@ -258,9 +284,12 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             guard window != nil, !isHiddenOrHasHiddenAncestor, bounds.width > 0 else {
                 host.removeFromSuperview(); return
             }
-            let size = host.fittingSize
             let parent = titlebarView ?? self
             if host.superview !== parent || !isOnTop(in: parent) { lift(in: parent) }
+            let full = parent === self ? bounds : parent.convert(convert(bounds, to: nil), from: nil)
+            // The room first (it can change their size), where it is limited: in the title bar.
+            if parent !== self { host.room = fit(0, width: 0, full: full, in: parent).room } else { host.room = nil }
+            let size = host.fittingSize
             let x = switch placement {
             case .trailing: bounds.maxX - size.width
             case .centre: bounds.midX - size.width / 2
@@ -289,7 +318,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
                         r.origin.y = parent.isFlipped ? b - up - own : b + up - (size.height - own)
                     }
                 }
-                if placement == .centre { r.origin.x = clear(r.minX, width: r.width, in: parent) }
+                if placement == .centre { r.origin.x = fit(r.minX, width: r.width, full: full, in: parent).x }
             }
             // On whole device pixels, as the system's own buttons are (a half point on Retina).
             let rounded = parent.backingAlignedRect(r, options: .alignAllEdgesNearest)
@@ -304,6 +333,15 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
 
     final class Host: NSHostingView<AnyView>, TitlebarLayer {
         var placement = TitlebarPlacement.trailing
+        /// The controls, shown in `room`.
+        var content = AnyView(EmptyView()) { didSet { show() } }
+        /// The width the controls may take, offered to them (see `TitlebarFit`); nil for any.
+        /// Set before their size is asked for: the new room is laid out at once.
+        var room: CGFloat? {
+            didSet { if room.map({ ($0 * 2).rounded() }) != oldValue.map({ ($0 * 2).rounded() }) { show() } }
+        }
+
+        private func show() { rootView = AnyView(TitlebarRoom(width: room) { content }) }
         /// Each control's whole highlighted area (see `TitlebarHover`), top-left origin.
         var cells: [CGRect] = []
         let pointer = TitlebarPointer()
@@ -374,6 +412,73 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
 
 /// Where `TitlebarHost` puts its controls.
 enum TitlebarPlacement { case trailing, centre, afterTitle }
+
+/// Offers its content `width` (none: any), and takes the size the content takes in it.
+private struct TitlebarRoom: Layout {
+    let width: CGFloat?
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews.first?.sizeThatFits(ProposedViewSize(width: width, height: nil)) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: nil))
+    }
+}
+
+/// Title bar controls that step down when their row is short of room (see `TitlebarHost`):
+/// `content(0)` is the full row, `content(n)` the row with its `n` least needed controls gone
+/// (into a » menu, `TitlebarOverflow`). The first that fits is shown, always at its own size;
+/// with no room for any, the last. Each step is one row (spaced as `TitlebarStrip`'s), so that it
+/// is weighed whole, not control by control.
+struct TitlebarFit<Content: View>: View {
+    /// How many steps down there are.
+    let steps: Int
+    @ViewBuilder let content: (Int) -> Content
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            ForEach(0...steps, id: \.self) { step in
+                HStack(spacing: TitlebarStrip<EmptyView>.spacing) { content(step) }.fixedSize()
+            }
+        }
+    }
+}
+
+extension View {
+    /// A title bar control's tooltip, which is also its name for VoiceOver (an icon has no text of
+    /// its own), without the shortcut in brackets.
+    func titlebarHelp(_ text: String) -> some View {
+        help(text).accessibilityLabel(text.replacing(#/ \([^)]*\)$/#, with: ""))
+    }
+}
+
+/// A title bar control that opens a menu, looking like the bar's buttons (`TitlebarHover`).
+struct TitlebarMenu<Label: View, Items: View>: View {
+    let help: String
+    @ViewBuilder let items: Items
+    @ViewBuilder let label: Label
+
+    var body: some View {
+        Menu { items } label: { label }
+            .menuStyle(.button)
+            .buttonStyle(.borderless)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .modifier(TitlebarHover())
+            .titlebarHelp(help)
+    }
+}
+
+/// The » menu of a row that stepped down (`TitlebarFit`): what left the bar, as menu items, as
+/// on a toolbar.
+struct TitlebarOverflow<Items: View>: View {
+    @ViewBuilder let items: Items
+
+    var body: some View {
+        TitlebarMenu(help: "More") { items } label: { TitlebarSymbol(name: "chevron.right.2") }
+    }
+}
 
 extension Notification.Name {
     /// Title bar controls other than the centrepiece moved (see `TitlebarHost`); the object is
@@ -483,7 +588,7 @@ struct TitlebarHover: ViewModifier {
     static let scale: CGFloat = 1.1
     /// Every title bar control's size, in whole points so that it lands on the pixel grid.
     static let size = CGSize(width: (32 * scale).rounded(), height: (30 * scale).rounded())
-    /// The size of every icon on the bar: one sheet of the view switcher (`LayoutGlyph`), a
+    /// The size of every icon on the bar: one page of the view switcher's book (`BookGlyph`), a
     /// little taller than the traffic lights. Other icons are drawn with the same area of ink
     /// (`TitlebarSymbol`), so a wide one is a little lower and a square one a little taller.
     static let glyph = CGSize(width: 16.5, height: 14.5)
@@ -520,68 +625,86 @@ struct TitlebarHover: ViewModifier {
 /// An icon on the title bar: its symbol's ink, with the area of `TitlebarHover.glyph`. A symbol's
 /// image carries padding that differs from symbol to symbol (room for text alignment), so sizing
 /// images draws their shapes at different sizes and heights; the ink alone, at one area, draws
-/// every icon the same size to the eye, centred.
+/// every icon the same size to the eye, centred. Drawn for the display it is on, and again when
+/// it moves to one of another scale.
 struct TitlebarSymbol: View {
     let name: String
     /// Each side's scale from the common area: `TitlebarHover.outlineScale` for an outlined
     /// sheet, `filledScale` for a filled shape.
     var scale: CGFloat = 1
+    @Environment(\.displayScale) private var display
+
     var body: some View {
-        Image(nsImage: SymbolInk.image(name, scale: scale)).renderingMode(.template)
+        Image(nsImage: SymbolInk.image(name, scale: scale, display: display)).renderingMode(.template)
     }
 }
 
 /// A symbol sized by its ink, at the area of `TitlebarHover.glyph` (each side times `scale`), and
-/// centred on its ink: the ink is found once by drawing the symbol, and the same image is drawn,
-/// so what is measured is what is shown. The image is whole points with room around the ink, so
-/// it lands on the pixel grid and its anti-aliased edges are never cut, at any display scale.
+/// centred on its ink. The symbol is drawn once, large (`fine` times the text size), to find its ink;
+/// each icon is that drawing, cropped to the ink and resampled to the display's pixels, so what is
+/// measured is what is shown, in the symbol's own proportions. (Drawing the symbol again at the
+/// small size let the system fit it to whole pixels, a little flatter or narrower each time.) The
+/// image is whole points with room around the ink, so it lands on the pixel grid and its
+/// anti-aliased edges are never cut.
 @MainActor enum SymbolInk {
+    private static let fine: CGFloat = 8
+    private static var drawn: [String: (image: CGImage, ink: CGRect)] = [:]
     private static var cache: [String: NSImage] = [:]
 
-    static func image(_ name: String, scale larger: CGFloat = 1) -> NSImage {
-        let key = "\(name)@\(larger)"
+    static func image(_ name: String, scale larger: CGFloat = 1, display: CGFloat) -> NSImage {
+        let key = "\(name)@\(larger)@\(display)"
         if let i = cache[key] { return i }
-        let empty = NSImage(size: NSSize(width: 1, height: 1))
-        let scale: CGFloat = 8                           // pixels per point, for a fine measure
-        guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil),
-              let rep = NSBitmapImageRep(bitmapDataPlanes: nil,
-                                         pixelsWide: Int((symbol.size.width * scale).rounded(.up)),
-                                         pixelsHigh: Int((symbol.size.height * scale).rounded(.up)),
-                                         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-                                         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
-              let data = rep.bitmapData else { return empty }
-        let full = NSRect(x: 0, y: 0, width: CGFloat(rep.pixelsWide) / scale, height: CGFloat(rep.pixelsHigh) / scale)
-        NSGraphicsContext.saveGraphicsState()
-        let context = NSGraphicsContext(bitmapImageRep: rep)
-        NSGraphicsContext.current = context
-        context?.cgContext.scaleBy(x: scale, y: scale)
-        symbol.draw(in: full)
-        NSGraphicsContext.restoreGraphicsState()
-        var minX = rep.pixelsWide, minY = rep.pixelsHigh, maxX = -1, maxY = -1
-        for y in 0..<rep.pixelsHigh {                    // rows from the top
-            for x in 0..<rep.pixelsWide where data[y * rep.bytesPerRow + x * 4 + 3] > 127 {
-                minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y)
-            }
-        }
-        guard maxX >= 0 else { return empty }
-        // The ink, in the symbol's points, bottom-left origin as the image draws.
-        let ink = NSRect(x: CGFloat(minX) / scale, y: full.height - CGFloat(maxY + 1) / scale,
-                         width: CGFloat(maxX - minX + 1) / scale, height: CGFloat(maxY - minY + 1) / scale)
-        // Drawn at the size it is shown (one scale for both sides), not scaled afterwards.
-        let g = TitlebarHover.glyph, k = larger * (g.width * g.height / (ink.width * ink.height)).squareRoot()
-        let inked = NSSize(width: ink.width * k, height: ink.height * k)
+        guard let (source, ink) = inked(name) else { return NSImage(size: NSSize(width: 1, height: 1)) }
+        // The ink's size in points, at one area for every symbol.
+        let g = TitlebarHover.glyph
+        let k = larger * (g.width * g.height / (ink.width * ink.height)).squareRoot()   // points per pixel of the large drawing
+        let inked = CGSize(width: ink.width * k, height: ink.height * k)
         let margin: CGFloat = 1                          // room for the edges' anti-aliasing
-        let size = NSSize(width: (inked.width + 2 * margin).rounded(.up),
-                          height: (inked.height + 2 * margin).rounded(.up))
-        let image = NSImage(size: size, flipped: false) { r in
-            let origin = NSPoint(x: (r.width - inked.width) / 2 - ink.minX * k,
-                                 y: (r.height - inked.height) / 2 - ink.minY * k)
-            symbol.draw(in: NSRect(origin: origin, size: NSSize(width: full.width * k, height: full.height * k)))
-            return true
-        }
+        let size = NSSize(width: (inked.width + 2 * margin).rounded(.up), height: (inked.height + 2 * margin).rounded(.up))
+        let px = (w: Int((size.width * display).rounded()), h: Int((size.height * display).rounded()))
+        guard let crop = source.cropping(to: ink),
+              let ctx = CGContext(data: nil, width: px.w, height: px.h, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return NSImage(size: size) }
+        ctx.interpolationQuality = .high
+        ctx.draw(crop, in: CGRect(x: (CGFloat(px.w) - inked.width * display) / 2, y: (CGFloat(px.h) - inked.height * display) / 2,
+                                  width: inked.width * display, height: inked.height * display))
+        guard let cg = ctx.makeImage() else { return NSImage(size: size) }
+        let image = NSImage(cgImage: cg, size: size)
         image.isTemplate = true
         cache[key] = image
         return image
+    }
+
+    /// The symbol drawn `fine` times its text size, and its ink's bounds in its pixels.
+    private static func inked(_ name: String) -> (CGImage, CGRect)? {
+        if let d = drawn[name] { return (d.image, d.ink) }
+        // The symbol itself drawn large (its image at the default size is whole points, a little
+        // off its proportions), one pixel per point.
+        guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: fine * NSFont.systemFontSize, weight: .regular)),
+              let rep = NSBitmapImageRep(bitmapDataPlanes: nil,
+                                         pixelsWide: Int(symbol.size.width.rounded(.up)),
+                                         pixelsHigh: Int(symbol.size.height.rounded(.up)),
+                                         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+              let data = rep.bitmapData else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        let context = NSGraphicsContext(bitmapImageRep: rep)
+        NSGraphicsContext.current = context
+        symbol.draw(in: NSRect(origin: .zero, size: symbol.size))
+        NSGraphicsContext.restoreGraphicsState()
+        var minX = rep.pixelsWide, minY = rep.pixelsHigh, maxX = -1, maxY = -1
+        for y in 0..<rep.pixelsHigh {                    // rows from the top
+            for x in 0..<rep.pixelsWide where data[y * rep.bytesPerRow + x * 4 + 3] > 0 {
+                minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y)
+            }
+        }
+        guard maxX >= 0, let image = rep.cgImage else { return nil }
+        // Top-left origin, as CGImage cropping counts.
+        let ink = CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1)
+        drawn[name] = (image, ink)
+        return (image, ink)
     }
 }
 
@@ -591,12 +714,16 @@ struct TitlebarSymbol: View {
 /// reports them inactive while their window is key. So the window is watched here instead.
 @MainActor final class TitlebarWindow: ObservableObject {
     @Published private(set) var state = ControlActiveState.key
+    /// The window's display scale: SwiftUI's own doesn't follow a window to another display in the
+    /// title bar's hosting views (see `TitlebarHost`).
+    @Published private(set) var scale: CGFloat = 2
     private let observers = Observers()
 
     func watch(_ w: NSWindow) {
         observers.removeAll()
         for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
-                     NSWindow.didBecomeMainNotification, NSWindow.didResignMainNotification] {
+                     NSWindow.didBecomeMainNotification, NSWindow.didResignMainNotification,
+                     NSWindow.didChangeBackingPropertiesNotification] {
             observers.observe(name, object: w) { [weak self, weak w] _ in
                 self?.update(w)
             }
@@ -607,13 +734,16 @@ struct TitlebarSymbol: View {
     private func update(_ w: NSWindow?) {
         let s: ControlActiveState = w?.isKeyWindow == true ? .key : w?.isMainWindow == true ? .active : .inactive
         if s != state { state = s }
+        if let w, w.backingScaleFactor != scale { scale = w.backingScaleFactor }
     }
 }
 
-/// Gives title bar controls their window's `controlActiveState` (see `TitlebarWindow`).
+/// Gives title bar controls their window's `controlActiveState` and display scale (see `TitlebarWindow`).
 private struct TitlebarActive: ViewModifier {
     @ObservedObject var window: TitlebarWindow
-    func body(content: Content) -> some View { content.environment(\.controlActiveState, window.state) }
+    func body(content: Content) -> some View {
+        content.environment(\.controlActiveState, window.state).environment(\.displayScale, window.scale)
+    }
 }
 
 /// Where the pointer is over the title bar's controls (in the `TitlebarHost`'s coordinates), or

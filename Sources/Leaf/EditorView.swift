@@ -78,6 +78,7 @@ final class LeafTextView: NSTextView {
     override func draw(_ dirtyRect: NSRect) {
         if !smoothsFonts { NSGraphicsContext.current?.cgContext.setShouldSmoothFonts(false) }
         super.draw(dirtyRect)
+        suggestion.draw(in: dirtyRect)
     }
 
     /// Every redraw of the text reaches a point beyond what was invalidated, on whole points.
@@ -216,6 +217,7 @@ final class LeafTextView: NSTextView {
     /// column if needed. What it costs grows with the edit, not with the file.
     func textChanged(_ edited: NSRange, delta: Int) {
         kept = nil
+        suggestion.clear()
         if !issueMarks.isEmpty { issueMarks = issueMarks.compactMap { $0.moved(by: edited, delta: delta) } }
         lineIndex.edit(edited, delta: delta, in: nsString)
         parsed = parsed.moved(by: edited, delta: delta)
@@ -348,6 +350,7 @@ final class LeafTextView: NSTextView {
         super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
         showMatch()
         completer.update(opening: false)
+        suggestion.caretMoved(to: selectedRange().length == 0 ? selectedRange().location : -1)
         guard guideColors != nil, activeBlock() != shownActive else { return }
         marginView.setNeedsDisplay(marginView.visibleRect)
     }
@@ -373,6 +376,9 @@ final class LeafTextView: NSTextView {
     }
 
     /// The area `chars` takes on each row it covers, with that row's baseline, in this view.
+    /// Asking for rows lays out the text down to them: drawing asks only for the part of a range
+    /// on the rows it draws (`NSRange.clipped(to: shownCharacters(in:))`), so that a redraw costs
+    /// what is shown, never what the file holds.
     func rowRects(_ chars: NSRange) -> [(rect: NSRect, baseline: CGFloat)] {
         guard let lm = layoutManager, let tc = textContainer else { return [] }
         let o = textContainerOrigin
@@ -386,13 +392,15 @@ final class LeafTextView: NSTextView {
         return out
     }
 
-    /// The environments with a guide on the rows `rect` covers, with their top and bottom.
+    /// The environments with a guide on the rows `rect` covers, with the top and bottom of their
+    /// part on those rows.
     private func shownBlocks(in rect: NSRect) -> [(block: Block, top: CGFloat, bottom: CGFloat)] {
         guard let shown = shownCharacters(in: rect) else { return [] }
-        return structureBlocks()
-            .filter { $0.depth < Self.barLevels && !folds.hides($0.range.location)
-                && (NSIntersectionRange($0.range, shown).length > 0 || NSLocationInRange(shown.location, $0.range)) }
-            .map { ($0, row(of: $0.range.location).minY, row(of: NSMaxRange($0.range) - 1).maxY) }
+        return structureBlocks().compactMap { b in
+            guard b.depth < Self.barLevels, !folds.hides(b.range.location), let part = b.range.clipped(to: shown),
+                  part.length > 0 else { return nil }
+            return (b, row(of: part.location).minY, row(of: NSMaxRange(part) - 1).maxY)
+        }
     }
 
     /// Behind the text: a placeholder after each fold's first line, and the rules above sections.
@@ -452,7 +460,7 @@ final class LeafTextView: NSTextView {
         let starts = lines().starts, n = nsString.length
         let nf = numberFont(font)
         let attrs: [NSAttributedString.Key: Any] = [.font: nf, .foregroundColor: color]
-        let flagged = issueLines()
+        let flagged = issueLines(in: chars)
         var baseline = font.ascender
         // From the first line that starts at or before the drawn text.
         for i in (lines().line(at: chars.location) - 1)..<starts.count {
@@ -471,7 +479,7 @@ final class LeafTextView: NSTextView {
             let label = String(i + 1) as NSString
             let size = label.size(withAttributes: attrs)
             var a = attrs
-            if let severity = flagged[s], severity != .layout { a[.foregroundColor] = severity.color }   // see `issueLines`
+            if let severity = flagged[s]?.issue.severity, severity != .layout { a[.foregroundColor] = severity.color }   // see `issueLines`
             label.draw(at: NSPoint(x: textLeft - font.pointSize - barsWidth - size.width, y: frag.minY + baseline - nf.ascender),
                        withAttributes: a)
         }
@@ -498,26 +506,30 @@ final class LeafTextView: NSTextView {
 
     // MARK: Completion
 
-    /// Names offered as you type (see `Completer`).
+    /// Names offered as you type (see `Completer`), and ghost text that finishes the line (see `InlineSuggestion`).
     lazy var completer = Completer(self)
+    lazy var suggestion = InlineSuggestion(self)
 
     override func insertText(_ string: Any, replacementRange: NSRange) {
         super.insertText(string, replacementRange: replacementRange)
         completer.update(opening: true)
+        suggestion.update()
     }
 
-    /// While the list is open, ↑ ↓ Tab Return and Esc are its keys.
+    /// While the list is open, ↑ ↓ Tab Return and Esc are its keys; while ghost text shows, Tab and Esc are its.
     override func doCommand(by selector: Selector) {
-        if !completer.handle(selector) { super.doCommand(by: selector) }
+        if !suggestion.handle(selector), !completer.handle(selector) { super.doCommand(by: selector) }
     }
 
-    /// Esc (or F5): the list of names for what is typed at the caret, else the system's word completion.
+    /// Esc (or F5): put ghost text away, else the list of names for what is typed at the caret,
+    /// else the system's word completion.
     override func complete(_ sender: Any?) {
-        if !completer.toggle() { super.complete(sender) }
+        if !suggestion.handle(#selector(complete(_:))), !completer.toggle() { super.complete(sender) }
     }
 
     override func resignFirstResponder() -> Bool {
         completer.close()
+        suggestion.clear()
         return super.resignFirstResponder()
     }
 
@@ -695,6 +707,13 @@ final class LeafTextView: NSTextView {
         folds.removeAll()
         relayout(NSRange(location: 0, length: nsString.length))
         if let place { restore(place) }
+    }
+
+    /// New text, with the caret at its start, where a file opens (setting `string` alone leaves
+    /// the caret at the end, where typing would land out of sight).
+    func load(_ text: String) {
+        string = text
+        setSelectedRange(NSRange(location: 0, length: 0))
     }
 
     /// Edit ▸ Toggle Comment (⌘/): comment out the lines the selection touches (the caret's line
@@ -899,7 +918,7 @@ struct EditorView: NSViewRepresentable {
         tv.layoutManager?.delegate = tv.folds
         scroll.documentView = tv
         tv.textStorage?.delegate = context.coordinator
-        tv.string = text
+        tv.load(text)
         context.coordinator.revision = revision
         context.coordinator.document = document
         context.coordinator.applyAppearance(to: tv, scroll: scroll)
@@ -927,13 +946,16 @@ struct EditorView: NSViewRepresentable {
         tv.matchColor = aids.contains(.matchingBrackets) ? palette.cursor.withAlphaComponent(0.25) : nil
         tv.completer.automatic = aids.contains(.autocomplete)
         tv.completer.table = { [weak names] in names?.completions }
+        tv.suggestion.enabled = aids.contains(.inlineSuggestions) && Syntax(document) == .latex
+        tv.suggestion.table = tv.completer.table
+        tv.suggestion.color = palette.text.withAlphaComponent(0.4)
         let c = context.coordinator
         let newText = revision != c.revision || document != c.document
         if newText {   // another file, or new text (a pull…)
             let sameFile = document == c.document
             let place = sameFile ? tv.place() : nil
             let caret = tv.selectedRange()
-            tv.string = text
+            tv.load(text)
             c.revision = revision
             c.document = document
             tv.undoManager?.removeAllActions()

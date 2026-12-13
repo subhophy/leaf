@@ -40,6 +40,7 @@ private struct PDFWindowContent: View {
             // The same title bar controls as the PDF beside the editor.
             TitlebarStrip(height: bar) { PDFTitlebarControls(pdf: store.windowPDF).environmentObject(store) }
         }
+            .modifier(StatusNotice(store: store))
             .overlay(alignment: .top) { TitlebarDragBand(height: bar) }
             .background { PaneBackground(look: look).ignoresSafeArea() }
             .frame(minWidth: 360, minHeight: 400)
@@ -72,6 +73,9 @@ private struct PDFWindowHooks: NSViewRepresentable {
             guard let store, let w = v.window, c.window !== w else { return }
             c.window = w
             store.pdfWindow = w
+            // Beside its project, never a tab: project windows may be tabs of one another (View ▸
+            // Show Tab Bar, Window ▸ Merge All Windows), their PDFs stay windows of their own.
+            w.tabbingMode = .disallowed
             // Leaf opened the window, or brought it back from the Dock: typing goes on in the
             // editor, with the PDF window in front of it, in view. (AppKit makes a new or
             // restored window key first, so the keyboard goes back once it has.)
@@ -86,13 +90,15 @@ private struct PDFWindowHooks: NSViewRepresentable {
             shown()
             if let root = store.root, Projects.remembersLast {
                 let name = "PDF " + Projects.key(root)
-                if !w.setFrameUsingName(name) {
-                    // Beside the project window, the height of it.
-                    if let main = store.window {
-                        let f = main.frame
-                        w.setFrame(NSRect(x: f.maxX + 8, y: f.minY, width: min(720, f.width * 0.6), height: f.height),
-                                   display: true)
-                    }
+                if !w.setFrameUsingName(name), let main = store.window {
+                    // Beside the project window, the height of it: on its right where there is room,
+                    // else on its left, else as far right as the screen allows (over it).
+                    let f = main.frame, width = min(720, f.width * 0.6)
+                    let area = (main.screen ?? NSScreen.main)?.visibleFrame ?? .infinite
+                    let x = f.maxX + 8 + width <= area.maxX ? f.maxX + 8
+                        : f.minX - 8 - width >= area.minX ? f.minX - 8 - width
+                        : max(area.minX, area.maxX - width)
+                    w.setFrame(NSRect(x: x, y: f.minY, width: width, height: f.height), display: true)
                 }
                 w.setFrameAutosaveName(name)
             }

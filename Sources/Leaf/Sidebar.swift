@@ -249,15 +249,15 @@ private final class SidebarSource: NSObject, NSOutlineViewDataSource, NSOutlineV
         guard let row = view.item(atRow: view.clickedRow) as? SidebarRow, case .file(let node) = row.kind,
               let store = last?.store else { return }
         let url = node.url
-        if url.pathExtension == "tex" { menu.addItem(MenuAction("Set as Main File") { store.setMainFile(url) }) }
+        if url.pathExtension == "tex", url != last?.main { menu.addItem(MenuAction("Set as Main File") { store.setMainFile(url) }) }
         menu.addItem(MenuAction("New File…") { store.newFile(in: node.isDirectory ? url : url.deletingLastPathComponent()) })
         menu.addItem(.separator())
-        menu.addItem(MenuAction("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) })
+        menu.addItem(MenuAction("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) })
     }
 }
 
 /// A menu item that runs a closure.
-private final class MenuAction: NSMenuItem {
+final class MenuAction: NSMenuItem {
     private let run: () -> Void
     init(_ title: String, _ run: @escaping () -> Void) {
         self.run = run

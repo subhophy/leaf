@@ -129,6 +129,7 @@ final class Completer {
         guard tv.replace(range, with: insert, actionName: "Completion") else { return true }
         tv.setSelectedRange(NSRange(location: caret, length: 0))
         tv.scrollRangeToVisible(tv.selectedRange())
+        tv.suggestion.update()                          // what usually follows the name, if anything
         return true
     }
 
@@ -200,7 +201,7 @@ final class CompletionList: NSView {
         var mark = NSColor.controlAccentColor, selection = NSColor.selectedTextBackgroundColor
     }
     var style = Style() { didSet { needsDisplay = true } }
-    var items: [Completion] = [] { didSet { selected = 0; top = 0; needsDisplay = true } }
+    var items: [Completion] = [] { didSet { selected = 0; top = 0; scrolled = 0; needsDisplay = true } }
     /// Shown, dimmed, in place of rows when there are none.
     var note = ""
     /// Shown before each name: a backslash for commands.
@@ -297,9 +298,16 @@ final class CompletionList: NSView {
         onPick?(i)
     }
 
+    /// Scrolled distance not yet a whole row (a trackpad sends many small steps).
+    private var scrolled: CGFloat = 0
+
     override func scrollWheel(with event: NSEvent) {
-        let step = event.hasPreciseScrollingDeltas ? Int((-event.scrollingDeltaY / rowHeight).rounded()) : Int(-event.scrollingDeltaY.rounded())
-        guard step != 0, items.count > Self.rows else { return }
+        guard items.count > Self.rows else { return }
+        if event.phase == .began { scrolled = 0 }
+        scrolled -= event.hasPreciseScrollingDeltas ? event.scrollingDeltaY / rowHeight : event.scrollingDeltaY
+        let step = Int(scrolled.rounded(.towardZero))
+        guard step != 0 else { return }
+        scrolled -= CGFloat(step)
         top = min(max(top + step, 0), items.count - Self.rows)
         needsDisplay = true
     }

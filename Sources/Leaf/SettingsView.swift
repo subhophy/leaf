@@ -42,7 +42,7 @@ struct SettingsView: View {
                 Section {
                     AidToggles(prefs: settings.prefs)
                 } footer: {
-                    Text("Display only: none of these changes the file.")
+                    Text("None of these changes the file, except when you take a suggestion.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -89,11 +89,19 @@ struct SettingsView: View {
         .tabItem { Label(title, systemImage: symbol) }
     }
 
+    /// A little of everything the colours tell apart: a heading, commands, an environment,
+    /// braces, maths and a comment.
+    private static let sample = #"""
+        \section{Spectrum}
+        \begin{equation} \hat H\,\psi = E\,\psi \end{equation}
+        % the energy levels
+        """#
+
     private var preview: some View {
         let palette = settings.look.palette
-        return Text(#"\begin{equation} \hat H\,\psi = E\,\psi \end{equation} % preview"#)
-            .font(Font(settings.prefs.font.font(size: settings.prefs.fontSize) as CTFont))
-            .foregroundStyle(Color(nsColor: palette.text))
+        let theme = SyntaxHighlighter.Theme(palette: palette, font: settings.prefs.font, size: settings.prefs.fontSize)
+        return Text(SyntaxHighlighter.painted(Self.sample, theme: theme))
+            .fixedSize(horizontal: false, vertical: true)
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(nsColor: palette.background), in: RoundedRectangle(cornerRadius: 6))

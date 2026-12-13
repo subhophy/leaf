@@ -107,6 +107,13 @@ struct LeafCommands: Commands {
                 .disabled(store == nil)
             Button("Put on Overleaf…") { store?.putOnOverleaf() }
                 .disabled(!(store?.canPutOnOverleaf ?? false))
+            Button("Sync Now") { if let store { Task { await store.sync.sync() } } }
+                .keyboardShortcut("s", modifiers: [.command, .shift])
+                .disabled(store?.root == nil || store?.sync.state == .notConfigured)
+            Divider()
+            // Here, not in the `.saveItem` group: an app without document windows has no such
+            // group, and SwiftUI drops what is put there.
+            Button("Save") { store?.saveNow() }.keyboardShortcut("s").disabled(store?.root == nil)
             Divider()
             Button("Export PDF…", systemImage: PDFActions.exportSymbol) { store?.exportPDF() }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
@@ -114,13 +121,12 @@ struct LeafCommands: Commands {
             Button("Export Project…", systemImage: "archivebox") { store?.exportProject() }
                 .disabled(store?.root == nil)
         }
-        CommandGroup(replacing: .saveItem) {
-            Button("Save") { store?.saveNow() }.keyboardShortcut("s")
-        }
         CommandGroup(after: .toolbar) {
             Button("Bigger Text") { look.fontSize += 1 }.keyboardShortcut("+")
             Button("Smaller Text") { look.fontSize -= 1 }.keyboardShortcut("-")
-            Button("Actual Size") { look.fontSize = 14 }.keyboardShortcut("0")
+            // A window's text back to the size in Settings; Settings' own back to Leaf's.
+            Button("Actual Size") { look.fontSize = look === LookPrefs.defaults ? LookPrefs.standardFontSize : LookPrefs.defaults.fontSize }
+                .keyboardShortcut("0")
             Divider()
             AidToggles(prefs: look)
             Divider()
@@ -180,7 +186,7 @@ struct LeafCommands: Commands {
                 .keyboardShortcut(.rightArrow, modifiers: [.command, .option, .shift])
         }
         CommandMenu("Typeset") {
-            Button("Typeset") { store?.compile() }.keyboardShortcut("b").disabled(store?.root == nil)
+            Button("Typeset") { store?.compile() }.keyboardShortcut("b").disabled(store?.mainFile == nil)
             Button("Show Log") { store?.showLog = true }.keyboardShortcut("l", modifiers: [.command, .shift])
                 .disabled(store?.root == nil)
             Button("Next Issue") { store?.revealIssue(step: 1) }.keyboardShortcut("'")
@@ -192,10 +198,6 @@ struct LeafCommands: Commands {
                 ForEach(TeXEngine.allCases) { Text($0.rawValue).tag($0) }
             }
             .disabled(store?.root == nil)
-            Divider()
-            Button("Sync Now") { if let store { Task { await store.sync.sync() } } }
-                .keyboardShortcut("s", modifiers: [.command, .shift])
-                .disabled(store?.root == nil)
         }
     }
 
