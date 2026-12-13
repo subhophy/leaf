@@ -30,6 +30,7 @@ for c in "$@"; do
         "$APP/Contents/Info.plist" > /dev/null
     codesign --force --sign - "$APP" > /dev/null 2>&1
     for proj in ${PROJS:-lines-50k paper}; do
+        [ -d "$STRESS/$proj" ] || continue          # PROJS=none: build only
         for bg in $BGS; do
             RUN=/tmp/leaf-bisect-run
             rm -rf "$RUN"; cp -R "$STRESS/$proj" "$RUN"
