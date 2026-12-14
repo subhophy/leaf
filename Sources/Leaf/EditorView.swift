@@ -245,25 +245,19 @@ final class LeafTextView: NSTextView {
         return min(max(y, minY), maxY)
     }
 
-    /// What you can read: the visible area below the title bar. Text under the bar shows through
-    /// it, blurred, but AppKit works out every scroll of its own from this rect (Page Up and Down,
-    /// a line, keeping the text in place as it lays out more), and those must go by what you can
-    /// read, as they do in a window whose bar hides what is under it.
-    override var visibleRect: NSRect {
-        var r = super.visibleRect
-        guard let scroll = enclosingScrollView else { return r }
-        let under = scroll.contentView.bounds.minY + scroll.contentInsets.top - r.minY
-        if under > 0 { r.origin.y += min(under, r.height); r.size.height = max(0, r.height - under) }
-        return r
-    }
+    /// Scrolling by a page or a line goes by what you can read: the visible area less the title
+    /// bar above it (text under the bar shows through it, so AppKit counts it as visible and
+    /// paged 104 pt too far up and a line the wrong way). A page keeps the scroll view's
+    /// overlap, as AppKit's own does.
+    override func scrollPageDown(_ sender: Any?) { scrollClip(by: pageHeight) }
+    override func scrollPageUp(_ sender: Any?) { scrollClip(by: -pageHeight) }
+    override func scrollLineDown(_ sender: Any?) { scrollClip(by: enclosingScrollView?.verticalLineScroll ?? 0) }
+    override func scrollLineUp(_ sender: Any?) { scrollClip(by: -(enclosingScrollView?.verticalLineScroll ?? 0)) }
 
-    /// All that is on screen, the part under the title bar too: what a redraw must cover.
-    var shownRect: NSRect { super.visibleRect }
-
-    /// Scrolls so that `point` is at the top of the visible area, below the title bar (see
-    /// `visibleRect`). NSView's own puts it at the clip view's top, under the bar.
-    override func scroll(_ point: NSPoint) {
-        super.scroll(NSPoint(x: point.x, y: point.y - (enclosingScrollView?.contentInsets.top ?? 0)))
+    private var pageHeight: CGFloat {
+        guard let sv = enclosingScrollView else { return 0 }
+        let readable = sv.contentView.bounds.height - sv.contentInsets.top - sv.contentInsets.bottom
+        return max(readable - sv.verticalPageScroll, readable / 2)
     }
 
     /// The place a reflow keeps until the window has shown it (through a live resize, to its
@@ -290,7 +284,7 @@ final class LeafTextView: NSTextView {
         blocks = nil
         headings = nil
         readStructure()
-        if shownMatch != nil { shownMatch = nil; setNeedsDisplay(shownRect) }   // it may have moved
+        if shownMatch != nil { shownMatch = nil; setNeedsDisplay(visibleRect) }   // it may have moved
         // Not while the text storage is processing the edit: the layout manager hasn't taken it yet.
         if let opened = folds.textEdited(edited, delta: delta) { DispatchQueue.main.async { self.relayout(opened) } }
         // Not while the text storage is still processing the edit: changing the inset relays it out.

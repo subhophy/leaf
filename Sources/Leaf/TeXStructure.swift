@@ -194,7 +194,7 @@ extension LeafTextView {
         }
         guard mark != shownMatch else { return }
         for r in [shownMatch, mark].compactMap({ $0 }).flatMap({ [$0.range, $0.partner] }) {
-            matchBoxes(r, in: shownRect).forEach { setNeedsDisplay($0.insetBy(dx: -1, dy: -1)) }
+            matchBoxes(r, in: visibleRect).forEach { setNeedsDisplay($0.insetBy(dx: -1, dy: -1)) }
         }
         shownMatch = mark
     }
