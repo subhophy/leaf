@@ -47,12 +47,13 @@ private struct PDFWindowContent: View {
             .overlay(alignment: .top) {
                 if !focus {
                     TitlebarHost(.centre) { LayoutSwitcher(look: settings.prefs) }
+                        .environment(\.titlebarOverPages, true)
                         .frame(height: max(bar, 28))
                         .ignoresSafeArea(.container, edges: .top)
                 }
             }
             // The title over the pages, on its pill.
-            .background(TitlebarBacking())
+            .background(TitlebarBacking().environment(\.titlebarOverPages, true))
             .background { PaneBackground(look: look).ignoresSafeArea() }
             .frame(minWidth: 360, minHeight: 400)
             .background(WindowClearBackground(look: look))

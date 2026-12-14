@@ -18,19 +18,20 @@ struct TitlebarClear: NSViewRepresentable {
 }
 
 /// The pill under what leads the title bar: the title, which the system draws, and the controls
-/// after it (`TitlebarPlacement.afterTitle`), on one pill, as a group of controls is. It is the same pill as theirs (`TitlebarGlass`), lying
-/// under everything on the bar. (The window buttons need none: the content fades out under
-/// them, see `NSScrollView.fadeUnderTitlebar`.)
+/// after it (`TitlebarPlacement.afterTitle`), on one pill, as a group of controls is. It is the
+/// same pill as theirs (`TitlebarGlass`), in the same tone, lying under everything on the bar.
+/// (The window buttons need none: the content fades out under them, see
+/// `NSScrollView.fadeUnderTitlebar`.)
 struct TitlebarBacking: NSViewRepresentable {
     func makeNSView(context: Context) -> Anchor { Anchor() }
     func updateNSView(_ v: Anchor, context: Context) {
-        v.float(context.environment.titlebarFloating)
+        v.overPages(context.environment.titlebarOverPages)
     }
 
     final class Anchor: NSView {
-        private let floating = TitlebarFloat(), keyState = TitlebarWindow()
+        private let keyState = TitlebarWindow()
         private lazy var pill: NSHostingView<Pill> = {
-            let v = NSHostingView(rootView: Pill(state: floating, window: keyState))
+            let v = NSHostingView(rootView: Pill(window: keyState))
             v.sizingOptions = []                  // sized to what it backs, not to its content
             return v
         }()
@@ -54,17 +55,11 @@ struct TitlebarBacking: NSViewRepresentable {
             place()
         }
 
-        /// As a host's controls do (`TitlebarHost.Host.float`): light glass, and the title in dark
-        /// ink on it.
-        func float(_ on: Bool) {
+        /// As a host's controls do (`TitlebarHost.Host.overPages`): the tone of what lies under
+        /// it, for the pill and the title's ink on it.
+        func overPages(_ on: Bool) {
+            pill.appearance = TitlebarGlass.appearance(overPages: on)
             place()
-            guard floating.on != on else { return }
-            let appearance = on ? NSAppearance(named: .aqua) : nil
-            pill.appearance = appearance
-            if let w = window { TitleMenu.titleField(in: w)?.appearance = appearance }
-            DispatchQueue.main.async { [floating] in
-                withAnimation(TitlebarGlass.animation) { floating.on = on }
-            }
         }
 
         /// A control's height, centred in the bar, from the ink of the first thing it backs to
@@ -117,11 +112,9 @@ struct TitlebarBacking: NSViewRepresentable {
 
     /// The pill itself: nothing but the controls' own glass.
     struct Pill: View {
-        @ObservedObject var state: TitlebarFloat
         let window: TitlebarWindow
         var body: some View {
-            Color.clear.modifier(TitlebarGlass()).environment(\.titlebarFloating, state.on)
-                .modifier(TitlebarActive(window: window))
+            Color.clear.modifier(TitlebarGlass()).modifier(TitlebarActive(window: window))
         }
     }
 }

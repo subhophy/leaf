@@ -106,6 +106,7 @@ struct ContentView: View {
             .overlay(alignment: .top) {
                 if !focus {
                     TitlebarHost(.centre) { LayoutSwitcher(look: settings.prefs) }
+                        .environment(\.titlebarOverPages, pdfOnly)
                         .frame(height: max(bar, 28))
                         .ignoresSafeArea(.container, edges: .top)
                 }
@@ -125,6 +126,7 @@ struct ContentView: View {
                     SyncBadge(onOpenSettings: { showSyncSettings = true }).environmentObject(store)
                 }
                 .background(TitlebarBacking())
+                .environment(\.titlebarOverPages, pdfOnly)
                 .frame(height: max(bar, 28))
                 .ignoresSafeArea(.container, edges: .top)
             }
@@ -194,14 +196,12 @@ struct TitlebarToolbar: ToolbarContent {
             // change that brings it (PDF Only to another view, with the sidebar sliding in).
             Group {
                 if let columns {
-                    // On a pill like every other control: light glass, dark ink.
                     TitlebarGroup {
                         Button { withAnimation(PaneSlide.animation) { columns.wrappedValue = columns.wrappedValue == .detailOnly ? .all : .detailOnly } } label: {
                             TitlebarSymbol(name: "sidebar.left", scale: TitlebarHover.outlineScale)
                         }
                         .titlebarHelp(columns.wrappedValue == .detailOnly ? "Show Sidebar" : "Hide Sidebar")
                     }
-                    .environment(\.colorScheme, .light)
                 } else {
                     Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
                 }
@@ -458,7 +458,7 @@ struct PDFPane<Titlebar: View>: View {
             }
             .ignoresSafeArea(.container, edges: .top)
             .overlay(alignment: .top) {
-                if !focus { titlebar }
+                if !focus { titlebar.environment(\.titlebarOverPages, true) }
             }
     }
 }
