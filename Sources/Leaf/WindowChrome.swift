@@ -77,6 +77,7 @@ struct TitlebarBacking: NSViewRepresentable {
             let icon = (TitlebarHover.size.width - TitlebarHover.glyph.width) / 2
             let field = TitleMenu.titleField(in: w), documentIcon = w.standardWindowButton(.documentIconButton)
             watchTitle([field, documentIcon].compactMap { $0 })
+            field?.appearance = pill.appearance      // the system makes a new field with each title
             var ink: [NSRect] = []
             if let t = field {
                 var r = local(t)

@@ -130,7 +130,7 @@ struct ContentView: View {
             }
         }
         .transparentToolbar()
-        // The sidebar button: Leaf's own, plain like the other title bar controls (the system's
+        // The sidebar button: Leaf's own, on a pill like the other title bar controls (the system's
         // has Liquid Glass, and is taken off in `Sidebar`), and none in PDF Only or Focus Mode.
         .toolbar { TitlebarToolbar(columns: pdfOnly || focus ? nil : $columns) }
         .background(TitlebarClear())
@@ -179,7 +179,7 @@ struct ContentView: View {
 /// (`columns`), else an invisible placeholder. The toolbar gives every title bar the same
 /// (unified) height, and keeping its one item through every change of view means SwiftUI never
 /// takes its toolbar off or puts it back; nothing but SwiftUI may set a window's toolbar.
-/// The button is Leaf's own, plain like the other title bar controls (the system's has Liquid
+/// The button is Leaf's own, on a pill like the other title bar controls (the system's has Liquid
 /// Glass, and is taken off in `Sidebar`).
 struct TitlebarToolbar: ToolbarContent {
     var columns: Binding<NavigationSplitViewVisibility>?
@@ -194,10 +194,14 @@ struct TitlebarToolbar: ToolbarContent {
             // change that brings it (PDF Only to another view, with the sidebar sliding in).
             Group {
                 if let columns {
-                    Button { withAnimation(PaneSlide.animation) { columns.wrappedValue = columns.wrappedValue == .detailOnly ? .all : .detailOnly } } label: {
-                        TitlebarSymbol(name: "sidebar.left", scale: TitlebarHover.outlineScale)
+                    // On a pill like every other control: light glass, dark ink.
+                    TitlebarGroup {
+                        Button { withAnimation(PaneSlide.animation) { columns.wrappedValue = columns.wrappedValue == .detailOnly ? .all : .detailOnly } } label: {
+                            TitlebarSymbol(name: "sidebar.left", scale: TitlebarHover.outlineScale)
+                        }
+                        .titlebarHelp(columns.wrappedValue == .detailOnly ? "Show Sidebar" : "Hide Sidebar")
                     }
-                    .titlebarHelp(columns.wrappedValue == .detailOnly ? "Show Sidebar" : "Hide Sidebar")
+                    .environment(\.colorScheme, .light)
                 } else {
                     Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
                 }
