@@ -219,11 +219,18 @@ final class LeafTextView: NSTextView {
     private func visiblePlace() -> Place? {
         guard let scroll = enclosingScrollView, let lm = layoutManager, let tc = textContainer,
               !string.isEmpty else { return nil }
-        let top = scroll.contentView.bounds.minY + scroll.contentInsets.top
         let origin = textContainerOrigin
-        let glyph = lm.glyphIndex(for: NSPoint(x: 0, y: max(0, top - origin.y)), in: tc)
-        let line = lm.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
-        return Place(index: lm.characterIndexForGlyph(at: glyph), offset: top - (line.minY + origin.y))
+        var top: CGFloat { scroll.contentView.bounds.minY + scroll.contentInsets.top }
+        // Looking the glyph up can lay out text above it, and AppKit then scrolls to hold the
+        // text where it is: look again from where that left the view, until it stays.
+        var at = top, glyph = 0, line = NSRect.zero
+        for _ in 0..<4 {
+            at = top
+            glyph = lm.glyphIndex(for: NSPoint(x: 0, y: max(0, at - origin.y)), in: tc)
+            line = lm.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+            if top == at { break }
+        }
+        return Place(index: lm.characterIndexForGlyph(at: glyph), offset: at - (line.minY + origin.y))
     }
 
     func restore(_ p: Place) {
@@ -249,15 +256,17 @@ final class LeafTextView: NSTextView {
     /// bar above it (text under the bar shows through it, so AppKit counts it as visible and
     /// paged 104 pt too far up and a line the wrong way). A page keeps the scroll view's
     /// overlap, as AppKit's own does.
+    /// The amounts are AppKit's own for a text view (measured: twice the scroll view's 10 pt).
     override func scrollPageDown(_ sender: Any?) { scrollClip(by: pageHeight) }
     override func scrollPageUp(_ sender: Any?) { scrollClip(by: -pageHeight) }
-    override func scrollLineDown(_ sender: Any?) { scrollClip(by: enclosingScrollView?.verticalLineScroll ?? 0) }
-    override func scrollLineUp(_ sender: Any?) { scrollClip(by: -(enclosingScrollView?.verticalLineScroll ?? 0)) }
+    override func scrollLineDown(_ sender: Any?) { scrollClip(by: lineHeight) }
+    override func scrollLineUp(_ sender: Any?) { scrollClip(by: -lineHeight) }
 
+    private var lineHeight: CGFloat { 2 * (enclosingScrollView?.verticalLineScroll ?? 0) }
     private var pageHeight: CGFloat {
         guard let sv = enclosingScrollView else { return 0 }
         let readable = sv.contentView.bounds.height - sv.contentInsets.top - sv.contentInsets.bottom
-        return max(readable - sv.verticalPageScroll, readable / 2)
+        return max(readable - 2 * sv.verticalPageScroll, readable / 2)
     }
 
     /// The place a reflow keeps until the window has shown it (through a live resize, to its
