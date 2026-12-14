@@ -321,7 +321,6 @@ final class PDFControls: ObservableObject {
                     self?.refresh()
                 }
             }
-            watchScrolling()
         }
     }
 
