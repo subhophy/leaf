@@ -97,13 +97,16 @@ struct TitlebarBacking: NSViewRepresentable {
             return v
         }()
         private let observers = Observers()
+        /// The system's title views, which change size by themselves (the document icon shows
+        /// beside the name when you point at it or click it).
+        private var titleViews: [NSView] = [], titleChanges: [NSKeyValueObservation] = []
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             observers.removeAll()
-            guard let w = window else { pill.removeFromSuperview(); return }
+            guard let w = window else { pill.removeFromSuperview(); titleViews = []; titleChanges = []; return }
             keyState.watch(w)                     // in the title bar SwiftUI takes it as inactive
             // What it backs moves with the sidebar and the toolbar; the hosts announce each move.
             for name in [NSWindow.didResizeNotification, NSWindow.didEnterFullScreenNotification,
@@ -127,16 +130,23 @@ struct TitlebarBacking: NSViewRepresentable {
         }
 
         /// A control's height, centred in the bar, from the ink of the first thing it backs to
-        /// the ink of the last, with the room an icon has in its control on either side.
+        /// the ink of the last, with the room an icon has in its control on either side. What it
+        /// backs is whatever shows of the title (its name, and the document icon while that is
+        /// shown) and the controls after it.
         private func place() {
             guard let w = window, let bar = w.standardWindowButton(.closeButton)?.superview else { return }
             func local(_ v: NSView) -> NSRect { bar.convert(v.bounds, from: v) }
             let icon = (TitlebarHover.size.width - TitlebarHover.glyph.width) / 2
+            let field = TitleMenu.titleField(in: w), documentIcon = w.standardWindowButton(.documentIconButton)
+            watchTitle([field, documentIcon].compactMap { $0 })
             var ink: [NSRect] = []
-            if let t = TitleMenu.titleField(in: w) {
+            if let t = field {
                 var r = local(t)
                 r.size.width = min(t.attributedStringValue.size().width, r.width)
                 ink.append(r)
+            }
+            if let d = documentIcon, !d.isHiddenOrHasHiddenAncestor, d.alphaValue > 0, d.bounds.width > 0 {
+                ink.append(local(d))
             }
             ink += bar.subviews.compactMap { $0 as? any TitlebarLayer }
                 .filter { $0.placement == .afterTitle && $0.frame.width > 0 }
@@ -150,6 +160,19 @@ struct TitlebarBacking: NSViewRepresentable {
             pill.frame = bar.backingAlignedRect(NSRect(x: minX, y: bar.bounds.midY - h / 2, width: maxX - minX, height: h),
                                                 options: .alignAllEdgesNearest)
             pill.isHidden = false
+        }
+
+        /// Places the pill again whenever one of the title's views moves, resizes, shows or hides.
+        private func watchTitle(_ views: [NSView]) {
+            guard views.map(ObjectIdentifier.init) != titleViews.map(ObjectIdentifier.init) else { return }
+            titleViews = views
+            // After the change, never inside the system's own layout of the title.
+            let replace = { [weak self] in DispatchQueue.main.async { self?.place() } }
+            titleChanges = views.flatMap { v in [
+                v.observe(\.frame) { _, _ in replace() },
+                v.observe(\.isHidden) { _, _ in replace() },
+                v.observe(\.alphaValue) { _, _ in replace() },
+            ] }
         }
     }
 
