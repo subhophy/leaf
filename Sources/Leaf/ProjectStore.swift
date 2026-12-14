@@ -58,8 +58,6 @@ final class ProjectStore: ObservableObject {
     let panePDF = PDFControls(), windowPDF = PDFControls()
     /// The view of `shownFile`.
     let filePDF = PDFControls()
-    /// Whether the editor's text is scrolled under the title bar (its controls then float).
-    let editorScroll = TitlebarScroll()
     /// The PDF this window's layout shows, for the View menu's zoom.
     var shownPDF: PDFControls { look.layout == .windows ? windowPDF : panePDF }
     /// This window's look (theme, colors, background, font), kept with the project.

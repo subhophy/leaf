@@ -17,72 +17,10 @@ struct TitlebarClear: NSViewRepresentable {
     }
 }
 
-/// Whether a scroll view's content is scrolled up under the title bar's controls (`scrolled`),
-/// published only when that changes. While it is, the title bar gives way: its controls float
-/// on glass over the content (`titlebarFloating`); at rest the bar is plain, all one colour.
-/// The controls are centred in the bar (the scroll view's top inset), so content scrolled by less
-/// than the room below them, or pulled down past the top by the elastic edge, is clear of them.
-@MainActor
-final class TitlebarScroll: ObservableObject {
-    @Published private(set) var scrolled = false
-    /// The content runs under a title bar (none in Focus Mode's PDF).
-    var titled = true { didSet { if titled != oldValue { update() } } }
-    private weak var clip: NSClipView?
-    private let observers = Observers()
-
-    /// Watches `scrollView` (every scroll, zoom or resize moves its clip view's bounds).
-    func watch(_ scrollView: NSScrollView?) {
-        let now = scrollView?.contentView
-        if now !== clip {
-            clip = now
-            observers.removeAll()
-            if let now {
-                now.postsBoundsChangedNotifications = true
-                observers.observe(NSView.boundsDidChangeNotification, object: now) { [weak self] _ in self?.update() }
-            }
-        }
-        update()
-    }
-
-    private func update() {
-        let now = titled && clip?.enclosingScrollView.map {
-            $0.scrolledFromTop >= max(1, ($0.contentInsets.top - TitlebarHover.size.height) / 2)
-        } == true
-        if scrolled != now { scrolled = now }
-    }
-}
-
-extension View {
-    /// The title bar controls in this view float while content is scrolled under them in any of
-    /// `scrolls`.
-    func titlebarFloats(over scrolls: [TitlebarScroll]) -> some View {
-        modifier(TitlebarFloats(scrolls: scrolls))
-    }
-}
-
-private struct TitlebarFloats: ViewModifier {
-    let scrolls: [TitlebarScroll]
-    @State private var floating = false
-
-    func body(content: Content) -> some View {
-        content
-            .environment(\.titlebarFloating, floating)
-            .onAppear(perform: update)
-            .onChange(of: scrolls.map(ObjectIdentifier.init)) { update() }   // another pane or file
-            // After the change: `@Published` announces a change before making it.
-            .onReceive(Publishers.MergeMany(scrolls.map(\.$scrolled)).receive(on: DispatchQueue.main)) { _ in update() }
-    }
-
-    private func update() {
-        let now = scrolls.contains { $0.scrolled }
-        if floating != now { withAnimation(TitlebarGlass.animation) { floating = now } }
-    }
-}
-
-/// The pill under what leads the title bar while its controls float (`titlebarFloats`): the
-/// title, which the system draws, and the controls after it (`TitlebarPlacement.afterTitle`), on
-/// one pill, as a group of controls is. It is the same pill as theirs (`TitlebarGlass`), lying
-/// under everything on the bar. (The window buttons keep the system's own look, with no pill.)
+/// The pill under what leads the title bar: the title, which the system draws, and the controls
+/// after it (`TitlebarPlacement.afterTitle`), on one pill, as a group of controls is. It is the same pill as theirs (`TitlebarGlass`), lying
+/// under everything on the bar. (The window buttons need none: the content fades out under
+/// them, see `NSScrollView.fadeUnderTitlebar`.)
 struct TitlebarBacking: NSViewRepresentable {
     func makeNSView(context: Context) -> Anchor { Anchor() }
     func updateNSView(_ v: Anchor, context: Context) {
@@ -195,12 +133,15 @@ extension NSScrollView {
     /// so it holds for any window size, full screen, page size or zoom; call it on every layout.
     /// A view resting at the top stays at the top. (AppKit's automatic insets don't apply here:
     /// the panes run under a see-through title bar.) Without a title bar of its own (`titled`
-    /// false), the content rests at the area's top edge. Content scrolled under the bar stays
-    /// sharp, text and pages alike: the bar's controls float over it on glass
-    /// (`titlebarFloats`).
-    func fitUnderTitlebar(_ area: NSView, titled: Bool = true) {
+    /// false), the content rests at the area's top edge. With a `softEdge`, content under the
+    /// bar blurs (`blurUnderTitlebar`) and goes softly out to the pane's background
+    /// (`fadeUnderTitlebar`), text and pages alike, under the bar's controls on their glass
+    /// pills (`TitlebarGlass`).
+    func fitUnderTitlebar(_ area: NSView, titled: Bool = true, softEdge: Bool = true) {
         guard let w = area.window else { return }
         let covered = titled ? max(0, area.convert(area.bounds, to: nil).maxY - w.contentLayoutRect.maxY) : 0
+        blurUnderTitlebar(softEdge ? covered : 0)
+        fadeUnderTitlebar(softEdge ? covered : 0)
         guard automaticallyAdjustsContentInsets || abs(contentInsets.top - covered) > 0.5 else { return }
         let wasAtTop = isAtTop
         automaticallyAdjustsContentInsets = false
@@ -209,6 +150,56 @@ extension NSScrollView {
         contentInsets = insets
         if wasAtTop { scrollToTop() }
     }
+
+    /// A soft scroll edge, as macOS 26 and iPadOS draw under their bars: content scrolled up
+    /// under the title bar (`bar` high) fades towards the window's top edge, to the pane's
+    /// own background, whatever it is (opaque or see-through), so no band is drawn over it and
+    /// no edge shows. The fade eases in and out (smoothstep) over the bar, down to `fadeFloor`
+    /// at the top, so the blurred content stays in view.
+    /// It masks the scroll view's own layer, whose bounds stay put as the content scrolls.
+    func fadeUnderTitlebar(_ bar: CGFloat) {
+        wantsLayer = true
+        guard let layer else { return }
+        guard bar > 0, bounds.height > bar else { layer.mask = nil; return }
+        let mask = layer.mask as? CAGradientLayer ?? CAGradientLayer()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        mask.frame = layer.bounds
+        mask.startPoint = CGPoint(x: 0.5, y: layer.isGeometryFlipped ? 0 : 1)     // the top
+        mask.endPoint = CGPoint(x: 0.5, y: layer.isGeometryFlipped ? 1 : 0)
+        let floor = Self.fadeFloor, steps = 24, f = Double(bar / bounds.height)
+        let ts = (0...steps).map { Double($0) / Double(steps) }        // from the top
+        mask.locations = (ts.map { $0 * f } + [1]).map { NSNumber(value: $0) }
+        mask.colors = (ts.map { t -> CGFloat in floor + (1 - floor) * t * t * (3 - 2 * t) } + [1])
+            .map { CGColor(gray: 0, alpha: $0) }
+        if layer.mask !== mask { layer.mask = mask }
+        CATransaction.commit()
+    }
+
+    /// The soft edge's blur (`SoftEdgeBlur`), over the content under the bar (so content at
+    /// rest below it is never touched), under the scrollers and under the scroll view's fade
+    /// (it is inside the scroll view).
+    private func blurUnderTitlebar(_ bar: CGFloat) {
+        let blur = softEdgeBlur
+        guard bar > 0 else { blur?.removeFromSuperview(); return }
+        let view = blur ?? SoftEdgeBlur()
+        if blur == nil {
+            if let scroller = verticalScroller, scroller.superview === self {
+                addSubview(view, positioned: .below, relativeTo: scroller)
+            } else {
+                addSubview(view, positioned: .above, relativeTo: contentView)
+            }
+        }
+        let h = min(bounds.height, bar.rounded())
+        view.frame = NSRect(x: 0, y: isFlipped ? 0 : bounds.height - h, width: bounds.width, height: h)
+    }
+
+    /// The soft edge's blur, while content runs under a title bar.
+    var softEdgeBlur: SoftEdgeBlur? { subviews.lazy.compactMap { $0 as? SoftEdgeBlur }.first }
+
+    /// How much of the content still shows at the window's top edge: it stays in view, blurred,
+    /// as under the system's own glass bars.
+    static let fadeFloor = 0.7
 
     /// Resting at the top, to within a point on screen (the clip view's units are the document's,
     /// scaled by any zoom).
@@ -368,3 +359,92 @@ extension View {
     }
 }
 
+/// The soft scroll edge's blur (`NSScrollView.fadeUnderTitlebar`), as Apple's own bars draw
+/// it: what scrolls under it blurs more and more towards the window's top edge, with no edge
+/// where it starts. It lies inside the scroll view, over the content and under the scroll
+/// view's fade, so the content is blurred first and then faded: a page never bleeds up into
+/// the bar. AppKit has no public variable blur, so this is Core Animation's backdrop layer with
+/// its `variableBlur` filter (private); where they are missing it draws nothing and the fade
+/// alone remains.
+final class SoftEdgeBlur: NSView {
+    /// The blur's radius at the window's top edge, in points.
+    static let radius: CGFloat = 6
+
+    private let backdrop = SoftEdgeBlur.makeBackdrop()
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        if let backdrop { layer?.addSublayer(backdrop) }
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        backdrop?.frame = bounds
+        (layer?.mask)?.frame = layer?.bounds ?? .zero
+        CATransaction.commit()
+    }
+
+    /// Blur only inside `regions` (in this view's coordinates), each kept a radius clear of its
+    /// edges, so what lies outside them is never drawn in, nor they out: a page blurs within
+    /// itself, its edges stay sharp, and the gap beside it is untouched. Nil blurs everything.
+    func limit(to regions: [NSRect]?) {
+        guard let layer else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if let regions {
+            let shape = layer.mask as? CAShapeLayer ?? CAShapeLayer()
+            shape.frame = layer.bounds
+            let path = CGMutablePath()
+            for r in regions {
+                let inner = r.insetBy(dx: Self.radius, dy: Self.radius)
+                if !inner.isEmpty { path.addRect(inner) }
+            }
+            shape.path = path
+            if layer.mask !== shape { layer.mask = shape }
+        } else {
+            layer.mask = nil
+        }
+        CATransaction.commit()
+    }
+
+    /// A backdrop layer (it filters what lies under it in the window) with a variable blur.
+    private static func makeBackdrop() -> CALayer? {
+        guard let Backdrop = NSClassFromString("CABackdropLayer") as? CALayer.Type,
+              let Filter = NSClassFromString("CAFilter") as? NSObject.Type else { return nil }
+        let make = NSSelectorFromString("filterWithType:")
+        guard Filter.responds(to: make),
+              let filter = Filter.perform(make, with: "variableBlur")?.takeUnretainedValue() as? NSObject,
+              let mask = strength() else { return nil }
+        filter.setValue(radius, forKey: "inputRadius")
+        filter.setValue(mask, forKey: "inputMaskImage")
+        filter.setValue(true, forKey: "inputNormalizeEdges")
+        let layer = Backdrop.init()
+        layer.filters = [filter]
+        return layer
+    }
+
+    /// The blur's strength from the top (row 0) to the bottom, in an image's alpha: whole at
+    /// the top, easing out to nothing (smoothstep). (Core Graphics makes no alpha-only image in
+    /// a grey colour space, so this is RGBA.)
+    private static func strength() -> CGImage? {
+        let h = 64
+        var px = [UInt8](repeating: 0, count: 4 * h)
+        for y in 0..<h {
+            let t = 1 - Double(y) / Double(h - 1)
+            let a = UInt8((255 * t * t * (3 - 2 * t)).rounded())
+            for c in 0..<4 { px[4 * y + c] = a }                 // premultiplied: grey = alpha
+        }
+        guard let provider = CGDataProvider(data: Data(px) as CFData) else { return nil }
+        return CGImage(width: 1, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 4,
+                       space: CGColorSpaceCreateDeviceRGB(),
+                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                       provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+    }
+}

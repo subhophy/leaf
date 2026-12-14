@@ -44,7 +44,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
     func updateNSView(_ v: Anchor, context: Context) {
         let host = v.host
         host.placement = placement
-        // Floating over scrolled content (see `titlebarFloats`): the host has an environment of its own.
+        // The controls' glass (`TitlebarGlass`): the host has an environment of its own.
         host.float(context.environment.titlebarFloating)
         // Offered their room (see `Host.room`), at the size they take in it: the host is sized to
         // fit them. When they change size (a page field appears, the sync status changes, a row
@@ -589,11 +589,11 @@ struct TitlebarGlass: ViewModifier {
 }
 
 private struct TitlebarFloatingKey: EnvironmentKey {
-    static let defaultValue = false
+    static let defaultValue = true
 }
 
 extension EnvironmentValues {
-    /// The title bar controls here float over content scrolled under the bar (`titlebarFloats`).
+    /// The title bar controls here float on glass pills over the content under the bar.
     var titlebarFloating: Bool {
         get { self[TitlebarFloatingKey.self] }
         set { self[TitlebarFloatingKey.self] = newValue }
