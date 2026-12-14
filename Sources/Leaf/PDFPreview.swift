@@ -80,8 +80,11 @@ final class LeafPDFView: PDFView {
         held?()
     }
 
+    /// The pages run under a title bar of the PDF's own (none in Focus Mode, see `PDFPane`).
+    var underTitlebar = true { didSet { if underTitlebar != oldValue { needsLayout = true } } }
+
     func fitUnderTitlebar() {
-        scrollView?.fitUnderTitlebar(self)
+        scrollView?.fitUnderTitlebar(self, titled: underTitlebar)
         watchScrolling()
         limitSoftEdge()
     }
@@ -180,6 +183,8 @@ struct PDFPreview: NSViewRepresentable {
     var highlight: SyncTeXTarget?
     /// The title bar's zoom buttons and page counter for this view.
     let controls: PDFControls
+    /// See `LeafPDFView.underTitlebar`.
+    var underTitlebar = true
     var onCommandClick: ((Int, Double, Double) -> Void)?
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -196,6 +201,7 @@ struct PDFPreview: NSViewRepresentable {
 
     func updateNSView(_ v: LeafPDFView, context: Context) {
         v.onCommandClick = onCommandClick
+        v.underTitlebar = underTitlebar
         reloadIfNeeded(v, context.coordinator)
         // PDFKit's own scroll view paints a grey backdrop even with a clear backgroundColor;
         // turn it off so the window's pane background shows around the pages.
