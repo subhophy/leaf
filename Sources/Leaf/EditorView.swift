@@ -15,17 +15,7 @@ final class OverlayScrollView: NSScrollView {
         observers.observe(NSScroller.preferredScrollerStyleDidChangeNotification) { [weak self] _ in
             self?.scrollerStyle = .overlay
         }
-        observers.observe(NSScrollView.willStartLiveScrollNotification, object: self) { [weak self] _ in
-            self?.isLiveScrolling = true
-        }
-        // AppKit settles the text where it is as the gesture ends, just after this: still yours.
-        observers.observe(NSScrollView.didEndLiveScrollNotification, object: self) { [weak self] _ in
-            DispatchQueue.main.async { self?.isLiveScrolling = false }
-        }
     }
-
-    /// You are scrolling it (a gesture, its momentum included).
-    private(set) var isLiveScrolling = false
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
@@ -229,11 +219,18 @@ final class LeafTextView: NSTextView {
     private func visiblePlace() -> Place? {
         guard let scroll = enclosingScrollView, let lm = layoutManager, let tc = textContainer,
               !string.isEmpty else { return nil }
-        let top = scroll.contentView.bounds.minY + scroll.contentInsets.top
         let origin = textContainerOrigin
-        let glyph = lm.glyphIndex(for: NSPoint(x: 0, y: max(0, top - origin.y)), in: tc)
-        let line = lm.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
-        return Place(index: lm.characterIndexForGlyph(at: glyph), offset: top - (line.minY + origin.y))
+        var top: CGFloat { scroll.contentView.bounds.minY + scroll.contentInsets.top }
+        // Looking the glyph up can lay out text above it, and AppKit then scrolls to hold the
+        // text where it is: look again from where that left the view, until it stays.
+        var at = top, glyph = 0, line = NSRect.zero
+        for _ in 0..<4 {
+            at = top
+            glyph = lm.glyphIndex(for: NSPoint(x: 0, y: max(0, at - origin.y)), in: tc)
+            line = lm.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+            if top == at { break }
+        }
+        return Place(index: lm.characterIndexForGlyph(at: glyph), offset: at - (line.minY + origin.y))
     }
 
     func restore(_ p: Place) {
@@ -255,16 +252,21 @@ final class LeafTextView: NSTextView {
         return min(max(y, minY), maxY)
     }
 
-    /// Scrolls so that `point` is at the top of the visible area, below the title bar. NSView's
-    /// own puts it at the clip view's top, under the bar; laying out only what shows, AppKit
-    /// calls it to keep the text in place after a reflow, and the text rose by the bar's height.
-    /// While you scroll, AppKit's own calls (it settles the text where it is as a gesture ends)
-    /// are taken as they are: moved by the inset, the text dropped by the bar's height.
-    override func scroll(_ point: NSPoint) {
-        guard let scroll = enclosingScrollView, !((scroll as? OverlayScrollView)?.isLiveScrolling ?? false) else {
-            return super.scroll(point)
-        }
-        super.scroll(NSPoint(x: point.x, y: point.y - scroll.contentInsets.top))
+    /// Scrolling by a page or a line goes by what you can read: the visible area less the title
+    /// bar above it (text under the bar shows through it, so AppKit counts it as visible and
+    /// paged 104 pt too far up and a line the wrong way). A page keeps the scroll view's
+    /// overlap, as AppKit's own does.
+    /// The amounts are AppKit's own for a text view (measured: twice the scroll view's 10 pt).
+    override func scrollPageDown(_ sender: Any?) { scrollClip(by: pageHeight) }
+    override func scrollPageUp(_ sender: Any?) { scrollClip(by: -pageHeight) }
+    override func scrollLineDown(_ sender: Any?) { scrollClip(by: lineHeight) }
+    override func scrollLineUp(_ sender: Any?) { scrollClip(by: -lineHeight) }
+
+    private var lineHeight: CGFloat { 2 * (enclosingScrollView?.verticalLineScroll ?? 0) }
+    private var pageHeight: CGFloat {
+        guard let sv = enclosingScrollView else { return 0 }
+        let readable = sv.contentView.bounds.height - sv.contentInsets.top - sv.contentInsets.bottom
+        return max(readable - 2 * sv.verticalPageScroll, readable / 2)
     }
 
     /// The place a reflow keeps until the window has shown it (through a live resize, to its
