@@ -80,16 +80,17 @@ struct ContentView: View {
                            },
                            names: store.names,
                            root: store.root,
-                           mainFile: store.mainFile)
+                           mainFile: store.mainFile,
+                           titlebar: store.editorScroll)
                 .opacity(store.shownFile == nil ? 1 : 0)
                 .overlay { if let file = store.shownFile { FileView(url: file, revision: store.shownFileRevision, controls: store.filePDF) } }
-                // Run under the title bar, as macOS 26 windows do: the text scrolls beneath it (the
-                // scroll view makes room for it at the top, so nothing starts hidden) and fades
-                // out there, so the bar's controls stay plain over it (only pages get pills).
+                // Run under the title bar, as macOS 26 windows do: the text scrolls beneath it,
+                // sharp (the scroll view makes room for it at the top, so nothing starts hidden),
+                // and the bar's controls float over it on glass, as over pages.
                 .ignoresSafeArea(.container, edges: .top)
                 .overlay(alignment: .top) {
                     if layout.showsEditor && !controlsOverPDF {
-                        windowControls(layout)
+                        windowControls(layout).titlebarFloats(over: editorScrolls)
                     }
                 }
                 .environmentObject(store)       // each pane is its own hosting view
@@ -105,9 +106,9 @@ struct ContentView: View {
             // The view switcher, centred over the panes it switches: it moves with the sidebar.
             .overlay(alignment: .top) {
                 if !focus {
-                    // It floats while pages under it, or beside it, are scrolled.
+                    // It floats while either pane it sits over, or beside, is scrolled.
                     TitlebarHost(.centre) { LayoutSwitcher(look: settings.prefs) }
-                        .titlebarFloats(over: layout.showsPDF ? [store.panePDF.scroll] : [])
+                        .titlebarFloats(over: (layout.showsEditor ? editorScrolls : []) + (layout.showsPDF ? [store.panePDF.scroll] : []))
                         .frame(height: max(bar, 28))
                         .ignoresSafeArea(.container, edges: .top)
                 }
@@ -123,8 +124,7 @@ struct ContentView: View {
         .overlay(alignment: .top) {
             if titled {
                 // The title and the status are over the first pane: they float on glass while it
-                // is scrolled (`TitlebarBacking`); so do the window buttons over pages (the text
-                // fades out under them).
+                // is scrolled (`TitlebarBacking`).
                 TitlebarHost(.afterTitle) {
                     SyncBadge(onOpenSettings: { showSyncSettings = true }).environmentObject(store)
                 }
@@ -172,9 +172,14 @@ struct ContentView: View {
         .sheet(isPresented: $store.showConflicts) { ConflictSheet(sync: store.sync).environmentObject(store) }
     }
 
-    /// The pages under the title, in PDF Only (over the editor the title stays plain).
+    /// What scrolls under the title: the first pane.
     private var titleScroll: [TitlebarScroll] {
-        settings.prefs.layout == .pdf ? [store.panePDF.scroll] : []
+        settings.prefs.layout == .pdf ? [store.panePDF.scroll] : editorScrolls
+    }
+
+    /// The editor pane's content: the text, or the file shown in its place (`FileView`).
+    private var editorScrolls: [TitlebarScroll] {
+        [store.shownFile == nil ? store.editorScroll : store.filePDF.scroll]
     }
 
     /// The window's title bar actions, at the end of the pane that ends the title bar.

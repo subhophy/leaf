@@ -354,8 +354,9 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         let floating = TitlebarFloat()
 
         /// Floating, the glass comes and goes by the system's own animation on a critically damped
-        /// spring (it never overshoots, and a reversal carries on from where it is). Controls
-        /// float only over pages, so on light glass, with the light appearance's dark ink.
+        /// spring (it never overshoots, and a reversal carries on from where it is). Floating
+        /// controls look the same over text and pages: light glass, with the light appearance's
+        /// dark ink.
         func float(_ on: Bool) {
             guard floating.on != on else { return }
             // The ink changes at once, in an update of its own (in the glass's animation, ink
@@ -549,7 +550,7 @@ private struct TitlebarFloating: ViewModifier {
 }
 
 /// A group of title bar controls on a pill of Liquid Glass while they float (see `TitlebarHost`):
-/// regular glass in the light appearance (controls float only over pages), frosted enough to
+/// regular glass in the light appearance (the same over text and pages), frosted enough to
 /// keep its own light tint where a pill reaches past a page's edge (the view switcher, over the
 /// divider). Plain on the bar otherwise (`.identity` glass, so the change is the system's own
 /// animation).

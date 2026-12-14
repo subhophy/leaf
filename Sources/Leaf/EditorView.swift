@@ -29,13 +29,10 @@ final class OverlayScrollView: NSScrollView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    /// Content scrolled under the title bar goes softly out (`NSScrollView.fadeUnderTitlebar`).
-    var fades = false
-
     // The text scrolls up under the title bar, but at rest the first line sits below it.
     override func layout() {
         super.layout()
-        fitUnderTitlebar(self, blurs: fades, fades: fades)
+        fitUnderTitlebar(self)
     }
 
     override func viewDidMoveToWindow() {
@@ -971,12 +968,14 @@ struct EditorView: NSViewRepresentable {
     /// The project and its main file, for Promote to Macro.
     var root: URL?
     var mainFile: URL?
+    /// Told when the text is scrolled under the title bar.
+    var titlebar: TitlebarScroll?
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = OverlayScrollView(frame: .zero)
-        scroll.fades = true
+        titlebar?.watch(scroll)
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = false
         scroll.autohidesScrollers = true
