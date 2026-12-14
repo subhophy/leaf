@@ -133,14 +133,13 @@ extension NSScrollView {
     /// inset is exactly the part of `area` (the view this scroll view fills) that the bar covers,
     /// so it holds for any window size, full screen, page size or zoom; call it on every layout.
     /// A view resting at the top stays at the top. (AppKit's automatic insets don't apply here:
-    /// the panes run under a see-through title bar.) Without a title bar of its own (`titled`
-    /// false), the content rests at the area's top edge. With a `softEdge`, content under the
+    /// the panes run under a see-through title bar.) With a `softEdge`, content under the
     /// bar blurs (`blurUnderTitlebar`) and goes softly out to the pane's background
     /// (`fadeUnderTitlebar`), text and pages alike, under the bar's controls on their glass
     /// pills (`TitlebarGlass`).
-    func fitUnderTitlebar(_ area: NSView, titled: Bool = true, softEdge: Bool = true) {
+    func fitUnderTitlebar(_ area: NSView, softEdge: Bool = true) {
         guard let w = area.window else { return }
-        let covered = titled ? max(0, area.convert(area.bounds, to: nil).maxY - w.contentLayoutRect.maxY) : 0
+        let covered = max(0, area.convert(area.bounds, to: nil).maxY - w.contentLayoutRect.maxY)
         blurUnderTitlebar(softEdge ? covered : 0)
         fadeUnderTitlebar(softEdge ? covered : 0)
         guard automaticallyAdjustsContentInsets || abs(contentInsets.top - covered) > 0.5 else { return }

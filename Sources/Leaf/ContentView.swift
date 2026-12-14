@@ -48,8 +48,8 @@ struct ContentView: View {
         // sidebar is only kept out meanwhile: leaving PDF Only shows it again if it was shown.
         let pdfOnly = layout == .pdf
         // The window's controls end its title bar, over the last pane that has one: the PDF,
-        // unless Focus Mode takes its title bar off (see `PDFPane`), else the editor. A window
-        // with no pane that has a title bar shows no title either.
+        // unless Focus Mode takes its controls off (see `PDFPane`), else the editor. A window
+        // with no pane that has controls shows no title either.
         let controlsOverPDF = layout.showsPDF && !focus
         let titled = layout.showsEditor || !focus
         let sidebar: NavigationSplitViewVisibility = pdfOnly ? .detailOnly : columns
@@ -435,9 +435,8 @@ private struct OpenPage: InsettableShape {
 /// A project's PDF, as a pane: beside the editor, or alone (PDF Only, or its own window,
 /// `PDFWindow`). At rest its pages start below its part of the title bar, with `titlebar`
 /// (controls in a `TitlebarStrip`) on it. Scrolled, the pages run up to the window's top edge,
-/// all shown, and the controls float over them on glass (`TitlebarStrip.floating`), back on the
-/// plain bar once the pages are at the top again. In Focus Mode the PDF has no title bar: its
-/// pages reach the window's top edge, and nothing is drawn over them.
+/// and blur and fade under the bar as text does, under the controls' glass pills. In Focus Mode
+/// the PDF has no controls, but the same soft edge.
 struct PDFPane<Titlebar: View>: View {
     @ObservedObject var store: ProjectStore
     /// This view's zoom and page, for its title bar controls.
@@ -448,7 +447,7 @@ struct PDFPane<Titlebar: View>: View {
 
     var body: some View {
         PDFPreview(url: store.pdfURL, revision: store.pdfRevision, highlight: store.pdfHighlight,
-                   controls: controls, underTitlebar: !focus, onCommandClick: onCommandClick)
+                   controls: controls, onCommandClick: onCommandClick)
             // Keep pages off the window's bottom edge: there the system draws a light rim
             // that shows on the frosted surface but not on white paper, which made the edge
             // look notched where a page met it. Pages now end on the same glass as the rest.
@@ -497,7 +496,7 @@ struct FileView: View {
 
 /// Focus Mode (View menu): the editor's title bar keeps only the title, its sync status, and
 /// Typeset with its issues; the sidebar button, the view switcher and the window's controls step
-/// aside, and the PDF has no title bar at all (see `PDFPane`), in every view. Everything they do
+/// aside, and the PDF has no controls (see `PDFPane`), in every view. Everything they do
 /// stays in the menu bar.
 enum FocusMode {
     static let key = "titlebarFocus"

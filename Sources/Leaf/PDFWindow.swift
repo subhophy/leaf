@@ -64,7 +64,7 @@ private struct PDFWindowContent: View {
             .background(TitlebarHeight(height: $bar))
             .preferredColorScheme(look.colorScheme)
             .navigationTitle(store.pdfURL?.lastPathComponent ?? store.root?.lastPathComponent ?? "PDF")
-            .windowTitle(shown: !focus)                     // no title bar on the PDF (see `PDFPane`)
+            .windowTitle(shown: !focus)                     // no title over the PDF (see `PDFPane`)
             .focusedSceneObject(store)                      // ⌘B and the other menus act on the project
     }
 }
