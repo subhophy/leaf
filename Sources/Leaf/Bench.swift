@@ -62,6 +62,7 @@ final class Bench: NSObject {
         results["wheel_editor"] = await phase("wheel_editor") { await self.wheel(tv, in: window, seconds: 6) }
         results["wheel_pdf"] = await phase("wheel_pdf") { await self.wheel(pdf, in: window, seconds: 6) }
         results["divider"] = await phase("divider") { await self.dragDivider(tv, in: window) }
+        results["views"] = await phase("views") { await self.views(tv, in: window) }
         results["arrows"] = await phase("arrows") { await self.arrows(tv, in: window) }
         results["typing"] = await phase("typing") { await self.type(into: tv, keystrokes: 300) }
         results["interactions"] = await phase("interactions") { await self.interactions(tv, in: window) }
@@ -594,6 +595,86 @@ final class Bench: NSObject {
             window.setFrame(f, display: true)
             return true
         }
+        store.look.layout = original
+        return r
+    }
+
+    /// Every change of view, from each view to each other one, with the sidebar shown and then
+    /// hidden, starting from the middle of the file. Each frame for 1.2 s it notes where the line
+    /// that was at the top when the change began now sits in the window (from the layout as it
+    /// stands, without laying out more). Text that keeps its place stays put: `moved_max` is the
+    /// largest distance from where it began, `end` where it ends, `late` how far it still moved
+    /// after the panes stopped. Changes to PDF Only are skipped (no editor shows).
+    private func views(_ tv: NSTextView, in window: NSWindow) async -> [String: Any] {
+        guard let store = ProjectStore.current, let leaf = tv as? LeafTextView, let sv = tv.enclosingScrollView,
+              let lm = tv.layoutManager else { return ["error": "no editor"] }
+        let ns = tv.string as NSString
+        let original = store.look.layout
+        // Somewhere in the middle, part way into a line.
+        let mid = ns.lineRange(for: NSRange(location: ns.length / 2, length: 0)).location
+        tv.scrollRangeToVisible(NSRange(location: mid, length: 0))
+        try? await Task.sleep(for: .milliseconds(300))
+        sv.contentView.scroll(to: NSPoint(x: 0, y: sv.contentView.bounds.minY + 9))
+        sv.reflectScrolledClipView(sv.contentView)
+        try? await Task.sleep(for: .milliseconds(300))
+
+        /// The top of the line holding character `i`, in the window (points from the window's bottom).
+        func windowY(_ i: Int) -> Double {
+            let g = lm.glyphIndexForCharacter(at: min(i, ns.length - 1))
+            let line = lm.lineFragmentRect(forGlyphAt: g, effectiveRange: nil, withoutAdditionalLayout: true)
+            return tv.convert(NSPoint(x: 0, y: line.minY + tv.textContainerOrigin.y), to: nil).y
+        }
+        var r: [String: Any] = [:]
+        /// Where the text was when the editor last showed (for a change back from PDF Only).
+        var shownAt: (anchor: Int, y: Double)?
+        func change(to layout: PaneLayout, sidebar: Bool) async {
+            let from = store.look.layout
+            guard from != layout else { return }
+            try? await Task.sleep(for: .milliseconds(500))                    // from a still window
+            if from != .pdf || shownAt == nil {
+                let anchor = leaf.place()?.index ?? 0
+                shownAt = (anchor, windowY(anchor))
+            }
+            let (anchor, y0) = shownAt!
+            var log: [[Double]] = []
+            let t0 = CACurrentMediaTime()
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                let ticker = Ticker()
+                ticker.onFrame = { _ in
+                    let t = CACurrentMediaTime() - t0
+                    log.append([t * 1000, windowY(anchor) - y0, tv.frame.width])
+                    if t > 1.2 { ticker.stop(); done.resume() }
+                }
+                store.look.layout = layout
+                ticker.start(on: window.contentView!)
+            }
+            window.makeKeyAndOrderFront(nil)
+            guard layout != .pdf else { return }
+            // The panes stop once the editor's width stops changing.
+            let still = (log.lastIndex { abs($0[2] - (log.last?[2] ?? 0)) > 0.5 } ?? -1) + 1
+            func round(_ x: Double) -> Double { (x * 10).rounded() / 10 }
+            let moves = log.map { $0[1] }
+            r["\(sidebar ? "" : "nosidebar ")\(from.rawValue)->\(layout.rawValue)"] = [
+                "moved_max": round(moves.map(abs).max() ?? 0),
+                "end": round(moves.last ?? 0),
+                "late": round(moves[min(still, moves.count - 1)...].map { abs($0 - (moves.last ?? 0)) }.max() ?? 0),
+                "frames": log.count,
+                "track": log.filter { abs($0[1]) > 0.5 }.prefix(8).map { $0.map(round) }
+            ] as [String: Any]
+        }
+        func setSidebar(_ shown: Bool) async {
+            let title = shown ? "Show Sidebar" : "Hide Sidebar"
+            if let item = Self.menuItem(title, in: NSApp.mainMenu) { item.menu?.performActionForItem(at: item.menu!.index(of: item)) }
+            try? await Task.sleep(for: .milliseconds(800))
+        }
+        // Each of the twelve changes once (an Euler circuit through the four views).
+        let circuit: [PaneLayout] = [.split, .editor, .split, .pdf, .split, .windows, .editor, .pdf, .editor, .windows,
+                                     .pdf, .windows, .split]
+        for sidebar in [true, false] {
+            await setSidebar(sidebar)
+            for l in circuit { await change(to: l, sidebar: sidebar) }
+        }
+        await setSidebar(true)
         store.look.layout = original
         return r
     }
