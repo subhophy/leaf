@@ -176,8 +176,8 @@ Typeset ▸ Engine.
 
 ## Colors
 
-Every scheme is soft and pastel. Each dark theme is its light twin at dusk: the paper and ink trade places, and
-the code colors stay the same.
+Every scheme is soft and pastel. Each dark theme is its light twin at night, on a deep jewel-toned background
+in the spirit of Ubuntu's aubergine terminal, and the code colors stay the same.
 **Classic** uses the plain colors most code editors start with, softened. The other six schemes each grow
 out of a small palette, in a light and a dark version:
 
