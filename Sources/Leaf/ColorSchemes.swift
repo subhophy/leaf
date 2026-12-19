@@ -5,7 +5,7 @@ import AppKit
 /// part of the colour wheel (pink, apricot, butter, green, sky-blue and lilac papers), and
 /// with its own command colour, the one seen most.
 ///
-/// All are pastel, by one rule in OKLCH (Ottosson 2020). Light papers are pale tints (L 0.97)
+/// Every scheme follows one rule in OKLCH (Ottosson 2020). Light variants are pastel: papers are pale tints (L 0.97)
 /// with a soft tinted ink; the three code colours share one lightness and chroma (0.105 at
 /// L ≈ 0.55), at least 55° apart.
 ///
@@ -13,8 +13,7 @@ import AppKit
 /// aubergine terminal (L 0.22, C 0.07): each scheme its own cool or red-violet hue (navy,
 /// wine, indigo, pine, aubergine, violet; never the 40–110° band, which turns muddy brown).
 /// Text is plain white-grey, as there. Code colours keep their exact hue, vivid (C 0.16, at
-/// least 0.13), in the natural lightness order of hues (yellow lightest, blue
-/// darkest), and in warm–cool balance with the ground: a colour opposite the ground's hue gets
+/// least 0.13), in the natural lightness order of hues (yellow lightest, blue darkest), and in warm–cool balance with the ground: a colour opposite the ground's hue gets
 /// up to 15% more chroma, one near it up to 15% less.
 ///
 /// Each colour moves toward contrast only as far as the legibility floor needs (text 7:1, the
