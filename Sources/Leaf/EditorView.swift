@@ -467,8 +467,8 @@ final class LeafTextView: NSTextView {
     }
 
     /// The area `chars` takes on each row it covers, with that row's baseline, in this view: as
-    /// tall as the row and as wide as the glyphs of `chars` on it (never past the row's last glyph,
-    /// as a selection's rect runs on to the edge). Asking for rows lays out the text down to them:
+    /// tall as the row and as wide as the glyphs of `chars` on it, less spaces at the row's end
+    /// (never on to the edge, as a selection's rect runs). Asking for rows lays out the text down to them:
     /// drawing asks only for the part of a range on the rows it draws
     /// (`NSRange.clipped(to: shownCharacters(in:))`), so that a redraw costs what is shown, never
     /// what the file holds.
@@ -483,8 +483,13 @@ final class LeafTextView: NSTextView {
             let x = lm.location(forGlyphAt: min(glyphs.location, lm.numberOfGlyphs - 1)).x + row.minX
             return [(NSRect(x: x, y: row.minY, width: 0, height: row.height), baseline(of: chars.location))]
         }
+        let text = nsString
         lm.enumerateLineFragments(forGlyphRange: glyphs) { row, used, _, rowGlyphs, _ in
-            let part = NSIntersectionRange(rowGlyphs, glyphs)
+            var part = NSIntersectionRange(rowGlyphs, glyphs)
+            // Not the spaces where the row wraps or ends, unless they are all it holds.
+            while part.length > 1, TeXChar.isBlank(text.character(at: lm.characterIndexForGlyph(at: NSMaxRange(part) - 1))) {
+                part.length -= 1
+            }
             guard part.length > 0 else { return }
             let ink = lm.boundingRect(forGlyphRange: part, in: tc)
             let minX = max(ink.minX, used.minX), maxX = max(minX, min(ink.maxX, used.maxX))

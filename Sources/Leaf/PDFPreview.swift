@@ -11,7 +11,7 @@ final class LeafPDFView: PDFView {
 
     override func mouseDown(with event: NSEvent) {
         let at = convert(event.locationInWindow, from: nil)
-        if let page = page(for: at, nearest: false), let pin = page.annotation(at: convert(at, to: page)) as? TodoPinAnnotation {
+        if let page = page(for: at, nearest: false) as? LeafPDFPage, let pin = page.pin(at: convert(at, to: page)) {
             return onPin?(pin.todo) ?? ()
         }
         let wantsSync = event.modifierFlags.contains(.command) || event.clickCount == 2
@@ -296,15 +296,15 @@ struct PDFPreview: NSViewRepresentable {
         DispatchQueue.main.async(execute: restore)
     }
 
-    /// Put the pins on their pages: again for a new document, which has none.
+    /// Put the pins on their pages: again for a new document, which has none. Only pages whose
+    /// pins changed are drawn again.
     private func pin(in v: LeafPDFView, _ c: Coordinator) {
         guard let doc = v.document, c.pins != pins || c.pinned !== doc else { return }
-        c.pinAnnotations.forEach { $0.page?.removeAnnotation($0) }
-        c.pinAnnotations = pins.compactMap { pin in
-            guard let page = doc.page(at: pin.pageIndex) else { return nil }
-            let a = TodoPinAnnotation(pin, on: page)
-            page.addAnnotation(a)
-            return a
+        let byPage = Dictionary(grouping: pins, by: \.pageIndex)
+        for i in 0..<doc.pageCount {
+            guard let page = doc.page(at: i) as? LeafPDFPage, page.pins != byPage[i] ?? [] else { continue }
+            page.pins = byPage[i] ?? []
+            v.annotationsChanged(on: page)
         }
         c.pins = pins
         c.pinned = doc
@@ -341,39 +341,65 @@ struct PDFPreview: NSViewRepresentable {
         var shownHighlight: UUID?
         var marks: [PDFAnnotation] = []
         var pins: [TodoPin] = []
-        var pinAnnotations: [PDFAnnotation] = []
         weak var pinned: PDFDocument?
     }
 }
 
-/// A to-do's pin in the page's right margin, level with its line: a small dashed ring, as the
-/// editor marks a to-do that isn't in the PDF. Drawn by Leaf, never saved into the file.
-final class TodoPinAnnotation: PDFAnnotation {
-    let todo: Todo.ID
+/// A page that draws its to-dos' pins in its right margin, level with their lines: small dashed
+/// rings, as the editor marks a to-do that isn't in the PDF. Drawn with the page (PDFKit's own way
+/// to add to a page: `PDFDocumentDelegate.classForPage`), so they are as sharp as its text at any
+/// zoom, and never saved into the file.
+final class LeafPDFPage: PDFPage {
+    /// Set on the main thread, read where PDFKit draws (any thread).
+    var pins: [TodoPin] {
+        get { lock.withLock { stored } }
+        set { lock.withLock { stored = newValue } }
+    }
+    private var stored: [TodoPin] = []
+    private let lock = NSLock()
     private static let size: CGFloat = 9
 
-    init(_ pin: TodoPin, on page: PDFPage) {
-        todo = pin.todo
-        let box = page.bounds(for: .mediaBox), d = Self.size
-        super.init(bounds: CGRect(x: box.maxX - 3 * d, y: pin.y - d / 2, width: d, height: d), forType: .circle, withProperties: nil)
-        contents = pin.text                 // its tooltip
-        // PDFKit's own circle annotation, drawn as vector at every zoom.
-        let border = PDFBorder()
-        border.style = .dashed
-        border.lineWidth = 1.2
-        border.dashPattern = [1.6, 1.4]
-        self.border = border
-        color = .systemOrange
-        interiorColor = NSColor.white.withAlphaComponent(0.9)
+    /// Where `pin` sits, in page space.
+    private func ring(_ pin: TodoPin) -> CGRect {
+        let d = Self.size
+        return CGRect(x: bounds(for: .mediaBox).maxX - 3 * d, y: pin.y - d / 2, width: d, height: d)
     }
 
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+    func pin(at point: CGPoint) -> TodoPin? {
+        pins.first { ring($0).insetBy(dx: -3, dy: -3).contains(point) }
+    }
+
+    override func draw(with box: PDFDisplayBox, to context: CGContext) {
+        super.draw(with: box, to: context)
+        let pins = self.pins
+        guard !pins.isEmpty else { return }
+        context.saveGState()
+        context.setLineWidth(1.2)
+        context.setLineDash(phase: 0, lengths: [1.6, 1.4])
+        context.setFillColor(NSColor.white.withAlphaComponent(0.9).cgColor)
+        context.setStrokeColor(NSColor.systemOrange.cgColor)
+        for pin in pins {
+            let r = ring(pin).insetBy(dx: 0.6, dy: 0.6)
+            context.fillEllipse(in: r)
+            context.strokeEllipse(in: r)
+        }
+        context.restoreGState()
+    }
+}
+
+/// Makes the pages of the PDFs Leaf shows `LeafPDFPage`s.
+private final class LeafPages: NSObject, PDFDocumentDelegate {
+    static let shared = LeafPages()
+    func classForPage() -> AnyClass { LeafPDFPage.self }
 }
 
 extension PDFDocument {
     /// A PDF, or an image as a one-page document, so that one view shows both.
     static func open(_ url: URL) -> PDFDocument? {
-        if let doc = PDFDocument(url: url) { return doc }
+        if let doc = PDFDocument(url: url) {
+            doc.delegate = LeafPages.shared
+            return doc
+        }
         guard let image = NSImage(contentsOf: url), let page = PDFPage(image: image) else { return nil }
         let doc = PDFDocument()
         doc.insert(page, at: 0)

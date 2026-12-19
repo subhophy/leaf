@@ -941,16 +941,25 @@ final class ProjectStore: ObservableObject {
     private func placePins() {
         pinning?.cancel()
         guard let root, let pdf = pdfURL else { return todoPins = [] }
-        let wanted = todos.items.filter { !$0.isInPDF(todos.setup) }.prefix(200)
+        // Each to-do at the nearest line at or before it that holds more than a comment: SyncTeX
+        // answers a comment's or blank line with what follows it, so those lines are not asked.
+        var lines: [String: [Substring]] = [:]
+        let wanted = todos.items.filter { !$0.isInPDF(todos.setup) }.prefix(200).map { todo -> (Todo, Int) in
+            if lines[todo.file] == nil { lines[todo.file] = (contents(of: todo.file) as String?)?.split(separator: "\n", omittingEmptySubsequences: false) ?? [] }
+            let file = lines[todo.file] ?? []
+            var line = todo.line
+            while line > 1, file.indices.contains(line - 1),
+                  file[line - 1].drop(while: { $0 == " " || $0 == "\t" }).first.map({ $0 == "%" }) ?? true { line -= 1 }
+            return (todo, line)
+        }
         pinning = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(400))
             let heights = PDFPageHeights(url: pdf)
             var pins: [TodoPin] = []
-            for todo in wanted {
+            for (todo, at) in wanted {
                 guard !Task.isCancelled else { return }
-                // A line that prints nothing (a comment's own line): the nearest one that does,
-                // looking back first, so that a note closing a section pins beside that section.
-                for line in [0, -1, -2, -3, 1, 2, 3].map({ todo.line + $0 }) where line > 0 {
+                // A line that still prints nothing (an argument of a command): a near one that does.
+                for line in [0, -1, -2, 1, 2, 3].map({ at + $0 }) where line > 0 {
                     guard let t = await SyncTeX.forward(file: root.appendingPathComponent(todo.file), line: line, pdf: pdf,
                                                         root: root, pageHeight: heights.height(of:)),
                           let r = t.rects.first else { continue }
