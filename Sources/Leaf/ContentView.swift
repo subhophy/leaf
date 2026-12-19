@@ -304,13 +304,20 @@ struct AppearanceItems: View {
 /// leaves the bar (`TitlebarFit`); the View menu has every view.
 struct LayoutSwitcher: View {
     @ObservedObject var look: LookPrefs
-    @Namespace private var slide
 
     var body: some View {
         TitlebarFit(steps: 1) { step in
             if step == 0 {
                 HStack(spacing: 0) {
                     ForEach(PaneLayout.allCases) { segment($0) }
+                }
+                // One thumb, always under the icons, moved (not swapped) to the view chosen.
+                .background(alignment: .leading) {
+                    Thumb()
+                        .padding(Self.thumbInset)
+                        .frame(width: TitlebarHover.size.width, height: TitlebarHover.size.height)
+                        .modifier(TitlebarTone())
+                        .padding(.leading, CGFloat(look.layout.number - 1) * TitlebarHover.size.width)
                 }
                 .modifier(TitlebarGlass())
                 .animation(.snappy(duration: 0.25), value: look.layout)
@@ -323,13 +330,6 @@ struct LayoutSwitcher: View {
             // All four are outlined sheets (`TitlebarHover.outlineScale`).
             TitlebarSymbol(name: layout.symbol, scale: TitlebarHover.outlineScale)
                 .frame(width: TitlebarHover.size.width, height: TitlebarHover.size.height)
-                .background {
-                    if look.layout == layout {
-                        Thumb()
-                            .padding(Self.thumbInset)
-                            .matchedGeometryEffect(id: "thumb", in: slide)
-                    }
-                }
         }
         .buttonStyle(TitlebarButtonStyle())
         .titlebarHelp("\(layout.label) (⌥⌘\(layout.number))")
@@ -340,18 +340,19 @@ struct LayoutSwitcher: View {
     /// The thumb's inset in the slider's pill.
     private static let thumbInset: CGFloat = 3
 
-    /// The thumb: a drop of Liquid Glass in the pill, tinted with ink at a strength that stands
-    /// 3:1 from the glass around it on any theme's background, dark (sRGB 40-70 under white ink)
-    /// or light (200-245 under black), as WCAG asks of a control's state (1.4.11), while its
-    /// icon keeps 4:1 on it. In the segment's own tone, as its icon is.
+    /// The thumb: a drop of Liquid Glass in the pill (its lens and lit rim) holding ink at a
+    /// strength that stands 3:1 from the glass around it on any theme's background, dark (sRGB
+    /// 40-70 under white ink) or light (200-245 under black), as WCAG asks of a control's state
+    /// (1.4.11), while its icon keeps 4:1 on it. (Glass's own tint is diluted to about half that.)
+    /// It takes the tone of what lies under it, as the icons do.
     private struct Thumb: View {
         @Environment(\.colorScheme) private var scheme
         var body: some View {
-            let tint = scheme == .dark ? Color.white.opacity(0.4) : Color.black.opacity(0.45)
+            let ink = Capsule().fill(scheme == .dark ? Color.white.opacity(0.4) : Color.black.opacity(0.45))
             if #available(macOS 26.0, *) {
-                Color.clear.glassEffect(.regular.tint(tint), in: Capsule())
+                ink.glassEffect(.clear, in: Capsule())
             } else {
-                Capsule().fill(tint)
+                ink
             }
         }
     }
@@ -376,10 +377,6 @@ struct PDFPane<Titlebar: View>: View {
         PDFPreview(url: store.pdfURL, revision: store.pdfRevision, highlight: store.pdfHighlight,
                    controls: controls, underTitlebar: !focus, onCommandClick: onCommandClick,
                    pins: showsPins ? store.todoPins : [], onPin: { id in store.todos.item(id).map(store.reveal) })
-            // Keep pages off the window's bottom edge: there the system draws a light rim
-            // that shows on the frosted surface but not on white paper, which made the edge
-            // look notched where a page met it. Pages now end on the same glass as the rest.
-            .padding(.bottom, 6)
             .overlay {
                 if store.pdfURL == nil { Text("Press ⌘B to typeset").foregroundStyle(.tertiary) }
             }
