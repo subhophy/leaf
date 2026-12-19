@@ -8,11 +8,11 @@ extension CompileIssue.Severity {
         case .layout: return "arrow.left.and.right.square"
         }
     }
-    var color: NSColor {
+    func color(_ s: Signals) -> NSColor {
         switch self {
-        case .error: return .systemRed
-        case .warning: return .systemOrange
-        case .layout: return .secondaryLabelColor
+        case .error: return s.error
+        case .warning: return s.warning
+        case .layout: return s.note
         }
     }
     var title: String {
@@ -38,7 +38,8 @@ private struct IssueHeadline: View {
 
 private struct SeverityIcon: View {
     let severity: CompileIssue.Severity
-    var body: some View { Image(systemName: severity.symbol).foregroundStyle(Color(nsColor: severity.color)) }
+    @Environment(\.signals) private var signals
+    var body: some View { Image(systemName: severity.symbol).foregroundStyle(Color(nsColor: severity.color(signals))) }
 }
 
 // MARK: - Title bar
@@ -47,6 +48,7 @@ private struct SeverityIcon: View {
 /// issues), and how many to-dos the source has, which opens the list of all of them.
 struct IssuesButton: View {
     @EnvironmentObject var store: ProjectStore
+    @Environment(\.signals) private var signals
     @State private var listShown = false
 
     private var counts: [(CompileIssue.Severity, Int)] {
@@ -65,7 +67,7 @@ struct IssuesButton: View {
                     }
                     if !store.todos.isEmpty {
                         HStack(spacing: 3) {
-                            Image(systemName: "circle").foregroundStyle(.orange)
+                            Image(systemName: "circle").foregroundStyle(Color(nsColor: signals.warning))
                             Text("\(store.todos.items.count)").monospacedDigit()
                         }
                     }

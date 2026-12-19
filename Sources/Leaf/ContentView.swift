@@ -29,6 +29,7 @@ struct ContentView: View {
             if store.root == nil { EmptyStateView() } else { workspace }
         }
         .frame(minWidth: 900, minHeight: 560)
+        .environment(\.signals, settings.look.palette.signals)
         .background(WindowClearBackground(look: settings.look))
         // In PDF Only no file is named in the title bar (no icon or path menu), as on the PDF's window.
         .background(WindowHooks(store: store, document: settings.prefs.layout == .pdf ? nil : store.shownFile ?? store.selection ?? store.root))
@@ -54,7 +55,7 @@ struct ContentView: View {
         let titled = layout.showsEditor || !focus
         let sidebar: NavigationSplitViewVisibility = pdfOnly ? .detailOnly : columns
         return NavigationSplitView(columnVisibility: $shownColumns) {
-            Sidebar(outline: store.outline)
+            Sidebar(outline: store.outline, palette: look.palette)
                 .navigationSplitViewColumnWidth(min: 180, ideal: 240, max: 480)
         } detail: {
             // Both panes always exist; the layout only hides one (see `SplitPane`), so switching
@@ -76,7 +77,8 @@ struct ContentView: View {
                            issues: store.issues(in: store.selection),
                            shownIssue: $store.shownIssue,
                            issueCard: { issue, line, close in
-                               AnyView(IssueCard(issue: issue, line: line, find: store.fixes, close: close))
+                               AnyView(IssueCard(issue: issue, line: line, find: store.fixes, close: close)
+                                           .environment(\.signals, look.palette.signals))
                            },
                            todos: store.todos(in: store.selection),
                            todoSetup: store.todos.setup,
@@ -84,7 +86,8 @@ struct ContentView: View {
                            todoCard: { todo, close in
                                AnyView(TodoCard(todo: todo, list: store.todos,
                                                 setShown: { close(); store.setShown(todo, $0) },
-                                                resolve: { close(); store.resolve(todo) }))
+                                                resolve: { close(); store.resolve(todo) })
+                                           .environment(\.signals, look.palette.signals))
                            },
                            edits: $store.todoEdits,
                            names: store.names,
@@ -103,7 +106,7 @@ struct ContentView: View {
                 }
                 .environmentObject(store)       // each pane is its own hosting view
             } right: {
-                PDFPane(store: store, controls: store.panePDF,
+                PDFPane(store: store, controls: store.panePDF, colors: settings.prefs.colors,
                         onCommandClick: { store.inverseSearch(pageIndex: $0, x: $1, y: $2) }) {
                     if layout.showsPDF { windowControls(layout) }
                 }
@@ -462,6 +465,8 @@ struct PDFPane<Titlebar: View>: View {
     @ObservedObject var store: ProjectStore
     /// This view's zoom and page, for its title bar controls.
     let controls: PDFControls
+    /// Leaf's colours, for the to-do pins.
+    let colors: EditorColors
     var onCommandClick: (Int, Double, Double) -> Void
     @ViewBuilder var titlebar: Titlebar
     @AppStorage(FocusMode.key) private var focus = false
@@ -470,7 +475,7 @@ struct PDFPane<Titlebar: View>: View {
     var body: some View {
         PDFPreview(url: store.pdfURL, revision: store.pdfRevision, highlight: store.pdfHighlight,
                    controls: controls, underTitlebar: !focus, onCommandClick: onCommandClick,
-                   pins: showsPins ? store.todoPins : [], onPin: { id in store.todos.item(id).map(store.reveal) })
+                   pins: showsPins ? store.todoPins : [], pinColor: colors.pin, onPin: { id in store.todos.item(id).map(store.reveal) })
             // Keep pages off the window's bottom edge: there the system draws a light rim
             // that shows on the frosted surface but not on white paper, which made the edge
             // look notched where a page met it. Pages now end on the same glass as the rest.

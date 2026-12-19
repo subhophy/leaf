@@ -220,6 +220,8 @@ struct PDFPreview: NSViewRepresentable {
     var onCommandClick: ((Int, Double, Double) -> Void)?
     /// To-dos the PDF doesn't typeset, pinned at their lines, and what a click on one does.
     var pins: [TodoPin] = []
+    /// The pins' ring colour (one for every page: the look is app-wide).
+    var pinColor: NSColor = .systemOrange
     var onPin: ((Todo.ID) -> Void)?
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -302,6 +304,7 @@ struct PDFPreview: NSViewRepresentable {
     /// again when any page's pins changed (PDFKit's `annotationsChanged(on:)` redraws nothing for
     /// a page's own drawing).
     private func pin(in v: LeafPDFView, _ c: Coordinator) {
+        if LeafPDFPage.ink != pinColor.cgColor { LeafPDFPage.ink = pinColor.cgColor; v.needsDisplay = true }
         guard let doc = v.document, c.pins != pins || c.pinned !== doc else { return }
         let byPage = Dictionary(grouping: pins, by: \.pageIndex)
         var changed = false
@@ -364,6 +367,12 @@ final class LeafPDFPage: PDFPage {
     }
     private var stored: [TodoPin]?
     private static let lock = NSLock()
+    /// The pins' colour, on every page (see `PDFPreview.pinColor`).
+    static var ink: CGColor {
+        get { lock.withLock { storedInk } }
+        set { lock.withLock { storedInk = newValue } }
+    }
+    private static var storedInk = NSColor.systemOrange.cgColor
 
     /// Where `pin` sits, in page space.
     private func ring(_ pin: TodoPin) -> CGRect {
@@ -383,7 +392,7 @@ final class LeafPDFPage: PDFPage {
         context.setLineWidth(1.2)
         context.setLineDash(phase: 0, lengths: [1.6, 1.4])
         context.setFillColor(NSColor.white.withAlphaComponent(0.9).cgColor)
-        context.setStrokeColor(NSColor.systemOrange.cgColor)
+        context.setStrokeColor(Self.ink)
         for pin in pins {
             let r = ring(pin).insetBy(dx: 0.6, dy: 0.6)
             context.fillEllipse(in: r)

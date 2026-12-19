@@ -46,6 +46,42 @@ struct EditorPalette: Equatable {
     }
 }
 
+/// The colours that signal, in the theme's own key: red for errors and amber for warnings at the
+/// lightness and chroma of its code colours (so as legible, and as loud, as they are), and the
+/// comment colour for notes and advice.
+struct Signals: Equatable {
+    let error, warning, note: NSColor
+    /// The system's, where no theme applies.
+    static let system = Signals(error: .systemRed, warning: .systemOrange, note: .secondaryLabelColor)
+}
+
+extension EditorPalette {
+    var signals: Signals {
+        let s = Contrast.srgb(command)
+        let (L, C, _) = Contrast.oklch(s.r, s.g, s.b)
+        func hue(_ degrees: Double) -> NSColor {
+            let v = Contrast.fromOKLCH(L, C, degrees * .pi / 180)
+            return NSColor(srgbRed: v.r, green: v.g, blue: v.b, alpha: 1)
+        }
+        return Signals(error: hue(25), warning: hue(70), note: comment)
+    }
+}
+
+extension EnvironmentValues {
+    /// The window's signal colours, for issue and to-do symbols.
+    var signals: Signals {
+        get { self[SignalsKey.self] }
+        set { self[SignalsKey.self] = newValue }
+    }
+}
+
+private struct SignalsKey: EnvironmentKey { static let defaultValue = Signals.system }
+
+extension EditorColors {
+    /// The to-do pins' colour: they sit on white paper, so the light theme's warning in either look.
+    var pin: NSColor { palette(dark: false).signals.warning }
+}
+
 // MARK: - Background and the resolved look
 
 /// How much of the desktop shows through the editor and PDF panes.
@@ -366,7 +402,7 @@ struct EditorAids: OptionSet, Hashable {
 
 enum EditorDefaults {
     static let theme = "editorTheme"
-    /// An `EditorColors` scheme: seaside, coral, picnic, fern, blossom or sage.
+    /// An `EditorColors` scheme: classic, seaside, coral, picnic, fern, blossom or lavender.
     static let colors = "editorColors"
     static let font = "editorFont"
     static let fontSize = "editorFontSize"

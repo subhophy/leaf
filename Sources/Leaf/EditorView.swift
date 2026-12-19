@@ -586,7 +586,7 @@ final class LeafTextView: NSTextView {
             let label = String(i + 1) as NSString
             let size = label.size(withAttributes: attrs)
             var a = attrs
-            if let mark = flagged[s], mark.tintsNumber { a[.foregroundColor] = mark.color }   // see `markedLines`
+            if let mark = flagged[s], mark.tintsNumber { a[.foregroundColor] = mark.color(signals) }   // see `markedLines`
             label.draw(at: NSPoint(x: textLeft - font.pointSize - barsWidth - size.width, y: frag.minY + baseline - nf.ascender),
                        withAttributes: a)
         }
@@ -651,6 +651,10 @@ final class LeafTextView: NSTextView {
     /// The colour of fold placeholders and the headings' fold chevrons.
     var foldColor: NSColor = .secondaryLabelColor {
         didSet { if foldColor != oldValue { needsDisplay = true; marginView.needsDisplay = true } }
+    }
+    /// The theme's error, warning and note colours, for issue and to-do marks.
+    var signals: Signals = .system {
+        didSet { if signals != oldValue { needsDisplay = true; marginView.needsDisplay = true } }
     }
     /// The pointer over the margin, in this view; nil when it is elsewhere.
     fileprivate var hover: NSPoint? {
@@ -1118,6 +1122,7 @@ struct EditorView: NSViewRepresentable {
         guard let tv = scroll.documentView as? LeafTextView else { return }
         tv.onCommandClick = onCommandClick
         tv.foldColor = palette.comment
+        tv.signals = palette.signals
         let numbers = aids.contains(.lineNumbers) ? palette.comment : nil
         let guides = aids.contains(.environmentGuides)
             ? LeafTextView.GuideColors(line: palette.environment.withAlphaComponent(0.3),

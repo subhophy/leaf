@@ -50,14 +50,6 @@ struct TodoMark: Equatable {
         self.inPDF = inPDF
     }
 
-    var color: NSColor {
-        switch todo.level {
-        case .fatal, .error: return .systemRed
-        case .warning: return .systemOrange
-        case .note: return .secondaryLabelColor
-        }
-    }
-
     /// As `IssueMark.moved`.
     func moved(by edited: NSRange, delta: Int) -> TodoMark? {
         let oldEnd = NSMaxRange(edited) - delta
@@ -90,10 +82,10 @@ enum EditorMark {
         case .todo(let m): return m.words.length > 0 ? m.words : nil
         }
     }
-    var color: NSColor {
+    func color(_ s: Signals) -> NSColor {
         switch self {
-        case .issue(let m): return m.issue.severity.color
-        case .todo(let m): return m.inPDF ? m.color : m.color.withAlphaComponent(0.55)
+        case .issue(let m): return m.issue.severity.color(s)
+        case .todo(let m): return m.inPDF ? m.todo.color(s) : m.todo.color(s).withAlphaComponent(0.55)
         }
     }
     /// Which of a line's marks it shows: errors and warnings, then to-dos, then layout advice.
@@ -137,7 +129,7 @@ extension LeafTextView {
         guard let font, let shown = shownCharacters(in: rect.insetBy(dx: 0, dy: -4)) else { return }
         for mark in marks {
             guard let range = mark.underlined, !folds.hides(range.location), let part = range.clipped(to: shown) else { continue }
-            mark.color.withAlphaComponent(0.8).setFill()
+            mark.color(signals).withAlphaComponent(0.8).setFill()
             for (line, baseline) in rowRects(part) where line.intersects(rect.insetBy(dx: 0, dy: -4)) {
                 let y = baseline + max(2, -font.descender * 0.7)
                 guard case .issue = mark else {
@@ -166,15 +158,15 @@ extension LeafTextView {
                                                   width: d, height: d).insetBy(dx: 0.5, dy: 0.5))
             switch mark {
             case .issue(let m) where m.issue.severity != .layout:
-                mark.color.setFill()
+                mark.color(signals).setFill()
                 dot.fill()
             case .todo(let m) where !m.inPDF:
-                mark.color.setStroke()
+                mark.color(signals).setStroke()
                 dot.lineWidth = 1.2
                 dot.setLineDash([1.6, 1.4], count: 2, phase: 0)
                 dot.stroke()
             default:
-                mark.color.setStroke()
+                mark.color(signals).setStroke()
                 dot.lineWidth = 1.2
                 dot.stroke()
             }
