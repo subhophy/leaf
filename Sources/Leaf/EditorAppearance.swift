@@ -69,8 +69,13 @@ extension EditorPalette {
 
 extension EnvironmentValues {
     /// The window's signal colours, for issue and to-do symbols.
-    @Entry var signals: Signals = .system
+    var signals: Signals {
+        get { self[SignalsKey.self] }
+        set { self[SignalsKey.self] = newValue }
+    }
 }
+
+private struct SignalsKey: EnvironmentKey { static let defaultValue = Signals.system }
 
 extension EditorColors {
     /// The to-do pins' colour: they sit on white paper, so the light theme's warning in either look.
