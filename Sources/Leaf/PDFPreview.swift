@@ -253,6 +253,12 @@ struct PDFPreview: NSViewRepresentable {
         v.autoScales = true
         v.displayMode = .singlePageContinuous
         v.displaysPageBreaks = true
+        // Fit to width, a page meets the pane's edges, with no strip of background beside it
+        // (a dark line in dark themes); pages keep PDFKit's own gap between them.
+        var margins = v.pageBreakMargins
+        margins.left = 0
+        margins.right = 0
+        v.pageBreakMargins = margins
         v.backgroundColor = .clear          // the window's pane background shows around the pages
         controls.view = v
         TitlebarPaper.add(v)
