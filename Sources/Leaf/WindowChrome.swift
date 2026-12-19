@@ -29,20 +29,20 @@ struct TitlebarBacking: NSViewRepresentable {
     }
 
     final class Anchor: NSView {
-        private let keyState = TitlebarWindow(), tone = TitlebarTone()
+        private let keyState = TitlebarWindow()
         /// The title's pill, and the one under the control before it (`Mark`). Made with this view,
         /// as `TitlebarHost` makes its controls: the system gives glass first hosted later, or in
         /// the toolbar, a bright layer on top, so those pills would be less clear than the others.
         private let pill: NSHostingView<Pill>, leading: NSHostingView<Pill>
 
         init() {
-            func make(_ tone: TitlebarTone, _ window: TitlebarWindow) -> NSHostingView<Pill> {
-                let v = NSHostingView(rootView: Pill(window: window, tone: tone))
+            func make(_ window: TitlebarWindow) -> NSHostingView<Pill> {
+                let v = NSHostingView(rootView: Pill(window: window))
                 v.sizingOptions = []              // sized to what it backs, not to its content
                 return v
             }
-            pill = make(tone, keyState)
-            leading = make(TitlebarTone(), keyState)
+            pill = make(keyState)
+            leading = make(keyState)
             super.init(frame: .zero)
         }
 
@@ -101,10 +101,8 @@ struct TitlebarBacking: NSViewRepresentable {
                                                 options: .alignAllEdgesNearest)
             pill.isHidden = false
             keepClear(of: bar, in: w)
-            // Its tone, and the title's ink on it (the system makes a new field with each title).
-            let look = tone.match(bar.convert(pill.frame, to: nil), in: w)
-            if pill.appearance?.name != look?.name { pill.appearance = look }
-            field?.appearance = look
+            // The title's ink takes the pill's tone (the system makes a new field with each title).
+            field?.appearance = TitlebarPaper.overPages(bar.convert(pill.frame, to: nil), in: w) ? NSAppearance(named: .aqua) : nil
         }
 
         /// The pill under the control before the title, as high as the others, on its centre.
@@ -183,10 +181,8 @@ struct TitlebarBacking: NSViewRepresentable {
     /// The pill itself: nothing but the controls' own glass.
     struct Pill: View {
         let window: TitlebarWindow
-        let tone: TitlebarTone
         var body: some View {
             Color.clear.modifier(TitlebarGlass()).modifier(TitlebarActive(window: window))
-                .modifier(TitlebarTone.Shown(tone: tone))
         }
     }
 }
@@ -200,14 +196,16 @@ extension NSScrollView {
     /// A view resting at the top stays at the top. (AppKit's automatic insets don't apply here:
     /// the panes run under a see-through title bar.) Without a title bar of its own (`titled`
     /// false), the content rests at the area's top edge. With a `softEdge`, content under the
-    /// bar blurs (`blurUnderTitlebar`) and goes softly out to the pane's background
-    /// (`fadeUnderTitlebar`), text and pages alike, under the bar's controls on their glass
-    /// pills (`TitlebarGlass`).
-    func fitUnderTitlebar(_ area: NSView, titled: Bool = true, softEdge: Bool = true) {
+    /// bar blurs (`blurUnderTitlebar`) and fades softly into what lies behind it, under the
+    /// bar's controls on their glass pills (`TitlebarGlass`): text into the pane's background
+    /// (`fadeUnderTitlebar`); print on `paper` into the paper itself (`SoftEdgeBlur.paper`),
+    /// since seen through, a page turned grey over a dark pane.
+    func fitUnderTitlebar(_ area: NSView, titled: Bool = true, softEdge: Bool = true, paper: NSColor? = nil) {
         guard let w = area.window else { return }
         let covered = titled ? max(0, area.convert(area.bounds, to: nil).maxY - w.contentLayoutRect.maxY) : 0
         blurUnderTitlebar(softEdge ? covered : 0)
-        fadeUnderTitlebar(softEdge ? covered : 0)
+        softEdgeBlur?.paper = paper
+        fadeUnderTitlebar(softEdge && paper == nil ? covered : 0)
         guard automaticallyAdjustsContentInsets || abs(contentInsets.top - covered) > 0.5 else { return }
         let wasAtTop = isAtTop
         automaticallyAdjustsContentInsets = false
@@ -263,9 +261,9 @@ extension NSScrollView {
     /// The soft edge's blur, while content runs under a title bar.
     var softEdgeBlur: SoftEdgeBlur? { subviews.lazy.compactMap { $0 as? SoftEdgeBlur }.first }
 
-    /// How much of the content still shows at the window's top edge: it stays in view, blurred,
-    /// as under the system's own glass bars.
-    static let fadeFloor = 0.7
+    /// How much of the content still shows at the window's top edge: faded well back, as under
+    /// iOS's bars, so the pills read on it with only a light blur.
+    static let fadeFloor = 0.45
 
     /// Resting at the top, to within a point on screen (the clip view's units are the document's,
     /// scaled by any zoom).
@@ -436,7 +434,11 @@ extension View {
 /// alone remains.
 final class SoftEdgeBlur: NSView {
     /// The blur's radius at the window's top edge, in points.
-    static let radius: CGFloat = 6
+    static let radius: CGFloat = 3.5
+
+    /// The colour print under the bar fades into (`NSScrollView.fadeFloor`), within each region;
+    /// nil leaves the fade to the scroll view.
+    var paper: NSColor? { didSet { if paper != oldValue { place() } } }
 
     /// One blur for each region (one over everything without `limit`).
     private var backdrops: [CALayer] = []
@@ -491,6 +493,7 @@ final class SoftEdgeBlur: NSView {
             if regions == nil { backdrop.mask = nil } else {
                 fade(backdrop, from: area.region.minY - area.frame.minY, to: area.region.maxY - area.frame.minY)
             }
+            wash(backdrop)
         }
         CATransaction.commit()
     }
@@ -510,6 +513,24 @@ final class SoftEdgeBlur: NSView {
         mask.locations = (ts.map { $0 * ramp } + ts.reversed().map { 1 - $0 * ramp }).map { NSNumber(value: $0) }
         mask.colors = (ease + ease.reversed()).map { CGColor(gray: 0, alpha: $0) }
         if backdrop.mask !== mask { backdrop.mask = mask }
+    }
+
+    /// Over the blurred print, `paper` as the fade's strength runs: the floor's share of it at
+    /// the top, none at the bar's end (smoothstep). It ends with the region, under its mask.
+    private func wash(_ backdrop: CALayer) {
+        let old = backdrop.sublayers?.first as? CAGradientLayer
+        guard let paper = paper?.cgColor else { old?.removeFromSuperlayer(); return }
+        let layer = old ?? CAGradientLayer()
+        if old == nil { backdrop.addSublayer(layer) }
+        layer.frame = backdrop.bounds
+        layer.startPoint = CGPoint(x: 0.5, y: isFlipped ? 0 : 1)                 // the top
+        layer.endPoint = CGPoint(x: 0.5, y: isFlipped ? 1 : 0)
+        let ts = (0...16).map { CGFloat($0) / 16 }, cover = 1 - NSScrollView.fadeFloor
+        layer.locations = ts.map { NSNumber(value: Double($0)) }
+        layer.colors = ts.map { t in
+            let s = 1 - t
+            return paper.copy(alpha: paper.alpha * cover * s * s * (3 - 2 * s)) ?? paper
+        }
     }
 
     /// A backdrop layer (it filters what lies under it in the window) with a variable blur.

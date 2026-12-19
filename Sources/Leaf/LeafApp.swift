@@ -81,6 +81,7 @@ struct LeafCommands: Commands {
     @Environment(\.openWindow) private var openWindow
     @ObservedObject private var recent = RecentProjects.shared
     @AppStorage(FocusMode.key) private var focus = false
+    @AppStorage(TodoPins.key) private var todoPins = true
     /// The front window's look (its own view; the rest is Leaf's, see `LookPrefs`); the defaults
     /// when no project window is in front.
     private var look: LookPrefs { store?.look ?? .defaults }
@@ -181,6 +182,10 @@ struct LeafCommands: Commands {
                 NSApp.sendAction(#selector(LeafTextView.promoteToMacro(_:)), to: nil, from: nil)
             }
             .keyboardShortcut("m", modifiers: [.command, .control])
+            Button("Insert To-Do") { NSApp.sendAction(#selector(LeafTextView.insertTodo(_:)), to: nil, from: nil) }
+                .keyboardShortcut("t", modifiers: [.command, .control])
+            Button("Insert Missing Figure") { NSApp.sendAction(#selector(LeafTextView.insertMissingFigure(_:)), to: nil, from: nil) }
+                .disabled(store?.todos.setup.loads(.todonotes) != true)
             Divider()
             Button("Fold") { NSApp.sendAction(#selector(LeafTextView.fold(_:)), to: nil, from: nil) }
                 .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
@@ -194,9 +199,14 @@ struct LeafCommands: Commands {
             Button("Show Log") { store?.showLog = true }.keyboardShortcut("l", modifiers: [.command, .shift])
                 .disabled(store?.root == nil)
             Button("Next Issue") { store?.revealIssue(step: 1) }.keyboardShortcut("'")
-                .disabled(store?.issues.isEmpty != false)
+                .disabled(store?.hasIssuesOrTodos != true)
             Button("Previous Issue") { store?.revealIssue(step: -1) }.keyboardShortcut("'", modifiers: [.command, .shift])
-                .disabled(store?.issues.isEmpty != false)
+                .disabled(store?.hasIssuesOrTodos != true)
+            Divider()
+            Toggle("Show To-Dos in PDF", isOn: Binding(get: { store?.todos.setup.showsAny ?? false },
+                                                       set: { store?.setTodosShown($0) }))
+                .disabled(store?.todos.setup.canSwitch != true)
+            Toggle("Pins for To-Dos Not in PDF", isOn: $todoPins)
             Divider()
             Picker("Engine", selection: Binding(get: { store?.engine ?? .pdflatex }, set: { store?.engine = $0 })) {
                 ForEach(TeXEngine.allCases) { Text($0.rawValue).tag($0) }

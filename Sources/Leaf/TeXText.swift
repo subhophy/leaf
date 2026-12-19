@@ -16,6 +16,9 @@ enum TeXChar {
     static let space: UInt16 = 32
     static let tab: UInt16 = 9
 
+    /// A space, tab or line end.
+    static func isBlank(_ c: UInt16) -> Bool { c == space || c == tab || c == newline || c == 13 }
+
     /// A letter of a command's name: A–Z, a–z and @ (as in a package's inner commands).
     static func isLetter(_ c: UInt16) -> Bool { (65...90).contains(c) || (97...122).contains(c) || c == 64 }
 

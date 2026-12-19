@@ -6,8 +6,14 @@ final class LeafPDFView: PDFView {
     /// (page index, x, y) with x, y in SyncTeX convention:
     /// points from the page's TOP-left corner.
     var onCommandClick: ((Int, Double, Double) -> Void)?
+    /// A click on a to-do's pin.
+    var onPin: ((Todo.ID) -> Void)?
 
     override func mouseDown(with event: NSEvent) {
+        let at = convert(event.locationInWindow, from: nil)
+        if let page = page(for: at, nearest: false) as? LeafPDFPage, let pin = page.pin(at: convert(at, to: page)) {
+            return onPin?(pin.todo) ?? ()
+        }
         let wantsSync = event.modifierFlags.contains(.command) || event.clickCount == 2
         guard wantsSync, let onCommandClick, let doc = document else {
             super.mouseDown(with: event); return
@@ -84,17 +90,19 @@ final class LeafPDFView: PDFView {
     var underTitlebar = true { didSet { if underTitlebar != oldValue { needsLayout = true } } }
 
     func fitUnderTitlebar() {
-        scrollView?.fitUnderTitlebar(self, titled: underTitlebar)
+        scrollView?.fitUnderTitlebar(self, titled: underTitlebar, paper: .white)     // PDFKit's page colour
         watchScrolling()
         pagesMoved()
     }
 
-    /// The part of each page in view (the clip view's, which ends where scrollers that are
-    /// always shown begin), in window coordinates.
+    /// Each page in view, in window coordinates, cut sideways to the clip view (which ends where
+    /// scrollers that are always shown begin). Not cut at the top or bottom: the window's top is
+    /// no page edge, and the soft edge fades out at a page's edges (`SoftEdgeBlur.limit`).
     var pagesInWindow: [NSRect] {
         guard let clip = scrollView?.contentView else { return [] }
         let shown = clip.convert(clip.bounds, to: nil)
-        return visiblePages.map { convert(convert($0.bounds(for: displayBox), from: $0), to: nil).intersection(shown) }
+        let across = shown.insetBy(dx: 0, dy: -1e6)
+        return visiblePages.map { convert(convert($0.bounds(for: displayBox), from: $0), to: nil).intersection(across) }
             .filter { !$0.isNull && !$0.isEmpty }
     }
 
@@ -210,6 +218,9 @@ struct PDFPreview: NSViewRepresentable {
     /// See `LeafPDFView.underTitlebar`.
     var underTitlebar = true
     var onCommandClick: ((Int, Double, Double) -> Void)?
+    /// To-dos the PDF doesn't typeset, pinned at their lines, and what a click on one does.
+    var pins: [TodoPin] = []
+    var onPin: ((Todo.ID) -> Void)?
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -226,8 +237,10 @@ struct PDFPreview: NSViewRepresentable {
 
     func updateNSView(_ v: LeafPDFView, context: Context) {
         v.onCommandClick = onCommandClick
+        v.onPin = onPin
         v.underTitlebar = underTitlebar
         reloadIfNeeded(v, context.coordinator)
+        pin(in: v, context.coordinator)
         // PDFKit's own scroll view paints a grey backdrop even with a clear backgroundColor;
         // turn it off so the window's pane background shows around the pages.
         if let sv = v.documentView?.enclosingScrollView, sv.drawsBackground {
@@ -285,6 +298,23 @@ struct PDFPreview: NSViewRepresentable {
         DispatchQueue.main.async(execute: restore)
     }
 
+    /// Put the pins on their pages: again for a new document, which has none. The view draws
+    /// again when any page's pins changed (PDFKit's `annotationsChanged(on:)` redraws nothing for
+    /// a page's own drawing).
+    private func pin(in v: LeafPDFView, _ c: Coordinator) {
+        guard let doc = v.document, c.pins != pins || c.pinned !== doc else { return }
+        let byPage = Dictionary(grouping: pins, by: \.pageIndex)
+        var changed = false
+        for i in 0..<doc.pageCount {
+            guard let page = doc.page(at: i) as? LeafPDFPage, page.pins != byPage[i] ?? [] else { continue }
+            page.pins = byPage[i] ?? []
+            changed = true
+        }
+        if changed { v.needsDisplay = true }
+        c.pins = pins
+        c.pinned = doc
+    }
+
     private func flash(_ target: SyncTeXTarget, in v: LeafPDFView, coordinator: Coordinator) {
         guard let page = v.document?.page(at: target.pageIndex) else { return }
         guard let first = target.rects.first else { v.go(to: page); return }   // e.g. a whole beamer slide
@@ -315,13 +345,67 @@ struct PDFPreview: NSViewRepresentable {
         var loadedURL: URL?
         var shownHighlight: UUID?
         var marks: [PDFAnnotation] = []
+        var pins: [TodoPin] = []
+        weak var pinned: PDFDocument?
     }
+}
+
+/// A page that draws its to-dos' pins in its right margin, level with their lines: small dashed
+/// rings, as the editor marks a to-do that isn't in the PDF. Drawn with the page (PDFKit's own way
+/// to add to a page: `PDFDocumentDelegate.classForPage`), so they are as sharp as its text at any
+/// zoom, and never saved into the file.
+final class LeafPDFPage: PDFPage {
+    /// Set on the main thread, read where PDFKit draws (any thread). PDFKit makes these pages
+    /// through a private Objective-C initialiser that skips Swift's, so a stored property starts
+    /// as zeroed memory: only an optional is safe there (zero reads as nil), and the lock is shared.
+    var pins: [TodoPin] {
+        get { Self.lock.withLock { stored ?? [] } }
+        set { Self.lock.withLock { stored = newValue } }
+    }
+    private var stored: [TodoPin]?
+    private static let lock = NSLock()
+
+    /// Where `pin` sits, in page space.
+    private func ring(_ pin: TodoPin) -> CGRect {
+        let d = TodoPin.size
+        return CGRect(x: bounds(for: .mediaBox).maxX - 3 * d - CGFloat(pin.column) * (d + 3), y: pin.y - d / 2, width: d, height: d)
+    }
+
+    func pin(at point: CGPoint) -> TodoPin? {
+        pins.first { ring($0).insetBy(dx: -3, dy: -3).contains(point) }
+    }
+
+    override func draw(with box: PDFDisplayBox, to context: CGContext) {
+        super.draw(with: box, to: context)
+        let pins = self.pins
+        guard !pins.isEmpty else { return }
+        context.saveGState()
+        context.setLineWidth(1.2)
+        context.setLineDash(phase: 0, lengths: [1.6, 1.4])
+        context.setFillColor(NSColor.white.withAlphaComponent(0.9).cgColor)
+        context.setStrokeColor(NSColor.systemOrange.cgColor)
+        for pin in pins {
+            let r = ring(pin).insetBy(dx: 0.6, dy: 0.6)
+            context.fillEllipse(in: r)
+            context.strokeEllipse(in: r)
+        }
+        context.restoreGState()
+    }
+}
+
+/// Makes the pages of the PDFs Leaf shows `LeafPDFPage`s.
+private final class LeafPages: NSObject, PDFDocumentDelegate {
+    static let shared = LeafPages()
+    func classForPage() -> AnyClass { LeafPDFPage.self }
 }
 
 extension PDFDocument {
     /// A PDF, or an image as a one-page document, so that one view shows both.
     static func open(_ url: URL) -> PDFDocument? {
-        if let doc = PDFDocument(url: url) { return doc }
+        if let doc = PDFDocument(url: url) {
+            doc.delegate = LeafPages.shared
+            return doc
+        }
         guard let image = NSImage(contentsOf: url), let page = PDFPage(image: image) else { return nil }
         let doc = PDFDocument()
         doc.insert(page, at: 0)

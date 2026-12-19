@@ -78,6 +78,15 @@ struct ContentView: View {
                            issueCard: { issue, line, close in
                                AnyView(IssueCard(issue: issue, line: line, find: store.fixes, close: close))
                            },
+                           todos: store.todos(in: store.selection),
+                           todoSetup: store.todos.setup,
+                           shownTodo: $store.shownTodo,
+                           todoCard: { todo, close in
+                               AnyView(TodoCard(todo: todo, list: store.todos,
+                                                setShown: { close(); store.setShown(todo, $0) },
+                                                resolve: { close(); store.resolve(todo) }))
+                           },
+                           edits: $store.todoEdits,
                            names: store.names,
                            root: store.root,
                            mainFile: store.mainFile)
@@ -456,10 +465,12 @@ struct PDFPane<Titlebar: View>: View {
     var onCommandClick: (Int, Double, Double) -> Void
     @ViewBuilder var titlebar: Titlebar
     @AppStorage(FocusMode.key) private var focus = false
+    @AppStorage(TodoPins.key) private var showsPins = true
 
     var body: some View {
         PDFPreview(url: store.pdfURL, revision: store.pdfRevision, highlight: store.pdfHighlight,
-                   controls: controls, underTitlebar: !focus, onCommandClick: onCommandClick)
+                   controls: controls, underTitlebar: !focus, onCommandClick: onCommandClick,
+                   pins: showsPins ? store.todoPins : [], onPin: { id in store.todos.item(id).map(store.reveal) })
             // Keep pages off the window's bottom edge: there the system draws a light rim
             // that shows on the frosted surface but not on white paper, which made the edge
             // look notched where a page met it. Pages now end on the same glass as the rest.
