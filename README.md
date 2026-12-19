@@ -176,15 +176,17 @@ Typeset ▸ Engine.
 
 ## Colors
 
-**Classic** uses the plain colors most code editors start with. The other six schemes each grow out of a
-small palette, in a light and a dark version:
+Every scheme is soft and pastel: pale tinted paper in light themes, a soft charcoal in dark ones, with the same
+code colors in both.
+**Classic** uses the plain colors most code editors start with, softened. The other six schemes each grow
+out of a small palette, in a light and a dark version:
 
-- **Seaside:** cream, mint, dusty blue and orange
-- **Coral:** dark teal, coral, peach and sage
-- **Picnic:** tomato red, peach, cream and lime
-- **Fern:** navy, slate and pale greens
-- **Blossom:** pinks, cream and apricot
-- **Sage:** sage greens and mint white
+- **Seaside:** sky blue, navy, sea green and orange
+- **Coral:** apricot, teal, coral and sage
+- **Picnic:** butter, cocoa, tomato red and leaf green
+- **Fern:** pale green, navy, indigo and ochre
+- **Blossom:** blush pink, plum, violet and apricot
+- **Lavender:** lilac, violet, sky blue and gold
 
 Commands, environments and maths each get their own color; braces and comments stay quieter, so the LaTeX
 reads at a glance without shouting. Text is easy to read on opaque and frosted windows, and dark themes avoid
