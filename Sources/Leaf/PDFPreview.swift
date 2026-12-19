@@ -6,8 +6,14 @@ final class LeafPDFView: PDFView {
     /// (page index, x, y) with x, y in SyncTeX convention:
     /// points from the page's TOP-left corner.
     var onCommandClick: ((Int, Double, Double) -> Void)?
+    /// A click on a to-do's pin.
+    var onPin: ((Todo.ID) -> Void)?
 
     override func mouseDown(with event: NSEvent) {
+        let at = convert(event.locationInWindow, from: nil)
+        if let page = page(for: at, nearest: false), let pin = page.annotation(at: convert(at, to: page)) as? TodoPinAnnotation {
+            return onPin?(pin.todo) ?? ()
+        }
         let wantsSync = event.modifierFlags.contains(.command) || event.clickCount == 2
         guard wantsSync, let onCommandClick, let doc = document else {
             super.mouseDown(with: event); return
@@ -210,6 +216,9 @@ struct PDFPreview: NSViewRepresentable {
     /// See `LeafPDFView.underTitlebar`.
     var underTitlebar = true
     var onCommandClick: ((Int, Double, Double) -> Void)?
+    /// To-dos the PDF doesn't typeset, pinned at their lines, and what a click on one does.
+    var pins: [TodoPin] = []
+    var onPin: ((Todo.ID) -> Void)?
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -226,8 +235,10 @@ struct PDFPreview: NSViewRepresentable {
 
     func updateNSView(_ v: LeafPDFView, context: Context) {
         v.onCommandClick = onCommandClick
+        v.onPin = onPin
         v.underTitlebar = underTitlebar
         reloadIfNeeded(v, context.coordinator)
+        pin(in: v, context.coordinator)
         // PDFKit's own scroll view paints a grey backdrop even with a clear backgroundColor;
         // turn it off so the window's pane background shows around the pages.
         if let sv = v.documentView?.enclosingScrollView, sv.drawsBackground {
@@ -285,6 +296,20 @@ struct PDFPreview: NSViewRepresentable {
         DispatchQueue.main.async(execute: restore)
     }
 
+    /// Put the pins on their pages: again for a new document, which has none.
+    private func pin(in v: LeafPDFView, _ c: Coordinator) {
+        guard let doc = v.document, c.pins != pins || c.pinned !== doc else { return }
+        c.pinAnnotations.forEach { $0.page?.removeAnnotation($0) }
+        c.pinAnnotations = pins.compactMap { pin in
+            guard let page = doc.page(at: pin.pageIndex) else { return nil }
+            let a = TodoPinAnnotation(pin, on: page)
+            page.addAnnotation(a)
+            return a
+        }
+        c.pins = pins
+        c.pinned = doc
+    }
+
     private func flash(_ target: SyncTeXTarget, in v: LeafPDFView, coordinator: Coordinator) {
         guard let page = v.document?.page(at: target.pageIndex) else { return }
         guard let first = target.rects.first else { v.go(to: page); return }   // e.g. a whole beamer slide
@@ -315,6 +340,37 @@ struct PDFPreview: NSViewRepresentable {
         var loadedURL: URL?
         var shownHighlight: UUID?
         var marks: [PDFAnnotation] = []
+        var pins: [TodoPin] = []
+        var pinAnnotations: [PDFAnnotation] = []
+        weak var pinned: PDFDocument?
+    }
+}
+
+/// A to-do's pin in the page's right margin, level with its line: a small dashed ring, as the
+/// editor marks a to-do that isn't in the PDF. Drawn by Leaf, never saved into the file.
+final class TodoPinAnnotation: PDFAnnotation {
+    let todo: Todo.ID
+    private static let size: CGFloat = 9
+
+    init(_ pin: TodoPin, on page: PDFPage) {
+        todo = pin.todo
+        let box = page.bounds(for: .mediaBox), d = Self.size
+        super.init(bounds: CGRect(x: box.maxX - 3 * d, y: pin.y - d / 2, width: d, height: d), forType: .circle, withProperties: nil)
+        contents = pin.text                 // its tooltip
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func draw(with box: PDFDisplayBox, in context: CGContext) {
+        let r = bounds.insetBy(dx: 1, dy: 1)
+        context.saveGState()
+        context.setFillColor(NSColor.white.withAlphaComponent(0.9).cgColor)
+        context.fillEllipse(in: r)
+        context.setStrokeColor(NSColor.systemOrange.cgColor)
+        context.setLineWidth(1.2)
+        context.setLineDash(phase: 0, lengths: [1.6, 1.4])
+        context.strokeEllipse(in: r)
+        context.restoreGState()
     }
 }
 

@@ -40,8 +40,19 @@ final class ProjectStore: ObservableObject {
     @Published private(set) var issues: [CompileIssue] = []
     /// An issue for the editor to go to, with its card (see `reveal`).
     @Published var shownIssue: CompileIssue?
-    /// The last issue revealed, where Next Issue goes on from.
+    /// The last issue or to-do revealed, where Next Issue goes on from.
     private var revealedIssue: String?
+    /// The document's to-dos, as the outline reads them.
+    @Published private(set) var todos = TodoList() { didSet { placePins() } }
+    /// Where the PDF shows the to-dos it doesn't typeset (see `TodoPin`).
+    @Published private(set) var todoPins: [TodoPin] = []
+    private var pinning: Task<Void, Never>?
+    /// A to-do for the editor to go to, with its card.
+    @Published var shownTodo: Todo.ID?
+    /// Edits for the editor to make in the open file (see `make`); once made, a typeset if asked.
+    @Published var todoEdits: TodoEdits? {
+        didSet { if todoEdits == nil, oldValue?.retypeset == true { retypesetIfShown() } }
+    }
     /// The names the project knows (for completion and for issue cards' fixes), kept current.
     let names = NameIndex()
     @Published private(set) var log = ""
@@ -92,6 +103,7 @@ final class ProjectStore: ObservableObject {
         sync.onRemoteChange = { [weak self] in self?.applyRemoteChange() }
         sync.willSync = { [weak self] in self?.saveNow() }
         sync.onConflict = { [weak self] in self?.showConflicts = true }
+        outline.todosRead = { [weak self] in self?.todos = $0 }
     }
 
     func focus() {
@@ -566,7 +578,7 @@ final class ProjectStore: ObservableObject {
             issues = out.issues
             names.typesetDone(main: main.lastPathComponent)
             log = out.log
-            if let pdf = out.pdf { pdfURL = pdf; pdfRevision += 1 }
+            if let pdf = out.pdf { pdfURL = pdf; pdfRevision += 1; placePins() }
             if out.pdf == nil && out.issues.isEmpty { showLog = true }   // e.g. latexmk missing
             if let pdf = out.pdf, !out.issues.contains(where: { $0.severity == .error }) { keepCopy(of: pdf) }
             // Once you pause, make sure no cached picture is out of date, and show any that was.
@@ -682,11 +694,23 @@ final class ProjectStore: ObservableObject {
     }
 
     /// File ▸ Export PDF…: save a copy of the typeset PDF wherever you choose.
+    /// Export the PDF; first a word if it shows to-dos, which are rarely meant to leave.
     func exportPDF() {
         guard let pdf = typesetPDF else { return }
-        export("Export PDF", name: pdf.lastPathComponent, type: .pdf) { url in
-            try Data(contentsOf: pdf).write(to: url, options: .atomic)
+        let go = { [self] in
+            export("Export PDF", name: pdf.lastPathComponent, type: .pdf) { url in
+                try Data(contentsOf: pdf).write(to: url, options: .atomic)
+            }
         }
+        let shown = todos.items.filter { $0.isInPDF(todos.setup) }.count
+        guard shown > 0 else { return go() }
+        let alert = NSAlert()
+        alert.messageText = shown == 1 ? "The PDF shows a to-do." : "The PDF shows \(shown) to-dos."
+        alert.informativeText = "To leave them out, turn off Typeset ▸ Show To-Dos in PDF and typeset again."
+        alert.addButton(withTitle: "Export Anyway")
+        alert.addButton(withTitle: "Cancel")
+        let answered = { (r: NSApplication.ModalResponse) in if r == .alertFirstButtonReturn { go() } }
+        if let window { alert.beginSheetModal(for: window, completionHandler: answered) } else { answered(alert.runModal()) }
     }
 
     /// Asks where to export (a sheet on the window), then `write`s there; a failure is shown.
@@ -866,11 +890,109 @@ final class ProjectStore: ObservableObject {
     }
 
     /// Typeset ▸ Next Issue (`step` 1) and Previous Issue (-1): the issues that have a place in
-    /// the project, in the list's order, round and round.
+    /// the project, then the to-dos, in the list's order, round and round.
     func revealIssue(step: Int) {
-        let placed = issues.filter { $0.isInProject && $0.line > 0 }
+        let placed: [(id: String, reveal: () -> Void)] = issues.filter { $0.isInProject && $0.line > 0 }.map { i in (i.id, { self.reveal(i) }) }
+            + todos.items.map { t in (t.id, { self.reveal(t) }) }
         guard !placed.isEmpty else { return NSSound.beep() }
         let i = placed.firstIndex { $0.id == revealedIssue }
-        reveal(placed[i.map { ($0 + step + placed.count) % placed.count } ?? (step > 0 ? 0 : placed.count - 1)])
+        placed[i.map { ($0 + step + placed.count) % placed.count } ?? (step > 0 ? 0 : placed.count - 1)].reveal()
+    }
+
+    /// Whether Next Issue has anywhere to go.
+    var hasIssuesOrTodos: Bool { !issues.isEmpty || !todos.isEmpty }
+
+    // MARK: To-dos
+
+    /// The to-dos in `file`.
+    func todos(in file: URL?) -> [Todo] { todos.items(in: file.flatMap(relativePath)) }
+
+    /// Open the to-do's file at its place, with its card.
+    func reveal(_ todo: Todo) {
+        guard let root else { return }
+        select(root.appendingPathComponent(todo.file))
+        revealedIssue = todo.id
+        shownTodo = todo.id
+    }
+
+    /// Resolve a to-do in its file, opened, so that Undo can bring it back.
+    func resolve(_ todo: Todo) {
+        guard let root else { return }
+        select(root.appendingPathComponent(todo.file))
+        guard let edit = todo.resolving(in: text as NSString) else { return NSSound.beep() }
+        make([edit], name: "Resolve To-Do", retypeset: false)
+    }
+
+    /// Show a to-do in the PDF or hide it, by its own option, and typeset again if the PDF is up.
+    func setShown(_ todo: Todo, _ shown: Bool) {
+        guard let text = contents(of: todo.file), todo.isIn(text),
+              let edit = todo.switching(toShown: shown, keys: todo.options.map { TodoCommand.keys(text.substring(with: $0)) } ?? [])
+        else { return NSSound.beep() }
+        make([edit], name: shown ? "Show To-Do in PDF" : "Hide To-Do in PDF", retypeset: true)
+    }
+
+    /// Typeset ▸ Show To-Dos in PDF: every to-do package's own option, in its `\usepackage`.
+    func setTodosShown(_ shown: Bool) {
+        make(todos.setup.edits(showing: shown), name: shown ? "Show To-Dos in PDF" : "Hide To-Dos in PDF", retypeset: true)
+    }
+
+    /// Place a pin in the PDF for each to-do it doesn't typeset (hidden, or a comment), beside
+    /// the text of its line, as SyncTeX finds it: after a typeset, and when the to-dos change.
+    private func placePins() {
+        pinning?.cancel()
+        guard let root, let pdf = pdfURL else { return todoPins = [] }
+        let wanted = todos.items.filter { !$0.isInPDF(todos.setup) }.prefix(200)
+        pinning = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            let heights = PDFPageHeights(url: pdf)
+            var pins: [TodoPin] = []
+            for todo in wanted {
+                guard !Task.isCancelled else { return }
+                // A line that prints nothing (a comment's own line): the next one that does.
+                for line in todo.line..<(todo.line + 4) {
+                    guard let t = await SyncTeX.forward(file: root.appendingPathComponent(todo.file), line: line, pdf: pdf,
+                                                        root: root, pageHeight: heights.height(of:)),
+                          let r = t.rects.first else { continue }
+                    pins.append(TodoPin(todo: todo.id, text: todo.text, pageIndex: t.pageIndex, y: r.midY))
+                    break
+                }
+            }
+            guard !Task.isCancelled, let self else { return }
+            if pins != todoPins { todoPins = pins }
+        }
+    }
+
+    /// A project file's text as Leaf has it: the editor's for the open file.
+    private func contents(of file: String) -> NSString? {
+        if let selection, relativePath(selection) == file { return text as NSString }
+        return root.flatMap { String(textFile: $0.appendingPathComponent(file)) } as NSString?
+    }
+
+    /// Make `edits`: the open file's in the editor (one change to undo), any other file's on disk
+    /// (where its text still reads as when read). Nothing changes in a file that changed under them.
+    private func make(_ edits: [TodoEdit], name: String, retypeset: Bool) {
+        guard let root, !edits.isEmpty else { return }
+        let open = selection.flatMap(relativePath)
+        var wroteOthers = false
+        for (file, list) in Dictionary(grouping: edits, by: \.file) {
+            guard let current = contents(of: file) else { continue }
+            // Each edit as the text reads now, which it is checked against when it is made.
+            let filled = list.map { e in
+                TodoEdit(file: e.file, range: e.range, old: e.old ?? (NSMaxRange(e.range) <= current.length ? current.substring(with: e.range) : ""), new: e.new)
+            }
+            if file == open {
+                todoEdits = TodoEdits(file: file, edits: filled, name: name, retypeset: retypeset)
+                continue
+            }
+            let changed = NSMutableString(string: current as String)
+            guard filled.allSatisfy({ NSMaxRange($0.range) <= changed.length && changed.substring(with: $0.range) == $0.old }) else { continue }
+            for e in filled.sorted(by: { $0.range.location > $1.range.location }) { changed.replaceCharacters(in: e.range, with: e.new) }
+            if (try? (changed as String).write(to: root.appendingPathComponent(file), atomically: true, encoding: .utf8)) != nil { wroteOthers = true }
+        }
+        if wroteOthers {
+            sync.noteSaved()
+            refreshTree()
+            if retypeset, todoEdits == nil { retypesetIfShown() }
+        }
     }
 }
