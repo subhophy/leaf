@@ -350,13 +350,15 @@ struct PDFPreview: NSViewRepresentable {
 /// to add to a page: `PDFDocumentDelegate.classForPage`), so they are as sharp as its text at any
 /// zoom, and never saved into the file.
 final class LeafPDFPage: PDFPage {
-    /// Set on the main thread, read where PDFKit draws (any thread).
+    /// Set on the main thread, read where PDFKit draws (any thread). PDFKit makes these pages
+    /// through a private Objective-C initialiser that skips Swift's, so a stored property starts
+    /// as zeroed memory: only an optional is safe there (zero reads as nil), and the lock is shared.
     var pins: [TodoPin] {
-        get { lock.withLock { stored } }
-        set { lock.withLock { stored = newValue } }
+        get { Self.lock.withLock { stored ?? [] } }
+        set { Self.lock.withLock { stored = newValue } }
     }
-    private var stored: [TodoPin] = []
-    private let lock = NSLock()
+    private var stored: [TodoPin]?
+    private static let lock = NSLock()
     private static let size: CGFloat = 9
 
     /// Where `pin` sits, in page space.
