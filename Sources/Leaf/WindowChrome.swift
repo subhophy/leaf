@@ -512,22 +512,22 @@ final class PaperHaze: NSView {
     }
 }
 
-/// The window's top and bottom edges read as one straight line over anything. macOS draws a
-/// faint light rim just inside a window's edge: it shows over a dark pane but vanishes on white
-/// paper, so where a page met a dark pane the edge seemed to step. A hairline of shade along
-/// both edges (multiplied, so it shows on light content and all but vanishes on dark) gives the
-/// edge one tone across the panes.
+/// The window's top and bottom edges read as one straight line over anything. Around a window
+/// macOS draws a thin dark outline and, inside it, a faint light rim: beside a dark pane both
+/// blend in, beside white paper they stand out, so where a page met a dark pane the edge seemed
+/// to step. A 1 pt band of the panes' own surface (`PaneBackground`) along both edges, over
+/// pages and panes alike, gives the edge one look from side to side.
 struct WindowEdge: ViewModifier {
+    var look: Look
+
     func body(content: Content) -> some View {
         content
-            .overlay(alignment: .top) { line }
-            .overlay(alignment: .bottom) { line }
+            .overlay(alignment: .top) { band }
+            .overlay(alignment: .bottom) { band }
     }
 
-    private var line: some View {
-        Rectangle()
-            .fill(Color.black.opacity(0.1))
-            .blendMode(.multiply)
+    private var band: some View {
+        PaneBackground(look: look)
             .frame(height: 1)
             .ignoresSafeArea()
             .allowsHitTesting(false)

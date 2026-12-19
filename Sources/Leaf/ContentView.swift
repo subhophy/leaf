@@ -111,7 +111,7 @@ struct ContentView: View {
             }
             .ignoresSafeArea(.container, edges: .top)
             .modifier(StatusNotice(store: store))
-            .modifier(WindowEdge())
+            .modifier(WindowEdge(look: look))
             // The view switcher, centred over the panes it switches: it moves with the sidebar.
             .overlay(alignment: .top) {
                 if !focus {
