@@ -108,8 +108,8 @@ enum EditorColors: String, CaseIterable, Identifiable {
         selection: hex(0x52352B), cursor: hex(0xFFB3BB))
 
     // Fern: pale green paper, navy ink: indigo commands, teal environments (a step off the
-    // green paper), ochre maths; the dark variant sets lilac, green and gold on navy (lilac,
-    // not periwinkle, which sits too close to the navy's own hue).
+    // green paper), ochre maths; the dark variant sets lilac, green and gold on deep spruce
+    // (blue-green, so it stays apart from Seaside's navy and Sage's moss).
     private static let fernLight = EditorPalette(
         name: "fern-light", isDark: false,
         background: hex(0xEFFAE4), text: hex(0x37425B), command: hex(0x646AAE),
@@ -118,10 +118,10 @@ enum EditorColors: String, CaseIterable, Identifiable {
         selection: hex(0xD5E7C1), cursor: hex(0x007974))
     private static let fernDark = EditorPalette(
         name: "fern-dark", isDark: true,
-        background: hex(0x1C2331), text: hex(0xDAE4D0), command: hex(0xD7BAFB),
+        background: hex(0x132723), text: hex(0xDAE4D0), command: hex(0xD7BAFB),
         environment: hex(0xA2DAA3), math: hex(0xE5C580), brace: hex(0xCABEAA),
         comment: hex(0xC4BAA9), heading: hex(0xE0EDD1),
-        selection: hex(0x313D55), cursor: hex(0x9DDE9E))
+        selection: hex(0x1F453E), cursor: hex(0x9DDE9E))
 
     // Blossom: blush paper, plum ink: rose commands, violet environments, apricot maths, sage
     // comments; the dark variant sets pink, lavender and gold on plum, with sage-grey braces
