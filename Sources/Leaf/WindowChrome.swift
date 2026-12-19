@@ -30,11 +30,23 @@ struct TitlebarBacking: NSViewRepresentable {
 
     final class Anchor: NSView {
         private let keyState = TitlebarWindow(), tone = TitlebarTone()
-        private lazy var pill: NSHostingView<Pill> = {
-            let v = NSHostingView(rootView: Pill(window: keyState, tone: tone))
-            v.sizingOptions = []                  // sized to what it backs, not to its content
-            return v
-        }()
+        /// The title's pill, and the one under the control before it (`Mark`). Made with this view,
+        /// as `TitlebarHost` makes its controls: the system gives glass first hosted later, or in
+        /// the toolbar, a bright layer on top, so those pills would be less clear than the others.
+        private let pill: NSHostingView<Pill>, leading: NSHostingView<Pill>
+
+        init() {
+            func make(_ tone: TitlebarTone, _ window: TitlebarWindow) -> NSHostingView<Pill> {
+                let v = NSHostingView(rootView: Pill(window: window, tone: tone))
+                v.sizingOptions = []              // sized to what it backs, not to its content
+                return v
+            }
+            pill = make(tone, keyState)
+            leading = make(TitlebarTone(), keyState)
+            super.init(frame: .zero)
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
         private let observers = Observers()
         /// The system's title views, which change size by themselves (the document icon shows
         /// beside the name when you point at it or click it).
@@ -45,7 +57,7 @@ struct TitlebarBacking: NSViewRepresentable {
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             observers.removeAll()
-            guard let w = window else { pill.removeFromSuperview(); titleViews = []; titleChanges = []; return }
+            guard let w = window else { [pill, leading].forEach { $0.removeFromSuperview() }; titleViews = []; titleChanges = []; return }
             keyState.watch(w)                     // in the title bar SwiftUI takes it as inactive
             // What it backs moves with the sidebar and the toolbar; the hosts announce each move.
             for name in [NSWindow.didResizeNotification, NSWindow.didEnterFullScreenNotification,
@@ -78,6 +90,7 @@ struct TitlebarBacking: NSViewRepresentable {
             ink += bar.subviews.compactMap { $0 as? any TitlebarLayer }
                 .filter { $0.placement == .afterTitle && $0.frame.width > 0 }
                 .map { $0.frame.insetBy(dx: TitlebarHover.textInset, dy: 0) }
+            backLeading(in: bar, of: w)
             guard let minX = ink.map(\.minX).min().map({ $0 - icon }),
                   let maxX = ink.map(\.maxX).max().map({ $0 + icon }) else {
                 pill.isHidden = true; return
@@ -92,6 +105,18 @@ struct TitlebarBacking: NSViewRepresentable {
             let look = tone.match(bar.convert(pill.frame, to: nil), in: w)
             if pill.appearance?.name != look?.name { pill.appearance = look }
             field?.appearance = look
+        }
+
+        /// The pill under the control before the title, as high as the others, on its centre.
+        private func backLeading(in bar: NSView, of w: NSWindow) {
+            guard let mark = Mark.views.allObjects.first(where: { $0.window === w && !$0.isHiddenOrHasHiddenAncestor }) else {
+                leading.isHidden = true; return
+            }
+            if leading.superview !== bar { bar.addSubview(leading, positioned: .below, relativeTo: nil) }
+            let r = bar.convert(mark.bounds, from: mark), size = TitlebarHover.size
+            leading.frame = bar.backingAlignedRect(NSRect(x: r.midX - size.width / 2, y: bar.bounds.midY - size.height / 2,
+                                                          width: size.width, height: size.height), options: .alignAllEdgesNearest)
+            leading.isHidden = false
         }
 
         /// Gives each control before the title the room after it that keeps one gap between its
@@ -460,7 +485,10 @@ final class SoftEdgeBlur: NSView {
         }
         for (backdrop, area) in zip(backdrops, areas) {
             backdrop.frame = area.frame
-            fade(backdrop, from: area.region.minY - area.frame.minY, to: area.region.maxY - area.frame.minY)
+            // Only a region's own edges fade it; the view's are the window's top and the bar's end.
+            if regions == nil { backdrop.mask = nil } else {
+                fade(backdrop, from: area.region.minY - area.frame.minY, to: area.region.maxY - area.frame.minY)
+            }
         }
         CATransaction.commit()
     }

@@ -625,18 +625,19 @@ extension Notification.Name {
 
 /// Title bar controls that belong together, side by side, on one pill of glass.
 struct TitlebarGroup<Content: View>: View {
+    /// False where its pill is drawn for it (`TitlebarGlass.pill`).
+    var pill = true
     @ViewBuilder let content: Content
 
     var body: some View {
         HStack(spacing: 0) { content }
             .font(TitlebarHover.font)
-            .modifier(TitlebarGlass())
+            .modifier(TitlebarGlass(pill: pill))
     }
 }
 
-/// The title bar controls' colour, the system's for its own title bar: the label colour, faded
-/// to the strength of the tertiary label colour, as the title and the toolbar's sidebar button
-/// are, when the window is not the key window. The fade is an opacity, not a colour, because a
+/// The title bar controls' colour: the label colour, faded to the strength of the secondary label
+/// colour when the window is not the key window. The fade is an opacity, not a colour, because a
 /// menu's label (the sync status, the settings) is drawn by AppKit in the label colour whatever
 /// SwiftUI's foreground style.
 /// The ink fades on its pill, not with it (`TitlebarGlass`).
@@ -654,12 +655,13 @@ struct TitlebarInk: ViewModifier {
         }
     }
 
-    /// The tertiary label colour's strength over the label colour's, in the scheme's appearance.
+    /// The secondary label colour's strength over the label colour's, in the scheme's appearance
+    /// (the tertiary one, the plain title bar's, all but vanished on clear glass).
     private static func fade(_ scheme: ColorScheme) -> CGFloat {
         var fade: CGFloat = 1
         NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
             func alpha(_ c: NSColor) -> CGFloat { c.usingColorSpace(.sRGB)?.alphaComponent ?? 1 }
-            fade = alpha(.tertiaryLabelColor) / alpha(.labelColor)
+            fade = alpha(.secondaryLabelColor) / alpha(.labelColor)
         }
         return fade
     }

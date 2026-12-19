@@ -211,7 +211,7 @@ private struct SidebarButton: View {
     @StateObject private var room = TitlebarBacking.Room()
 
     var body: some View {
-        TitlebarGroup {
+        TitlebarGroup(pill: false) {                  // on `TitlebarBacking`'s
             Button { withAnimation(PaneSlide.animation) { columns.wrappedValue = columns.wrappedValue == .detailOnly ? .all : .detailOnly } } label: {
                 TitlebarSymbol(name: "sidebar.left", scale: TitlebarHover.outlineScale)
             }
