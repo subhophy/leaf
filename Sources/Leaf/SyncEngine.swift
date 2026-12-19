@@ -11,7 +11,6 @@ enum Snapshot {
         guard let e = FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys,
                                                      options: [.skipsHiddenFiles]) else { return [] }
         var out: [String] = []
-        let outputs = BuildOutputs.paths(root)                     // Leaf's own, not the project's
         let prefix = root.standardizedFileURL.path + "/"           // the usual spelling: no syscalls
         for case let url as URL in e {
             let values = try? url.resourceValues(forKeys: Set(keys))
@@ -21,7 +20,6 @@ enum Snapshot {
             guard let rel = p.hasPrefix(prefix) ? String(p.dropFirst(prefix.count)) : url.path(inside: root)
             else { continue }
             if rel.contains(SyncEngine.conflictMarker) { continue }   // copies made by older Leaf builds
-            if outputs.contains(rel) { continue }
             out.append(rel)
         }
         return out.sorted()
@@ -51,6 +49,10 @@ enum Snapshot {
 ///
 /// So the offline queue is implicit: it is { p : L(p) ≠ B(p) }, which survives quits and
 /// crashes with no journal. Edits made offline just wait until the next successful sync.
+///
+/// Leaf's build output (`BuildOutputs`, the typeset PDF) goes one way: whenever L(p) ≠ R(p) and
+/// L(p) exists, L is uploaded, whatever B and R say. It is never pulled, deleted or held as a
+/// conflict, and it goes up at most once per `outputInterval`, so big PDFs don't upload on every typeset.
 ///
 /// Beside the hashes, `.leaf/base/` keeps the text of each text file as of the last sync: the
 /// common ancestor a three-way merge needs.
@@ -96,6 +98,9 @@ final class SyncEngine: ObservableObject {
     /// Bumped by `open`: a sync started before a relink or another project was opened must not
     /// write its results into the new state.
     private var epoch = 0
+    /// The shortest time between two uploads of build output; a newer PDF waits for the next slot.
+    nonisolated static let outputInterval: TimeInterval = 120
+    private var lastOutputUpload = Date.distantPast
 
     init() {
         monitor.pathUpdateHandler = { [weak self] path in
@@ -199,9 +204,8 @@ final class SyncEngine: ObservableObject {
             state = .error(error.localizedDescription); retryLater(error); return
         }
 
-        // Leaf's build output (its PDF) is left out on both sides, whatever Overleaf holds there.
         let outputs = BuildOutputs.paths(root)
-        let R = await Self.manifest(remoteDir).filter { !outputs.contains($0.key) }
+        let R = await Self.manifest(remoteDir)
         let L = await Self.manifest(root)
         guard epoch == self.epoch else { return }
         let oldBase = base
@@ -210,6 +214,7 @@ final class SyncEngine: ObservableObject {
         var pulled = false
         var pulls = 0, uploads = 0
         var stop: SyncError?
+        var outputWait: TimeInterval?          // build output held back by `outputInterval`
         // Paths waiting for your choice stay exactly as they are until you make it.
         let held = Set(conflicts.map(\.path))
 
@@ -218,11 +223,13 @@ final class SyncEngine: ObservableObject {
             if held.contains(p) || conflicts.contains(where: { $0.path == p }) { continue }
             let b = base[p], l = L[p], r = R[p]
             if l == r { newBase[p] = l; continue }
+            let output = outputs.contains(p)
+            if output && l == nil { continue }            // not built yet, or removed here: Overleaf's copy stays
 
             // Leaf never deletes on Overleaf: a file deleted here that Overleaf still has (l ≠ r, so
             // r is there) comes back from it, as if only Overleaf had changed.
             let restore = l == nil && b != nil
-            if l == b || l == nil {                       // only remote changed, or deleted here
+            if !output && (l == b || l == nil) {          // only remote changed, or deleted here
                 let local = root.appendingPathComponent(p)
                 // Only if the file still holds what this sync read: you may have saved since (typing
                 // while the sync ran). Then it is left alone, and the next sync sees both changes.
@@ -238,7 +245,11 @@ final class SyncEngine: ObservableObject {
                 } else {
                     log(root, "pulled \(p)")
                 }
-            } else if r == b {                            // only local changed
+            } else if output || r == b {                  // only local changed, or Leaf's own output
+                if output {
+                    let wait = lastOutputUpload.addingTimeInterval(Self.outputInterval).timeIntervalSinceNow
+                    if wait > 0 { outputWait = wait; log(root, String(format: "\(p) goes up in %.0f s", wait)); continue }
+                }
                 do {
                     // The file as it is now, which may be newer than when this sync read it.
                     // What Overleaf then holds is exactly this, so that is what both sides share.
@@ -246,6 +257,7 @@ final class SyncEngine: ObservableObject {
                     try await backend.upload(relativePath: p, data: data)
                     newBase[p] = Snapshot.hash(data)
                     Self.storeBaseCopy(data, for: p, root: root)
+                    if output { lastOutputUpload = Date() }
                     log(root, "uploaded \(p)"); uploads += 1
                 } catch SyncError.offline {
                     guard epoch == self.epoch else { return }
@@ -283,6 +295,7 @@ final class SyncEngine: ObservableObject {
                          Set(L.keys).union(R.keys).filter { L[$0] != R[$0] }.count, pulls, uploads, found.count))
         for c in found { raise(c) }
         if pulled { onRemoteChange?() }
+        if let outputWait, stop == nil { scheduleSync(after: outputWait) }
         if let stop { state = .error(stop.localizedDescription) }
         else if !conflicts.isEmpty { state = .conflict(conflicts.map(\.path)) } else { refreshState() }
     }
@@ -325,10 +338,10 @@ final class SyncEngine: ObservableObject {
         await Task.detached(priority: .utility) { Snapshot.manifest(root) }.value
     }
 
-    /// Files whose content differs from the last sync.
+    /// Files whose content differs from the last sync. Missing build output isn't waiting for anything.
     nonisolated static func pendingCount(_ root: URL, _ base: Snapshot.Manifest) async -> Int {
         let L = await manifest(root), outputs = BuildOutputs.paths(root)
-        return Set(L.keys).union(base.keys).filter { L[$0] != base[$0] && !outputs.contains($0) }.count
+        return Set(L.keys).union(base.keys).filter { L[$0] != base[$0] && (L[$0] != nil || !outputs.contains($0)) }.count
     }
 
     private var refreshGeneration = 0

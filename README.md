@@ -43,7 +43,7 @@
   one shows TeX's explanation and a fix where one is clear: for a misspelt command, environment, label,
   citation or file, the name your project actually has; for a missing or extra `$`, `{` or `}`, the edits
   that a quick TeX run on a copy of the project confirms. ⌘Z undoes a fix. Each typeset's
-  PDF lands beside your main `.tex`, replacing the last, so the folder holds one: the latest (never sent to Overleaf). File ▸ Export
+  PDF lands beside your main `.tex`, replacing the last, so the folder holds one: the latest, which sync also puts on Overleaf. File ▸ Export
   PDF… saves it anywhere; File ▸ Export Project… saves the source files as a `.zip`, like Overleaf's Download Source.
 - **Native and minimal.** AppKit editing with LaTeX and BibTeX highlighting, the standard find bar, and a PDF preview
   that keeps your page and zoom across rebuilds, all from one quiet title bar. View ▸ Focus Mode (⇧⌘F) leaves just the file name, its sync status and ▶.
@@ -145,8 +145,9 @@ Let $B$ be the file hashes at the last sync, $L$ the local ones and $R$ Overleaf
 So the offline queue is just $\{p : L(p)\neq B(p)\}$, which survives quitting or crashing. Linking a new
 project starts from $B=\varnothing$, so the first sync never deletes. Merges are three‑way (`diff3`) against
 the last synced text; failures back off from 30 s to 30 min; each sync logs one line to `.leaf/sync.log`.
-The PDF Leaf writes beside the main `.tex` is build output, not part of $L$ or $R$: it is never uploaded or
-downloaded, whatever Overleaf holds at that path.
+The PDF Leaf writes beside the main `.tex` is build output and goes one way: whenever $L(p)\neq R(p)$ and
+$L(p)\neq\varnothing$ it is uploaded, whatever $B$ and $R$ say, at most once every two minutes. It is never
+downloaded, deleted or held as a conflict, so the local copy always wins.
 
 ## Shortcuts
 
