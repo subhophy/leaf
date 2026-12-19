@@ -65,9 +65,11 @@ struct OutlineItem: Identifiable, Hashable, Sendable {
 
 enum TeXOutline {
     /// The outline of `main` (a path inside `root`) and of every file it reads in, in reading
-    /// order. `open` is one file's text as the editor has it, newer than the disk's.
-    static func items(root: URL, main: String, open: (path: String, text: String)?) -> [OutlineItem] {
-        parse(main, root: root, open: open).finish()
+    /// order, and their to-dos. `open` is one file's text as the editor has it, newer than the disk's.
+    static func read(root: URL, main: String, open: (path: String, text: String)?) -> (items: [OutlineItem], todos: TodoList) {
+        let parser = parse(main, root: root, open: open)
+        let items = parser.finish()
+        return (items, parser.todoList(items))
     }
 
     /// The labels of one file read on its own (no files it reads in), each with the item it is
@@ -197,6 +199,9 @@ private struct Parser {
     private var visited: Set<String> = []
     /// Theorem-like environments declared so far, with the names they print.
     private var theorems: [String: String] = [:]
+    /// The to-dos, each with the heading before it, and how the document loads their packages.
+    private var todos: [(todo: Todo, heading: Int?)] = []
+    var todoSetup = TodoSetup()
 
     /// Past `\begin{document}`: only the body has an outline (the preamble declares).
     var inBody: Bool
@@ -303,6 +308,23 @@ private struct Parser {
     func isHeading(_ i: Int) -> Bool { items[i].isHeading }
     func isFloat(_ i: Int) -> Bool { items[i].kind == .figure || items[i].kind == .table }
 
+    mutating func add(_ todo: Todo) {
+        var todo = todo
+        todo.inBody = inBody
+        todos.append((todo, lastHeading))
+    }
+
+    /// The to-dos, each under its heading as the outline numbers it.
+    func todoList(_ finished: [OutlineItem]) -> TodoList {
+        TodoList(items: todos.map { entry in
+            var todo = entry.todo
+            todo.heading = entry.heading.map { k in
+                [finished[k].number, finished[k].title].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
+            }
+            return todo
+        }, setup: todoSetup)
+    }
+
     mutating func declare(_ env: String, prints name: String) { theorems[env] = name }
     func theoremName(_ env: String) -> String? { theorems[env] }
 }
@@ -338,7 +360,7 @@ private struct File {
     mutating func scan(into p: inout Parser) {
         while i < text.count {
             let c = text[i]
-            if c == TeXChar.percent { skipLine(); continue }
+            if c == TeXChar.percent { comment(into: &p); continue }
             guard c == TeXChar.backslash, i + 1 < text.count else { i += 1; continue }
             let start = i
             i += 1
@@ -358,6 +380,10 @@ private struct File {
     private mutating func command(_ name: String, starred: Bool, at start: Int, into p: inout Parser) -> Bool {
         if let groups = TeXOutline.definers[name] {
             skipDefinition(groups)
+            return true
+        }
+        if let note = TodoCommand(name, starred: starred, setup: p.todoSetup) {
+            todo(note, name: name, starred: starred, at: start, into: &p)
             return true
         }
         if !p.inBody, TeXOutline.headings[name] != nil || ["label", "caption", "frametitle"].contains(name) { return true }
@@ -415,11 +441,27 @@ private struct File {
             if let file = p.resolve(full, ext: "tex") { p.read(file) }
         case "usepackage", "RequirePackage", "documentclass":
             // A package or class kept in the project can declare theorem-like environments.
-            _ = optional()
+            let optionsAt = i
+            let options = optional().map { _ in lastInner }
+            let keys = options.map { TodoCommand.keys(string($0.location, NSMaxRange($0))) } ?? []
             guard let arg = group() else { return true }
+            let names = arg.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            if name == "documentclass" { p.todoSetup.classKeys = keys }
+            for n in names {
+                guard let package = Todo.Package(rawValue: n), package != .comment else { continue }
+                // Only a package loaded on its own can have its options changed for it.
+                p.todoSetup.loaded.insert(package)
+                if names.count == 1 { p.todoSetup.uses[package] = .init(file: path, options: options, optionsAt: optionsAt,
+                                                                    written: options.map { string($0.location, NSMaxRange($0)) } ?? "", keys: keys) }
+            }
             for part in arg.split(separator: ",") {
                 if let file = p.resolve(String(part), ext: name == "documentclass" ? "cls" : "sty") { p.read(file) }
             }
+        case "FXRegisterAuthor":
+            // \FXRegisterAuthor{jd}{ajd}{JD}: \jdnote, \jdwarning, … and the environments ajdnote, … for JD.
+            guard let prefix = group(), let env = group(), let tag = group() else { return true }
+            p.todoSetup.fixmeAuthors[prefix] = tag
+            p.todoSetup.fixmeEnvironments[env] = tag
         case "newtheorem":
             // \newtheorem{env}{Name}, \newtheorem{env}[shared]{Name}, \newtheorem{env}{Name}[within]
             guard let env = group() else { return true }
@@ -451,6 +493,7 @@ private struct File {
         let base = env.hasSuffix("*") ? String(env.dropLast()) : env
         if TeXOutline.verbatim.contains(base) { return skip(to: "\\end{\(env)}") }
         if env == "document" { p.inBody = true }
+        if let note = TodoCommand(environment: env, setup: p.todoSetup) { return todoEnvironment(note, env, at: start, into: &p) }
         var made: [Int] = []
         guard p.inBody else { return stack.append((env, made, i)) }
         let nest = nesting(p)
@@ -497,6 +540,59 @@ private struct File {
         for _ in 0..<groups { _ = group() }
     }
 
+    // MARK: To-dos
+
+    /// Past a comment, which may be a `% TODO:` or `% FIXME:` to-do.
+    private mutating func comment(into p: inout Parser) {
+        let start = i
+        skipLine()
+        var k = start
+        while k < i, [TeXChar.percent, TeXChar.space, TeXChar.tab].contains(text[k]) { k += 1 }
+        guard let marker = TodoCommand.marker(string(k, i)) else { return }
+        var end = i
+        while end > k, [TeXChar.space, TeXChar.tab, 13].contains(text[end - 1]) { end -= 1 }
+        let words = NSRange(location: min(k + marker.words, end), length: max(0, end - k - marker.words))
+        let said = string(words.location, NSMaxRange(words))
+        p.add(Todo(package: .comment, command: "", level: marker.level, text: said.isEmpty ? "To do" : said, author: nil,
+                   file: path, line: lines.line(at: start), range: NSRange(location: start, length: end - start), words: words,
+                   kept: nil, options: nil, optionsAt: start, hiddenByOption: false))
+    }
+
+    /// A to-do command whose name has been read: its options and arguments.
+    private mutating func todo(_ note: TodoCommand, name: String, starred: Bool, at start: Int, into p: inout Parser) {
+        let optionsAt = i
+        let options = optional().map { _ in lastInner }
+        let keys = options.map { TodoCommand.keys(string($0.location, NSMaxRange($0))) } ?? []
+        var args: [NSRange] = []
+        for _ in 0..<note.arguments {
+            guard group() != nil else { return }
+            args.append(lastInner)
+        }
+        let hidden = note.package == .todonotes ? keys.contains("disable") : note.package == .fixme && keys.contains("final")
+        p.add(Todo(package: note.package, command: name + (starred ? "*" : ""), level: note.level,
+                   text: note.text(args.map { string($0.location, NSMaxRange($0)) }, keys: keys), author: note.author(keys),
+                   file: path, line: lines.line(at: start), range: NSRange(location: start, length: i - start),
+                   words: args[note.words], kept: note.kept.map { args[$0] }, options: options, optionsAt: optionsAt,
+                   hiddenByOption: hidden))
+    }
+
+    /// A fixme environment: the note runs to its `\end`, which the scan reaches as any environment's.
+    private mutating func todoEnvironment(_ note: TodoCommand, _ env: String, at start: Int, into p: inout Parser) {
+        let optionsAt = i
+        let options = optional().map { _ in lastInner }
+        let keys = options.map { TodoCommand.keys(string($0.location, NSMaxRange($0))) } ?? []
+        guard group() != nil else { return stack.append((env, [], i)) }
+        let summary = lastInner
+        let marker = Array("\\end{\(env)}".utf16)
+        var k = i
+        while k + marker.count <= text.count, !(text[k] == marker[0] && text[k..<k + marker.count].elementsEqual(marker)) { k += 1 }
+        p.add(Todo(package: .fixme, command: env, level: note.level,
+                   text: note.text([string(summary.location, NSMaxRange(summary))], keys: keys), author: note.author(keys),
+                   file: path, line: lines.line(at: start), range: NSRange(location: start, length: min(k + marker.count, text.count) - start),
+                   words: summary, kept: nil, options: options, optionsAt: optionsAt, hiddenByOption: keys.contains("final")))
+        stack.append((env, [], i))
+    }
+
     private func isEquation(_ env: String) -> Bool {
         TeXOutline.equations.contains(env.hasSuffix("*") ? String(env.dropLast()) : env)
     }
@@ -533,6 +629,9 @@ private struct File {
     private mutating func group() -> String? { peek() == TeXChar.openBrace ? enclosed(TeXChar.openBrace, TeXChar.closeBrace) : nil }
     private mutating func optional() -> String? { peek() == TeXChar.openBracket ? enclosed(TeXChar.openBracket, TeXChar.closeBracket) : nil }
 
+    /// Where the text of the last group or `[…]` read was (inside its delimiters).
+    private var lastInner = NSRange(location: 0, length: 0)
+
     /// The text between `open` at `i` and its partner; braces inside nest, escapes are skipped.
     private mutating func enclosed(_ open: UInt16, _ close: UInt16) -> String? {
         let start = i + 1
@@ -544,7 +643,7 @@ private struct File {
             if open != TeXChar.openBrace { if c == TeXChar.openBrace { braces += 1 } else if c == TeXChar.closeBrace { braces -= 1 } }
             if braces == 0 {
                 if c == open { level += 1 } else if c == close { level -= 1 }
-                if level == 0 { i = k + 1; return string(start, k) }
+                if level == 0 { i = k + 1; lastInner = NSRange(location: start, length: k - start); return string(start, k) }
             }
             k += 1
         }

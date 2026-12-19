@@ -308,6 +308,7 @@ final class LeafTextView: NSTextView {
         kept = nil
         suggestion.clear()
         if !issueMarks.isEmpty { issueMarks = issueMarks.compactMap { $0.moved(by: edited, delta: delta) } }
+        if !todoMarks.isEmpty { todoMarks = todoMarks.compactMap { $0.moved(by: edited, delta: delta) } }
         lineIndex.edit(edited, delta: delta, in: nsString)
         parsed = parsed.moved(by: edited, delta: delta)
         blocks = nil
@@ -465,19 +466,35 @@ final class LeafTextView: NSTextView {
         return row(of: char).minY + lm.location(forGlyphAt: lm.glyphIndexForCharacter(at: char)).y
     }
 
-    /// The area `chars` takes on each row it covers, with that row's baseline, in this view.
-    /// Asking for rows lays out the text down to them: drawing asks only for the part of a range
-    /// on the rows it draws (`NSRange.clipped(to: shownCharacters(in:))`), so that a redraw costs
-    /// what is shown, never what the file holds.
+    /// The area `chars` takes on each row it covers, with that row's baseline, in this view: as
+    /// tall as the row and as wide as the glyphs of `chars` on it, less spaces at the row's end
+    /// (never on to the edge, as a selection's rect runs). Asking for rows lays out the text down to them:
+    /// drawing asks only for the part of a range on the rows it draws
+    /// (`NSRange.clipped(to: shownCharacters(in:))`), so that a redraw costs what is shown, never
+    /// what the file holds.
     func rowRects(_ chars: NSRange) -> [(rect: NSRect, baseline: CGFloat)] {
         guard let lm = layoutManager, let tc = textContainer else { return [] }
         let o = textContainerOrigin
         var out: [(rect: NSRect, baseline: CGFloat)] = []
         let glyphs = lm.glyphRange(forCharacterRange: chars, actualCharacterRange: nil)
-        lm.enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
-                                   in: tc) { r, _ in
-            let g = lm.glyphIndex(for: NSPoint(x: r.minX + 1, y: r.midY), in: tc)
-            out.append((r.offsetBy(dx: o.x, dy: o.y), self.baseline(of: lm.characterIndexForGlyph(at: g))))
+        guard glyphs.length > 0 else {         // a caret: where it stands on its row
+            guard lm.numberOfGlyphs > 0 else { return [] }
+            let row = self.row(of: chars.location)
+            let x = lm.location(forGlyphAt: min(glyphs.location, lm.numberOfGlyphs - 1)).x + row.minX
+            return [(NSRect(x: x, y: row.minY, width: 0, height: row.height), baseline(of: chars.location))]
+        }
+        let text = nsString
+        lm.enumerateLineFragments(forGlyphRange: glyphs) { row, used, _, rowGlyphs, _ in
+            var part = NSIntersectionRange(rowGlyphs, glyphs)
+            // Not the spaces where the row wraps or ends, unless they are all it holds.
+            while part.length > 1, TeXChar.isBlank(text.character(at: lm.characterIndexForGlyph(at: NSMaxRange(part) - 1))) {
+                part.length -= 1
+            }
+            guard part.length > 0 else { return }
+            let ink = lm.boundingRect(forGlyphRange: part, in: tc)
+            let minX = max(ink.minX, used.minX), maxX = max(minX, min(ink.maxX, used.maxX))
+            out.append((NSRect(x: minX + o.x, y: row.minY + o.y, width: maxX - minX, height: row.height),
+                        self.baseline(of: lm.characterIndexForGlyph(at: part.location))))
         }
         return out
     }
@@ -497,7 +514,7 @@ final class LeafTextView: NSTextView {
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
         drawMatch(in: rect)
-        drawIssueUnderlines(in: rect)
+        drawMarkUnderlines(in: rect)
         for f in folds.ranges {
             guard let r = placeholder(for: f), r.intersects(rect) else { continue }
             foldColor.withAlphaComponent(0.16).setFill()
@@ -544,13 +561,13 @@ final class LeafTextView: NSTextView {
             }
         }
         drawChevrons(in: rect, target: target)
-        if lineNumberColor == nil { drawIssueDots(in: rect) }
+        if lineNumberColor == nil { drawMarkDots(in: rect) }
         guard let color = lineNumberColor, let font, let lm = layoutManager,
               let chars = shownCharacters(in: rect) else { return }
         let starts = lines().starts, n = nsString.length
         let nf = numberFont(font)
         let attrs: [NSAttributedString.Key: Any] = [.font: nf, .foregroundColor: color]
-        let flagged = issueLines(in: chars)
+        let flagged = markedLines(in: chars)
         var baseline = font.ascender
         // From the first line that starts at or before the drawn text.
         for i in (lines().line(at: chars.location) - 1)..<starts.count {
@@ -569,7 +586,7 @@ final class LeafTextView: NSTextView {
             let label = String(i + 1) as NSString
             let size = label.size(withAttributes: attrs)
             var a = attrs
-            if let severity = flagged[s]?.issue.severity, severity != .layout { a[.foregroundColor] = severity.color }   // see `issueLines`
+            if let mark = flagged[s], mark.tintsNumber { a[.foregroundColor] = mark.color }   // see `markedLines`
             label.draw(at: NSPoint(x: textLeft - font.pointSize - barsWidth - size.width, y: frag.minY + baseline - nf.ascender),
                        withAttributes: a)
         }
@@ -582,8 +599,12 @@ final class LeafTextView: NSTextView {
     var issueMarks: [IssueMark] = [] {
         didSet { if issueMarks != oldValue { needsDisplay = true; marginView.needsDisplay = true } }
     }
-    /// A click on an issue's underline or its dot in the margin.
-    var onIssueClick: ((IssueMark) -> Void)?
+    /// The to-dos in this file, at their places (see `TodoMark`).
+    var todoMarks: [TodoMark] = [] {
+        didSet { if todoMarks != oldValue { needsDisplay = true; marginView.needsDisplay = true } }
+    }
+    /// A click on a mark's underline or its dot in the margin.
+    var onMarkClick: ((EditorMark) -> Void)?
 
     // MARK: Matching delimiters
 
@@ -814,6 +835,34 @@ final class LeafTextView: NSTextView {
         onPromote()
     }
 
+    /// How the document loads the to-do packages: what Insert To-Do writes.
+    var todoSetup = TodoSetup()
+
+    /// Edit ▸ Insert To-Do: a note after the caret (or the selection) with the caret in it: its
+    /// package's note when the document loads one, else a `% TODO:` comment at the line's end.
+    @objc func insertTodo(_ sender: Any?) {
+        let at = NSMaxRange(selectedRange())
+        let command = todoSetup.loads(.todonotes) || todoSetup.loads(.easyTodo) ? "todo"
+            : todoSetup.loads(.fixme) ? "fxnote" : nil
+        if let command { return insert("\\\(command){}", at: at, caret: command.utf16.count + 2, name: "Insert To-Do") }
+        let line = nsString.lineRange(for: NSRange(location: at, length: 0))
+        let content = nsString.substring(with: line).trimmingCharacters(in: .newlines)
+        let end = line.location + (content as NSString).length
+        let comment = content.trimmingCharacters(in: .whitespaces).isEmpty ? "% TODO: " : " % TODO: "
+        insert(comment, at: end, caret: comment.utf16.count, name: "Insert To-Do")
+    }
+
+    /// Edit ▸ Insert Missing Figure: todonotes' placeholder, with the caret in its text.
+    @objc func insertMissingFigure(_ sender: Any?) {
+        guard todoSetup.loads(.todonotes) else { return NSSound.beep() }
+        insert("\\missingfigure{}", at: NSMaxRange(selectedRange()), caret: 15, name: "Insert Missing Figure")
+    }
+
+    private func insert(_ s: String, at: Int, caret: Int, name: String) {
+        guard replace(NSRange(location: at, length: 0), with: s, actionName: name) else { return }
+        setSelectedRange(NSRange(location: at + caret, length: 0))
+    }
+
     /// The standard menu, with Promote to Macro first when there is a selection in a LaTeX source.
     override func menu(for event: NSEvent) -> NSMenu? {
         let menu = super.menu(for: event)
@@ -949,11 +998,11 @@ final class LeafTextView: NSTextView {
             ?? (p.x < textContainerOrigin.x ? foldTarget(at: p) : nil) {
             return toggleFold(f)
         }
-        if let mark = issueMark(inMarginAt: p) { return onIssueClick?(mark) ?? () }
+        if let mark = mark(inMarginAt: p) { return onMarkClick?(mark) ?? () }
         guard event.modifierFlags.contains(.command), let onCommandClick else {
             super.mouseDown(with: event)
-            // A plain click (not a drag) on an issue's underline opens its card.
-            if event.clickCount == 1, selectedRange().length == 0, let mark = issueMark(inTextAt: p) { onIssueClick?(mark) }
+            // A plain click (not a drag) on a mark's underline opens its card.
+            if event.clickCount == 1, selectedRange().length == 0, let mark = mark(inTextAt: p) { onMarkClick?(mark) }
             return
         }
         let idx = min(characterIndexForInsertion(at: p), nsString.length)
@@ -989,6 +1038,15 @@ struct EditorView: NSViewRepresentable {
     @Binding var shownIssue: CompileIssue?
     /// The card for an issue, given its line in the editor and a way to close it.
     var issueCard: (CompileIssue, IssueLine?, @escaping () -> Void) -> AnyView
+    /// This file's to-dos, marked in the text, and how the document loads their packages.
+    var todos: [Todo] = []
+    var todoSetup = TodoSetup()
+    /// A to-do to go to and open the card of; reset to nil once handled.
+    @Binding var shownTodo: Todo.ID?
+    /// The card for a to-do, given a way to close it.
+    var todoCard: (Todo, @escaping () -> Void) -> AnyView
+    /// Edits to make in this file, as one change you can undo; reset to nil once made.
+    @Binding var edits: TodoEdits?
     /// The names completion offers.
     var names: NameIndex?
     /// The project and its main file, for Promote to Macro.
@@ -1110,15 +1168,34 @@ struct EditorView: NSViewRepresentable {
             c.issues = issues
             tv.issueMarks = IssueMark.marks(for: issues, in: tv.nsString)
         }
-        tv.onIssueClick = { [weak tv, weak c] mark in if let tv { c?.show(mark, in: tv) } }
+        if newText || todos != c.todos || todoSetup != c.todoSetup {
+            c.todos = todos
+            c.todoSetup = todoSetup
+            // Read from the text as it was a moment ago: only those still in place (each starts
+            // with its `\` or `%`); the rest follow once the outline reads the text again.
+            let text = tv.nsString
+            tv.todoMarks = todos.filter { t in
+                NSMaxRange(t.range) <= text.length && [TeXChar.backslash, TeXChar.percent].contains(text.character(at: t.range.location))
+            }.map { TodoMark($0, inPDF: $0.isInPDF(todoSetup)) }
+        }
+        tv.todoSetup = todoSetup
+        tv.onMarkClick = { [weak tv, weak c] mark in if let tv { c?.show(mark, in: tv) } }
         tv.onPromote = Promote.isSource(document?.path ?? "") ? { [weak tv, weak c] in if let tv { c?.promote(in: tv) } } : nil
+        if let batch = edits, let root, batch.file == document?.path(inside: root) {
+            c.make(batch, in: tv)
+            DispatchQueue.main.async { edits = nil }
+        }
         if let issue = shownIssue {
             if let mark = tv.issueMarks.first(where: { $0.issue.id == issue.id }) {
-                c.go(to: mark, in: tv)
+                c.go(to: .issue(mark), in: tv)
             } else {
                 c.select(line: issue.line, in: tv)
             }
             DispatchQueue.main.async { shownIssue = nil }
+        }
+        if let id = shownTodo {
+            if let mark = tv.todoMarks.first(where: { $0.todo.id == id }) { c.go(to: .todo(mark), in: tv) }
+            DispatchQueue.main.async { shownTodo = nil }
         }
     }
 
@@ -1131,6 +1208,8 @@ struct EditorView: NSViewRepresentable {
         var document: URL?
         /// The issues the marks were made from, and the open card.
         var issues: [CompileIssue] = []
+        var todos: [Todo] = []
+        var todoSetup = TodoSetup()
         private var card: NSPopover?
         /// Characters edited since the last highlight, in current coordinates.
         private var pending: NSRange?
@@ -1207,27 +1286,53 @@ struct EditorView: NSViewRepresentable {
             highlighter.highlight(storage)
         }
 
-        /// Put the caret at an issue, show exactly where it is, and open its card.
-        func go(to mark: IssueMark, in tv: LeafTextView) {
+        /// Put the caret at a mark, show exactly where it is, and open its card.
+        func go(to mark: EditorMark, in tv: LeafTextView) {
+            let r = mark.underlined ?? mark.range
             tv.window?.makeFirstResponder(tv)
-            tv.setSelectedRange(NSRange(location: mark.range.location, length: 0))
-            tv.centre(mark.range)
-            if mark.range.length > 0 { tv.showFindIndicator(for: mark.range) }
+            tv.setSelectedRange(NSRange(location: r.location, length: 0))
+            tv.centre(r)
+            if r.length > 0 { tv.showFindIndicator(for: r) }
             show(mark, in: tv)
         }
 
-        /// The issue's card, pointing at its first row of text.
-        func show(_ mark: IssueMark, in tv: LeafTextView) {
+        /// The mark's card, pointing at its first row of text.
+        func show(_ mark: EditorMark, in tv: LeafTextView) {
             card?.close()
             let popover = NSPopover()
             popover.behavior = .transient
-            let host = NSHostingController(rootView: parent.issueCard(mark.issue, line(of: mark, in: tv)) { [weak popover] in
-                popover?.performClose(nil)
-            })
+            let close = { [weak popover] in popover?.performClose(nil) ?? () }
+            let content = switch mark {
+            case .issue(let m): parent.issueCard(m.issue, line(of: m, in: tv), close)
+            case .todo(let m): parent.todoCard(m.todo, close)
+            }
+            let host = NSHostingController(rootView: content)
             host.sizingOptions = .preferredContentSize
             popover.contentViewController = host
-            popover.show(relativeTo: tv.anchor(for: mark), of: tv, preferredEdge: .maxY)
+            popover.show(relativeTo: tv.anchor(for: mark.underlined ?? mark.range), of: tv, preferredEdge: .maxY)
             card = popover
+        }
+
+        /// The last batch made (see `make`).
+        private var made: UUID?
+
+        /// Make `batch`'s edits, last first, as one change to undo; none if the text has changed
+        /// under any of them.
+        func make(_ batch: TodoEdits, in tv: LeafTextView) {
+            // The edit updates the view again before the binding clears: make each batch once.
+            guard batch.id != made else { return }
+            made = batch.id
+            card?.close()
+            let text = tv.nsString
+            let list = batch.edits.sorted { $0.range.location > $1.range.location }
+            guard list.allSatisfy({ e in NSMaxRange(e.range) <= text.length && (e.old.map { text.substring(with: e.range) == $0 } ?? true) })
+            else { return NSSound.beep() }
+            tv.breakUndoCoalescing()
+            tv.undoManager?.beginUndoGrouping()
+            for e in list { _ = tv.replace(e.range, with: e.new, actionName: batch.name) }
+            tv.undoManager?.endUndoGrouping()
+            tv.undoManager?.setActionName(batch.name)
+            tv.breakUndoCoalescing()
         }
 
         /// The Promote to Macro card, under the selection.
