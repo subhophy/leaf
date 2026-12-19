@@ -6,20 +6,15 @@ import SwiftUI
 /// "Show scroll bars: Always" or a mouse is connected.
 final class OverlayScrollView: NSScrollView {
     private var tracking: NSTrackingArea?
-    private let observers = Observers()
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        scrollerStyle = .overlay
-        // macOS resets the style when the user plugs in a mouse or changes the setting.
-        observers.observe(NSScroller.preferredScrollerStyleDidChangeNotification) { [weak self] _ in
-            self?.scrollerStyle = .overlay
-        }
+        keepOverlayScrollers()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    /// Content under the title bar blurs and fades (the editor's text; not the sidebar's list).
+    /// Content under the title bar fades (the editor's text; not the sidebar's list).
     var softEdge = false
 
     // The text scrolls up under the title bar, but at rest the first line sits below it.

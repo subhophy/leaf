@@ -537,9 +537,9 @@ struct TitlebarStrip<Content: View>: View {
     }
 }
 
-/// Title bar controls on a pill of Liquid Glass, floating over the content under the bar: the
-/// clear variant, the most see-through, on every pill alike. The glass takes the tone of what lies under it: light, with dark ink, over pages; the theme's
-/// own over text, so a pill over a dark editor is dark glass, not a light patch.
+/// Title bar controls on a pill of frosted glass, floating over the content under the bar, every
+/// pill alike (`Glass`). The glass takes the tone of what lies under it: light, with dark ink, over pages;
+/// the theme's own over text, so a pill over a dark editor is dark glass, not a light patch.
 /// The same glass in an inactive window, as the system draws it there (no outline or backing
 /// of Leaf's own).
 struct TitlebarGlass: ViewModifier {
@@ -550,20 +550,18 @@ struct TitlebarGlass: ViewModifier {
         content
             .modifier(TitlebarInk.Fade())
             .modifier(Glass(shown: pill))
-            .modifier(Tone())
+            .modifier(TitlebarTone())
     }
 
+    /// Frosted glass of Leaf's own: a material (a blur of what lies under it, lightly tinted)
+    /// and the lit rim. macOS's Liquid Glass drew pills made after the window opened (on a view
+    /// switch) whiter and clearer than the ones made with it, whatever variant was asked for.
     private struct Glass: ViewModifier {
         var shown: Bool
         func body(content: Content) -> some View {
-            Group {
-                if #available(macOS 26.0, *) {
-                    content.glassEffect(shown ? .clear : .identity, in: Capsule())
-                } else {
-                    content.background(.ultraThinMaterial.opacity(shown ? 1 : 0), in: Capsule())
-                }
-            }
-            .overlay { if shown { Rim() } }
+            content
+                .background { if shown { Capsule().fill(.thinMaterial) } }
+                .overlay { if shown { Rim() } }
         }
     }
 
@@ -580,18 +578,20 @@ struct TitlebarGlass: ViewModifier {
                 .allowsHitTesting(false)
         }
     }
+}
 
-    /// Each pill takes the tone of what lies under most of it (`TitlebarPaper`): light over a
-    /// page, the theme's elsewhere. Its ink stays crisp: no glow, which read as blur.
-    private struct Tone: ViewModifier {
-        @State private var overPages = false
-        @Environment(\.colorScheme) private var scheme
+/// A pill takes the tone of what lies under most of it (`TitlebarPaper`): light over a page,
+/// the theme's elsewhere, its glass and all its ink alike (frosted glass hides what lies
+/// behind, so ink reads on the glass, not on what is under it). Crisp: no glow, which read
+/// as blur.
+struct TitlebarTone: ViewModifier {
+    @State private var overPages = false
+    @Environment(\.colorScheme) private var scheme
 
-        func body(content: Content) -> some View {
-            content
-                .environment(\.colorScheme, overPages ? .light : scheme)
-                .background(Probe(overPages: $overPages))
-        }
+    func body(content: Content) -> some View {
+        content
+            .environment(\.colorScheme, overPages ? .light : scheme)
+            .background(Probe(overPages: $overPages))
     }
 
     /// Asks `TitlebarPaper` about its own frame whenever pages or pills move.
@@ -626,7 +626,7 @@ struct TitlebarGlass: ViewModifier {
 
             func check() {
                 guard let w = window else { return }
-                let now = TitlebarPaper.overPages(convert(bounds, to: nil), in: w)
+                let now = TitlebarPaper.overPages(convert(bounds, to: nil), in: w, was: over)
                 guard now != over else { return }
                 over = now
                 report(now)
@@ -642,10 +642,17 @@ struct TitlebarGlass: ViewModifier {
     private static let views = NSHashTable<LeafPDFView>.weakObjects()
     static func add(_ view: LeafPDFView) { views.add(view) }
 
-    /// Whether most of `rect` (window coordinates) lies over a page.
-    static func overPages(_ rect: NSRect, in window: NSWindow) -> Bool {
-        coverage(of: rect, in: window) > 0.5
+    /// Whether `rect` (window coordinates) lies over a page: once two thirds of it does (a
+    /// page's edge, faded, still reads dark), until under 60% does. Between, it keeps what it
+    /// `was`, so a tone doesn't flip back and forth on an edge.
+    static func overPages(_ rect: NSRect, in window: NSWindow, was: Bool? = nil) -> Bool {
+        let paper = coverage(of: rect, in: window)
+        return was == true ? paper >= 0.6 : paper > 2.0 / 3
     }
+
+    /// The narrow gap between one page and the next counts as paper: passing under a control,
+    /// it would flip the ink for a moment.
+    private static let pageBreak: CGFloat = 24
 
     /// The share of `rect` (window coordinates) that lies over a page.
     private static func coverage(of rect: NSRect, in window: NSWindow) -> CGFloat {
@@ -653,9 +660,9 @@ struct TitlebarGlass: ViewModifier {
         let paper = views.allObjects
             .filter { $0.window === window && !$0.isHiddenOrHasHiddenAncestor }
             .flatMap(\.pagesInWindow)
-            .map { $0.intersection(rect) }.filter { !$0.isNull }
+            .map { $0.insetBy(dx: 0, dy: -pageBreak / 2).intersection(rect) }.filter { !$0.isNull }
             .reduce(0) { $0 + $1.width * $1.height }
-        return paper / (rect.width * rect.height)
+        return min(1, paper / (rect.width * rect.height))           // page breaks may overlap
     }
 }
 
@@ -754,12 +761,11 @@ struct TitlebarHover: ViewModifier {
     static let scale: CGFloat = 1.1
     /// Every title bar control's size, in whole points so that it lands on the pixel grid.
     static let size = CGSize(width: (32 * scale).rounded(), height: (30 * scale).rounded())
-    /// The size of every icon on the bar: one page of the view switcher's book (`BookGlyph`), a
-    /// little taller than the traffic lights. Other icons are drawn with the same optical area
-    /// (`SymbolInk`), so a wide one is a little lower, a tall one a little narrower, and a heavy
-    /// one a little smaller.
+    /// The size of every icon on the bar, a little taller than the traffic lights. Icons are
+    /// drawn with the same optical area (`SymbolInk`), so a wide one is a little lower, a tall
+    /// one a little narrower, and a heavy one a little smaller.
     static let glyph = CGSize(width: 16.5, height: 14.5)
-    /// How much larger an outlined sheet (the view switcher's, the sidebar's) is drawn: a thin
+    /// How much larger an outlined sheet (the sidebar's, some views') is drawn: a thin
     /// outline reads smaller than a line drawing of the same size.
     static let outlineScale: CGFloat = 1.12
     /// The bar's labels (the page).

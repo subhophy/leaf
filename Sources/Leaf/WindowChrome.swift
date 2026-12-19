@@ -189,6 +189,14 @@ struct TitlebarBacking: NSViewRepresentable {
 
 
 extension NSScrollView {
+    /// Thin overlay scrollers, over the content, even where System Settings says "Show scroll
+    /// bars: Always" or a mouse is connected: a legacy scroller's track is an opaque strip that
+    /// keeps the content off the window's edge.
+    func keepOverlayScrollers() {
+        scrollerStyle = .overlay
+        OverlayScrollers.add(self)
+    }
+
     /// Make room for the window's title bar: content still scrolls up under the bar, but at rest
     /// the top of the document sits just below it instead of snapping back under it. The top
     /// inset is exactly the part of `area` (the view this scroll view fills) that the bar covers,
@@ -196,21 +204,23 @@ extension NSScrollView {
     /// A view resting at the top stays at the top. (AppKit's automatic insets don't apply here:
     /// the panes run under a see-through title bar.) Without a title bar of its own (`titled`
     /// false), the content rests at the area's top edge. With a `softEdge`, content under the
-    /// bar blurs (`blurUnderTitlebar`) and fades softly into what lies behind it, under the
-    /// bar's controls on their glass pills (`TitlebarGlass`): text into the pane's background
-    /// (`fadeUnderTitlebar`); print on `paper` into the paper itself (`SoftEdgeBlur.paper`),
-    /// since seen through, a page turned grey over a dark pane.
+    /// bar fades softly, a haze with every shape kept (no blur), into what lies behind it, under
+    /// the bar's controls on their glass pills (`TitlebarGlass`): text into the pane's
+    /// background (`fadeUnderTitlebar`); print on `paper` into the paper itself (`PaperHaze`),
+    /// since seen through, a page turned grey over a dark pane. Pages need no room made for the
+    /// bar: a page's own top margin lies under it, so on `paper` the content rests at the
+    /// window's top edge, the controls floating over the margin.
     func fitUnderTitlebar(_ area: NSView, titled: Bool = true, softEdge: Bool = true, paper: NSColor? = nil) {
         guard let w = area.window else { return }
         let covered = titled ? max(0, area.convert(area.bounds, to: nil).maxY - w.contentLayoutRect.maxY) : 0
-        blurUnderTitlebar(softEdge ? covered : 0)
-        softEdgeBlur?.paper = paper
+        hazeUnderTitlebar(softEdge ? covered : 0, paper: paper)
         fadeUnderTitlebar(softEdge && paper == nil ? covered : 0)
-        guard automaticallyAdjustsContentInsets || abs(contentInsets.top - covered) > 0.5 else { return }
+        let room = paper == nil ? covered : 0
+        guard automaticallyAdjustsContentInsets || abs(contentInsets.top - room) > 0.5 else { return }
         let wasAtTop = isAtTop
         automaticallyAdjustsContentInsets = false
         var insets = contentInsets
-        insets.top = covered
+        insets.top = room
         contentInsets = insets
         if wasAtTop { scrollToTop() }
     }
@@ -219,7 +229,7 @@ extension NSScrollView {
     /// under the title bar (`bar` high) fades towards the window's top edge, to the pane's
     /// own background, whatever it is (opaque or see-through), so no band is drawn over it and
     /// no edge shows. The fade eases in and out (smoothstep) over the bar, down to `fadeFloor`
-    /// at the top, so the blurred content stays in view.
+    /// at the top, so the content stays in view.
     /// It masks the scroll view's own layer, whose bounds stay put as the content scrolls.
     func fadeUnderTitlebar(_ bar: CGFloat) {
         wantsLayer = true
@@ -240,14 +250,14 @@ extension NSScrollView {
         CATransaction.commit()
     }
 
-    /// The soft edge's blur (`SoftEdgeBlur`), over the content under the bar (so content at
-    /// rest below it is never touched), under the scrollers and under the scroll view's fade
-    /// (it is inside the scroll view).
-    private func blurUnderTitlebar(_ bar: CGFloat) {
-        let blur = softEdgeBlur
-        guard bar > 0 else { blur?.removeFromSuperview(); return }
-        let view = blur ?? SoftEdgeBlur()
-        if blur == nil {
+    /// The haze over pages (`PaperHaze`), over the content under the bar (so content at rest
+    /// below it is never touched) and under the scrollers.
+    private func hazeUnderTitlebar(_ bar: CGFloat, paper: NSColor?) {
+        let haze = paperHaze
+        guard bar > 0, let paper else { haze?.removeFromSuperview(); return }
+        let view = haze ?? PaperHaze()
+        view.paper = paper
+        if haze == nil {
             if let scroller = verticalScroller, scroller.superview === self {
                 addSubview(view, positioned: .below, relativeTo: scroller)
             } else {
@@ -258,11 +268,11 @@ extension NSScrollView {
         view.frame = NSRect(x: 0, y: isFlipped ? 0 : bounds.height - h, width: bounds.width, height: h)
     }
 
-    /// The soft edge's blur, while content runs under a title bar.
-    var softEdgeBlur: SoftEdgeBlur? { subviews.lazy.compactMap { $0 as? SoftEdgeBlur }.first }
+    /// The haze over pages, while they run under a title bar.
+    var paperHaze: PaperHaze? { subviews.lazy.compactMap { $0 as? PaperHaze }.first }
 
     /// How much of the content still shows at the window's top edge: faded well back, as under
-    /// iOS's bars, so the pills read on it with only a light blur.
+    /// iOS's bars, so the pills read on it with no blur.
     static let fadeFloor = 0.45
 
     /// Resting at the top, to within a point on screen (the clip view's units are the document's,
@@ -425,28 +435,19 @@ extension View {
     }
 }
 
-/// The soft scroll edge's blur (`NSScrollView.fadeUnderTitlebar`), as Apple's own bars draw
-/// it: what scrolls under it blurs more and more towards the window's top edge, with no edge
-/// where it starts. It lies inside the scroll view, over the content and under the scroll
-/// view's fade, so the content is blurred first and then faded: a page never bleeds up into
-/// the bar. AppKit has no public variable blur, so this is Core Animation's backdrop layer with
-/// its `variableBlur` filter (private); where they are missing it draws nothing and the fade
-/// alone remains.
-final class SoftEdgeBlur: NSView {
-    /// The blur's radius at the window's top edge, in points.
-    static let radius: CGFloat = 3.5
-
-    /// The colour print under the bar fades into (`NSScrollView.fadeFloor`), within each region;
-    /// nil leaves the fade to the scroll view.
-    var paper: NSColor? { didSet { if paper != oldValue { place() } } }
-
-    /// One blur for each region (one over everything without `limit`).
-    private var backdrops: [CALayer] = []
-    private var regions: [NSRect]?
+/// Print on paper under the title bar fades into the paper (`NSScrollView.fadeFloor`): over each
+/// region (`limit`, the pages) the paper's colour, strongest at the window's top and easing out
+/// (smoothstep) to nothing at the bar's end. A haze: every shape under it keeps its outline, as
+/// under iOS's bars. Cut at each region's edges, so the gap beside a page is untouched.
+final class PaperHaze: NSView {
+    var paper: NSColor = .white { didSet { if paper != oldValue { place() } } }
+    private var washes: [CAGradientLayer] = []
+    private var regions: [NSRect] = []
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
+        layer?.masksToBounds = true
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -458,112 +459,79 @@ final class SoftEdgeBlur: NSView {
         place()
     }
 
-    /// Blur only inside `regions` (in this view's coordinates): each blurs within itself, its
-    /// sides stay sharp, and the gap beside it is untouched. Nil blurs everything.
-    func limit(to regions: [NSRect]?) {
+    /// Haze only over `regions` (in this view's coordinates).
+    func limit(to regions: [NSRect]) {
         self.regions = regions
         place()
     }
 
-    /// Each region's blur is as wide as what shows of it: a backdrop takes in only what lies
-    /// within its own frame, so nothing beside the region is drawn in, nor a scroller's track
-    /// that covers its end. It stays as high as the bar, which its strength runs over; a region's
-    /// top or bottom edge on its way through the bar fades it out instead (`fade`).
+    /// One wash per region, cut to it and to what the scroll view shows of it.
     private func place() {
         guard let layer else { return }
         let shown = (superview as? NSScrollView).map { convert($0.contentView.frame, from: $0) } ?? bounds
-        let areas = (regions ?? [bounds]).compactMap { r -> (frame: NSRect, region: NSRect)? in
-            let x = max(r.minX, shown.minX, bounds.minX), end = min(r.maxX, shown.maxX, bounds.maxX)
-            guard x < end, r.intersects(bounds) else { return nil }
-            // Whole pixels inside the region: one it only part covers has the gap in it too.
-            let frame = backingAlignedRect(NSRect(x: x, y: bounds.minY, width: end - x, height: bounds.height),
-                                           options: [.alignMinXInward, .alignMaxXInward, .alignMinYNearest, .alignMaxYNearest])
-            return (frame, r)
-        }
+        let frames = regions.map { backingAlignedRect($0.intersection(shown).intersection(bounds), options: .alignAllEdgesNearest) }
+            .filter { !$0.isEmpty }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        while backdrops.count > areas.count { backdrops.removeLast().removeFromSuperlayer() }
-        while backdrops.count < areas.count, let new = Self.makeBackdrop() {
+        while washes.count > frames.count { washes.removeLast().removeFromSuperlayer() }
+        while washes.count < frames.count {
+            let new = CAGradientLayer()
             layer.addSublayer(new)
-            backdrops.append(new)
+            washes.append(new)
         }
-        for (backdrop, area) in zip(backdrops, areas) {
-            backdrop.frame = area.frame
-            // Only a region's own edges fade it; the view's are the window's top and the bar's end.
-            if regions == nil { backdrop.mask = nil } else {
-                fade(backdrop, from: area.region.minY - area.frame.minY, to: area.region.maxY - area.frame.minY)
-            }
-            wash(backdrop)
+        let ts = (0...16).map { CGFloat($0) / 16 }, cover = 1 - NSScrollView.fadeFloor
+        let colors = ts.map { t -> CGColor in
+            let s = 1 - t                                              // 1 at the top
+            return paper.withAlphaComponent(paper.alphaComponent * cover * s * s * (3 - 2 * s)).cgColor
+        }
+        for (wash, frame) in zip(washes, frames) {
+            wash.frame = frame
+            // The strength runs over the whole bar, not the region: map the bar's top and
+            // bottom into the wash's unit space.
+            func unit(_ y: CGFloat) -> CGFloat { (y - frame.minY) / frame.height }
+            wash.startPoint = CGPoint(x: 0.5, y: unit(isFlipped ? bounds.minY : bounds.maxY))
+            wash.endPoint = CGPoint(x: 0.5, y: unit(isFlipped ? bounds.maxY : bounds.minY))
+            wash.locations = ts.map { NSNumber(value: Double($0)) }
+            wash.colors = colors
         }
         CATransaction.commit()
     }
+}
 
-    /// Shows `backdrop` between two heights in it, easing out to nothing at each over the blur's
-    /// reach, so that what lies past them is not drawn in and no line shows. None is needed while
-    /// both lie out of its reach.
-    private func fade(_ backdrop: CALayer, from bottom: CGFloat, to top: CGFloat) {
-        let height = backdrop.bounds.height, reach = 3 * Self.radius
-        guard bottom > -reach || top < height + reach else { backdrop.mask = nil; return }
-        let mask = backdrop.mask as? CAGradientLayer ?? CAGradientLayer()
-        mask.frame = CGRect(x: 0, y: bottom, width: backdrop.bounds.width, height: top - bottom)
-        mask.startPoint = CGPoint(x: 0.5, y: 0)
-        mask.endPoint = CGPoint(x: 0.5, y: 1)
-        let ramp = min(reach / (top - bottom), 0.5), ts = (0...8).map { CGFloat($0) / 8 }
-        let ease = ts.map { $0 * $0 * (3 - 2 * $0) }
-        mask.locations = (ts.map { $0 * ramp } + ts.reversed().map { 1 - $0 * ramp }).map { NSNumber(value: $0) }
-        mask.colors = (ease + ease.reversed()).map { CGColor(gray: 0, alpha: $0) }
-        if backdrop.mask !== mask { backdrop.mask = mask }
+/// The scroll views that keep overlay scrollers (`NSScrollView.keepOverlayScrollers`): macOS
+/// sets every scroll view back to the system's style when the user plugs in a mouse or changes
+/// the setting.
+@MainActor private enum OverlayScrollers {
+    static func add(_ view: NSScrollView) {
+        _ = watching
+        views.add(view)
     }
 
-    /// Over the blurred print, `paper` as the fade's strength runs: the floor's share of it at
-    /// the top, none at the bar's end (smoothstep). It ends with the region, under its mask.
-    private func wash(_ backdrop: CALayer) {
-        let old = backdrop.sublayers?.first as? CAGradientLayer
-        guard let paper = paper?.cgColor else { old?.removeFromSuperlayer(); return }
-        let layer = old ?? CAGradientLayer()
-        if old == nil { backdrop.addSublayer(layer) }
-        layer.frame = backdrop.bounds
-        layer.startPoint = CGPoint(x: 0.5, y: isFlipped ? 0 : 1)                 // the top
-        layer.endPoint = CGPoint(x: 0.5, y: isFlipped ? 1 : 0)
-        let ts = (0...16).map { CGFloat($0) / 16 }, cover = 1 - NSScrollView.fadeFloor
-        layer.locations = ts.map { NSNumber(value: Double($0)) }
-        layer.colors = ts.map { t in
-            let s = 1 - t
-            return paper.copy(alpha: paper.alpha * cover * s * s * (3 - 2 * s)) ?? paper
-        }
+    private static let views = NSHashTable<NSScrollView>.weakObjects()
+    private static let watching = NotificationCenter.default.addObserver(
+        forName: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil, queue: .main) { _ in
+        MainActor.assumeIsolated { views.allObjects.forEach { $0.scrollerStyle = .overlay } }
+    }
+}
+
+/// The window's top and bottom edges read as one straight line over anything. Around a window
+/// macOS draws a thin dark outline and, inside it, a faint light rim: beside a dark pane both
+/// blend in, beside white paper they stand out, so where a page met a dark pane the edge seemed
+/// to step. A 1 pt band of the panes' own surface (`PaneBackground`) along both edges, over
+/// pages and panes alike, gives the edge one look from side to side.
+struct WindowEdge: ViewModifier {
+    var look: Look
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: .top) { band }
+            .overlay(alignment: .bottom) { band }
     }
 
-    /// A backdrop layer (it filters what lies under it in the window) with a variable blur.
-    private static func makeBackdrop() -> CALayer? {
-        guard let Backdrop = NSClassFromString("CABackdropLayer") as? CALayer.Type,
-              let Filter = NSClassFromString("CAFilter") as? NSObject.Type else { return nil }
-        let make = NSSelectorFromString("filterWithType:")
-        guard Filter.responds(to: make),
-              let filter = Filter.perform(make, with: "variableBlur")?.takeUnretainedValue() as? NSObject,
-              let mask = strength() else { return nil }
-        filter.setValue(radius, forKey: "inputRadius")
-        filter.setValue(mask, forKey: "inputMaskImage")
-        filter.setValue(true, forKey: "inputNormalizeEdges")
-        let layer = Backdrop.init()
-        layer.filters = [filter]
-        return layer
-    }
-
-    /// The blur's strength from the top (row 0) to the bottom, in an image's alpha: whole at
-    /// the top, easing out to nothing (smoothstep). (Core Graphics makes no alpha-only image in
-    /// a grey colour space, so this is RGBA.)
-    private static func strength() -> CGImage? {
-        let h = 64
-        var px = [UInt8](repeating: 0, count: 4 * h)
-        for y in 0..<h {
-            let t = 1 - Double(y) / Double(h - 1)
-            let a = UInt8((255 * t * t * (3 - 2 * t)).rounded())
-            for c in 0..<4 { px[4 * y + c] = a }                 // premultiplied: grey = alpha
-        }
-        guard let provider = CGDataProvider(data: Data(px) as CFData) else { return nil }
-        return CGImage(width: 1, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 4,
-                       space: CGColorSpaceCreateDeviceRGB(),
-                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
-                       provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+    private var band: some View {
+        PaneBackground(look: look)
+            .frame(height: 1)
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
     }
 }

@@ -36,8 +36,31 @@ final class LeafPDFView: PDFView {
     /// The title bar can change height without this view resizing (a toolbar taken off or put back).
     private var layoutRect: NSKeyValueObservation?
 
+    /// Pages that leave a window, or are hidden or shown, leave or come under its title bar too.
+    /// Said at once, while the window is still there (it may be closing), with these pages
+    /// already counted out (`leaving`).
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if let old = window, old !== newWindow {
+            leaving = true
+            NotificationCenter.default.post(name: .titlebarPaperMoved, object: old)
+        }
+        super.viewWillMove(toWindow: newWindow)
+    }
+    private var leaving = false
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        pagesMoved()
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        pagesMoved()
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        leaving = false
         needsLayout = true                              // measure the title bar in the new window
         if let w = gestureWatcher { NSEvent.removeMonitor(w); gestureWatcher = nil }
         layoutRect = window?.observe(\.contentLayoutRect) { [weak self] _, _ in
@@ -91,15 +114,15 @@ final class LeafPDFView: PDFView {
 
     func fitUnderTitlebar() {
         scrollView?.fitUnderTitlebar(self, titled: underTitlebar, paper: .white)     // PDFKit's page colour
+        if scrollView?.scrollerStyle != .overlay { scrollView?.keepOverlayScrollers() }  // pages to the edge
         watchScrolling()
         pagesMoved()
     }
 
-    /// Each page in view, in window coordinates, cut sideways to the clip view (which ends where
-    /// scrollers that are always shown begin). Not cut at the top or bottom: the window's top is
-    /// no page edge, and the soft edge fades out at a page's edges (`SoftEdgeBlur.limit`).
+    /// Each page in view, in window coordinates, cut sideways to the clip view. Not cut at the
+    /// top or bottom: the window's top is no page edge (`PaperHaze`).
     var pagesInWindow: [NSRect] {
-        guard let clip = scrollView?.contentView else { return [] }
+        guard !leaving, let clip = scrollView?.contentView else { return [] }
         let shown = clip.convert(clip.bounds, to: nil)
         let across = shown.insetBy(dx: 0, dy: -1e6)
         return visiblePages.map { convert(convert($0.bounds(for: displayBox), from: $0), to: nil).intersection(across) }
@@ -109,13 +132,12 @@ final class LeafPDFView: PDFView {
     /// Called as pages move in view (a scroll, a zoom, a resize).
     var onPagesMoved: (() -> Void)?
 
-    /// Pages moved: the soft edge blurs within them only (`SoftEdgeBlur.limit`; blurred across
-    /// a page's edge, its white corner smeared into the gap beside it), the title bar's pills
+    /// Pages moved: the haze under the title bar lies over them only (`PaperHaze`), the pills
     /// take the tone of what now lies under them (`TitlebarPaper`), and the page in view is
     /// counted again.
     private func pagesMoved() {
         let pages = pagesInWindow
-        if let blur = scrollView?.softEdgeBlur { blur.limit(to: pages.map { blur.convert($0, from: nil) }) }
+        if let haze = scrollView?.paperHaze { haze.limit(to: pages.map { haze.convert($0, from: nil) }) }
         if let w = window { NotificationCenter.default.post(name: .titlebarPaperMoved, object: w) }
         onPagesMoved?()
     }
@@ -231,6 +253,15 @@ struct PDFPreview: NSViewRepresentable {
         v.autoScales = true
         v.displayMode = .singlePageContinuous
         v.displaysPageBreaks = true
+        // Fit to width, a page meets the pane's edges, with no strip of background beside it
+        // (a dark line in dark themes), and the first page meets the window's top; pages keep
+        // PDFKit's own gap between them, all of it below each page.
+        var margins = v.pageBreakMargins
+        margins.bottom += margins.top
+        margins.top = 0
+        margins.left = 0
+        margins.right = 0
+        v.pageBreakMargins = margins
         v.backgroundColor = .clear          // the window's pane background shows around the pages
         controls.view = v
         TitlebarPaper.add(v)

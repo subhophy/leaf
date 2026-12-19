@@ -114,6 +114,7 @@ struct ContentView: View {
             }
             .ignoresSafeArea(.container, edges: .top)
             .modifier(StatusNotice(store: store))
+            .modifier(WindowEdge(look: look))
             // The view switcher, centred over the panes it switches: it moves with the sidebar.
             .overlay(alignment: .top) {
                 if !focus {
@@ -235,8 +236,10 @@ private struct SidebarButton: View {
 }
 
 /// What a project window shows. Split is the default.
+/// In order from the editor alone to the PDF on its own, then apart: the title bar's slider
+/// (`LayoutSwitcher`), the View menu and their shortcuts all follow it.
 enum PaneLayout: String, CaseIterable, Identifiable {
-    case split, editor, pdf, windows
+    case editor, split, pdf, windows
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -252,6 +255,15 @@ enum PaneLayout: String, CaseIterable, Identifiable {
     /// Its place in the menu, from 1: its shortcut is ⌥⌘ and that number.
     var number: Int { Self.allCases.firstIndex(of: self)! + 1 }
     var shortcut: KeyboardShortcut { KeyboardShortcut(KeyEquivalent(Character(String(number))), modifiers: [.command, .option]) }
+    /// Its icon on the title bar's slider (`LayoutSwitcher`).
+    var symbol: String {
+        switch self {
+        case .editor: return "doc.plaintext"
+        case .split: return "rectangle.split.2x1"
+        case .pdf: return "doc.richtext"
+        case .windows: return "rectangle.on.rectangle"
+        }
+    }
 }
 
 /// The views to choose from, with their shortcuts: the same items in the View menu and in the
@@ -289,168 +301,65 @@ struct AppearanceItems: View {
     }
 }
 
-/// The switcher in the middle of the title bar: one book, the editor its left page and the PDF
-/// its right, with the pages the window shows filled (`TitlebarInk`'s colour). Each page is a
-/// toggle: a click shows or hides it, and the window shows the pages that are on (the last one
-/// on stays on). The spine between them, a solid bar, tears the book apart, Separate Windows
-/// (the PDF in a window of its own), and joins it again, Editor and PDF; torn, the editor's page
-/// stays on, as its window holds the title bar. Each part takes the clicks over what it draws
-/// (`BookGlyph.Metrics.zones`). Short of room, the book leaves the bar (`TitlebarFit`); the
-/// View menu has every view.
+/// The switcher in the middle of the title bar: a slider of the four views (Editor Only,
+/// Editor and PDF, PDF Only, Separate Windows), the window's view lit by a thumb that slides to
+/// the one chosen. The view is told by where the thumb is, never by a colour. Short of room,
+/// the slider leaves the bar (`TitlebarFit`); the View menu has every view.
 struct LayoutSwitcher: View {
     @ObservedObject var look: LookPrefs
-    @Environment(\.displayScale) private var scale
-
-    private var torn: Bool { look.layout == .windows }
-    private var editor: Bool { look.layout.showsEditor }
-    private var pdf: Bool { look.layout != .editor }
 
     var body: some View {
-        let zones = BookGlyph.Metrics(scale: scale).zones
         TitlebarFit(steps: 1) { step in
             if step == 0 {
                 HStack(spacing: 0) {
-                    zone(page(.editor), width: zones.page, help: page(.editor).map { help(.editor, $0) } ?? "Editor")
-                    zone(torn ? .split : .windows, width: zones.spine,
-                         help: torn ? "Join: \(PaneLayout.split.label) (⌥⌘\(PaneLayout.split.number))"
-                                    : "Tear Apart: \(PaneLayout.windows.label) (⌥⌘\(PaneLayout.windows.number))")
-                    zone(page(.pdf), width: zones.page, help: page(.pdf).map { help(.pdf, $0) } ?? "PDF")
+                    ForEach(PaneLayout.allCases) { segment($0) }
                 }
-                .overlay { BookGlyph(left: editor, right: pdf, torn: torn).allowsHitTesting(false) }
-                .modifier(TitlebarHover())
+                // One thumb, always under the icons, moved (not swapped) to the view chosen.
+                .background(alignment: .leading) {
+                    Thumb()
+                        .padding(Self.thumbInset)
+                        .frame(width: TitlebarHover.size.width, height: TitlebarHover.size.height)
+                        .padding(.leading, CGFloat(look.layout.number - 1) * TitlebarHover.size.width)
+                }
                 .modifier(TitlebarGlass())
-                .animation(.snappy(duration: 0.2), value: look.layout)
+                .animation(.snappy(duration: 0.25), value: look.layout)
             }
         }
     }
 
-    /// The view a click on `page` shows: the window with that page turned over, unless no page
-    /// would be left on, or it is the editor's page of a torn book.
-    private func page(_ page: PaneLayout) -> PaneLayout? {
-        let editor = self.editor != (page == .editor), pdf = self.pdf != (page == .pdf)
-        if torn { return editor ? .editor : nil }
-        return editor && pdf ? .split : editor ? .editor : pdf ? .pdf : nil
-    }
-
-    /// One part of the control (a page, or the spine), showing `target` on a click.
-    private func zone(_ target: PaneLayout?, width: CGFloat, help: String) -> some View {
-        Button { if let target { look.layout = target } } label: {
-            Color.clear
-                .frame(width: width, height: TitlebarHover.size.height)
-                .contentShape(Rectangle())
+    private func segment(_ layout: PaneLayout) -> some View {
+        Button { look.layout = layout } label: {
+            // All four are outlined sheets (`TitlebarHover.outlineScale`).
+            TitlebarSymbol(name: layout.symbol, scale: TitlebarHover.outlineScale)
+                .frame(width: TitlebarHover.size.width, height: TitlebarHover.size.height)
+                .modifier(OnThumb(shown: look.layout == layout))
         }
-        .buttonStyle(.plain)
-        .titlebarHelp(help)
+        .buttonStyle(TitlebarButtonStyle())
+        .titlebarHelp("\(layout.label) (⌥⌘\(layout.number))")
+        .accessibilityLabel(layout.label)
+        .accessibilityAddTraits(look.layout == layout ? .isSelected : [])
     }
 
-    /// What a click on `page` does, with the shortcut for the view it leads to.
-    private func help(_ page: PaneLayout, _ target: PaneLayout) -> String {
-        let shown = page == .editor ? editor : pdf
-        return "\(shown ? "Hide" : "Show") \(page == .editor ? "Editor" : "PDF") (⌥⌘\(target.number))"
-    }
-}
+    /// The thumb's inset in the slider's pill.
+    private static let thumbInset: CGFloat = 3
 
-/// The view switcher's book, lying open: two pages whose top edges dip to the spine and whose
-/// bottom edges hang down to it, each filled when shown, outlined when not, and between them the
-/// spine, a bar, filled while the book is whole (one window), empty when `torn` (Separate
-/// Windows). One page is a title
-/// bar icon's size, outlined (`TitlebarHover.outlineScale`).
-struct BookGlyph: View {
-    var left: Bool
-    var right: Bool
-    var torn = false
-    @Environment(\.displayScale) private var scale
-
-    /// The book's measures, on the display's pixels: its edges, the spine and the fills' insets
-    /// fall on whole pixels, so at 1x both pages come out alike.
-    struct Metrics {
-        let page: CGFloat, height: CGFloat, stroke: CGFloat, inset: CGFloat
-        /// The spine: its width, the gap either side, and where it starts (level with the top
-        /// of the pages' spine edges).
-        let spine: CGFloat, gap: CGFloat, spineTop: CGFloat
-        var width: CGFloat { 2 * page + 2 * gap + spine }
-
-        /// The control's clicks, split where the gaps are halved: each page and the spine take
-        /// what they draw, the pages also the control's margin (`TitlebarHover.size`).
-        var zones: (page: CGFloat, spine: CGFloat) {
-            let margin = (max(TitlebarHover.size.width, width + 10) - width) / 2
-            return (margin + page + gap / 2, spine + gap)
-        }
-
-        init(scale: CGFloat) {
-            func snap(_ v: CGFloat) -> CGFloat { max((v * scale).rounded(), 1) / scale }
-            let h = TitlebarHover.glyph.height * TitlebarHover.outlineScale
-            height = snap(h)
-            stroke = snap(1.3 * h / 15)
-            page = snap(0.8 * h + stroke / 2)
-            inset = snap(stroke + 1)
-            spine = snap(5 * h / 15)
-            gap = snap(1.5 * h / 15)
-            spineTop = snap(OpenPage.dip * (height - stroke))
+    /// The thumb: ink on the pill's glass at a strength that stands 3:1 from the glass around it
+    /// on any theme's background, as WCAG asks of a control's state (1.4.11), while its icon
+    /// stays legible on it. It takes its pill's tone, as the icons do.
+    private struct Thumb: View {
+        @Environment(\.colorScheme) private var scheme
+        var body: some View {
+            Capsule().fill(scheme == .dark ? Color.white.opacity(0.85) : Color.black.opacity(0.45))
         }
     }
 
-    /// The shapes are a mask for one fill, so all parts come out in one ink.
-    var body: some View {
-        let m = Metrics(scale: scale)
-        Rectangle()
-            .mask {
-                HStack(spacing: m.gap) {
-                    page(left, m).scaleEffect(x: -1)
-                    spine(m)
-                    page(right, m)
-                }
-            }
-            .frame(width: m.width, height: m.height)
-            .accessibilityHidden(true)
-    }
-
-    /// A right-hand page (the left one is its mirror image): its outline, and its fill.
-    private func page(_ shown: Bool, _ m: Metrics) -> some View {
-        // Insetting the shape itself, not padding the view: layout rounds a half-pixel padding,
-        // which would set a 1 px outline across two pixels at 1x.
-        OpenPage()
-            .strokeBorder(style: StrokeStyle(lineWidth: m.stroke, lineJoin: .round))
-            .background { OpenPage().inset(by: m.inset).opacity(shown ? 1 : 0) }
-            .frame(width: m.page, height: m.height)
-    }
-
-    /// The spine: a bar from the top of the pages' spine edges to the bottom, outlined, and
-    /// filled while the book is whole. Too narrow for a page's inset fill, it fills solid.
-    private func spine(_ m: Metrics) -> some View {
-        let bar = RoundedRectangle(cornerRadius: m.stroke)
-        return bar.strokeBorder(lineWidth: m.stroke)
-            .background { bar.opacity(torn ? 0 : 1) }
-            .frame(width: m.spine, height: m.height - m.spineTop)
-            .frame(height: m.height, alignment: .bottom)
-    }
-}
-
-/// A right-hand page of an open book, its spine at the leading edge: the top edge rises from the
-/// spine (`dip` of the height below the top) to the outer corner, the bottom edge from the outer
-/// corner (`hang` above the bottom) down to the spine, both as a quarter sine, steep at the spine
-/// and level at the outer edge.
-private struct OpenPage: InsettableShape {
-    static let dip: CGFloat = 0.2
-    static let hang: CGFloat = 0.16
-    var inset: CGFloat = 0
-
-    func inset(by amount: CGFloat) -> OpenPage { OpenPage(inset: inset + amount) }
-
-    func path(in rect: CGRect) -> Path {
-        let r = rect.insetBy(dx: inset, dy: inset), w = r.width, d = Self.dip * r.height, h = Self.hang * r.height
-        // A quarter sine from 0 to 1 as one cubic: slope π/2 at the start, level at the end.
-        let k: CGFloat = .pi / 6
-        return Path { p in
-            p.move(to: CGPoint(x: r.minX, y: r.minY + d))
-            p.addCurve(to: CGPoint(x: r.maxX, y: r.minY),
-                       control1: CGPoint(x: r.minX + w / 3, y: r.minY + d * (1 - k)),
-                       control2: CGPoint(x: r.minX + 2 * w / 3, y: r.minY))
-            p.addLine(to: CGPoint(x: r.maxX, y: r.maxY - h))
-            p.addCurve(to: CGPoint(x: r.minX, y: r.maxY),
-                       control1: CGPoint(x: r.minX + 2 * w / 3, y: r.maxY - h),
-                       control2: CGPoint(x: r.minX + w / 3, y: r.maxY - h * k))
-            p.closeSubpath()
+    /// The chosen view's icon, on the thumb: in dark, the thumb is near white (a grey one could
+    /// not stand out from the pill and keep white ink legible both), so its ink is dark.
+    private struct OnThumb: ViewModifier {
+        var shown: Bool
+        @Environment(\.colorScheme) private var scheme
+        func body(content: Content) -> some View {
+            content.environment(\.colorScheme, shown && scheme == .dark ? .light : scheme)
         }
     }
 }
@@ -476,10 +385,6 @@ struct PDFPane<Titlebar: View>: View {
         PDFPreview(url: store.pdfURL, revision: store.pdfRevision, highlight: store.pdfHighlight,
                    controls: controls, underTitlebar: !focus, onCommandClick: onCommandClick,
                    pins: showsPins ? store.todoPins : [], pinColor: colors.pin, onPin: { id in store.todos.item(id).map(store.reveal) })
-            // Keep pages off the window's bottom edge: there the system draws a light rim
-            // that shows on the frosted surface but not on white paper, which made the edge
-            // look notched where a page met it. Pages now end on the same glass as the rest.
-            .padding(.bottom, 6)
             .overlay {
                 if store.pdfURL == nil { Text("Press ⌘B to typeset").foregroundStyle(.tertiary) }
             }
