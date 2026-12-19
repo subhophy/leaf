@@ -552,17 +552,33 @@ struct TitlebarGlass: ViewModifier {
             .modifier(TitlebarTone())
     }
 
+    /// The glass lies behind the controls, made afresh whenever the window turns key or not, or
+    /// its scheme changes: glass made before then (pills there when a window opens) stayed
+    /// frosted, where glass made later is clear.
     private struct Glass: ViewModifier {
         var shown: Bool
+        @Environment(\.controlActiveState) private var state
+        @Environment(\.colorScheme) private var scheme
+
         func body(content: Content) -> some View {
-            Group {
-                if #available(macOS 26.0, *) {
-                    content.glassEffect(shown ? .clear : .identity, in: Capsule())
-                } else {
-                    content.background(.ultraThinMaterial.opacity(shown ? 1 : 0), in: Capsule())
+            content
+                .background {
+                    if shown {
+                        Group {
+                            if #available(macOS 26.0, *) {
+                                Color.clear.glassEffect(.clear, in: Capsule())
+                            } else {
+                                Capsule().fill(.ultraThinMaterial)
+                            }
+                        }
+                        .id(Fresh(state: state, scheme: scheme))
+                    }
                 }
-            }
-            .overlay { if shown { Rim() } }
+                .overlay { if shown { Rim() } }
+        }
+
+        private struct Fresh: Hashable {
+            let state: ControlActiveState, scheme: ColorScheme
         }
     }
 

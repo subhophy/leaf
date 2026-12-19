@@ -348,7 +348,7 @@ struct LayoutSwitcher: View {
     private struct Thumb: View {
         @Environment(\.colorScheme) private var scheme
         var body: some View {
-            let ink = Capsule().fill(scheme == .dark ? Color.white.opacity(0.4) : Color.black.opacity(0.45))
+            let ink = Capsule().fill(scheme == .dark ? Color.white.opacity(0.34) : Color.black.opacity(0.45))
             if #available(macOS 26.0, *) {
                 ink.glassEffect(.clear, in: Capsule())
             } else {
@@ -613,6 +613,7 @@ private struct PageField: View {
         }
         .font(.body.monospacedDigit())
         .padding(.horizontal, 8)
+        .modifier(TitlebarTone())                       // its own ink, as each control has
         .onAppear { text = "\(pdf.page)" }
         .onChange(of: pdf.page) { _, p in if !editing { text = "\(p)" } }
         .onChange(of: editing) { _, on in if !on { text = "\(pdf.page)" } }
