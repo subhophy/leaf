@@ -335,7 +335,7 @@ struct TitlebarHeight: NSViewRepresentable {
 }
 
 /// Makes the hosting window non-opaque while the look is see-through, so the panes' material
-/// shows the desktop behind the window.
+/// shows the desktop behind the window; an opaque window takes the theme's paper.
 struct WindowClearBackground: NSViewRepresentable {
     var look: Look
     func makeNSView(context: Context) -> NSView { NSView() }
@@ -344,7 +344,9 @@ struct WindowClearBackground: NSViewRepresentable {
         DispatchQueue.main.async {                       // the window is attached after creation
             guard let w = v.window else { return }
             w.isOpaque = !clear
-            w.backgroundColor = clear ? .clear : .windowBackgroundColor
+            // Opaque windows take the theme's paper, so the sidebar's glass, which shows the
+            // window behind it, is tinted like the editor rather than the system's grey.
+            w.backgroundColor = clear ? .clear : look.palette.background
         }
     }
 }
