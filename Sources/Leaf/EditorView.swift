@@ -149,7 +149,7 @@ final class LeafTextView: NSTextView {
     }
 
     /// A new width (a pane shown or hidden, the sidebar, a window resize) reflows every line:
-    /// keep the same text at the top, as a change of margin or font does. A new height alone
+    /// keep your place (see `Place`), as a change of margin or font does. A new height alone
     /// comes from laying out text that had only an estimated height (drawing a part not laid
     /// out yet, or background layout); until you scroll, that too keeps the place, else the
     /// clip view follows the height change and the text jumps until the next reflow.
@@ -204,12 +204,15 @@ final class LeafTextView: NSTextView {
         holding = nil
     }
 
-    /// Where you are in the text: the character at the top of the visible area, and how far
-    /// above the top its line starts. Survives reflowing, unlike a scroll offset in points.
+    /// Where you are in the text: a character, and how far the top of the visible area is below
+    /// the top of its row (negative: above it). Survives reflowing, unlike a scroll offset in
+    /// points. The character is the caret's while its row is in full view, so the line you work
+    /// on holds still while the lines around it rewrap (as word processors keep it); else the
+    /// one at the top of the visible area.
     struct Place { let index: Int; let offset: CGFloat }
 
     /// Where you are, to keep across a reflow: the place the last one kept, if you haven't moved
-    /// since (see `kept`), else what is at the top now.
+    /// since (see `kept`), else where you are now.
     /// While the editor is hidden (PDF Only), the place it had when last shown.
     func place() -> Place? {
         if let kept, inLiveResize || atKept || isHiddenOrHasHiddenAncestor { return kept.place }
@@ -230,7 +233,24 @@ final class LeafTextView: NSTextView {
             line = lm.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
             if top == at { break }
         }
+        if let caret = caretRow(from: at) { return Place(index: caret.index, offset: at - (caret.row.minY + origin.y)) }
         return Place(index: lm.characterIndexForGlyph(at: glyph), offset: at - (line.minY + origin.y))
+    }
+
+    /// The caret (a selection's start) and its row, if the row is in full view below `top`.
+    /// Only text already laid out for the screen is looked at, so this lays out nothing.
+    private func caretRow(from top: CGFloat) -> (index: Int, row: NSRect)? {
+        guard let scroll = enclosingScrollView, let lm = layoutManager, let tc = textContainer else { return nil }
+        let origin = textContainerOrigin
+        let bottom = scroll.contentView.bounds.maxY - scroll.contentInsets.bottom
+        let shown = lm.glyphRange(forBoundingRectWithoutAdditionalLayout:
+                                    NSRect(x: 0, y: top - origin.y, width: tc.size.width, height: bottom - top), in: tc)
+        let index = min(selectedRange().location, nsString.length - 1)
+        let glyph = lm.glyphIndexForCharacter(at: index)
+        guard NSLocationInRange(glyph, shown) else { return nil }
+        let row = lm.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil, withoutAdditionalLayout: true)
+        guard row.height > 0, row.minY + origin.y >= top, row.maxY + origin.y <= bottom else { return nil }
+        return (index, row)
     }
 
     func restore(_ p: Place) {
@@ -417,6 +437,7 @@ final class LeafTextView: NSTextView {
             relayout(opened.reduce(opened[0], NSUnionRange))
         }
         super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
+        kept = nil                                      // the place to keep follows the caret
         showMatch()
         completer.update(opening: false)
         suggestion.caretMoved(to: selectedRange().length == 0 ? selectedRange().location : -1)

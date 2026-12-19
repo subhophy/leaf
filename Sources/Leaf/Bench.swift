@@ -600,8 +600,9 @@ final class Bench: NSObject {
     }
 
     /// Every change of view, from each view to each other one, with the sidebar shown and then
-    /// hidden, starting from the middle of the file. Each frame for 1.2 s it notes where the line
-    /// that was at the top when the change began now sits in the window (from the layout as it
+    /// hidden, starting from the middle of the file with the caret in view, then once more with
+    /// the caret out of view. Each frame for 1.2 s it notes where the line the editor keeps (the
+    /// caret's, else the top one) now sits in the window (from the layout as it
     /// stands, without laying out more). Text that keeps its place stays put: `moved_max` is the
     /// largest distance from where it began, `end` where it ends, `late` how far it still moved
     /// after the panes stopped. Changes to PDF Only are skipped (no editor shows).
@@ -627,7 +628,7 @@ final class Bench: NSObject {
         var r: [String: Any] = [:]
         /// Where the text was when the editor last showed (for a change back from PDF Only).
         var shownAt: (anchor: Int, y: Double)?
-        func change(to layout: PaneLayout, sidebar: Bool) async {
+        func change(to layout: PaneLayout, label: String) async {
             let from = store.look.layout
             guard from != layout else { return }
             try? await Task.sleep(for: .milliseconds(500))                    // from a still window
@@ -660,7 +661,7 @@ final class Bench: NSObject {
             let still = (log.lastIndex { abs($0[2] - (log.last?[2] ?? 0)) > 0.5 } ?? -1) + 1
             func round(_ x: Double) -> Double { (x * 10).rounded() / 10 }
             let moves = log.map { $0[1] }
-            r["\(sidebar ? "" : "nosidebar ")\(from.rawValue)->\(layout.rawValue)"] = [
+            r["\(label)\(from.rawValue)->\(layout.rawValue)"] = [
                 "moved_max": round(moves.map(abs).max() ?? 0),
                 "end": round(moves.last ?? 0),
                 "late": round(moves[min(still, moves.count - 1)...].map { abs($0 - (moves.last ?? 0)) }.max() ?? 0),
@@ -676,9 +677,19 @@ final class Bench: NSObject {
         // Each of the twelve changes once (an Euler circuit through the four views).
         let circuit: [PaneLayout] = [.split, .editor, .split, .pdf, .split, .windows, .editor, .pdf, .editor, .windows,
                                      .pdf, .windows, .split]
-        for sidebar in [true, false] {
+        /// The caret in the middle of the visible area (its line is kept), or at the file's start,
+        /// out of view (the top line is kept).
+        func placeCaret(inView: Bool) {
+            let b = sv.contentView.bounds, o = tv.textContainerOrigin
+            let g = lm.glyphIndex(for: NSPoint(x: 0, y: b.midY - o.y), in: tv.textContainer!)
+            tv.setSelectedRange(NSRange(location: inView ? lm.characterIndexForGlyph(at: g) : 0, length: 0))
+        }
+        for (label, sidebar, caretInView) in [("", true, true), ("nosidebar ", false, true), ("caret away ", true, false)] {
             await setSidebar(sidebar)
-            for l in circuit { await change(to: l, sidebar: sidebar) }
+            await change(to: .split, label: label)
+            placeCaret(inView: caretInView)
+            shownAt = nil
+            for l in circuit { await change(to: l, label: label) }
         }
         await setSidebar(true)
         store.look.layout = original
