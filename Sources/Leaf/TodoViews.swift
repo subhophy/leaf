@@ -4,11 +4,11 @@ extension Todo {
     /// Its ring: dashed while it isn't in the PDF.
     func symbol(_ setup: TodoSetup) -> String { isInPDF(setup) ? "circle" : "circle.dashed" }
 
-    var color: Color {
+    func color(_ s: Signals) -> NSColor {
         switch level {
-        case .fatal, .error: return .red
-        case .warning: return .orange
-        case .note: return .secondary
+        case .fatal, .error: return s.error
+        case .warning: return s.warning
+        case .note: return s.note
         }
     }
 
@@ -32,7 +32,8 @@ extension Todo {
 struct TodoRing: View {
     let todo: Todo
     let setup: TodoSetup
-    var body: some View { Image(systemName: todo.symbol(setup)).foregroundStyle(todo.color) }
+    @Environment(\.signals) private var signals
+    var body: some View { Image(systemName: todo.symbol(setup)).foregroundStyle(Color(nsColor: todo.color(signals))) }
 }
 
 /// Shows or hides one to-do in the PDF, by its own option: an eye, crossed out when hidden.

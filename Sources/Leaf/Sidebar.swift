@@ -57,12 +57,14 @@ private struct SidebarList: NSViewRepresentable {
 struct SidebarInk: Equatable {
     let primary, secondary, tertiary: Color
     let here: NSColor
+    let signals: Signals
 
     init(_ p: EditorPalette) {
         primary = Color(nsColor: p.text)
         secondary = Color(nsColor: p.comment)
         tertiary = Color(nsColor: p.comment.withAlphaComponent(0.7))
         here = p.cursor
+        signals = p.signals
     }
 }
 
@@ -308,7 +310,7 @@ private final class SidebarSource: NSObject, NSOutlineViewDataSource, NSOutlineV
         case .todo(let todo):
             let list = last?.todos ?? TodoList()
             cell.show(.todo(text: todo.text, place: todo.place(shared: list.isShared && author == nil),
-                            symbol: todo.symbol(list.setup), color: todo.color))
+                            symbol: todo.symbol(list.setup), color: Color(nsColor: todo.color(last?.ink.signals ?? .system))))
             cell.toolTip = todo.text
         case .file(let node):
             cell.show(.file(name: node.name, symbol: node.iconName, isMain: node.url == last?.main))

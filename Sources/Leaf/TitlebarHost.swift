@@ -56,6 +56,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
                 DispatchQueue.main.async { v?.place() }
             }
             .environmentObject(host.pointer)
+            .environment(\.signals, context.environment.signals)    // a host of its own: pass the window's on
             .coordinateSpace(.named(TitlebarCells.space))
             .onPreferenceChange(TitlebarCells.self) { [weak host] cells in MainActor.assumeIsolated { host?.cells = cells } })
         v.place()
