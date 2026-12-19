@@ -526,8 +526,8 @@ struct TitlebarStrip<Content: View>: View {
     }
 }
 
-/// Title bar controls on a pill of Liquid Glass, floating over the content under the bar. The
-/// glass takes the tone of what lies under it: light, with dark ink, over pages; the theme's
+/// Title bar controls on a pill of Liquid Glass, floating over the content under the bar: the
+/// clear variant, the most see-through, on every pill alike. The glass takes the tone of what lies under it: light, with dark ink, over pages; the theme's
 /// own over text, so a pill over a dark editor is dark glass, not a light patch.
 /// In an inactive window the system draws glass flat, which lets the content show through
 /// sharply, so there the pill is the window background, outlined, instead.
@@ -555,7 +555,7 @@ struct TitlebarGlass: ViewModifier {
         var shown: Bool
         func body(content: Content) -> some View {
             if #available(macOS 26.0, *) {
-                content.glassEffect(shown ? .regular : .identity, in: Capsule())
+                content.glassEffect(shown ? .clear : .identity, in: Capsule())
             } else {
                 content.background(.ultraThinMaterial.opacity(shown ? 1 : 0), in: Capsule())
             }
