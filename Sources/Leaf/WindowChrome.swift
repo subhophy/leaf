@@ -381,31 +381,46 @@ final class SoftEdgeBlur: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         backdrop?.frame = bounds
-        (layer?.mask)?.frame = layer?.bounds ?? .zero
         CATransaction.commit()
     }
 
-    /// Blur only inside `regions` (in this view's coordinates), each kept a radius clear of its
-    /// edges, so what lies outside them is never drawn in, nor they out: a page blurs within
-    /// itself, its edges stay sharp, and the gap beside it is untouched. Nil blurs everything.
+    /// Blur only inside `regions` (in this view's coordinates), fading out softly towards their
+    /// edges, so what lies outside them is never drawn in, nor they out, and no edge shows: a page
+    /// blurs within itself, its edges stay sharp, and the gap beside it is untouched. Nil blurs
+    /// everything.
     func limit(to regions: [NSRect]?) {
         guard let layer else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        if let regions {
-            let shape = layer.mask as? CAShapeLayer ?? CAShapeLayer()
-            shape.frame = layer.bounds
-            let path = CGMutablePath()
-            for r in regions {
-                let inner = r.insetBy(dx: Self.radius, dy: Self.radius)
-                if !inner.isEmpty { path.addRect(inner) }
-            }
-            shape.path = path
-            if layer.mask !== shape { layer.mask = shape }
+        if let regions, let image = Self.feathered(regions, in: bounds, scale: window?.backingScaleFactor ?? 2) {
+            let mask = layer.mask ?? CALayer()
+            mask.frame = layer.bounds
+            mask.contents = image
+            if layer.mask !== mask { layer.mask = mask }
         } else {
             layer.mask = nil
         }
         CATransaction.commit()
+    }
+
+    /// A mask that is whole well inside each region and falls off smoothly (a Gaussian, drawn
+    /// as a shadow of the regions) to nothing at their edges: no step anywhere for the eye to see.
+    private static func feathered(_ regions: [NSRect], in bounds: NSRect, scale: CGFloat) -> CGImage? {
+        let w = Int((bounds.width * scale).rounded(.up)), h = Int((bounds.height * scale).rounded(.up))
+        guard w > 0, h > 0,
+              let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: CGColorSpaceCreateDeviceRGB(),
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        // Only the shadow is drawn: the regions themselves lie off the image, their shadow on it.
+        let away = CGFloat(w + h) * 2, soft = radius * scale
+        c.setShadow(offset: CGSize(width: away, height: 0), blur: 2 * soft, color: CGColor(gray: 0, alpha: 1))
+        c.setFillColor(gray: 0, alpha: 1)
+        for r in regions {
+            let px = CGRect(x: (r.minX - bounds.minX) * scale, y: (r.minY - bounds.minY) * scale,
+                            width: r.width * scale, height: r.height * scale).insetBy(dx: soft, dy: soft)
+            if !px.isEmpty { c.fill(px.offsetBy(dx: -away, dy: 0)) }
+        }
+        return c.makeImage()
     }
 
     /// A backdrop layer (it filters what lies under it in the window) with a variable blur.
