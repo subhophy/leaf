@@ -189,6 +189,14 @@ struct TitlebarBacking: NSViewRepresentable {
 
 
 extension NSScrollView {
+    /// Thin overlay scrollers, over the content, even where System Settings says "Show scroll
+    /// bars: Always" or a mouse is connected: a legacy scroller's track is an opaque strip that
+    /// keeps the content off the window's edge.
+    func keepOverlayScrollers() {
+        scrollerStyle = .overlay
+        OverlayScrollers.add(self)
+    }
+
     /// Make room for the window's title bar: content still scrolls up under the bar, but at rest
     /// the top of the document sits just below it instead of snapping back under it. The top
     /// inset is exactly the part of `area` (the view this scroll view fills) that the bar covers,
@@ -563,5 +571,21 @@ final class SoftEdgeBlur: NSView {
                        space: CGColorSpaceCreateDeviceRGB(),
                        bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
                        provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+    }
+}
+
+/// The scroll views that keep overlay scrollers (`NSScrollView.keepOverlayScrollers`): macOS
+/// sets every scroll view back to the system's style when the user plugs in a mouse or changes
+/// the setting.
+@MainActor private enum OverlayScrollers {
+    static func add(_ view: NSScrollView) {
+        _ = watching
+        views.add(view)
+    }
+
+    private static let views = NSHashTable<NSScrollView>.weakObjects()
+    private static let watching = NotificationCenter.default.addObserver(
+        forName: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil, queue: .main) { _ in
+        MainActor.assumeIsolated { views.allObjects.forEach { $0.scrollerStyle = .overlay } }
     }
 }

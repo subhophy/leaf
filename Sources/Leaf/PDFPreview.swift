@@ -109,13 +109,14 @@ final class LeafPDFView: PDFView {
 
     func fitUnderTitlebar() {
         scrollView?.fitUnderTitlebar(self, titled: underTitlebar, paper: .white)     // PDFKit's page colour
+        if scrollView?.scrollerStyle != .overlay { scrollView?.keepOverlayScrollers() }  // pages to the edge
         watchScrolling()
         pagesMoved()
     }
 
-    /// Each page in view, in window coordinates, cut sideways to the clip view (which ends where
-    /// scrollers that are always shown begin). Not cut at the top or bottom: the window's top is
-    /// no page edge, and the soft edge fades out at a page's edges (`SoftEdgeBlur.limit`).
+    /// Each page in view, in window coordinates, cut sideways to the clip view. Not cut at the
+    /// top or bottom: the window's top is no page edge, and the soft edge fades out at a page's
+    /// edges (`SoftEdgeBlur.limit`).
     var pagesInWindow: [NSRect] {
         guard let clip = scrollView?.contentView else { return [] }
         let shown = clip.convert(clip.bounds, to: nil)
