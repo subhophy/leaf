@@ -603,8 +603,8 @@ final class LeafTextView: NSTextView {
 
     // MARK: Matching delimiters
 
-    /// The colour behind the delimiter the caret touches and its partner (see `TeXStructure`);
-    /// nil shows none. Shown and drawn in `TeXStructure.swift`.
+    /// The colour behind the delimiter the caret touches and its partner (see `TeXStructure`):
+    /// the theme's selection colour, which every code colour stays legible on; nil shows none. Shown and drawn in `TeXStructure.swift`.
     var matchColor: NSColor? { didSet { if matchColor != oldValue { shownMatch = nil; needsDisplay = true; showMatch() } } }
     /// The file's structure (see `structure()`), and the pair shown.
     private var parsed = TeXStructure(utf16: [])
@@ -1131,7 +1131,7 @@ struct EditorView: NSViewRepresentable {
         tv.guideColors = guides
         if let place { tv.restore(place) }
         tv.sectionRuleColor = aids.contains(.sectionLines) ? palette.brace.withAlphaComponent(0.45) : nil
-        tv.matchColor = aids.contains(.matchingBrackets) ? palette.cursor.withAlphaComponent(0.25) : nil
+        tv.matchColor = aids.contains(.matchingBrackets) ? palette.selection : nil
         tv.completer.automatic = aids.contains(.autocomplete)
         tv.completer.table = { [weak names] in names?.completions }
         tv.suggestion.enabled = aids.contains(.inlineSuggestions) && Syntax(document) == .latex
