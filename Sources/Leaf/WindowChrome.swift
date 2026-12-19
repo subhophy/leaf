@@ -261,7 +261,7 @@ extension NSScrollView {
 
     /// How much of the content still shows at the window's top edge: it stays in view, blurred,
     /// as under the system's own glass bars.
-    static let fadeFloor = 0.7
+    static let fadeFloor = 0.8
 
     /// Resting at the top, to within a point on screen (the clip view's units are the document's,
     /// scaled by any zoom).
@@ -430,7 +430,7 @@ extension View {
 /// alone remains.
 final class SoftEdgeBlur: NSView {
     /// The blur's radius at the window's top edge, in points.
-    static let radius: CGFloat = 6
+    static let radius: CGFloat = 4.5
 
     /// One blur for each region (one over everything without `limit`).
     private var backdrops: [CALayer] = []
