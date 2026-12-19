@@ -46,8 +46,6 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
     func updateNSView(_ v: Anchor, context: Context) {
         let host = v.host
         host.placement = placement
-        // The host has an environment of its own: hand it what lies under the controls.
-        host.overPages(context.environment.titlebarOverPages)
         // Offered their room (see `Host.room`), at the size they take in it: the host is sized to
         // fit them. When they change size (a page field appears, the sync status changes, a row
         // steps down), place them again.
@@ -120,6 +118,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             observers.observe(.titlebarControlsMoved, object: w) { [weak self] _ in
                 if self?.placement != .afterTitle { self?.place() }
             }
+            observers.observe(.titlebarPaperMoved, object: w) { [weak self] _ in self?.host.matchTone() }
             // A divider or the sidebar moved: the panes, and this view with them, moved too.
             observers.observe(NSSplitView.didResizeSubviewsNotification) { [weak self] n in
                 guard let self, (n.object as? NSView)?.window === self.window else { return }
@@ -257,7 +256,8 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             let buttons = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].compactMap {
                 window?.standardWindowButton($0).map { b in parent.convert(b.bounds, from: b).maxX }
             }
-            let lead = (buttons + [titleText(in: parent)?.rect.maxX].compactMap { $0 }
+            // The title's pill reaches past its text (`TitlebarBacking.pad`).
+            let lead = (buttons + [titleText(in: parent).map { $0.rect.maxX + TitlebarBacking.pad }].compactMap { $0 }
                         + others.filter { $0.placement == .afterTitle }.map(\.frame.maxX)).max() ?? parent.bounds.minX
             let trail = placement == .centre
                 ? others.filter { $0.placement == .trailing && $0.frame.width > 0 }.map(\.frame.minX).min() : nil
@@ -326,6 +326,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             }
             // On whole device pixels, as the system's own buttons are (a half point on Retina).
             let rounded = parent.backingAlignedRect(r, options: .alignAllEdgesNearest)
+            defer { host.matchTone() }
             guard host.frame != rounded else { return }
             host.frame = rounded
             host.pointerMoved()                                           // moved under the pointer
@@ -351,9 +352,10 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         let pointer = TitlebarPointer()
         /// Whether the window these controls belong to is key (see `TitlebarWindow`).
         let keyState = TitlebarWindow()
-        /// The controls' glass takes the tone of what lies under it (`titlebarOverPages`).
-        func overPages(_ on: Bool) {
-            let tone = TitlebarGlass.appearance(overPages: on)
+        /// The controls' glass takes the tone of what lies under it (`TitlebarPaper`).
+        func matchTone() {
+            guard let w = window else { return }
+            let tone = TitlebarGlass.appearance(overPages: TitlebarPaper.covers(convert(bounds, to: nil), in: w))
             if appearance?.name != tone?.name { appearance = tone }
         }
 
@@ -563,16 +565,27 @@ struct TitlebarGlass: ViewModifier {
     }
 }
 
-private struct TitlebarOverPagesKey: EnvironmentKey {
-    static let defaultValue = false
+/// The pages under the title bar, as the PDF views show them there (`LeafPDFView.pagesInWindow`):
+/// whether a pill lies over paper or over the theme's own colours decides its tone
+/// (`TitlebarGlass.appearance`). Asked again whenever pages move (`titlebarPaperMoved`).
+@MainActor enum TitlebarPaper {
+    private static let views = NSHashTable<LeafPDFView>.weakObjects()
+    static func add(_ view: LeafPDFView) { views.add(view) }
+
+    /// Whether most of `rect` (window coordinates) lies over a page.
+    static func covers(_ rect: NSRect, in window: NSWindow) -> Bool {
+        let paper = views.allObjects
+            .filter { $0.window === window && !$0.isHiddenOrHasHiddenAncestor }
+            .flatMap(\.pagesInWindow)
+            .map { $0.intersection(rect) }.filter { !$0.isNull }
+            .reduce(0) { $0 + $1.width * $1.height }
+        return paper > rect.width * rect.height / 2
+    }
 }
 
-extension EnvironmentValues {
-    /// The title bar controls here lie over pages (white paper) rather than the theme's colours.
-    var titlebarOverPages: Bool {
-        get { self[TitlebarOverPagesKey.self] }
-        set { self[TitlebarOverPagesKey.self] = newValue }
-    }
+extension Notification.Name {
+    /// Pages moved under a window's title bar (posted with the window).
+    static let titlebarPaperMoved = Notification.Name("LeafTitlebarPaperMoved")
 }
 
 /// Title bar controls that belong together, side by side, on one pill of glass.
@@ -650,8 +663,9 @@ struct TitlebarCells: PreferenceKey {
 
 /// The hit area and highlight of a title bar control: a capsule at least `size`, the whole
 /// of which takes the click (not only the glyph's pixels; see `TitlebarHost.Host`), lit under
-/// the pointer and when pressed: on its glass, the control grows a little under the pointer and
-/// shrinks while pressed, as glass controls do (a lit capsule would be a pill inside the pill).
+/// the pointer and when pressed: on its glass, the control's icon grows a little under the pointer
+/// and shrinks while pressed, as glass controls do (a lit capsule would be a pill inside the
+/// pill), drawn at each size (`TitlebarSymbol`) so it stays sharp.
 struct TitlebarHover: ViewModifier {
     /// The controls' scale (their hover area).
     static let scale: CGFloat = 1.1
@@ -682,9 +696,7 @@ struct TitlebarHover: ViewModifier {
         content
             .frame(minWidth: Self.size.width, minHeight: Self.size.height)
             .contentShape(Capsule())
-            .scaleEffect(pressed ? 0.94 : lit ? 1.06 : 1)
-            .animation(.spring(duration: 0.2, bounce: 0), value: lit)
-            .animation(.spring(duration: 0.2, bounce: 0), value: pressed)
+            .environment(\.titlebarGrow, pressed ? 0.94 : lit ? 1.06 : 1)
             .background(GeometryReader { g in
                 Color.clear.preference(key: TitlebarCells.self, value: [g.frame(in: .named(TitlebarCells.space))])
             })
@@ -695,17 +707,29 @@ struct TitlebarHover: ViewModifier {
 /// An icon on the title bar: its symbol's ink, with the area of `TitlebarHover.glyph`. A symbol's
 /// image carries padding that differs from symbol to symbol (room for text alignment), so sizing
 /// images draws their shapes at different sizes and heights; the ink alone, at one area, draws
-/// every icon the same size to the eye, centred. Drawn for the display it is on, and again when
-/// it moves to one of another scale.
+/// every icon the same size to the eye, centred. Under the pointer it is drawn a little larger,
+/// pressed a little smaller (`titlebarGrow`): drawn at that size, never a scaled bitmap.
 struct TitlebarSymbol: View {
     let name: String
     /// Each side's scale from the common optical area: `TitlebarHover.outlineScale` for an
     /// outlined sheet.
     var scale: CGFloat = 1
-    @Environment(\.displayScale) private var display
+    @Environment(\.titlebarGrow) private var grow
 
     var body: some View {
-        Image(nsImage: SymbolInk.image(name, scale: scale, display: display)).renderingMode(.template)
+        Image(nsImage: SymbolInk.image(name, scale: scale * grow)).renderingMode(.template)
+    }
+}
+
+private struct TitlebarGrowKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 1
+}
+
+extension EnvironmentValues {
+    /// How much larger a title bar control's icon is drawn: under the pointer, or pressed.
+    var titlebarGrow: CGFloat {
+        get { self[TitlebarGrowKey.self] }
+        set { self[TitlebarGrowKey.self] = newValue }
     }
 }
 
@@ -726,13 +750,13 @@ struct TitlebarSymbol: View {
     /// The share of its box a regular-weight line drawing inks (the bar's magnifiers, palette and
     /// » measure 0.26 to 0.34); a symbol at this coverage keeps the plain equal-box-area size.
     private static let lineCoverage: CGFloat = 0.3
-    private static var drawn: [String: (image: CGImage, ink: CGRect, coverage: CGFloat)] = [:]
+    private static var drawn: [String: (symbol: NSImage, ink: CGRect, coverage: CGFloat)] = [:]
     private static var cache: [String: NSImage] = [:]
 
-    static func image(_ name: String, scale larger: CGFloat = 1, display: CGFloat) -> NSImage {
-        let key = "\(name)@\(larger)@\(display)"
+    static func image(_ name: String, scale larger: CGFloat = 1) -> NSImage {
+        let key = "\(name)@\(larger)"
         if let i = cache[key] { return i }
-        guard let (source, ink, coverage) = inked(name) else { return NSImage(size: NSSize(width: 1, height: 1)) }
+        guard let (symbol, ink, coverage) = inked(name) else { return NSImage(size: NSSize(width: 1, height: 1)) }
         // The ink's size in points, at one optical area for every symbol.
         let g = TitlebarHover.glyph
         let k = larger * (g.width * g.height / (ink.width * ink.height)).squareRoot()   // points per pixel of the large drawing
@@ -740,25 +764,24 @@ struct TitlebarSymbol: View {
         let inked = CGSize(width: ink.width * k, height: ink.height * k)
         let margin: CGFloat = 1                          // room for the edges' anti-aliasing
         let size = NSSize(width: (inked.width + 2 * margin).rounded(.up), height: (inked.height + 2 * margin).rounded(.up))
-        let px = (w: Int((size.width * display).rounded()), h: Int((size.height * display).rounded()))
-        guard let crop = source.cropping(to: ink),
-              let ctx = CGContext(data: nil, width: px.w, height: px.h, bitsPerComponent: 8, bytesPerRow: 0,
-                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        else { return NSImage(size: size) }
-        ctx.interpolationQuality = .high
-        ctx.draw(crop, in: CGRect(x: (CGFloat(px.w) - inked.width * display) / 2, y: (CGFloat(px.h) - inked.height * display) / 2,
-                                  width: inked.width * display, height: inked.height * display))
-        guard let cg = ctx.makeImage() else { return NSImage(size: size) }
-        let image = NSImage(cgImage: cg, size: size)
+        // The symbol's own outlines, drawn at the size they are shown (for whatever display, at
+        // whatever scale), its ink centred: as sharp as the system's own symbols. (A bitmap of
+        // the large drawing, resampled, smeared straight strokes across pixels.)
+        let origin = CGPoint(x: (size.width - inked.width) / 2 - ink.minX * k, y: (size.height - inked.height) / 2 - ink.minY * k)
+        let image = NSImage(size: size, flipped: true) { _ in
+            symbol.draw(in: NSRect(x: origin.x, y: origin.y, width: symbol.size.width * k, height: symbol.size.height * k),
+                        from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            return true
+        }
         image.isTemplate = true
         cache[key] = image
         return image
     }
 
-    /// The symbol drawn `fine` times its text size, its ink's bounds in its pixels, and the share
-    /// of those bounds its ink covers.
-    private static func inked(_ name: String) -> (CGImage, CGRect, CGFloat)? {
-        if let d = drawn[name] { return (d.image, d.ink, d.coverage) }
+    /// The symbol at `fine` times its text size, its ink's bounds in its pixels when drawn so, and
+    /// the share of those bounds its ink covers.
+    private static func inked(_ name: String) -> (NSImage, CGRect, CGFloat)? {
+        if let d = drawn[name] { return (d.symbol, d.ink, d.coverage) }
         // The symbol itself drawn large (its image at the default size is whole points, a little
         // off its proportions), one pixel per point.
         guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
@@ -783,12 +806,12 @@ struct TitlebarSymbol: View {
                 minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y)
             }
         }
-        guard maxX >= 0, let image = rep.cgImage else { return nil }
+        guard maxX >= 0 else { return nil }
         // Top-left origin, as CGImage cropping counts.
         let ink = CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1)
         let coverage = CGFloat(alpha) / 255 / (ink.width * ink.height)
-        drawn[name] = (image, ink, coverage)
-        return (image, ink, coverage)
+        drawn[name] = (symbol, ink, coverage)
+        return (symbol, ink, coverage)
     }
 }
 

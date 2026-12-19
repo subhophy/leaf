@@ -106,7 +106,6 @@ struct ContentView: View {
             .overlay(alignment: .top) {
                 if !focus {
                     TitlebarHost(.centre) { LayoutSwitcher(look: settings.prefs) }
-                        .environment(\.titlebarOverPages, pdfOnly)
                         .frame(height: max(bar, 28))
                         .ignoresSafeArea(.container, edges: .top)
                 }
@@ -126,7 +125,6 @@ struct ContentView: View {
                     SyncBadge(onOpenSettings: { showSyncSettings = true }).environmentObject(store)
                 }
                 .background(TitlebarBacking())
-                .environment(\.titlebarOverPages, pdfOnly)
                 .frame(height: max(bar, 28))
                 .ignoresSafeArea(.container, edges: .top)
             }
@@ -196,18 +194,31 @@ struct TitlebarToolbar: ToolbarContent {
             // change that brings it (PDF Only to another view, with the sidebar sliding in).
             Group {
                 if let columns {
-                    TitlebarGroup {
-                        Button { withAnimation(PaneSlide.animation) { columns.wrappedValue = columns.wrappedValue == .detailOnly ? .all : .detailOnly } } label: {
-                            TitlebarSymbol(name: "sidebar.left", scale: TitlebarHover.outlineScale)
-                        }
-                        .titlebarHelp(columns.wrappedValue == .detailOnly ? "Show Sidebar" : "Hide Sidebar")
-                    }
+                    SidebarButton(columns: columns)
                 } else {
                     Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
                 }
             }
             .transaction { $0.animation = nil }
         }
+    }
+}
+
+/// The sidebar button, on its own pill, with room after it so the title's pill never touches
+/// it (`TitlebarBacking.Room`).
+private struct SidebarButton: View {
+    let columns: Binding<NavigationSplitViewVisibility>
+    @StateObject private var room = TitlebarBacking.Room()
+
+    var body: some View {
+        TitlebarGroup {
+            Button { withAnimation(PaneSlide.animation) { columns.wrappedValue = columns.wrappedValue == .detailOnly ? .all : .detailOnly } } label: {
+                TitlebarSymbol(name: "sidebar.left", scale: TitlebarHover.outlineScale)
+            }
+            .titlebarHelp(columns.wrappedValue == .detailOnly ? "Show Sidebar" : "Hide Sidebar")
+        }
+        .background(TitlebarBacking.Mark(room: room))
+        .padding(.trailing, room.after)
     }
 }
 
@@ -458,7 +469,7 @@ struct PDFPane<Titlebar: View>: View {
             }
             .ignoresSafeArea(.container, edges: .top)
             .overlay(alignment: .top) {
-                if !focus { titlebar.environment(\.titlebarOverPages, true) }
+                if !focus { titlebar }
             }
     }
 }
