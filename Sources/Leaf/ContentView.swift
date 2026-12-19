@@ -351,7 +351,7 @@ struct LayoutSwitcher: View {
         var body: some View {
             let ink = Capsule().fill(scheme == .dark ? Color.white.opacity(0.34) : Color.black.opacity(0.45))
             if #available(macOS 26.0, *) {
-                ink.glassEffect(.clear, in: Capsule())
+                ink.glassEffect(.regular, in: Capsule())
             } else {
                 ink
             }
