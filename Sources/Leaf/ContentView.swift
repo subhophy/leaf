@@ -300,8 +300,8 @@ struct AppearanceItems: View {
 
 /// The switcher in the middle of the title bar: a slider of the four views (Editor Only,
 /// Editor and PDF, PDF Only, Separate Windows), the window's view lit by a thumb that slides to
-/// the one chosen. The view is told by where the thumb is, never by a colour. Short of room, the slider
-/// leaves the bar (`TitlebarFit`); the View menu has every view.
+/// the one chosen. The view is told by where the thumb is, never by a colour. Short of room,
+/// the slider leaves the bar (`TitlebarFit`); the View menu has every view.
 struct LayoutSwitcher: View {
     @ObservedObject var look: LookPrefs
 

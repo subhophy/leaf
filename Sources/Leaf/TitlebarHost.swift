@@ -586,13 +586,10 @@ struct TitlebarGlass: ViewModifier {
 struct TitlebarTone: ViewModifier {
     @State private var overPages = false
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.titlebarTheme) private var theme
 
     func body(content: Content) -> some View {
-        let base = theme ?? scheme
         content
-            .environment(\.colorScheme, overPages ? .light : base)
-            .environment(\.titlebarTheme, base)
+            .environment(\.colorScheme, overPages ? .light : scheme)
             .background(Probe(overPages: $overPages))
     }
 
@@ -634,18 +631,6 @@ struct TitlebarTone: ViewModifier {
                 report(now)
             }
         }
-    }
-}
-
-private struct TitlebarThemeKey: EnvironmentKey {
-    static let defaultValue: ColorScheme? = nil
-}
-
-extension EnvironmentValues {
-    /// The window's own scheme (the theme's), under any tone taken from what lies beneath.
-    var titlebarTheme: ColorScheme? {
-        get { self[TitlebarThemeKey.self] }
-        set { self[TitlebarThemeKey.self] = newValue }
     }
 }
 
