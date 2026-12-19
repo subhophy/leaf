@@ -72,7 +72,7 @@ enum EditorColors: String, CaseIterable, Identifiable {
         selection: hex(0xBAECDD), cursor: hex(0x9E511E))
     private static let seasideDark = EditorPalette(
         name: "seaside-dark", isDark: true,
-        background: hex(0x1A2330), text: hex(0xE5E0CB), command: hex(0xC3C2FF),
+        background: hex(0x182334), text: hex(0xE5E0CB), command: hex(0xC3C2FF),
         environment: hex(0x79DDD7), math: hex(0xF6BB88), brace: hex(0xB4C0D3),
         comment: hex(0xC0BBA9), heading: hex(0xF0E8CA),
         selection: hex(0x2E3E55), cursor: hex(0xFEBA7E))
@@ -87,7 +87,7 @@ enum EditorColors: String, CaseIterable, Identifiable {
         selection: hex(0xFFD4CE), cursor: hex(0xA34945))
     private static let coralDark = EditorPalette(
         name: "coral-dark", isDark: true,
-        background: hex(0x12262C), text: hex(0xF1DAD1), command: hex(0x77DBE6),
+        background: hex(0x0C272E), text: hex(0xF1DAD1), command: hex(0x77DBE6),
         environment: hex(0x9CDBA8), math: hex(0xFFB3A6), brace: hex(0xD1BAB0),
         comment: hex(0xA9BFC6), heading: hex(0xFFE1D3),
         selection: hex(0x1F434D), cursor: hex(0xFFB5A9))
@@ -102,7 +102,7 @@ enum EditorColors: String, CaseIterable, Identifiable {
         selection: hex(0xFED7BE), cursor: hex(0xA2484E))
     private static let picnicDark = EditorPalette(
         name: "picnic-dark", isDark: true,
-        background: hex(0x2E1F18), text: hex(0xE8DFCB), command: hex(0xFFB0B9),
+        background: hex(0x311D14), text: hex(0xE8DFCB), command: hex(0xFFB0B9),
         environment: hex(0xA6D9A0), math: hex(0xEAC280), brace: hex(0xB1C1D2),
         comment: hex(0xAFBDCB), heading: hex(0xF4E6CA),
         selection: hex(0x52352B), cursor: hex(0xFFB3BB))
@@ -118,7 +118,7 @@ enum EditorColors: String, CaseIterable, Identifiable {
         selection: hex(0xD5E7C1), cursor: hex(0x007974))
     private static let fernDark = EditorPalette(
         name: "fern-dark", isDark: true,
-        background: hex(0x132723), text: hex(0xDAE4D0), command: hex(0xD7BAFB),
+        background: hex(0x0D2823), text: hex(0xDAE4D0), command: hex(0xD7BAFB),
         environment: hex(0xA2DAA3), math: hex(0xE5C580), brace: hex(0xCABEAA),
         comment: hex(0xC4BAA9), heading: hex(0xE0EDD1),
         selection: hex(0x1F453E), cursor: hex(0x9DDE9E))
@@ -134,7 +134,7 @@ enum EditorColors: String, CaseIterable, Identifiable {
         selection: hex(0xFFD1E1), cursor: hex(0x9E4766))
     private static let blossomDark = EditorPalette(
         name: "blossom-dark", isDark: true,
-        background: hex(0x2D1D25), text: hex(0xF1DAD2), command: hex(0xFBAFCC),
+        background: hex(0x301C25), text: hex(0xF1DAD2), command: hex(0xFBAFCC),
         environment: hex(0xCDBDFF), math: hex(0xE8C380), brace: hex(0xB0C6B9),
         comment: hex(0xADC0B5), heading: hex(0xFFE0D6),
         selection: hex(0x4F3340), cursor: hex(0xFFB0CE))
@@ -150,7 +150,7 @@ enum EditorColors: String, CaseIterable, Identifiable {
         selection: hex(0xCAEACA), cursor: hex(0x007A70))
     private static let sageDark = EditorPalette(
         name: "sage-dark", isDark: true,
-        background: hex(0x1C2619), text: hex(0xD5E5D5), command: hex(0x89D3FE),
+        background: hex(0x1A2717), text: hex(0xD5E5D5), command: hex(0x89D3FE),
         environment: hex(0x88DDBD), math: hex(0xFCB791), brace: hex(0xB6C4B2),
         comment: hex(0xB2BFAF), heading: hex(0xD8EFD8),
         selection: hex(0x30432C), cursor: hex(0x7CE2BD))
