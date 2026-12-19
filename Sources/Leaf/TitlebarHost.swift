@@ -548,16 +548,18 @@ struct TitlebarGlass: ViewModifier {
     func body(content: Content) -> some View {
         content
             .modifier(TitlebarInk.Fade())
-            .modifier(Glass(shown: pill, mixed: mixed))
+            // Over paper and the theme's colours at once (the view switcher across a page's
+            // edge), one tone of ink can't read on both through clear glass: a faint halo of the
+            // opposite tone keeps it legible on either.
+            .shadow(color: Color(nsColor: .textBackgroundColor).opacity(mixed ? 0.9 : 0), radius: 1.5)
+            .modifier(Glass(shown: pill))
     }
 
-    /// Clear glass, or, over paper and the theme's colours at once (the view switcher across a
-    /// page's edge), the frosted kind: under clear glass one tone of ink can't read on both.
     private struct Glass: ViewModifier {
-        var shown: Bool, mixed: Bool
+        var shown: Bool
         func body(content: Content) -> some View {
             if #available(macOS 26.0, *) {
-                content.glassEffect(shown ? (mixed ? .regular : .clear) : .identity, in: Capsule())
+                content.glassEffect(shown ? .clear : .identity, in: Capsule())
             } else {
                 content.background(.ultraThinMaterial.opacity(shown ? 1 : 0), in: Capsule())
             }
