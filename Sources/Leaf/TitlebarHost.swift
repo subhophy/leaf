@@ -52,6 +52,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         v.host.content = AnyView(content
             .modifier(TitlebarInk())
             .modifier(TitlebarActive(window: host.keyState))
+            .modifier(TitlebarTone.Shown(tone: host.tone))
             .onGeometryChange(for: CGSize.self, of: \.size) { [weak v] _ in
                 DispatchQueue.main.async { v?.place() }
             }
@@ -353,10 +354,11 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         /// Whether the window these controls belong to is key (see `TitlebarWindow`).
         let keyState = TitlebarWindow()
         /// The controls' glass takes the tone of what lies under it (`TitlebarPaper`).
+        let tone = TitlebarTone()
         func matchTone() {
             guard let w = window else { return }
-            let tone = TitlebarGlass.appearance(overPages: TitlebarPaper.covers(convert(bounds, to: nil), in: w))
-            if appearance?.name != tone?.name { appearance = tone }
+            let look = tone.match(convert(bounds, to: nil), in: w)
+            if appearance?.name != look?.name { appearance = look }
         }
 
         // MARK: Pointer
@@ -531,12 +533,12 @@ struct TitlebarStrip<Content: View>: View {
 /// Title bar controls on a pill of Liquid Glass, floating over the content under the bar: the
 /// clear variant, the most see-through, on every pill alike. The glass takes the tone of what lies under it: light, with dark ink, over pages; the theme's
 /// own over text, so a pill over a dark editor is dark glass, not a light patch.
-/// In an inactive window the system draws glass flat, which lets the content show through
-/// sharply, so there the pill is the window background, outlined, instead.
+/// The same glass in an inactive window, as the system draws it there (no outline or backing
+/// of Leaf's own).
 struct TitlebarGlass: ViewModifier {
     /// On a pill of its own; or, false, on the title's (`TitlebarBacking`), taking only the ink.
     var pill = true
-    @Environment(\.controlActiveState) private var state
+    @Environment(\.titlebarMixed) private var mixed
 
     /// The appearance for controls over pages (light), or nil for the window's (the theme's).
     static func appearance(overPages: Bool) -> NSAppearance? {
@@ -544,24 +546,54 @@ struct TitlebarGlass: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        let active = state != .inactive
         content
             .modifier(TitlebarInk.Fade())
-            .modifier(Glass(shown: pill && active))
-            .background(.background.opacity(pill && !active ? 1 : 0), in: Capsule())
-            // Its outline, so a flat pill still shows its shape over content of its own colour.
-            .overlay(Capsule().strokeBorder(.separator).opacity(pill && !active ? 1 : 0))
+            .modifier(Glass(shown: pill, mixed: mixed))
     }
 
+    /// Clear glass, or, over paper and the theme's colours at once (the view switcher across a
+    /// page's edge), the frosted kind: under clear glass one tone of ink can't read on both.
     private struct Glass: ViewModifier {
-        var shown: Bool
+        var shown: Bool, mixed: Bool
         func body(content: Content) -> some View {
             if #available(macOS 26.0, *) {
-                content.glassEffect(shown ? .clear : .identity, in: Capsule())
+                content.glassEffect(shown ? (mixed ? .regular : .clear) : .identity, in: Capsule())
             } else {
                 content.background(.ultraThinMaterial.opacity(shown ? 1 : 0), in: Capsule())
             }
         }
+    }
+}
+
+/// What lies under a host's or the title's pill (`TitlebarPaper`), for its glass.
+@MainActor final class TitlebarTone: ObservableObject {
+    @Published var mixed = false
+
+    /// The appearance for `rect` (window coordinates) in `window`, noting whether paper covers
+    /// only part of it.
+    func match(_ rect: NSRect, in window: NSWindow) -> NSAppearance? {
+        let paper = TitlebarPaper.coverage(of: rect, in: window)
+        let now = paper > 0.15 && paper < 0.85
+        if mixed != now { mixed = now }
+        return TitlebarGlass.appearance(overPages: paper > 0.5)
+    }
+
+    /// Hands it to the controls.
+    struct Shown: ViewModifier {
+        @ObservedObject var tone: TitlebarTone
+        func body(content: Content) -> some View { content.environment(\.titlebarMixed, tone.mixed) }
+    }
+}
+
+private struct TitlebarMixedKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// The title bar controls here lie partly over paper and partly over the theme's colours.
+    var titlebarMixed: Bool {
+        get { self[TitlebarMixedKey.self] }
+        set { self[TitlebarMixedKey.self] = newValue }
     }
 }
 
@@ -572,14 +604,15 @@ struct TitlebarGlass: ViewModifier {
     private static let views = NSHashTable<LeafPDFView>.weakObjects()
     static func add(_ view: LeafPDFView) { views.add(view) }
 
-    /// Whether most of `rect` (window coordinates) lies over a page.
-    static func covers(_ rect: NSRect, in window: NSWindow) -> Bool {
+    /// The share of `rect` (window coordinates) that lies over a page.
+    static func coverage(of rect: NSRect, in window: NSWindow) -> CGFloat {
+        guard rect.width > 0, rect.height > 0 else { return 0 }
         let paper = views.allObjects
             .filter { $0.window === window && !$0.isHiddenOrHasHiddenAncestor }
             .flatMap(\.pagesInWindow)
             .map { $0.intersection(rect) }.filter { !$0.isNull }
             .reduce(0) { $0 + $1.width * $1.height }
-        return paper > rect.width * rect.height / 2
+        return paper / (rect.width * rect.height)
     }
 }
 

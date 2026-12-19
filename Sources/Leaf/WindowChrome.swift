@@ -29,9 +29,9 @@ struct TitlebarBacking: NSViewRepresentable {
     }
 
     final class Anchor: NSView {
-        private let keyState = TitlebarWindow()
+        private let keyState = TitlebarWindow(), tone = TitlebarTone()
         private lazy var pill: NSHostingView<Pill> = {
-            let v = NSHostingView(rootView: Pill(window: keyState))
+            let v = NSHostingView(rootView: Pill(window: keyState, tone: tone))
             v.sizingOptions = []                  // sized to what it backs, not to its content
             return v
         }()
@@ -89,9 +89,9 @@ struct TitlebarBacking: NSViewRepresentable {
             pill.isHidden = false
             keepClear(of: bar, in: w)
             // Its tone, and the title's ink on it (the system makes a new field with each title).
-            let tone = TitlebarGlass.appearance(overPages: TitlebarPaper.covers(bar.convert(pill.frame, to: nil), in: w))
-            if pill.appearance?.name != tone?.name { pill.appearance = tone }
-            field?.appearance = tone
+            let look = tone.match(bar.convert(pill.frame, to: nil), in: w)
+            if pill.appearance?.name != look?.name { pill.appearance = look }
+            field?.appearance = look
         }
 
         /// Gives each control before the title the room after it that keeps one gap between its
@@ -158,8 +158,10 @@ struct TitlebarBacking: NSViewRepresentable {
     /// The pill itself: nothing but the controls' own glass.
     struct Pill: View {
         let window: TitlebarWindow
+        let tone: TitlebarTone
         var body: some View {
             Color.clear.modifier(TitlebarGlass()).modifier(TitlebarActive(window: window))
+                .modifier(TitlebarTone.Shown(tone: tone))
         }
     }
 }
@@ -409,12 +411,13 @@ final class SoftEdgeBlur: NSView {
     /// The blur's radius at the window's top edge, in points.
     static let radius: CGFloat = 6
 
-    private let backdrop = SoftEdgeBlur.makeBackdrop()
+    /// One blur for each region (one over everything without `limit`).
+    private var backdrops: [CALayer] = []
+    private var regions: [NSRect]?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        if let backdrop { layer?.addSublayer(backdrop) }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -423,49 +426,60 @@ final class SoftEdgeBlur: NSView {
 
     override func layout() {
         super.layout()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        backdrop?.frame = bounds
-        CATransaction.commit()
+        place()
     }
 
-    /// Blur only inside `regions` (in this view's coordinates), fading out softly towards their
-    /// edges, so what lies outside them is never drawn in, nor they out, and no edge shows: a page
-    /// blurs within itself, its edges stay sharp, and the gap beside it is untouched. Nil blurs
-    /// everything.
+    /// Blur only inside `regions` (in this view's coordinates): each blurs within itself, its
+    /// sides stay sharp, and the gap beside it is untouched. Nil blurs everything.
     func limit(to regions: [NSRect]?) {
+        self.regions = regions
+        place()
+    }
+
+    /// Each region's blur is as wide as what shows of it: a backdrop takes in only what lies
+    /// within its own frame, so nothing beside the region is drawn in, nor a scroller's track
+    /// that covers its end. It stays as high as the bar, which its strength runs over; a region's
+    /// top or bottom edge on its way through the bar fades it out instead (`fade`).
+    private func place() {
         guard let layer else { return }
+        let shown = (superview as? NSScrollView).map { convert($0.contentView.frame, from: $0) } ?? bounds
+        let areas = (regions ?? [bounds]).compactMap { r -> (frame: NSRect, region: NSRect)? in
+            let x = max(r.minX, shown.minX, bounds.minX), end = min(r.maxX, shown.maxX, bounds.maxX)
+            guard x < end, r.intersects(bounds) else { return nil }
+            // Whole pixels inside the region: one it only part covers has the gap in it too.
+            let frame = backingAlignedRect(NSRect(x: x, y: bounds.minY, width: end - x, height: bounds.height),
+                                           options: [.alignMinXInward, .alignMaxXInward, .alignMinYNearest, .alignMaxYNearest])
+            return (frame, r)
+        }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        if let regions, let image = Self.feathered(regions, in: bounds, scale: window?.backingScaleFactor ?? 2) {
-            let mask = layer.mask ?? CALayer()
-            mask.frame = layer.bounds
-            mask.contents = image
-            if layer.mask !== mask { layer.mask = mask }
-        } else {
-            layer.mask = nil
+        while backdrops.count > areas.count { backdrops.removeLast().removeFromSuperlayer() }
+        while backdrops.count < areas.count, let new = Self.makeBackdrop() {
+            layer.addSublayer(new)
+            backdrops.append(new)
+        }
+        for (backdrop, area) in zip(backdrops, areas) {
+            backdrop.frame = area.frame
+            fade(backdrop, from: area.region.minY - area.frame.minY, to: area.region.maxY - area.frame.minY)
         }
         CATransaction.commit()
     }
 
-    /// A mask that is whole well inside each region and falls off smoothly (a Gaussian, drawn
-    /// as a shadow of the regions) to nothing at their edges: no step anywhere for the eye to see.
-    private static func feathered(_ regions: [NSRect], in bounds: NSRect, scale: CGFloat) -> CGImage? {
-        let w = Int((bounds.width * scale).rounded(.up)), h = Int((bounds.height * scale).rounded(.up))
-        guard w > 0, h > 0,
-              let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
-                                space: CGColorSpaceCreateDeviceRGB(),
-                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        // Only the shadow is drawn: the regions themselves lie off the image, their shadow on it.
-        let away = CGFloat(w + h) * 2, soft = radius * scale
-        c.setShadow(offset: CGSize(width: away, height: 0), blur: 2 * soft, color: CGColor(gray: 0, alpha: 1))
-        c.setFillColor(gray: 0, alpha: 1)
-        for r in regions {
-            let px = CGRect(x: (r.minX - bounds.minX) * scale, y: (r.minY - bounds.minY) * scale,
-                            width: r.width * scale, height: r.height * scale).insetBy(dx: soft, dy: soft)
-            if !px.isEmpty { c.fill(px.offsetBy(dx: -away, dy: 0)) }
-        }
-        return c.makeImage()
+    /// Shows `backdrop` between two heights in it, easing out to nothing at each over the blur's
+    /// reach, so that what lies past them is not drawn in and no line shows. None is needed while
+    /// both lie out of its reach.
+    private func fade(_ backdrop: CALayer, from bottom: CGFloat, to top: CGFloat) {
+        let height = backdrop.bounds.height, reach = 3 * Self.radius
+        guard bottom > -reach || top < height + reach else { backdrop.mask = nil; return }
+        let mask = backdrop.mask as? CAGradientLayer ?? CAGradientLayer()
+        mask.frame = CGRect(x: 0, y: bottom, width: backdrop.bounds.width, height: top - bottom)
+        mask.startPoint = CGPoint(x: 0.5, y: 0)
+        mask.endPoint = CGPoint(x: 0.5, y: 1)
+        let ramp = min(reach / (top - bottom), 0.5), ts = (0...8).map { CGFloat($0) / 8 }
+        let ease = ts.map { $0 * $0 * (3 - 2 * $0) }
+        mask.locations = (ts.map { $0 * ramp } + ts.reversed().map { 1 - $0 * ramp }).map { NSNumber(value: $0) }
+        mask.colors = (ease + ease.reversed()).map { CGColor(gray: 0, alpha: $0) }
+        if backdrop.mask !== mask { backdrop.mask = mask }
     }
 
     /// A backdrop layer (it filters what lies under it in the window) with a variable blur.
