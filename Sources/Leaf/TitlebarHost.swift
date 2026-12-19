@@ -663,15 +663,15 @@ extension EnvironmentValues {
     static func overPages(_ rect: NSRect, in window: NSWindow, was: Bool? = nil) -> Bool {
         let paper = coverage(of: rect, in: window)
         switch was {
-        case true?: return paper > 0.35
-        case false?: return paper > 0.65
+        case true?: return paper > 0.45
+        case false?: return paper > 0.55
         case nil: return paper > 0.5
         }
     }
 
     /// The narrow gap between one page and the next counts as paper: passing under a control,
     /// it would flip the ink for a moment.
-    private static let pageBreak: CGFloat = 12
+    private static let pageBreak: CGFloat = 24
 
     /// The share of `rect` (window coordinates) that lies over a page.
     private static func coverage(of rect: NSRect, in window: NSWindow) -> CGFloat {
