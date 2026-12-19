@@ -1313,9 +1313,15 @@ struct EditorView: NSViewRepresentable {
             card = popover
         }
 
+        /// The last batch made (see `make`).
+        private var made: UUID?
+
         /// Make `batch`'s edits, last first, as one change to undo; none if the text has changed
         /// under any of them.
         func make(_ batch: TodoEdits, in tv: LeafTextView) {
+            // The edit updates the view again before the binding clears: make each batch once.
+            guard batch.id != made else { return }
+            made = batch.id
             card?.close()
             let text = tv.nsString
             let list = batch.edits.sorted { $0.range.location > $1.range.location }
