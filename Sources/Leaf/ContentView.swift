@@ -305,10 +305,6 @@ struct AppearanceItems: View {
 struct LayoutSwitcher: View {
     @ObservedObject var look: LookPrefs
     @Namespace private var slide
-    /// The thumb is ink at a strength that stands 3:1 from the glass around it on any theme's
-    /// background, dark (sRGB 40-70 under white ink) or light (200-245 under black), as WCAG asks
-    /// of a control's state (1.4.11), while its icon keeps 4:1 on it.
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         TitlebarFit(steps: 1) { step in
@@ -328,10 +324,8 @@ struct LayoutSwitcher: View {
             TitlebarSymbol(name: layout.symbol, scale: TitlebarHover.outlineScale)
                 .frame(width: TitlebarHover.size.width, height: TitlebarHover.size.height)
                 .background {
-                    // In the segment's own tone, as its icon is.
                     if look.layout == layout {
-                        Capsule()
-                            .fill(.primary.opacity(scheme == .dark ? 0.4 : 0.45))
+                        Thumb()
                             .padding(Self.thumbInset)
                             .matchedGeometryEffect(id: "thumb", in: slide)
                     }
@@ -345,6 +339,22 @@ struct LayoutSwitcher: View {
 
     /// The thumb's inset in the slider's pill.
     private static let thumbInset: CGFloat = 3
+
+    /// The thumb: a drop of Liquid Glass in the pill, tinted with ink at a strength that stands
+    /// 3:1 from the glass around it on any theme's background, dark (sRGB 40-70 under white ink)
+    /// or light (200-245 under black), as WCAG asks of a control's state (1.4.11), while its
+    /// icon keeps 4:1 on it. In the segment's own tone, as its icon is.
+    private struct Thumb: View {
+        @Environment(\.colorScheme) private var scheme
+        var body: some View {
+            let tint = scheme == .dark ? Color.white.opacity(0.4) : Color.black.opacity(0.45)
+            if #available(macOS 26.0, *) {
+                Color.clear.glassEffect(.regular.tint(tint), in: Capsule())
+            } else {
+                Capsule().fill(tint)
+            }
+        }
+    }
 }
 
 /// A project's PDF, as a pane: beside the editor, or alone (PDF Only, or its own window,
