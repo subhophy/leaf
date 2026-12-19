@@ -587,11 +587,23 @@ struct TitlebarGlass: ViewModifier {
 struct TitlebarTone: ViewModifier {
     @State private var overPages = false
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.windowScheme) private var window
 
     func body(content: Content) -> some View {
         content
             .environment(\.colorScheme, overPages ? .light : scheme)
+            .environment(\.windowScheme, window ?? scheme)
             .background(Probe(overPages: $overPages))
+    }
+
+    /// For what a pill opens (a popover): the window's scheme again, not the pill's tone, or a
+    /// dark window's popover drew dark ink on its dark panel.
+    struct Undone: ViewModifier {
+        @Environment(\.colorScheme) private var scheme
+        @Environment(\.windowScheme) private var window
+        func body(content: Content) -> some View {
+            content.environment(\.colorScheme, window ?? scheme)
+        }
     }
 
     /// Asks `TitlebarPaper` about its own frame whenever pages or pills move.
@@ -632,6 +644,18 @@ struct TitlebarTone: ViewModifier {
                 report(now)
             }
         }
+    }
+}
+
+private struct WindowSchemeKey: EnvironmentKey {
+    static let defaultValue: ColorScheme? = nil
+}
+
+extension EnvironmentValues {
+    /// The window's own scheme (the theme's), under a pill's tone (`TitlebarTone`).
+    var windowScheme: ColorScheme? {
+        get { self[WindowSchemeKey.self] }
+        set { self[WindowSchemeKey.self] = newValue }
     }
 }
 
