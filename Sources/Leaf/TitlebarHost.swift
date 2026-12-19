@@ -549,7 +549,7 @@ struct TitlebarGlass: ViewModifier {
         content
             .modifier(TitlebarInk.Fade())
             .modifier(Glass(shown: pill))
-            .modifier(Tone())
+            .modifier(TitlebarTone())
     }
 
     private struct Glass: ViewModifier {
@@ -579,18 +579,23 @@ struct TitlebarGlass: ViewModifier {
                 .allowsHitTesting(false)
         }
     }
+}
 
-    /// Each pill takes the tone of what lies under most of it (`TitlebarPaper`): light over a
-    /// page, the theme's elsewhere. Its ink stays crisp: no glow, which read as blur.
-    private struct Tone: ViewModifier {
-        @State private var overPages = false
-        @Environment(\.colorScheme) private var scheme
+/// A pill, a control or a part of one takes the tone of what lies under most of it
+/// (`TitlebarPaper`): light over a page, the theme's elsewhere. Pills take it for their glass,
+/// and each control, or each half of the book, again for its own ink, so ink across a page's
+/// edge from its pill's tone still reads. Crisp: no glow, which read as blur.
+struct TitlebarTone: ViewModifier {
+    @State private var overPages = false
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.titlebarTheme) private var theme
 
-        func body(content: Content) -> some View {
-            content
-                .environment(\.colorScheme, overPages ? .light : scheme)
-                .background(Probe(overPages: $overPages))
-        }
+    func body(content: Content) -> some View {
+        let base = theme ?? scheme
+        content
+            .environment(\.colorScheme, overPages ? .light : base)
+            .environment(\.titlebarTheme, base)
+            .background(Probe(overPages: $overPages))
     }
 
     /// Asks `TitlebarPaper` about its own frame whenever pages or pills move.
@@ -631,6 +636,18 @@ struct TitlebarGlass: ViewModifier {
                 report(now)
             }
         }
+    }
+}
+
+private struct TitlebarThemeKey: EnvironmentKey {
+    static let defaultValue: ColorScheme? = nil
+}
+
+extension EnvironmentValues {
+    /// The window's own scheme (the theme's), under any tone taken from what lies beneath.
+    var titlebarTheme: ColorScheme? {
+        get { self[TitlebarThemeKey.self] }
+        set { self[TitlebarThemeKey.self] = newValue }
     }
 }
 
@@ -779,6 +796,7 @@ struct TitlebarHover: ViewModifier {
             .frame(minWidth: Self.size.width, minHeight: Self.size.height)
             .contentShape(Capsule())
             .environment(\.titlebarGrow, pressed ? 0.94 : lit ? 1.06 : 1)
+            .modifier(TitlebarTone())
             .background(GeometryReader { g in
                 Color.clear.preference(key: TitlebarCells.self, value: [g.frame(in: .named(TitlebarCells.space))])
             })
