@@ -357,6 +357,45 @@ struct TodoPin: Hashable, Sendable {
     let pageIndex: Int
     /// Its line's middle, in PDFKit page space (from the page's bottom).
     let y: CGFloat
+    /// Its place in a row of pins at the same height, counted leftwards from the margin's.
+    var column = 0
+
+    /// A pin's width, in page points.
+    static let size: CGFloat = 9
+
+    /// `pins` with those at the same height on a page set side by side, so each can be seen and clicked.
+    static func spaced(_ pins: [TodoPin]) -> [TodoPin] {
+        var placed: [TodoPin] = []
+        for var pin in pins {
+            pin.column = placed.filter { $0.pageIndex == pin.pageIndex && abs($0.y - pin.y) < size }.count
+            placed.append(pin)
+        }
+        return placed
+    }
+}
+
+extension Todo {
+    /// The line to pin it at when the PDF doesn't typeset it: its own, unless that line prints
+    /// nothing without it (a comment, or a note on a line of its own), then the nearest line before
+    /// that prints something. SyncTeX answers a line that prints nothing with whatever prints next,
+    /// often the next section's heading, so such lines are never asked.
+    func pinLine(in text: NSString) -> Int {
+        guard NSMaxRange(range) <= text.length else { return line }
+        func prints(_ part: String) -> Bool { TeXChar.uncommented(part).contains { !$0.isWhitespace } }
+        var row = text.lineRange(for: NSRange(location: range.location, length: 0))
+        let own = text.substring(with: row) as NSString
+        let mine = NSIntersectionRange(row, range)
+        if prints(own.replacingCharacters(in: NSRange(location: mine.location - row.location, length: mine.length), with: "")) {
+            return line
+        }
+        var at = line
+        while at > 1, row.location > 0 {
+            row = text.lineRange(for: NSRange(location: row.location - 1, length: 0))
+            at -= 1
+            if prints(text.substring(with: row)) { return at }
+        }
+        return line
+    }
 }
 
 /// Whether Leaf's PDF view shows `TodoPin`s (View ▸ Pins for To-Dos Not in PDF).

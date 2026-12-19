@@ -362,12 +362,11 @@ final class LeafPDFPage: PDFPage {
     }
     private var stored: [TodoPin]?
     private static let lock = NSLock()
-    private static let size: CGFloat = 9
 
     /// Where `pin` sits, in page space.
     private func ring(_ pin: TodoPin) -> CGRect {
-        let d = Self.size
-        return CGRect(x: bounds(for: .mediaBox).maxX - 3 * d, y: pin.y - d / 2, width: d, height: d)
+        let d = TodoPin.size
+        return CGRect(x: bounds(for: .mediaBox).maxX - 3 * d - CGFloat(pin.column) * (d + 3), y: pin.y - d / 2, width: d, height: d)
     }
 
     func pin(at point: CGPoint) -> TodoPin? {

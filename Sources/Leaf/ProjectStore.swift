@@ -941,16 +941,10 @@ final class ProjectStore: ObservableObject {
     private func placePins() {
         pinning?.cancel()
         guard let root, let pdf = pdfURL else { return todoPins = [] }
-        // Each to-do at the nearest line at or before it that holds more than a comment: SyncTeX
-        // answers a comment's or blank line with what follows it, so those lines are not asked.
-        var lines: [String: [Substring]] = [:]
+        var texts: [String: NSString] = [:]
         let wanted = todos.items.filter { !$0.isInPDF(todos.setup) }.prefix(200).map { todo -> (Todo, Int) in
-            if lines[todo.file] == nil { lines[todo.file] = (contents(of: todo.file) as String?)?.split(separator: "\n", omittingEmptySubsequences: false) ?? [] }
-            let file = lines[todo.file] ?? []
-            var line = todo.line
-            while line > 1, file.indices.contains(line - 1),
-                  file[line - 1].drop(while: { $0 == " " || $0 == "\t" }).first.map({ $0 == "%" }) ?? true { line -= 1 }
-            return (todo, line)
+            if texts[todo.file] == nil { texts[todo.file] = contents(of: todo.file) ?? "" }
+            return (todo, todo.pinLine(in: texts[todo.file] ?? ""))
         }
         pinning = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(400))
@@ -958,7 +952,7 @@ final class ProjectStore: ObservableObject {
             var pins: [TodoPin] = []
             for (todo, at) in wanted {
                 guard !Task.isCancelled else { return }
-                // A line that still prints nothing (an argument of a command): a near one that does.
+                // A line SyncTeX still doesn't know (inside a command's argument): a near one.
                 for line in [0, -1, -2, 1, 2, 3].map({ at + $0 }) where line > 0 {
                     guard let t = await SyncTeX.forward(file: root.appendingPathComponent(todo.file), line: line, pdf: pdf,
                                                         root: root, pageHeight: heights.height(of:)),
@@ -968,6 +962,7 @@ final class ProjectStore: ObservableObject {
                 }
             }
             guard !Task.isCancelled, let self else { return }
+            pins = TodoPin.spaced(pins)
             if pins != todoPins { todoPins = pins }
         }
     }
