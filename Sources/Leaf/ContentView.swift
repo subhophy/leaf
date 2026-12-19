@@ -387,21 +387,15 @@ struct BookGlyph: View {
         }
     }
 
-    /// The shapes are a mask for the fill, so all parts come out in one ink: one for each half,
-    /// so a half over a page and a half beside it each read (`TitlebarTone`).
+    /// Each part, the pages and the spine, takes its ink from what lies under it, so the book
+    /// reads across a page's edge (`TitlebarTone`).
     var body: some View {
         let m = Metrics(scale: scale)
-        HStack(spacing: 0) {
-            Rectangle().modifier(TitlebarTone())
-            Rectangle().modifier(TitlebarTone())
+        HStack(spacing: m.gap) {
+            page(left, m).scaleEffect(x: -1).modifier(TitlebarTone())
+            spine(m).modifier(TitlebarTone())
+            page(right, m).modifier(TitlebarTone())
         }
-            .mask {
-                HStack(spacing: m.gap) {
-                    page(left, m).scaleEffect(x: -1)
-                    spine(m)
-                    page(right, m)
-                }
-            }
             .frame(width: m.width, height: m.height)
             .accessibilityHidden(true)
     }

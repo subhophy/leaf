@@ -630,7 +630,7 @@ struct TitlebarTone: ViewModifier {
 
             func check() {
                 guard let w = window else { return }
-                let now = TitlebarPaper.overPages(convert(bounds, to: nil), in: w)
+                let now = TitlebarPaper.overPages(convert(bounds, to: nil), in: w, was: over)
                 guard now != over else { return }
                 over = now
                 report(now)
@@ -658,10 +658,20 @@ extension EnvironmentValues {
     private static let views = NSHashTable<LeafPDFView>.weakObjects()
     static func add(_ view: LeafPDFView) { views.add(view) }
 
-    /// Whether most of `rect` (window coordinates) lies over a page.
-    static func overPages(_ rect: NSRect, in window: NSWindow) -> Bool {
-        coverage(of: rect, in: window) > 0.5
+    /// Whether most of `rect` (window coordinates) lies over a page. Given what it `was`, it
+    /// changes only once clearly past half, so a tone doesn't flip back and forth on an edge.
+    static func overPages(_ rect: NSRect, in window: NSWindow, was: Bool? = nil) -> Bool {
+        let paper = coverage(of: rect, in: window)
+        switch was {
+        case true?: return paper > 0.35
+        case false?: return paper > 0.65
+        case nil: return paper > 0.5
+        }
     }
+
+    /// The narrow gap between one page and the next counts as paper: passing under a control,
+    /// it would flip the ink for a moment.
+    private static let pageBreak: CGFloat = 12
 
     /// The share of `rect` (window coordinates) that lies over a page.
     private static func coverage(of rect: NSRect, in window: NSWindow) -> CGFloat {
@@ -669,9 +679,9 @@ extension EnvironmentValues {
         let paper = views.allObjects
             .filter { $0.window === window && !$0.isHiddenOrHasHiddenAncestor }
             .flatMap(\.pagesInWindow)
-            .map { $0.intersection(rect) }.filter { !$0.isNull }
+            .map { $0.insetBy(dx: 0, dy: -pageBreak / 2).intersection(rect) }.filter { !$0.isNull }
             .reduce(0) { $0 + $1.width * $1.height }
-        return paper / (rect.width * rect.height)
+        return min(1, paper / (rect.width * rect.height))           // page breaks may overlap
     }
 }
 
