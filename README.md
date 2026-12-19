@@ -51,8 +51,8 @@
 - **Your look.** Light or dark; opaque, frosted or see‑through windows; seven color schemes and a choice of
   fonts and margins. Optional reading aids: quiet line numbers, space between paragraphs, a line above each
   section, guides beside nested environments (click one to fold it) and a soft mark on the bracket
-  that pairs with the one at the cursor. Each project window can have its
-  own look.
+  that pairs with the one at the cursor. Settings, the View menu and the title bar's palette all
+  change the same look, so every window always matches.
 - **Completes as you write.** The commands, environments, labels, citations and files your project knows
   pop up as you type them. Leaf also learns your project's habits: when a line starts the way you often
   write it, the rest appears faintly after the cursor, and Tab takes it. It learns on your Mac, from your own files only.
@@ -166,12 +166,12 @@ downloaded, deleted or held as a conflict, so the local copy always wins.
 | ⌘F · ⌘/ | Find & replace · comment lines |
 | ⌥⌘← ⌥⌘→ · ⇧⌥⌘→ | Fold · unfold the environment or section at the caret · unfold all |
 | ⇧⌘S | Sync now |
-| ⌘+ ⌘− ⌘0 · ⌥⌘T | Text size · light/dark for this window |
+| ⌘+ ⌘− ⌘0 · ⌥⌘T | Text size · light/dark |
 | ⌥⌘1 – ⌥⌘4 | Editor and PDF · editor · PDF · separate windows |
-| ⌘, | Settings: the look new windows start with |
+| ⌘, | Settings: the look, and the view a project first opens in |
 
 Right‑click a `.tex` file in the sidebar to make it the main file, or the title bar's file name for *Show in
-Finder* and *Copy Path*. A look chosen in a window's own appearance menu (the palette) stays with that project; the engine is under
+Finder* and *Copy Path*. Each project keeps the view you last chose in its window; the engine is under
 Typeset ▸ Engine.
 
 ## Colors
