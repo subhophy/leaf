@@ -182,7 +182,7 @@ the code colors stay the same.
 out of a small palette, in a light and a dark version:
 
 - **Seaside:** sky blue, navy, sea green and orange
-- **Coral:** apricot, deep teal, coral and sage
+- **Coral:** apricot, rosewood, coral and teal
 - **Picnic:** butter, cocoa, tomato red and leaf green
 - **Fern:** pale green, pine, indigo and ochre
 - **Blossom:** blush pink, plum, violet and apricot
