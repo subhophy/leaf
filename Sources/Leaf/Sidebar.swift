@@ -52,8 +52,9 @@ private struct SidebarList: NSViewRepresentable {
 }
 
 /// The sidebar's colours, from the editor's: names in the text colour, headers, kinds and icons
-/// in the comment colour, numbers and file names fainter still, and the open file's or the
-/// caret's row marked in the cursor colour.
+/// halfway to the comment colour, numbers and places in the comment colour itself (the faintest
+/// that still meets the editor's contrast floor), and the open file's or the caret's row marked
+/// in the cursor colour.
 struct SidebarInk: Equatable {
     let primary, secondary, tertiary: Color
     let here: NSColor
@@ -61,8 +62,8 @@ struct SidebarInk: Equatable {
 
     init(_ p: EditorPalette) {
         primary = Color(nsColor: p.text)
-        secondary = Color(nsColor: p.comment)
-        tertiary = Color(nsColor: p.comment.withAlphaComponent(0.7))
+        secondary = Color(nsColor: p.text.blended(withFraction: 0.5, of: p.comment) ?? p.comment)
+        tertiary = Color(nsColor: p.comment)
         here = p.cursor
         signals = p.signals
     }
