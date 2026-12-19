@@ -84,7 +84,7 @@ final class LeafPDFView: PDFView {
     var underTitlebar = true { didSet { if underTitlebar != oldValue { needsLayout = true } } }
 
     func fitUnderTitlebar() {
-        scrollView?.fitUnderTitlebar(self, titled: underTitlebar)
+        scrollView?.fitUnderTitlebar(self, titled: underTitlebar, paper: .white)     // PDFKit's page colour
         watchScrolling()
         pagesMoved()
     }
