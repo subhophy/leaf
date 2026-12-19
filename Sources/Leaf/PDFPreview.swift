@@ -296,16 +296,19 @@ struct PDFPreview: NSViewRepresentable {
         DispatchQueue.main.async(execute: restore)
     }
 
-    /// Put the pins on their pages: again for a new document, which has none. Only pages whose
-    /// pins changed are drawn again.
+    /// Put the pins on their pages: again for a new document, which has none. The view draws
+    /// again when any page's pins changed (PDFKit's `annotationsChanged(on:)` redraws nothing for
+    /// a page's own drawing).
     private func pin(in v: LeafPDFView, _ c: Coordinator) {
         guard let doc = v.document, c.pins != pins || c.pinned !== doc else { return }
         let byPage = Dictionary(grouping: pins, by: \.pageIndex)
+        var changed = false
         for i in 0..<doc.pageCount {
             guard let page = doc.page(at: i) as? LeafPDFPage, page.pins != byPage[i] ?? [] else { continue }
             page.pins = byPage[i] ?? []
-            v.annotationsChanged(on: page)
+            changed = true
         }
+        if changed { v.needsDisplay = true }
         c.pins = pins
         c.pinned = doc
     }
