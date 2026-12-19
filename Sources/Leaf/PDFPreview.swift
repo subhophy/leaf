@@ -83,7 +83,53 @@ final class LeafPDFView: PDFView {
     /// The pages run under a title bar of the PDF's own (none in Focus Mode, see `PDFPane`).
     var underTitlebar = true { didSet { if underTitlebar != oldValue { needsLayout = true } } }
 
-    func fitUnderTitlebar() { scrollView?.fitUnderTitlebar(self, titled: underTitlebar) }
+    func fitUnderTitlebar() {
+        scrollView?.fitUnderTitlebar(self, titled: underTitlebar)
+        watchScrolling()
+        pagesMoved()
+    }
+
+    /// The part of each page in view (the clip view's, which ends where scrollers that are
+    /// always shown begin), in window coordinates.
+    var pagesInWindow: [NSRect] {
+        guard let clip = scrollView?.contentView else { return [] }
+        let shown = clip.convert(clip.bounds, to: nil)
+        return visiblePages.map { convert(convert($0.bounds(for: displayBox), from: $0), to: nil).intersection(shown) }
+            .filter { !$0.isNull && !$0.isEmpty }
+    }
+
+    /// Called as pages move in view (a scroll, a zoom, a resize).
+    var onPagesMoved: (() -> Void)?
+
+    /// Pages moved: the soft edge blurs within them only (`SoftEdgeBlur.limit`; blurred across
+    /// a page's edge, its white corner smeared into the gap beside it), the title bar's pills
+    /// take the tone of what now lies under them (`TitlebarPaper`), and the page in view is
+    /// counted again.
+    private func pagesMoved() {
+        let pages = pagesInWindow
+        if let blur = scrollView?.softEdgeBlur { blur.limit(to: pages.map { blur.convert($0, from: nil) }) }
+        if let w = window { NotificationCenter.default.post(name: .titlebarPaperMoved, object: w) }
+        onPagesMoved?()
+    }
+
+    /// The page at the top of what can be read: just below the title bar, not under it.
+    var pageInView: PDFPage? {
+        guard let sv = scrollView else { return currentPage }
+        let below = sv.contentInsets.top + 1
+        let top = convert(NSPoint(x: sv.bounds.midX, y: sv.isFlipped ? sv.bounds.minY + below : sv.bounds.maxY - below), from: sv)
+        return page(for: top, nearest: true) ?? currentPage
+    }
+
+    /// Pages move under the bar with every scroll and zoom (the clip view's bounds).
+    private var scrolling: NSClipView?
+    private let scrollObservers = Observers()
+    private func watchScrolling() {
+        guard let clip = scrollView?.contentView, clip !== scrolling else { return }
+        scrolling = clip
+        scrollObservers.removeAll()
+        clip.postsBoundsChangedNotifications = true
+        scrollObservers.observe(NSView.boundsDidChangeNotification, object: clip) { [weak self] _ in self?.pagesMoved() }
+    }
 
     /// PDFKit makes its scroll view with the first document, and no layout pass need follow
     /// (beside the editor none did, so the first page rested under the title bar): fit it now.
@@ -174,6 +220,7 @@ struct PDFPreview: NSViewRepresentable {
         v.displaysPageBreaks = true
         v.backgroundColor = .clear          // the window's pane background shows around the pages
         controls.view = v
+        TitlebarPaper.add(v)
         return v
     }
 
@@ -288,20 +335,18 @@ extension PDFDocument {
 final class PDFControls: ObservableObject {
     @Published private(set) var page = 0
     @Published private(set) var pageCount = 0
-    /// Whether pages are scrolled up under the title bar's controls.
-    let scroll = TitlebarScroll()
     private let observers = Observers()
 
     weak var view: LeafPDFView? {
         didSet {
             observers.removeAll()
             guard let view else { return }
+            view.onPagesMoved = { [weak self] in self?.refresh() }
             for name in [Notification.Name.PDFViewPageChanged, .PDFViewDocumentChanged] {
                 observers.observe(name, object: view) { [weak self] _ in
                     self?.refresh()
                 }
             }
-            watchScrolling()
         }
     }
 
@@ -334,15 +379,8 @@ final class PDFControls: ObservableObject {
     func refresh() {
         let doc = view?.document
         let count = doc?.pageCount ?? 0
-        let now = view?.currentPage.flatMap { doc?.index(for: $0) }.map { $0 + 1 } ?? 0
+        let now = view?.pageInView.flatMap { doc?.index(for: $0) }.map { $0 + 1 } ?? 0
         if pageCount != count { pageCount = count }
         if page != now { page = now }
-        watchScrolling()
-    }
-
-    /// PDFKit makes its scroll view with the first document; in Focus Mode there is no title bar.
-    private func watchScrolling() {
-        scroll.titled = view?.underTitlebar ?? false
-        scroll.watch(view?.scrollView)
     }
 }

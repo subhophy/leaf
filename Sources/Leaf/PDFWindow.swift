@@ -47,13 +47,12 @@ private struct PDFWindowContent: View {
             .overlay(alignment: .top) {
                 if !focus {
                     TitlebarHost(.centre) { LayoutSwitcher(look: settings.prefs) }
-                        .titlebarFloats(over: [store.windowPDF.scroll])
-                        .frame(height: max(bar, 28))
+                        .frame(height: TitlebarHover.band(bar))
                         .ignoresSafeArea(.container, edges: .top)
                 }
             }
-            // The window buttons and the title are over the pages: on glass while they are scrolled.
-            .background(TitlebarBacking().titlebarFloats(over: [store.windowPDF.scroll]))
+            // The title over the pages, on its pill.
+            .background(TitlebarBacking())
             .background { PaneBackground(look: look).ignoresSafeArea() }
             .frame(minWidth: 360, minHeight: 400)
             .background(WindowClearBackground(look: look))

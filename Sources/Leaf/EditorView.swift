@@ -19,13 +19,13 @@ final class OverlayScrollView: NSScrollView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    /// Content scrolled under the title bar goes softly out (`NSScrollView.fadeUnderTitlebar`).
-    var fades = false
+    /// Content under the title bar blurs and fades (the editor's text; not the sidebar's list).
+    var softEdge = false
 
     // The text scrolls up under the title bar, but at rest the first line sits below it.
     override func layout() {
         super.layout()
-        fitUnderTitlebar(self, blurs: fades, fades: fades)
+        fitUnderTitlebar(self, softEdge: softEdge)
     }
 
     override func viewDidMoveToWindow() {
@@ -999,7 +999,7 @@ struct EditorView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = OverlayScrollView(frame: .zero)
-        scroll.fades = true
+        scroll.softEdge = true
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = false
         scroll.autohidesScrollers = true
