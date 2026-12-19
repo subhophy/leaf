@@ -536,10 +536,8 @@ struct TitlebarStrip<Content: View>: View {
     }
 }
 
-/// Title bar controls on a pill of Liquid Glass, floating over the content under the bar: the
-/// regular (lightly frosted) variant on every pill alike (the clear one's lens showed a bent,
-/// flipped copy of the text behind it, and macOS gave it only to pills made after the window
-/// opened). The glass takes the tone of what lies under it: light, with dark ink, over pages;
+/// Title bar controls on a pill of frosted glass, floating over the content under the bar, every
+/// pill alike (`Glass`). The glass takes the tone of what lies under it: light, with dark ink, over pages;
 /// the theme's own over text, so a pill over a dark editor is dark glass, not a light patch.
 /// The same glass in an inactive window, as the system draws it there (no outline or backing
 /// of Leaf's own).
@@ -554,17 +552,15 @@ struct TitlebarGlass: ViewModifier {
             .modifier(TitlebarTone())
     }
 
+    /// Frosted glass of Leaf's own: a material (a blur of what lies under it, lightly tinted)
+    /// and the lit rim. macOS's Liquid Glass drew pills made after the window opened (on a view
+    /// switch) whiter and clearer than the ones made with it, whatever variant was asked for.
     private struct Glass: ViewModifier {
         var shown: Bool
         func body(content: Content) -> some View {
-            Group {
-                if #available(macOS 26.0, *) {
-                    content.glassEffect(shown ? .regular : .identity, in: Capsule())
-                } else {
-                    content.background(.ultraThinMaterial.opacity(shown ? 1 : 0), in: Capsule())
-                }
-            }
-            .overlay { if shown { Rim() } }
+            content
+                .background { if shown { Capsule().fill(.thinMaterial) } }
+                .overlay { if shown { Rim() } }
         }
     }
 

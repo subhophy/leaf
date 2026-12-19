@@ -341,20 +341,13 @@ struct LayoutSwitcher: View {
     /// The thumb's inset in the slider's pill.
     private static let thumbInset: CGFloat = 3
 
-    /// The thumb: a drop of Liquid Glass in the pill (its lens and lit rim) holding ink at a
-    /// strength that stands 3:1 from the glass around it on any theme's background, dark (sRGB
-    /// 40-70 under white ink) or light (200-245 under black), as WCAG asks of a control's state
-    /// (1.4.11), while its icon keeps 4:1 on it. (Glass's own tint is diluted to about half that.)
-    /// It takes the tone of what lies under it, as the icons do.
+    /// The thumb: ink on the pill's glass at a strength that stands 3:1 from the glass around it
+    /// on any theme's background, as WCAG asks of a control's state (1.4.11), while its icon
+    /// stays legible on it. It takes the tone of what lies under it, as the icons do.
     private struct Thumb: View {
         @Environment(\.colorScheme) private var scheme
         var body: some View {
-            let ink = Capsule().fill(scheme == .dark ? Color.white.opacity(0.34) : Color.black.opacity(0.45))
-            if #available(macOS 26.0, *) {
-                ink.glassEffect(.regular, in: Capsule())
-            } else {
-                ink
-            }
+            Capsule().fill(scheme == .dark ? Color.white.opacity(0.34) : Color.black.opacity(0.45))
         }
     }
 }
