@@ -47,7 +47,7 @@ private struct PDFWindowContent: View {
             .overlay(alignment: .top) {
                 if !focus {
                     TitlebarHost(.centre) { LayoutSwitcher(look: settings.prefs) }
-                        .frame(height: max(bar, 28))
+                        .frame(height: TitlebarHover.band(bar))
                         .ignoresSafeArea(.container, edges: .top)
                 }
             }

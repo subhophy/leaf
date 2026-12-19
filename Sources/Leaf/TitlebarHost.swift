@@ -278,7 +278,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             case .trailing:
                 // The centrepiece ranks above a row's least needed controls: room is kept for it
                 // (wherever it can go between the title and the row), and the row steps down first.
-                let centre = parent.subviews.compactMap { $0 as? Host }
+                let centre = parent.subviews.compactMap { $0 as? TitlebarLayer }       // (each host is a type of its own)
                     .first { $0 !== host && $0.placement == .centre && !$0.isHidden }
                 let kept = centre.map { $0.wanted + gap } ?? 0
                 return (full.maxX - max(full.minX, lead + gap + kept), x)
@@ -295,6 +295,8 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
                 host.removeFromSuperview(); return
             }
             let parent = titlebarView ?? self
+            // Nothing to follow in full screen, where the title is off the window.
+            if parent === self, placement == .afterTitle { host.removeFromSuperview(); return }
             if host.superview !== parent || !isOnTop(in: parent) { lift(in: parent) }
             let full = parent === self ? bounds : parent.convert(convert(bounds, to: nil), from: nil)
             // The room first (it can change their size), where it is limited: in the title bar.
@@ -354,9 +356,8 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
 
         private func show() { rootView = AnyView(TitlebarRoom(width: room) { content }) }
 
-        /// The controls' width with all the room they want.
         var wanted: CGFloat {
-            measure.rootView = content
+            measure.rootView = AnyView(TitlebarRoom(width: nil) { content })     // else its smallest form
             return measure.fittingSize.width
         }
         private lazy var measure = NSHostingView(rootView: AnyView(EmptyView()))
@@ -514,6 +515,8 @@ extension Notification.Name {
 /// The views `TitlebarHost` puts into the title bar, whatever their content.
 protocol TitlebarLayer: NSView {
     var placement: TitlebarPlacement { get }
+    /// The controls' width with all the room they want.
+    var wanted: CGFloat { get }
 }
 
 /// A pane's controls in the title bar: `content`, in a row at the pane's trailing end (see
@@ -537,7 +540,7 @@ struct TitlebarStrip<Content: View>: View {
                 .padding(.trailing, 10)
         }
             .frame(maxWidth: .infinity)
-            .frame(height: max(height, 28))
+            .frame(height: TitlebarHover.band(height))
             .ignoresSafeArea(.container, edges: .top)
     }
 }
@@ -716,6 +719,10 @@ struct TitlebarCells: PreferenceKey {
 /// and shrinks while pressed, as glass controls do (a lit capsule would be a pill inside the
 /// pill), drawn at each size (`TitlebarSymbol`) so it stays sharp.
 struct TitlebarHover: ViewModifier {
+    /// The height of the band the controls are centred in: the title bar's, or in full screen,
+    /// where there is none, room for a pill clear of the screen's edge.
+    static func band(_ bar: CGFloat) -> CGFloat { max(bar, size.height + TitlebarStrip<EmptyView>.spacing) }
+
     /// The controls' scale (their hover area).
     static let scale: CGFloat = 1.1
     /// Every title bar control's size, in whole points so that it lands on the pixel grid.
