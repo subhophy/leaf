@@ -176,15 +176,15 @@ Typeset ▸ Engine.
 
 ## Colors
 
-Every scheme is soft and pastel: pale tinted paper in light themes, a soft charcoal in dark ones, with the same
-code colors in both.
+Every scheme is soft and pastel. Each dark theme is its light twin at dusk: the paper and ink trade places, and
+the code colors stay the same.
 **Classic** uses the plain colors most code editors start with, softened. The other six schemes each grow
 out of a small palette, in a light and a dark version:
 
 - **Seaside:** sky blue, navy, sea green and orange
-- **Coral:** apricot, teal, coral and sage
+- **Coral:** apricot, deep teal, coral and sage
 - **Picnic:** butter, cocoa, tomato red and leaf green
-- **Fern:** pale green, navy, indigo and ochre
+- **Fern:** pale green, pine, indigo and ochre
 - **Blossom:** blush pink, plum, violet and apricot
 - **Lavender:** lilac, violet, sky blue and gold
 
