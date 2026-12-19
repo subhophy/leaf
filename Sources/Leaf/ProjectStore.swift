@@ -568,7 +568,7 @@ final class ProjectStore: ObservableObject {
             log = out.log
             if let pdf = out.pdf { pdfURL = pdf; pdfRevision += 1 }
             if out.pdf == nil && out.issues.isEmpty { showLog = true }   // e.g. latexmk missing
-            if let pdf = out.pdf { keepCopy(of: pdf) }
+            if let pdf = out.pdf, !out.issues.contains(where: { $0.severity == .error }) { keepCopy(of: pdf) }
             // Once you pause, make sure no cached picture is out of date, and show any that was.
             figureCheck = Task {
                 try? await Task.sleep(for: .seconds(3))
@@ -648,8 +648,8 @@ final class ProjectStore: ObservableObject {
     /// Where the project keeps a copy of the typeset PDF: beside the main .tex.
     private var pdfCopy: URL? { mainFile?.deletingPathExtension().appendingPathExtension("pdf") }
 
-    /// Keep the copy beside the main .tex the PDF of the last typeset, errors or not, as the preview
-    /// is, and let sync send it to Overleaf.
+    /// Keep the copy beside the main .tex the PDF of the last typeset without errors, and let sync
+    /// send it to Overleaf. The preview shows every typeset's PDF, errors or not.
     private func keepCopy(of pdf: URL) {
         guard let root, let copy = pdfCopy, let rel = relativePath(copy) else { return }
         if BuildOutputs.place(pdf, at: rel, root: root) { sync.noteSaved() }
