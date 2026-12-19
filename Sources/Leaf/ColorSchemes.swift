@@ -10,7 +10,9 @@ import AppKit
 /// L ≈ 0.55), at least 55° apart. A dark variant is its light twin at dusk, as in Solarized,
 /// Rosé Pine, Nord or Kanagawa: the ground takes the ink's hue at L 0.245, tinted (C 0.03) where
 /// that hue is cool and near-neutral (C 0.011) where it is warm, which would otherwise turn
-/// muddy brown; the text takes the paper's hue. Code colours keep their exact hue, at chroma
+/// muddy brown; Picnic, Fern and Blossom, whose inks would give a brown, green or plum night,
+/// take a cool one instead (indigo, slate, violet, as Kanagawa, Everforest and Rosé Pine do).
+/// The text takes the paper's hue. Code colours keep their exact hue, at chroma
 /// 0.115 and in the natural lightness order of hues (yellow lightest, blue darkest: L 0.795 ±
 /// 0.05). Each colour moves toward contrast only as far as the legibility floor needs (text
 /// 7:1, the rest 4.5:1 and APCA Lc 60). The colours below are the Opaque look; `Contrast`
@@ -97,7 +99,7 @@ enum EditorColors: String, CaseIterable, Identifiable {
         selection: hex(0x59302B), cursor: hex(0xFFA199))
 
     // Picnic: butter paper, espresso ink, peach selection: mustard commands, leaf-green
-    // environments, tomato-red maths.
+    // environments, tomato-red maths; an indigo night.
     private static let picnicLight = EditorPalette(
         name: "picnic-light", isDark: false,
         background: hex(0xFAF6D7), text: hex(0x533D28), command: hex(0x8B6912),
@@ -106,12 +108,13 @@ enum EditorColors: String, CaseIterable, Identifiable {
         selection: hex(0xFED7BE), cursor: hex(0x856300))
     private static let picnicDark = EditorPalette(
         name: "picnic-dark", isDark: true,
-        background: hex(0x241F1B), text: hex(0xE5E1C7), command: hex(0xEEC66F),
-        environment: hex(0x97DB99), math: hex(0xFFA1A1), brace: hex(0xC9B7A7),
+        background: hex(0x1B202F), text: hex(0xE5E1C7), command: hex(0xEEC66F),
+        environment: hex(0x97DB99), math: hex(0xFFA1A1), brace: hex(0xB3BACE),
         comment: hex(0xACBCCD), heading: hex(0xF1EBC5),
         selection: hex(0x55341C), cursor: hex(0xE1B75C))
 
-    // Fern: pale green paper, pine ink: green commands, indigo environments, ochre maths.
+    // Fern: pale green paper, pine ink: green commands, indigo environments, ochre maths; a
+    // slate night.
     private static let fernLight = EditorPalette(
         name: "fern-light", isDark: false,
         background: hex(0xE7FCE2), text: hex(0x2C4A3A), command: hex(0x397D4B),
@@ -120,13 +123,13 @@ enum EditorColors: String, CaseIterable, Identifiable {
         selection: hex(0xCDE9C7), cursor: hex(0x287C42))
     private static let fernDark = EditorPalette(
         name: "fern-dark", isDark: true,
-        background: hex(0x1C221F), text: hex(0xD4E6D0), command: hex(0x8EDC9F),
-        environment: hex(0xB5B3FF), math: hex(0xFDB976), brace: hex(0xAAC0B3),
+        background: hex(0x10232C), text: hex(0xD4E6D0), command: hex(0x8EDC9F),
+        environment: hex(0xB5B3FF), math: hex(0xFDB976), brace: hex(0xA7BEC9),
         comment: hex(0xC5B9A5), heading: hex(0xD9F2D3),
         selection: hex(0x2C4526), cursor: hex(0x83D494))
 
     // Blossom: blush paper, plum ink: pink commands, violet environments, apricot maths,
-    // sage comments.
+    // sage comments; a violet night.
     private static let blossomLight = EditorPalette(
         name: "blossom-light", isDark: false,
         background: hex(0xFFF0F5), text: hex(0x563844), command: hex(0x9D5780),
@@ -135,8 +138,8 @@ enum EditorColors: String, CaseIterable, Identifiable {
         selection: hex(0xFFD1E1), cursor: hex(0x984979))
     private static let blossomDark = EditorPalette(
         name: "blossom-dark", isDark: true,
-        background: hex(0x2C1A21), text: hex(0xF4D7E1), command: hex(0xF4A0CF),
-        environment: hex(0xB5B3FF), math: hex(0xFFB878), brace: hex(0xCCB4BC),
+        background: hex(0x251C2B), text: hex(0xF4D7E1), command: hex(0xF4A0CF),
+        environment: hex(0xB5B3FF), math: hex(0xFFB878), brace: hex(0xC2B6CA),
         comment: hex(0xA8C0B4), heading: hex(0xFFE0EB),
         selection: hex(0x562F3F), cursor: hex(0xF69FD1))
 
