@@ -579,10 +579,10 @@ struct TitlebarGlass: ViewModifier {
     }
 }
 
-/// A pill, a control or a part of one takes the tone of what lies under most of it
-/// (`TitlebarPaper`): light over a page, the theme's elsewhere. Pills take it for their glass,
-/// and each control again for its own ink, so ink across a page's edge from its pill's tone
-/// still reads. Crisp: no glow, which read as blur.
+/// A pill takes the tone of what lies under most of it (`TitlebarPaper`): light over a page,
+/// the theme's elsewhere, its glass and all its ink alike (frosted glass hides what lies
+/// behind, so ink reads on the glass, not on what is under it). Crisp: no glow, which read
+/// as blur.
 struct TitlebarTone: ViewModifier {
     @State private var overPages = false
     @Environment(\.colorScheme) private var scheme
@@ -800,7 +800,6 @@ struct TitlebarHover: ViewModifier {
             .frame(minWidth: Self.size.width, minHeight: Self.size.height)
             .contentShape(Capsule())
             .environment(\.titlebarGrow, pressed ? 0.94 : lit ? 1.06 : 1)
-            .modifier(TitlebarTone())
             .background(GeometryReader { g in
                 Color.clear.preference(key: TitlebarCells.self, value: [g.frame(in: .named(TitlebarCells.space))])
             })

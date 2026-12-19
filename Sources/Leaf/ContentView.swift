@@ -300,8 +300,7 @@ struct AppearanceItems: View {
 
 /// The switcher in the middle of the title bar: a slider of the four views (Editor Only,
 /// Editor and PDF, PDF Only, Separate Windows), the window's view lit by a thumb that slides to
-/// the one chosen. The view is told by where the thumb is, never by a colour, so each icon can
-/// take the ink that reads on what lies under it (`TitlebarTone`). Short of room, the slider
+/// the one chosen. The view is told by where the thumb is, never by a colour. Short of room, the slider
 /// leaves the bar (`TitlebarFit`); the View menu has every view.
 struct LayoutSwitcher: View {
     @ObservedObject var look: LookPrefs
@@ -317,7 +316,6 @@ struct LayoutSwitcher: View {
                     Thumb()
                         .padding(Self.thumbInset)
                         .frame(width: TitlebarHover.size.width, height: TitlebarHover.size.height)
-                        .modifier(TitlebarTone())
                         .padding(.leading, CGFloat(look.layout.number - 1) * TitlebarHover.size.width)
                 }
                 .modifier(TitlebarGlass())
@@ -343,11 +341,11 @@ struct LayoutSwitcher: View {
 
     /// The thumb: ink on the pill's glass at a strength that stands 3:1 from the glass around it
     /// on any theme's background, as WCAG asks of a control's state (1.4.11), while its icon
-    /// stays legible on it. It takes the tone of what lies under it, as the icons do.
+    /// stays legible on it. It takes its pill's tone, as the icons do.
     private struct Thumb: View {
         @Environment(\.colorScheme) private var scheme
         var body: some View {
-            Capsule().fill(scheme == .dark ? Color.white.opacity(0.34) : Color.black.opacity(0.45))
+            Capsule().fill(scheme == .dark ? Color.white.opacity(0.42) : Color.black.opacity(0.45))
         }
     }
 }
@@ -607,7 +605,6 @@ private struct PageField: View {
         }
         .font(.body.monospacedDigit())
         .padding(.horizontal, 8)
-        .modifier(TitlebarTone())                       // its own ink, as each control has
         .onAppear { text = "\(pdf.page)" }
         .onChange(of: pdf.page) { _, p in if !editing { text = "\(p)" } }
         .onChange(of: editing) { _, on in if !on { text = "\(pdf.page)" } }
