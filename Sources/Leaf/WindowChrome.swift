@@ -60,7 +60,7 @@ struct TitlebarBacking: NSViewRepresentable {
         /// the ink of the last, with the room an icon has in its control on either side. What it
         /// backs is whatever shows of the title (its name, and the document icon while that is
         /// shown) and the controls after it.
-        private func place() {
+        func place() {
             guard let w = window, let bar = w.standardWindowButton(.closeButton)?.superview else { return }
             func local(_ v: NSView) -> NSRect { bar.convert(v.bounds, from: v) }
             let icon = TitlebarBacking.pad
