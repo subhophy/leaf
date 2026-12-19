@@ -305,6 +305,10 @@ struct AppearanceItems: View {
 struct LayoutSwitcher: View {
     @ObservedObject var look: LookPrefs
     @Namespace private var slide
+    /// The thumb is ink at a strength that stands 3:1 from the glass around it on any theme's
+    /// background, dark (sRGB 40-70 under white ink) or light (200-245 under black), as WCAG asks
+    /// of a control's state (1.4.11), while its icon keeps 4:1 on it.
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         TitlebarFit(steps: 1) { step in
@@ -327,7 +331,7 @@ struct LayoutSwitcher: View {
                     // In the segment's own tone, as its icon is.
                     if look.layout == layout {
                         Capsule()
-                            .fill(.primary.opacity(0.22))
+                            .fill(.primary.opacity(scheme == .dark ? 0.4 : 0.45))
                             .padding(Self.thumbInset)
                             .matchedGeometryEffect(id: "thumb", in: slide)
                     }

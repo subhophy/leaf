@@ -37,12 +37,16 @@ final class LeafPDFView: PDFView {
     private var layoutRect: NSKeyValueObservation?
 
     /// Pages that leave a window, or are hidden or shown, leave or come under its title bar too.
+    /// Said at once, while the window is still there (it may be closing), with these pages
+    /// already counted out (`leaving`).
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         if let old = window, old !== newWindow {
-            DispatchQueue.main.async { NotificationCenter.default.post(name: .titlebarPaperMoved, object: old) }
+            leaving = true
+            NotificationCenter.default.post(name: .titlebarPaperMoved, object: old)
         }
         super.viewWillMove(toWindow: newWindow)
     }
+    private var leaving = false
 
     override func viewDidHide() {
         super.viewDidHide()
@@ -56,6 +60,7 @@ final class LeafPDFView: PDFView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        leaving = false
         needsLayout = true                              // measure the title bar in the new window
         if let w = gestureWatcher { NSEvent.removeMonitor(w); gestureWatcher = nil }
         layoutRect = window?.observe(\.contentLayoutRect) { [weak self] _, _ in
@@ -118,7 +123,7 @@ final class LeafPDFView: PDFView {
     /// top or bottom: the window's top is no page edge, and the soft edge fades out at a page's
     /// edges (`SoftEdgeBlur.limit`).
     var pagesInWindow: [NSRect] {
-        guard let clip = scrollView?.contentView else { return [] }
+        guard !leaving, let clip = scrollView?.contentView else { return [] }
         let shown = clip.convert(clip.bounds, to: nil)
         let across = shown.insetBy(dx: 0, dy: -1e6)
         return visiblePages.map { convert(convert($0.bounds(for: displayBox), from: $0), to: nil).intersection(across) }
