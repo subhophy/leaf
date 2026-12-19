@@ -276,7 +276,12 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             case .afterTitle:
                 return (nil, x)
             case .trailing:
-                return (full.maxX - max(full.minX, lead + gap), x)
+                // The centrepiece ranks above a row's least needed controls: room is kept for it
+                // (wherever it can go between the title and the row), and the row steps down first.
+                let centre = parent.subviews.compactMap { $0 as? Host }
+                    .first { $0 !== host && $0.placement == .centre && !$0.isHidden }
+                let kept = centre.map { $0.wanted + gap } ?? 0
+                return (full.maxX - max(full.minX, lead + gap + kept), x)
             case .centre:
                 let from = lead + gap, to = (trail ?? parent.bounds.maxX) - gap
                 return (to - from, min(max(x, from), to - width))
@@ -348,6 +353,13 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         }
 
         private func show() { rootView = AnyView(TitlebarRoom(width: room) { content }) }
+
+        /// The controls' width with all the room they want.
+        var wanted: CGFloat {
+            measure.rootView = content
+            return measure.fittingSize.width
+        }
+        private lazy var measure = NSHostingView(rootView: AnyView(EmptyView()))
         /// Each control's whole highlighted area (see `TitlebarHover`), top-left origin.
         var cells: [CGRect] = []
         let pointer = TitlebarPointer()
