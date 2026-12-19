@@ -259,9 +259,9 @@ extension NSScrollView {
     /// The soft edge's blur, while content runs under a title bar.
     var softEdgeBlur: SoftEdgeBlur? { subviews.lazy.compactMap { $0 as? SoftEdgeBlur }.first }
 
-    /// How much of the content still shows at the window's top edge: it stays in view, blurred,
-    /// as under the system's own glass bars.
-    static let fadeFloor = 0.8
+    /// How much of the content still shows at the window's top edge: faded well back, as under
+    /// iOS's bars, so the pills read on it with only a light blur.
+    static let fadeFloor = 0.45
 
     /// Resting at the top, to within a point on screen (the clip view's units are the document's,
     /// scaled by any zoom).
@@ -430,7 +430,7 @@ extension View {
 /// alone remains.
 final class SoftEdgeBlur: NSView {
     /// The blur's radius at the window's top edge, in points.
-    static let radius: CGFloat = 4.5
+    static let radius: CGFloat = 3.5
 
     /// One blur for each region (one over everything without `limit`).
     private var backdrops: [CALayer] = []

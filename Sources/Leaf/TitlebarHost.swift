@@ -555,11 +555,28 @@ struct TitlebarGlass: ViewModifier {
     private struct Glass: ViewModifier {
         var shown: Bool
         func body(content: Content) -> some View {
-            if #available(macOS 26.0, *) {
-                content.glassEffect(shown ? .clear : .identity, in: Capsule())
-            } else {
-                content.background(.ultraThinMaterial.opacity(shown ? 1 : 0), in: Capsule())
+            Group {
+                if #available(macOS 26.0, *) {
+                    content.glassEffect(shown ? .clear : .identity, in: Capsule())
+                } else {
+                    content.background(.ultraThinMaterial.opacity(shown ? 1 : 0), in: Capsule())
+                }
             }
+            .overlay { if shown { Rim() } }
+        }
+    }
+
+    /// The glass's lit edge, as iOS draws it: bright along the top, fading round the sides, a
+    /// little light again at the bottom. Dark on light glass, where a bright edge vanishes.
+    private struct Rim: View {
+        @Environment(\.colorScheme) private var scheme
+        var body: some View {
+            let ink: Color = scheme == .dark ? .white : .black
+            let top = scheme == .dark ? 0.35 : 0.14
+            Capsule()
+                .strokeBorder(LinearGradient(colors: [ink.opacity(top), ink.opacity(top / 5), ink.opacity(top / 2)],
+                                             startPoint: .top, endPoint: .bottom), lineWidth: 1)
+                .allowsHitTesting(false)
         }
     }
 
