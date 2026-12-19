@@ -583,8 +583,8 @@ struct TitlebarGlass: ViewModifier {
 
 /// A pill, a control or a part of one takes the tone of what lies under most of it
 /// (`TitlebarPaper`): light over a page, the theme's elsewhere. Pills take it for their glass,
-/// and each control, or each half of the book, again for its own ink, so ink across a page's
-/// edge from its pill's tone still reads. Crisp: no glow, which read as blur.
+/// and each control again for its own ink, so ink across a page's edge from its pill's tone
+/// still reads. Crisp: no glow, which read as blur.
 struct TitlebarTone: ViewModifier {
     @State private var overPages = false
     @Environment(\.colorScheme) private var scheme
@@ -780,12 +780,11 @@ struct TitlebarHover: ViewModifier {
     static let scale: CGFloat = 1.1
     /// Every title bar control's size, in whole points so that it lands on the pixel grid.
     static let size = CGSize(width: (32 * scale).rounded(), height: (30 * scale).rounded())
-    /// The size of every icon on the bar: one page of the view switcher's book (`BookGlyph`), a
-    /// little taller than the traffic lights. Other icons are drawn with the same optical area
-    /// (`SymbolInk`), so a wide one is a little lower, a tall one a little narrower, and a heavy
-    /// one a little smaller.
+    /// The size of every icon on the bar, a little taller than the traffic lights. Icons are
+    /// drawn with the same optical area (`SymbolInk`), so a wide one is a little lower, a tall
+    /// one a little narrower, and a heavy one a little smaller.
     static let glyph = CGSize(width: 16.5, height: 14.5)
-    /// How much larger an outlined sheet (the view switcher's, the sidebar's) is drawn: a thin
+    /// How much larger an outlined sheet (the sidebar's, some views') is drawn: a thin
     /// outline reads smaller than a line drawing of the same size.
     static let outlineScale: CGFloat = 1.12
     /// The bar's labels (the page).
