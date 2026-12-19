@@ -252,8 +252,11 @@ struct PDFPreview: NSViewRepresentable {
         v.displayMode = .singlePageContinuous
         v.displaysPageBreaks = true
         // Fit to width, a page meets the pane's edges, with no strip of background beside it
-        // (a dark line in dark themes); pages keep PDFKit's own gap between them.
+        // (a dark line in dark themes), and the first page meets the window's top; pages keep
+        // PDFKit's own gap between them, all of it below each page.
         var margins = v.pageBreakMargins
+        margins.bottom += margins.top
+        margins.top = 0
         margins.left = 0
         margins.right = 0
         v.pageBreakMargins = margins
