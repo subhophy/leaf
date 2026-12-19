@@ -5,9 +5,9 @@ import AppKit
 /// part of the colour wheel (pink, apricot, butter, green, sky-blue and lilac papers), and
 /// with its own command colour, the one seen most.
 ///
-/// Every scheme follows one rule in OKLCH (Ottosson 2020). Light variants are pastel: papers are pale tints (L 0.97)
-/// with a soft tinted ink; the three code colours share one lightness and chroma (0.105 at
-/// L ≈ 0.55), at least 55° apart.
+/// Every scheme follows one rule in OKLCH (Ottosson 2020). Light variants are pastel: papers
+/// are pale tints (L 0.97) with a soft tinted ink; the three code colours share one lightness
+/// and chroma (0.105 at L ≈ 0.55), at least 55° apart.
 ///
 /// A dark variant is its light twin at night, on a deep jewel-toned ground like Ubuntu's
 /// aubergine terminal (L 0.22, C 0.07): each scheme its own cool or red-violet hue (navy,
