@@ -329,6 +329,7 @@ struct LayoutSwitcher: View {
             // All four are outlined sheets (`TitlebarHover.outlineScale`).
             TitlebarSymbol(name: layout.symbol, scale: TitlebarHover.outlineScale)
                 .frame(width: TitlebarHover.size.width, height: TitlebarHover.size.height)
+                .modifier(OnThumb(shown: look.layout == layout))
         }
         .buttonStyle(TitlebarButtonStyle())
         .titlebarHelp("\(layout.label) (⌥⌘\(layout.number))")
@@ -345,7 +346,17 @@ struct LayoutSwitcher: View {
     private struct Thumb: View {
         @Environment(\.colorScheme) private var scheme
         var body: some View {
-            Capsule().fill(scheme == .dark ? Color.white.opacity(0.42) : Color.black.opacity(0.45))
+            Capsule().fill(scheme == .dark ? Color.white.opacity(0.85) : Color.black.opacity(0.45))
+        }
+    }
+
+    /// The chosen view's icon, on the thumb: in dark, the thumb is near white (a grey one could
+    /// not stand out from the pill and keep white ink legible both), so its ink is dark.
+    private struct OnThumb: ViewModifier {
+        var shown: Bool
+        @Environment(\.colorScheme) private var scheme
+        func body(content: Content) -> some View {
+            content.environment(\.colorScheme, shown && scheme == .dark ? .light : scheme)
         }
     }
 }
