@@ -466,19 +466,30 @@ final class LeafTextView: NSTextView {
         return row(of: char).minY + lm.location(forGlyphAt: lm.glyphIndexForCharacter(at: char)).y
     }
 
-    /// The area `chars` takes on each row it covers, with that row's baseline, in this view.
-    /// Asking for rows lays out the text down to them: drawing asks only for the part of a range
-    /// on the rows it draws (`NSRange.clipped(to: shownCharacters(in:))`), so that a redraw costs
-    /// what is shown, never what the file holds.
+    /// The area `chars` takes on each row it covers, with that row's baseline, in this view: as
+    /// tall as the row and as wide as the glyphs of `chars` on it (never past the row's last glyph,
+    /// as a selection's rect runs on to the edge). Asking for rows lays out the text down to them:
+    /// drawing asks only for the part of a range on the rows it draws
+    /// (`NSRange.clipped(to: shownCharacters(in:))`), so that a redraw costs what is shown, never
+    /// what the file holds.
     func rowRects(_ chars: NSRange) -> [(rect: NSRect, baseline: CGFloat)] {
         guard let lm = layoutManager, let tc = textContainer else { return [] }
         let o = textContainerOrigin
         var out: [(rect: NSRect, baseline: CGFloat)] = []
         let glyphs = lm.glyphRange(forCharacterRange: chars, actualCharacterRange: nil)
-        lm.enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
-                                   in: tc) { r, _ in
-            let g = lm.glyphIndex(for: NSPoint(x: r.minX + 1, y: r.midY), in: tc)
-            out.append((r.offsetBy(dx: o.x, dy: o.y), self.baseline(of: lm.characterIndexForGlyph(at: g))))
+        guard glyphs.length > 0 else {         // a caret: where it stands on its row
+            guard lm.numberOfGlyphs > 0 else { return [] }
+            let row = self.row(of: chars.location)
+            let x = lm.location(forGlyphAt: min(glyphs.location, lm.numberOfGlyphs - 1)).x + row.minX
+            return [(NSRect(x: x, y: row.minY, width: 0, height: row.height), baseline(of: chars.location))]
+        }
+        lm.enumerateLineFragments(forGlyphRange: glyphs) { row, used, _, rowGlyphs, _ in
+            let part = NSIntersectionRange(rowGlyphs, glyphs)
+            guard part.length > 0 else { return }
+            let ink = lm.boundingRect(forGlyphRange: part, in: tc)
+            let minX = max(ink.minX, used.minX), maxX = max(minX, min(ink.maxX, used.maxX))
+            out.append((NSRect(x: minX + o.x, y: row.minY + o.y, width: maxX - minX, height: row.height),
+                        self.baseline(of: lm.characterIndexForGlyph(at: part.location))))
         }
         return out
     }

@@ -357,21 +357,17 @@ final class TodoPinAnnotation: PDFAnnotation {
         let box = page.bounds(for: .mediaBox), d = Self.size
         super.init(bounds: CGRect(x: box.maxX - 3 * d, y: pin.y - d / 2, width: d, height: d), forType: .circle, withProperties: nil)
         contents = pin.text                 // its tooltip
+        // PDFKit's own circle annotation, drawn as vector at every zoom.
+        let border = PDFBorder()
+        border.style = .dashed
+        border.lineWidth = 1.2
+        border.dashPattern = [1.6, 1.4]
+        self.border = border
+        color = .systemOrange
+        interiorColor = NSColor.white.withAlphaComponent(0.9)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-    override func draw(with box: PDFDisplayBox, in context: CGContext) {
-        let r = bounds.insetBy(dx: 1, dy: 1)
-        context.saveGState()
-        context.setFillColor(NSColor.white.withAlphaComponent(0.9).cgColor)
-        context.fillEllipse(in: r)
-        context.setStrokeColor(NSColor.systemOrange.cgColor)
-        context.setLineWidth(1.2)
-        context.setLineDash(phase: 0, lengths: [1.6, 1.4])
-        context.strokeEllipse(in: r)
-        context.restoreGState()
-    }
 }
 
 extension PDFDocument {

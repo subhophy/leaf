@@ -948,8 +948,9 @@ final class ProjectStore: ObservableObject {
             var pins: [TodoPin] = []
             for todo in wanted {
                 guard !Task.isCancelled else { return }
-                // A line that prints nothing (a comment's own line): the next one that does.
-                for line in todo.line..<(todo.line + 4) {
+                // A line that prints nothing (a comment's own line): the nearest one that does,
+                // looking back first, so that a note closing a section pins beside that section.
+                for line in [0, -1, -2, -3, 1, 2, 3].map({ todo.line + $0 }) where line > 0 {
                     guard let t = await SyncTeX.forward(file: root.appendingPathComponent(todo.file), line: line, pdf: pdf,
                                                         root: root, pageHeight: heights.height(of:)),
                           let r = t.rects.first else { continue }
