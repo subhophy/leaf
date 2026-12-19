@@ -95,18 +95,18 @@ enum EditorColors: String, CaseIterable, Identifiable {
         comment: hex(0xCBB8A9), heading: hex(0xFFE4D0),
         selection: hex(0x59302B), cursor: hex(0xFFA29B))
 
-    // Picnic: butter paper, cocoa ink, peach selection: mustard commands, leaf-green
+    // Picnic: butter paper, espresso ink, peach selection: mustard commands, leaf-green
     // environments, tomato-red maths.
     private static let picnicLight = EditorPalette(
         name: "picnic-light", isDark: false,
-        background: hex(0xFAF6D7), text: hex(0x573A30), command: hex(0x8B6912),
-        environment: hex(0x417B44), math: hex(0xA75759), brace: hex(0x826961),
-        comment: hex(0x627080), heading: hex(0x492518),
+        background: hex(0xFAF6D7), text: hex(0x533D28), command: hex(0x8B6912),
+        environment: hex(0x417B44), math: hex(0xA75759), brace: hex(0x7E6B5A),
+        comment: hex(0x627080), heading: hex(0x45290A),
         selection: hex(0xFED7BE), cursor: hex(0x856300))
     private static let picnicDark = EditorPalette(
         name: "picnic-dark", isDark: true,
-        background: hex(0x2F1C16), text: hex(0xE5E1C7), command: hex(0xD8B66D),
-        environment: hex(0x8FC990), math: hex(0xF8A4A3), brace: hex(0xD1B5AB),
+        background: hex(0x2C1E11), text: hex(0xE5E1C7), command: hex(0xD8B66D),
+        environment: hex(0x8FC990), math: hex(0xF8A4A3), brace: hex(0xCCB7A4),
         comment: hex(0xADBDCE), heading: hex(0xF1EBC5),
         selection: hex(0x55341C), cursor: hex(0xE1B75C))
 
