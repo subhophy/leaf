@@ -27,7 +27,7 @@ final class ProjectStore: ObservableObject {
 
     @Published var config = ProjectConfig()
     /// The file Typeset runs on. The PDF beside it is Leaf's build output from the moment it is
-    /// chosen, so sync leaves that path alone even before the first typeset.
+    /// chosen, so sync never pulls Overleaf's copy there, even before the first typeset.
     @Published private(set) var mainFile: URL? {
         didSet {
             if let root, let copy = pdfCopy, let rel = relativePath(copy) { BuildOutputs.claim(rel, root: root) }
@@ -60,7 +60,7 @@ final class ProjectStore: ObservableObject {
     let filePDF = PDFControls()
     /// The PDF this window's layout shows, for the View menu's zoom.
     var shownPDF: PDFControls { look.layout == .windows ? windowPDF : panePDF }
-    /// This window's look (theme, colors, background, font), kept with the project.
+    /// This window's look: Leaf's, with the view kept with the project (see `LookPrefs`).
     let look = LookPrefs()
 
     /// The open file's contents as last read from or written to disk.
@@ -568,7 +568,7 @@ final class ProjectStore: ObservableObject {
             log = out.log
             if let pdf = out.pdf { pdfURL = pdf; pdfRevision += 1 }
             if out.pdf == nil && out.issues.isEmpty { showLog = true }   // e.g. latexmk missing
-            if let pdf = out.pdf { keepCopy(of: pdf) }
+            if let pdf = out.pdf, !out.issues.contains(where: { $0.severity == .error }) { keepCopy(of: pdf) }
             // Once you pause, make sure no cached picture is out of date, and show any that was.
             figureCheck = Task {
                 try? await Task.sleep(for: .seconds(3))
@@ -648,10 +648,11 @@ final class ProjectStore: ObservableObject {
     /// Where the project keeps a copy of the typeset PDF: beside the main .tex.
     private var pdfCopy: URL? { mainFile?.deletingPathExtension().appendingPathExtension("pdf") }
 
-    /// Keep the copy beside the main .tex the PDF of the last typeset, errors or not, as the preview is.
+    /// Keep the copy beside the main .tex the PDF of the last typeset without errors, and let sync
+    /// send it to Overleaf. The preview shows every typeset's PDF, errors or not.
     private func keepCopy(of pdf: URL) {
         guard let root, let copy = pdfCopy, let rel = relativePath(copy) else { return }
-        BuildOutputs.place(pdf, at: rel, root: root)
+        if BuildOutputs.place(pdf, at: rel, root: root) { sync.noteSaved() }
     }
 
     /// View ▸ Present PDF: full screen from the page in view; afterwards the PDF here shows the
@@ -665,7 +666,7 @@ final class ProjectStore: ObservableObject {
     }
 
     /// File ▸ Export Project…: a .zip of the project's source files, the files sync covers, like
-    /// Overleaf's Download Source. Leaf's `.leaf/`, hidden files and build output stay out.
+    /// Overleaf's Download Source. Leaf's `.leaf/`, hidden files and build debris stay out.
     func exportProject() {
         guard let root else { return }
         saveNow()

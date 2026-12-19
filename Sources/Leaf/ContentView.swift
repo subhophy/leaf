@@ -13,7 +13,7 @@ struct ContentView: View {
     /// The title bar's height, toolbar included.
     @State private var bar: CGFloat = 0
     @AppStorage(FocusMode.key) private var focus = false
-    /// This window's own look (its project's), see `LookPrefs`.
+    /// This window's look (Leaf's, with its project's view), see `LookPrefs`.
     private var settings: LookSettings
 
     init(look: LookPrefs) {
@@ -261,8 +261,8 @@ struct LayoutItems: View {
     }
 }
 
-/// View ▸ Appearance: the title bar's palette menu (Theme, Colors, Background, Font) for the
-/// front window, so that it is there in Focus Mode too.
+/// View ▸ Appearance: the title bar's palette menu (Theme, Colors, Background, Font), so that it
+/// is there in Focus Mode too.
 struct AppearanceItems: View {
     @ObservedObject var look: LookPrefs
 
@@ -515,10 +515,10 @@ enum FocusMode {
 }
 
 /// The project window's title bar actions, at its end: the PDF's zoom, page, Export and Present
-/// (when the window shows the PDF), the window's appearance, then Typeset (only Typeset in
-/// `FocusMode`). The appearance menu changes this window's look only (see `LookPrefs`); the rest
-/// is in the menu bar and Settings. Short of room, the appearance, then Export and Present, then
-/// zoom and page go into the » menu (`TitlebarFit`); Typeset stays.
+/// (when the window shows the PDF), the appearance, then Typeset (only Typeset in `FocusMode`).
+/// The appearance menu changes Leaf's look, as Settings and the View menu do (see `LookPrefs`);
+/// the rest is in the menu bar and Settings. Short of room, the appearance, then Export and
+/// Present, then zoom and page go into the » menu (`TitlebarFit`); Typeset stays.
 struct WindowTitlebarControls: View {
     @EnvironmentObject var store: ProjectStore
     var settings: LookSettings
@@ -539,7 +539,7 @@ struct WindowTitlebarControls: View {
                     // in its window (and the File and View menus), not repeated here.
                     if layout.showsPDF { PDFActions() }
                     if appearance {
-                        TitlebarMenu(help: "Appearance of this window") { appearanceItems } label: {
+                        TitlebarMenu(help: "Appearance") { appearanceItems } label: {
                             TitlebarSymbol(name: "paintpalette")
                         }
                     }
@@ -550,7 +550,7 @@ struct WindowTitlebarControls: View {
                 TitlebarOverflow {
                     if !navigation && layout.showsPDF { PDFNavigation.items(pdf: store.panePDF); Divider() }
                     if !actions && layout.showsPDF { PDFActions.items(store: store); Divider() }
-                    Menu("Appearance of This Window") { appearanceItems }
+                    Menu("Appearance") { appearanceItems }
                 }
                 TitlebarDivider()
             }

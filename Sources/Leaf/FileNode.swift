@@ -42,13 +42,21 @@ struct FileNode: Identifiable, Hashable {
             || buildEndings.contains { name.hasSuffix($0) }
     }
 
-    /// Recursively scan `url`. Directories first, then files, each alphabetical.
+    /// Recursively scan `url`. Directories first, then files, each alphabetical. Build files are
+    /// left out, and flagged hidden on disk too, so Finder shows the folder as the sidebar does.
+    /// (Leaf's own TeX runs write into `.leaf/build`; this catches what other tools leave beside
+    /// the sources, such as TikZ's externalized figures or another editor's typesets.)
     static func scan(_ url: URL) -> FileNode {
         guard url.isFolderOnDisk == true else { return FileNode(url: url, children: nil) }
         let items = (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isDirectoryKey],
                                                  options: [.skipsHiddenFiles])) ?? []
         let kids = items
-            .filter { !isHidden($0) }
+            .filter { item in
+                guard isHidden(item) else { return true }
+                var flag = URLResourceValues(); flag.isHidden = true
+                var hidden = item; try? hidden.setResourceValues(flag)
+                return false
+            }
             .map { scan($0) }
             .sorted { a, b in
                 if a.isDirectory != b.isDirectory { return a.isDirectory }

@@ -81,7 +81,8 @@ struct LeafCommands: Commands {
     @Environment(\.openWindow) private var openWindow
     @ObservedObject private var recent = RecentProjects.shared
     @AppStorage(FocusMode.key) private var focus = false
-    /// The front window's look; the defaults when no project window is in front.
+    /// The front window's look (its own view; the rest is Leaf's, see `LookPrefs`); the defaults
+    /// when no project window is in front.
     private var look: LookPrefs { store?.look ?? .defaults }
 
     var body: some Commands {
@@ -124,8 +125,7 @@ struct LeafCommands: Commands {
         CommandGroup(after: .toolbar) {
             Button("Bigger Text") { look.fontSize += 1 }.keyboardShortcut("+")
             Button("Smaller Text") { look.fontSize -= 1 }.keyboardShortcut("-")
-            // A window's text back to the size in Settings; Settings' own back to Leaf's.
-            Button("Actual Size") { look.fontSize = look === LookPrefs.defaults ? LookPrefs.standardFontSize : LookPrefs.defaults.fontSize }
+            Button("Actual Size") { look.fontSize = LookPrefs.standardFontSize }
                 .keyboardShortcut("0")
             Divider()
             AidToggles(prefs: look)

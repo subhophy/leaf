@@ -42,16 +42,17 @@
   exact characters TeX stopped at, even inside `\input` files; a count beside the Typeset button (▶) lists them all. Clicking
   one shows TeX's explanation and a fix where one is clear: for a misspelt command, environment, label,
   citation or file, the name your project actually has; for a missing or extra `$`, `{` or `}`, the edits
-  that a quick TeX run on a copy of the project confirms. ⌘Z undoes a fix. Each typeset's
-  PDF lands beside your main `.tex`, replacing the last, so the folder holds one: the latest (never sent to Overleaf). File ▸ Export
+  that a quick TeX run on a copy of the project confirms. ⌘Z undoes a fix. Each error‑free typeset's
+  PDF lands beside your main `.tex`, replacing the last, so the folder holds one: the latest, which sync also puts on Overleaf.
+  TeX's other build files stay in `.leaf/build`; any that other tools leave beside your sources are hidden in Finder too. File ▸ Export
   PDF… saves it anywhere; File ▸ Export Project… saves the source files as a `.zip`, like Overleaf's Download Source.
 - **Native and minimal.** AppKit editing with LaTeX and BibTeX highlighting, the standard find bar, and a PDF preview
   that keeps your page and zoom across rebuilds, all from one quiet title bar. View ▸ Focus Mode (⇧⌘F) leaves just the file name, its sync status and ▶.
 - **Your look.** Light or dark; opaque, frosted or see‑through windows; seven color schemes and a choice of
   fonts and margins. Optional reading aids: quiet line numbers, space between paragraphs, a line above each
   section, guides beside nested environments (click one to fold it) and a soft mark on the bracket
-  that pairs with the one at the cursor. Each project window can have its
-  own look.
+  that pairs with the one at the cursor. Settings, the View menu and the title bar's palette all
+  change the same look, so every window always matches.
 - **Completes as you write.** The commands, environments, labels, citations and files your project knows
   pop up as you type them. Leaf also learns your project's habits: when a line starts the way you often
   write it, the rest appears faintly after the cursor, and Tab takes it. It learns on your Mac, from your own files only.
@@ -145,8 +146,9 @@ Let $B$ be the file hashes at the last sync, $L$ the local ones and $R$ Overleaf
 So the offline queue is just $\{p : L(p)\neq B(p)\}$, which survives quitting or crashing. Linking a new
 project starts from $B=\varnothing$, so the first sync never deletes. Merges are three‑way (`diff3`) against
 the last synced text; failures back off from 30 s to 30 min; each sync logs one line to `.leaf/sync.log`.
-The PDF Leaf writes beside the main `.tex` is build output, not part of $L$ or $R$: it is never uploaded or
-downloaded, whatever Overleaf holds at that path.
+The PDF Leaf writes beside the main `.tex` is build output and goes one way: whenever $L(p)\neq R(p)$ and
+$L(p)\neq\varnothing$ it is uploaded, whatever $B$ and $R$ say, at most once every two minutes. It is never
+downloaded, deleted or held as a conflict, so the local copy always wins.
 
 ## Shortcuts
 
@@ -164,12 +166,12 @@ downloaded, whatever Overleaf holds at that path.
 | ⌘F · ⌘/ | Find & replace · comment lines |
 | ⌥⌘← ⌥⌘→ · ⇧⌥⌘→ | Fold · unfold the environment or section at the caret · unfold all |
 | ⇧⌘S | Sync now |
-| ⌘+ ⌘− ⌘0 · ⌥⌘T | Text size · light/dark for this window |
+| ⌘+ ⌘− ⌘0 · ⌥⌘T | Text size · light/dark |
 | ⌥⌘1 – ⌥⌘4 | Editor and PDF · editor · PDF · separate windows |
-| ⌘, | Settings: the look new windows start with |
+| ⌘, | Settings: the look, and the view a project first opens in |
 
 Right‑click a `.tex` file in the sidebar to make it the main file, or the title bar's file name for *Show in
-Finder* and *Copy Path*. A look chosen in a window's own appearance menu (the palette) stays with that project; the engine is under
+Finder* and *Copy Path*. Each project keeps the view you last chose in its window; the engine is under
 Typeset ▸ Engine.
 
 ## Colors
