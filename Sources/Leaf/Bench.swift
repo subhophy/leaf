@@ -636,6 +636,12 @@ final class Bench: NSObject {
                 shownAt = (anchor, windowY(anchor))
             }
             let (anchor, y0) = shownAt!
+            // For a screen recording: when, and where the editor's readable area is on screen
+            // (points, from the top left of the main screen).
+            let started = Date().timeIntervalSince1970
+            let area = window.convertToScreen(sv.convert(sv.contentView.frame, to: nil))
+            let screenTop = NSScreen.screens.first?.frame.maxY ?? 0
+            let rect = [area.minX, screenTop - area.maxY + sv.contentInsets.top, area.width, area.height - sv.contentInsets.top]
             var log: [[Double]] = []
             let t0 = CACurrentMediaTime()
             await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
@@ -658,7 +664,7 @@ final class Bench: NSObject {
                 "moved_max": round(moves.map(abs).max() ?? 0),
                 "end": round(moves.last ?? 0),
                 "late": round(moves[min(still, moves.count - 1)...].map { abs($0 - (moves.last ?? 0)) }.max() ?? 0),
-                "frames": log.count,
+                "frames": log.count, "unix_s": started, "editor_on_screen": rect,
                 "track": log.filter { abs($0[1]) > 0.5 }.prefix(8).map { $0.map(round) }
             ] as [String: Any]
         }
