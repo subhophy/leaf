@@ -60,7 +60,7 @@ final class ProjectStore: ObservableObject {
     let filePDF = PDFControls()
     /// The PDF this window's layout shows, for the View menu's zoom.
     var shownPDF: PDFControls { look.layout == .windows ? windowPDF : panePDF }
-    /// This window's look (theme, colors, background, font), kept with the project.
+    /// This window's look: Leaf's, with the view kept with the project (see `LookPrefs`).
     let look = LookPrefs()
 
     /// The open file's contents as last read from or written to disk.

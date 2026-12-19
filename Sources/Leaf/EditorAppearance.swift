@@ -109,18 +109,19 @@ struct Look: Equatable {
     }
 }
 
-/// One window's look: theme, colors, background, font and size, and which panes it shows
-/// (`layout`). Each project window has its own, so two projects can look different side by side;
-/// a setting never changed in a window follows the defaults, which Settings (⌘,) edits through
-/// `LookPrefs.defaults`. A window's own choices are kept with its project for next time (except
-/// in scripted runs, which keep them in memory).
+/// The look settings: theme, colors, background, font and size, margins and editor aids, one set
+/// for the whole app, which Settings (⌘,), the View menu and every window's palette menu all
+/// change, so every window and menu always shows the same look. Only which panes a window shows
+/// (`layout`) is each project's own, kept with its project for next time (except in scripted
+/// runs, which keep it in memory); a project that never chose one opens in the view picked in
+/// Settings, which edits `LookPrefs.defaults`.
 final class LookPrefs: ObservableObject {
     static let defaults = LookPrefs()
 
-    /// The project (`Projects.key`) whose own look this is; nil for the defaults.
+    /// The project (`Projects.key`) whose view this is; nil for the defaults.
     var project: String? { didSet { if project != oldValue { publish() } } }
 
-    /// Every project's own choices, by project, in one saved dictionary.
+    /// Every project's own choices (its `perProject` settings), by project, in one saved dictionary.
     private static let saved = "projectLooks"
     private var unsaved: [String: [String: Any]] = [:]
     private let observers = Observers()
@@ -129,7 +130,7 @@ final class LookPrefs: ObservableObject {
     init(project: String? = nil) {
         self.project = project
         shown = snapshot()
-        // The defaults may change in Settings, in another window's menus or by a launch argument.
+        // The look may change in Settings, in another window's menus or by a launch argument.
         observers.observe(UserDefaults.didChangeNotification) { [weak self] _ in
             guard let self, self.snapshot() != self.shown else { return }
             self.publish()
@@ -196,11 +197,11 @@ final class LookPrefs: ObservableObject {
         return (v as? NSNumber)?.boolValue ?? (v as? String).map { ["yes", "true", "1"].contains($0.lowercased()) }
     }
 
-    /// Settings a window has no control of, so every window follows Settings for them.
-    private static let shared: Set<String> = [EditorDefaults.margin]
+    /// The settings each project keeps for itself; every other one is the app's, shared by all windows.
+    private static let perProject: Set<String> = [EditorDefaults.layout]
 
     private func value(_ key: String) -> Any? {
-        if let p = project, !Self.shared.contains(key), let v = own(p)[key] { return v }
+        if let p = project, Self.perProject.contains(key), let v = own(p)[key] { return v }
         return UserDefaults.standard.object(forKey: key)
     }
 
@@ -210,10 +211,12 @@ final class LookPrefs: ObservableObject {
     }
 
     private func set(_ v: Any, _ key: String) {
-        guard let p = project, !Self.shared.contains(key) else { UserDefaults.standard.set(v, forKey: key); return }
+        guard let p = project, Self.perProject.contains(key) else { UserDefaults.standard.set(v, forKey: key); return }
         if Projects.remembersLast {
             var all = UserDefaults.standard.dictionary(forKey: Self.saved) ?? [:]
-            var mine = all[p] as? [String: Any] ?? [:]
+            // Only what is still the project's own is kept: looks saved per window before the
+            // look became one for the app are dropped.
+            var mine = (all[p] as? [String: Any] ?? [:]).filter { Self.perProject.contains($0.key) }
             mine[key] = v
             all[p] = mine
             UserDefaults.standard.set(all, forKey: Self.saved)       // publishes, via the observer
@@ -234,7 +237,7 @@ final class LookPrefs: ObservableObject {
 }
 
 /// The look settings and the system state they combine with, for any view that needs them: a
-/// window's own (`LookPrefs` of its project), or the defaults in Settings.
+/// window's (`LookPrefs` of its project), or the defaults in Settings.
 struct LookSettings: DynamicProperty {
     @ObservedObject var prefs: LookPrefs
     @Environment(\.colorScheme) private var scheme

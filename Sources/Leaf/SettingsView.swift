@@ -2,8 +2,8 @@ import AppKit
 import CoreText
 import SwiftUI
 
-/// Settings window (⌘,), in the standard tabs: the look every window starts with. A window's own
-/// appearance menu (in its title bar) changes that window only; what it never changed follows these.
+/// Settings window (⌘,), in the standard tabs: Leaf's look, the same one that the View menu and
+/// every window's palette menu change (see `LookPrefs`), and the view a project first opens in.
 struct SettingsView: View {
     private var settings = LookSettings()
     @AppStorage(OverleafProjectsView.folderKey) private var overleafFolder = OverleafProjectsView.defaultFolder
@@ -11,8 +11,13 @@ struct SettingsView: View {
     var body: some View {
         TabView {
             tab("General", "gearshape") {
-                Picker("View", selection: settings.$prefs.layout) {
-                    ForEach(PaneLayout.allCases) { Text($0.label).tag($0) }
+                Section {
+                    Picker("View", selection: settings.$prefs.layout) {
+                        ForEach(PaneLayout.allCases) { Text($0.label).tag($0) }
+                    }
+                } footer: {
+                    Text("A project opens in this view until you choose another in its window, which it then keeps.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
                 LabeledContent("Overleaf projects") {
                     HStack {
@@ -76,13 +81,9 @@ struct SettingsView: View {
         }
     }
 
-    /// One tab: a grouped form, with the note on how windows follow these settings.
+    /// One tab: a grouped form.
     private func tab<C: View>(_ title: String, _ symbol: String, @ViewBuilder _ content: () -> C) -> some View {
-        Form {
-            content()
-            Text("Every window uses these unless you change a setting in the window itself (its palette button in the title bar, or the View menu); then that window keeps its own.")
-                .font(.caption).foregroundStyle(.secondary)
-        }
+        Form { content() }
         .formStyle(.grouped)
         .scrollDisabled(true)
         .fixedSize(horizontal: false, vertical: true)
