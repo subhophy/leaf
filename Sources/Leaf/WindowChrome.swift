@@ -29,20 +29,20 @@ struct TitlebarBacking: NSViewRepresentable {
     }
 
     final class Anchor: NSView {
-        private let keyState = TitlebarWindow(), tone = TitlebarTone()
+        private let keyState = TitlebarWindow()
         /// The title's pill, and the one under the control before it (`Mark`). Made with this view,
         /// as `TitlebarHost` makes its controls: the system gives glass first hosted later, or in
         /// the toolbar, a bright layer on top, so those pills would be less clear than the others.
         private let pill: NSHostingView<Pill>, leading: NSHostingView<Pill>
 
         init() {
-            func make(_ tone: TitlebarTone, _ window: TitlebarWindow) -> NSHostingView<Pill> {
-                let v = NSHostingView(rootView: Pill(window: window, tone: tone))
+            func make(_ window: TitlebarWindow) -> NSHostingView<Pill> {
+                let v = NSHostingView(rootView: Pill(window: window))
                 v.sizingOptions = []              // sized to what it backs, not to its content
                 return v
             }
-            pill = make(tone, keyState)
-            leading = make(TitlebarTone(), keyState)
+            pill = make(keyState)
+            leading = make(keyState)
             super.init(frame: .zero)
         }
 
@@ -101,10 +101,8 @@ struct TitlebarBacking: NSViewRepresentable {
                                                 options: .alignAllEdgesNearest)
             pill.isHidden = false
             keepClear(of: bar, in: w)
-            // Its tone, and the title's ink on it (the system makes a new field with each title).
-            let look = tone.match(bar.convert(pill.frame, to: nil), in: w)
-            if pill.appearance?.name != look?.name { pill.appearance = look }
-            field?.appearance = look
+            // The title's ink takes the pill's tone (the system makes a new field with each title).
+            field?.appearance = TitlebarPaper.overPages(bar.convert(pill.frame, to: nil), in: w) ? NSAppearance(named: .aqua) : nil
         }
 
         /// The pill under the control before the title, as high as the others, on its centre.
@@ -183,10 +181,8 @@ struct TitlebarBacking: NSViewRepresentable {
     /// The pill itself: nothing but the controls' own glass.
     struct Pill: View {
         let window: TitlebarWindow
-        let tone: TitlebarTone
         var body: some View {
             Color.clear.modifier(TitlebarGlass()).modifier(TitlebarActive(window: window))
-                .modifier(TitlebarTone.Shown(tone: tone))
         }
     }
 }
@@ -265,7 +261,7 @@ extension NSScrollView {
 
     /// How much of the content still shows at the window's top edge: it stays in view, blurred,
     /// as under the system's own glass bars.
-    static let fadeFloor = 0.7
+    static let fadeFloor = 0.8
 
     /// Resting at the top, to within a point on screen (the clip view's units are the document's,
     /// scaled by any zoom).
@@ -434,7 +430,7 @@ extension View {
 /// alone remains.
 final class SoftEdgeBlur: NSView {
     /// The blur's radius at the window's top edge, in points.
-    static let radius: CGFloat = 6
+    static let radius: CGFloat = 4.5
 
     /// One blur for each region (one over everything without `limit`).
     private var backdrops: [CALayer] = []

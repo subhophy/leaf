@@ -52,7 +52,6 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         v.host.content = AnyView(content
             .modifier(TitlebarInk())
             .modifier(TitlebarActive(window: host.keyState))
-            .modifier(TitlebarTone.Shown(tone: host.tone))
             .onGeometryChange(for: CGSize.self, of: \.size) { [weak v] _ in
                 DispatchQueue.main.async { v?.place() }
             }
@@ -119,7 +118,6 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             observers.observe(.titlebarControlsMoved, object: w) { [weak self] _ in
                 if self?.placement != .afterTitle { self?.place() }
             }
-            observers.observe(.titlebarPaperMoved, object: w) { [weak self] _ in self?.host.matchTone() }
             // A divider or the sidebar moved: the panes, and this view with them, moved too.
             observers.observe(NSSplitView.didResizeSubviewsNotification) { [weak self] n in
                 guard let self, (n.object as? NSView)?.window === self.window else { return }
@@ -334,9 +332,9 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             }
             // On whole device pixels, as the system's own buttons are (a half point on Retina).
             let rounded = parent.backingAlignedRect(r, options: .alignAllEdgesNearest)
-            defer { host.matchTone() }
             guard host.frame != rounded else { return }
             host.frame = rounded
+            if let w = window { NotificationCenter.default.post(name: .titlebarPaperMoved, object: w) }
             host.pointerMoved()                                           // moved under the pointer
             if placement != .centre, let w = window {
                 NotificationCenter.default.post(name: .titlebarControlsMoved, object: w)
@@ -366,13 +364,6 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         let pointer = TitlebarPointer()
         /// Whether the window these controls belong to is key (see `TitlebarWindow`).
         let keyState = TitlebarWindow()
-        /// The controls' glass takes the tone of what lies under it (`TitlebarPaper`).
-        let tone = TitlebarTone()
-        func matchTone() {
-            guard let w = window else { return }
-            let look = tone.match(convert(bounds, to: nil), in: w)
-            if appearance?.name != look?.name { appearance = look }
-        }
 
         // MARK: Pointer
 
@@ -553,21 +544,12 @@ struct TitlebarStrip<Content: View>: View {
 struct TitlebarGlass: ViewModifier {
     /// On a pill of its own; or, false, on the title's (`TitlebarBacking`), taking only the ink.
     var pill = true
-    @Environment(\.titlebarMixed) private var mixed
-
-    /// The appearance for controls over pages (light), or nil for the window's (the theme's).
-    static func appearance(overPages: Bool) -> NSAppearance? {
-        overPages ? NSAppearance(named: .aqua) : nil
-    }
 
     func body(content: Content) -> some View {
         content
             .modifier(TitlebarInk.Fade())
-            // Over paper and the theme's colours at once (the view switcher across a page's
-            // edge), one tone of ink can't read on both through clear glass: a faint halo of the
-            // opposite tone keeps it legible on either.
-            .shadow(color: Color(nsColor: .textBackgroundColor).opacity(mixed ? 0.9 : 0), radius: 1.5)
             .modifier(Glass(shown: pill))
+            .modifier(Tone())
     }
 
     private struct Glass: ViewModifier {
@@ -580,49 +562,75 @@ struct TitlebarGlass: ViewModifier {
             }
         }
     }
-}
 
-/// What lies under a host's or the title's pill (`TitlebarPaper`), for its glass.
-@MainActor final class TitlebarTone: ObservableObject {
-    @Published var mixed = false
+    /// Each pill takes the tone of what lies under most of it (`TitlebarPaper`): light over a
+    /// page, the theme's elsewhere. Its ink stays crisp: no glow, which read as blur.
+    private struct Tone: ViewModifier {
+        @State private var overPages = false
+        @Environment(\.colorScheme) private var scheme
 
-    /// The appearance for `rect` (window coordinates) in `window`, noting whether paper covers
-    /// only part of it.
-    func match(_ rect: NSRect, in window: NSWindow) -> NSAppearance? {
-        let paper = TitlebarPaper.coverage(of: rect, in: window)
-        let now = paper > 0.15 && paper < 0.85
-        if mixed != now { mixed = now }
-        return TitlebarGlass.appearance(overPages: paper > 0.5)
+        func body(content: Content) -> some View {
+            content
+                .environment(\.colorScheme, overPages ? .light : scheme)
+                .background(Probe(overPages: $overPages))
+        }
     }
 
-    /// Hands it to the controls.
-    struct Shown: ViewModifier {
-        @ObservedObject var tone: TitlebarTone
-        func body(content: Content) -> some View { content.environment(\.titlebarMixed, tone.mixed) }
-    }
-}
+    /// Asks `TitlebarPaper` about its own frame whenever pages or pills move.
+    private struct Probe: NSViewRepresentable {
+        @Binding var overPages: Bool
+        func makeNSView(context: Context) -> Tracker { Tracker() }
+        func updateNSView(_ v: Tracker, context: Context) {
+            v.report = { now in DispatchQueue.main.async { overPages = now } }
+            v.check()
+        }
 
-private struct TitlebarMixedKey: EnvironmentKey {
-    static let defaultValue = false
-}
+        final class Tracker: NSView {
+            var report: (Bool) -> Void = { _ in }
+            private var over: Bool?
+            private let observers = Observers()
 
-extension EnvironmentValues {
-    /// The title bar controls here lie partly over paper and partly over the theme's colours.
-    var titlebarMixed: Bool {
-        get { self[TitlebarMixedKey.self] }
-        set { self[TitlebarMixedKey.self] = newValue }
+            override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+            override func viewDidMoveToWindow() {
+                super.viewDidMoveToWindow()
+                observers.removeAll()
+                if let w = window {
+                    observers.observe(.titlebarPaperMoved, object: w) { [weak self] _ in self?.check() }
+                }
+                check()
+            }
+
+            override func layout() {
+                super.layout()
+                check()
+            }
+
+            func check() {
+                guard let w = window else { return }
+                let now = TitlebarPaper.overPages(convert(bounds, to: nil), in: w)
+                guard now != over else { return }
+                over = now
+                report(now)
+            }
+        }
     }
 }
 
 /// The pages under the title bar, as the PDF views show them there (`LeafPDFView.pagesInWindow`):
 /// whether a pill lies over paper or over the theme's own colours decides its tone
-/// (`TitlebarGlass.appearance`). Asked again whenever pages move (`titlebarPaperMoved`).
+/// (`TitlebarGlass`). Asked again whenever pages or pills move (`titlebarPaperMoved`).
 @MainActor enum TitlebarPaper {
     private static let views = NSHashTable<LeafPDFView>.weakObjects()
     static func add(_ view: LeafPDFView) { views.add(view) }
 
+    /// Whether most of `rect` (window coordinates) lies over a page.
+    static func overPages(_ rect: NSRect, in window: NSWindow) -> Bool {
+        coverage(of: rect, in: window) > 0.5
+    }
+
     /// The share of `rect` (window coordinates) that lies over a page.
-    static func coverage(of rect: NSRect, in window: NSWindow) -> CGFloat {
+    private static func coverage(of rect: NSRect, in window: NSWindow) -> CGFloat {
         guard rect.width > 0, rect.height > 0 else { return 0 }
         let paper = views.allObjects
             .filter { $0.window === window && !$0.isHiddenOrHasHiddenAncestor }
@@ -634,7 +642,8 @@ extension EnvironmentValues {
 }
 
 extension Notification.Name {
-    /// Pages moved under a window's title bar (posted with the window).
+    /// What lies under a window's title bar pills changed: pages or pills moved (posted with
+    /// the window).
     static let titlebarPaperMoved = Notification.Name("LeafTitlebarPaperMoved")
 }
 

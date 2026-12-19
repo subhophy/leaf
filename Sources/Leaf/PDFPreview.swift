@@ -89,12 +89,14 @@ final class LeafPDFView: PDFView {
         pagesMoved()
     }
 
-    /// The part of each page in view (the clip view's, which ends where scrollers that are
-    /// always shown begin), in window coordinates.
+    /// Each page in view, in window coordinates, cut sideways to the clip view (which ends where
+    /// scrollers that are always shown begin). Not cut at the top or bottom: the window's top is
+    /// no page edge, and the soft edge fades out at a page's edges (`SoftEdgeBlur.limit`).
     var pagesInWindow: [NSRect] {
         guard let clip = scrollView?.contentView else { return [] }
         let shown = clip.convert(clip.bounds, to: nil)
-        return visiblePages.map { convert(convert($0.bounds(for: displayBox), from: $0), to: nil).intersection(shown) }
+        let across = shown.insetBy(dx: 0, dy: -1e6)
+        return visiblePages.map { convert(convert($0.bounds(for: displayBox), from: $0), to: nil).intersection(across) }
             .filter { !$0.isNull && !$0.isEmpty }
     }
 
