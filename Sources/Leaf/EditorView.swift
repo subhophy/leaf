@@ -14,7 +14,7 @@ final class OverlayScrollView: NSScrollView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    /// Content under the title bar blurs and fades (the editor's text; not the sidebar's list).
+    /// Content under the title bar fades (the editor's text; not the sidebar's list).
     var softEdge = false
 
     // The text scrolls up under the title bar, but at rest the first line sits below it.

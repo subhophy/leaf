@@ -120,8 +120,7 @@ final class LeafPDFView: PDFView {
     }
 
     /// Each page in view, in window coordinates, cut sideways to the clip view. Not cut at the
-    /// top or bottom: the window's top is no page edge, and the soft edge fades out at a page's
-    /// edges (`SoftEdgeBlur.limit`).
+    /// top or bottom: the window's top is no page edge (`PaperHaze`).
     var pagesInWindow: [NSRect] {
         guard !leaving, let clip = scrollView?.contentView else { return [] }
         let shown = clip.convert(clip.bounds, to: nil)
@@ -133,13 +132,12 @@ final class LeafPDFView: PDFView {
     /// Called as pages move in view (a scroll, a zoom, a resize).
     var onPagesMoved: (() -> Void)?
 
-    /// Pages moved: the soft edge blurs within them only (`SoftEdgeBlur.limit`; blurred across
-    /// a page's edge, its white corner smeared into the gap beside it), the title bar's pills
+    /// Pages moved: the haze under the title bar lies over them only (`PaperHaze`), the pills
     /// take the tone of what now lies under them (`TitlebarPaper`), and the page in view is
     /// counted again.
     private func pagesMoved() {
         let pages = pagesInWindow
-        if let blur = scrollView?.softEdgeBlur { blur.limit(to: pages.map { blur.convert($0, from: nil) }) }
+        if let haze = scrollView?.paperHaze { haze.limit(to: pages.map { haze.convert($0, from: nil) }) }
         if let w = window { NotificationCenter.default.post(name: .titlebarPaperMoved, object: w) }
         onPagesMoved?()
     }
