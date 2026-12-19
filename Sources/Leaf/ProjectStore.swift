@@ -27,7 +27,7 @@ final class ProjectStore: ObservableObject {
 
     @Published var config = ProjectConfig()
     /// The file Typeset runs on. The PDF beside it is Leaf's build output from the moment it is
-    /// chosen, so sync leaves that path alone even before the first typeset.
+    /// chosen, so sync never pulls Overleaf's copy there, even before the first typeset.
     @Published private(set) var mainFile: URL? {
         didSet {
             if let root, let copy = pdfCopy, let rel = relativePath(copy) { BuildOutputs.claim(rel, root: root) }
@@ -648,10 +648,11 @@ final class ProjectStore: ObservableObject {
     /// Where the project keeps a copy of the typeset PDF: beside the main .tex.
     private var pdfCopy: URL? { mainFile?.deletingPathExtension().appendingPathExtension("pdf") }
 
-    /// Keep the copy beside the main .tex the PDF of the last typeset, errors or not, as the preview is.
+    /// Keep the copy beside the main .tex the PDF of the last typeset, errors or not, as the preview
+    /// is, and let sync send it to Overleaf.
     private func keepCopy(of pdf: URL) {
         guard let root, let copy = pdfCopy, let rel = relativePath(copy) else { return }
-        BuildOutputs.place(pdf, at: rel, root: root)
+        if BuildOutputs.place(pdf, at: rel, root: root) { sync.noteSaved() }
     }
 
     /// View ▸ Present PDF: full screen from the page in view; afterwards the PDF here shows the
@@ -665,7 +666,7 @@ final class ProjectStore: ObservableObject {
     }
 
     /// File ▸ Export Project…: a .zip of the project's source files, the files sync covers, like
-    /// Overleaf's Download Source. Leaf's `.leaf/`, hidden files and build output stay out.
+    /// Overleaf's Download Source. Leaf's `.leaf/`, hidden files and build debris stay out.
     func exportProject() {
         guard let root else { return }
         saveNow()
