@@ -2,8 +2,9 @@ import AppKit
 import SwiftUI
 
 /// The sidebar: the project's files above the document's outline, each under a header that
-/// folds it away, in one list. A thin accent bar marks the open file and the outline item around
-/// the caret, so the sidebar always says where you are; clicking a row opens or goes to it.
+/// folds it away, in one list, in the editor's colours. A thin bar marks the open file and the
+/// outline item around the caret, so the sidebar always says where you are; clicking a row
+/// opens or goes to it.
 ///
 /// It is an AppKit source list, as Finder's and Mail's sidebars are: it makes views only for the
 /// rows on screen, so an outline of thousands of items costs no more to show, or to move the
@@ -12,10 +13,12 @@ import SwiftUI
 struct Sidebar: View {
     @EnvironmentObject var store: ProjectStore
     @ObservedObject var outline: Outline
+    /// The editor's colours, which the rows take so the sidebar reads as part of the same page.
+    var palette: EditorPalette
 
     var body: some View {
         SidebarList(store: store, tree: store.tree, open: store.shownFile ?? store.selection, main: store.mainFile,
-                    items: outline.items, mainPath: outline.main, current: outline.current)
+                    items: outline.items, mainPath: outline.main, current: outline.current, ink: SidebarInk(palette))
             .ignoresSafeArea(.container, edges: .top)       // rows scroll under the title bar, as in a List
             .toolbar(removing: .sidebarToggle)              // only works on the sidebar column; see `TitlebarToolbar`
     }
@@ -29,6 +32,7 @@ private struct SidebarList: NSViewRepresentable {
     let items: [OutlineItem]
     let mainPath: String?
     let current: OutlineItem.ID?
+    let ink: SidebarInk
 
     func makeCoordinator() -> SidebarSource { SidebarSource() }
 
@@ -42,6 +46,21 @@ private struct SidebarList: NSViewRepresentable {
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         context.coordinator.update(self)
+    }
+}
+
+/// The sidebar's colours, from the editor's: names in the text colour, headers, kinds and icons
+/// in the comment colour, numbers and file names fainter still, and the open file's or the
+/// caret's row marked in the cursor colour.
+struct SidebarInk: Equatable {
+    let primary, secondary, tertiary: Color
+    let here: NSColor
+
+    init(_ p: EditorPalette) {
+        primary = Color(nsColor: p.text)
+        secondary = Color(nsColor: p.comment)
+        tertiary = Color(nsColor: p.comment.withAlphaComponent(0.7))
+        here = p.cursor
     }
 }
 
@@ -96,6 +115,7 @@ private final class SidebarSource: NSObject, NSOutlineViewDataSource, NSOutlineV
     func update(_ new: SidebarList) {
         let old = last
         last = new
+        if let old, old.ink != new.ink { recolour() }
         // Rows have the sidebar's own height. Only the empty outline's note is as tall as its text;
         // measuring every row for it would slow an outline of thousands of items.
         if view.usesAutomaticRowHeights != new.items.isEmpty { view.usesAutomaticRowHeights = new.items.isEmpty }
@@ -159,6 +179,15 @@ private final class SidebarSource: NSObject, NSOutlineViewDataSource, NSOutlineV
         }
     }
 
+    /// Repaint the rows on screen in the new colours (others take them as they come into view).
+    private func recolour() {
+        guard let ink = last?.ink else { return }
+        view.enumerateAvailableRowViews { rowView, _ in
+            (rowView as? HereRowView)?.colour = ink.here
+            (rowView.view(atColumn: 0) as? SidebarCell)?.ink = ink
+        }
+    }
+
     /// Mark the rows on screen (others are marked as they come into view).
     private func markHere() {
         let shown = view.rows(in: view.visibleRect)
@@ -206,7 +235,11 @@ private final class SidebarSource: NSObject, NSOutlineViewDataSource, NSOutlineV
 
     func outlineView(_ ov: NSOutlineView, shouldSelectItem item: Any) -> Bool { false }
 
-    func outlineView(_ ov: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { HereRowView() }
+    func outlineView(_ ov: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
+        let rowView = HereRowView()
+        if let ink = last?.ink { rowView.colour = ink.here }
+        return rowView
+    }
 
     func outlineView(_ ov: NSOutlineView, didAdd rowView: NSTableRowView, forRow r: Int) {
         guard let rowView = rowView as? HereRowView, let row = ov.item(atRow: r) as? SidebarRow else { return }
@@ -225,6 +258,7 @@ private final class SidebarSource: NSObject, NSOutlineViewDataSource, NSOutlineV
         guard let row = item as? SidebarRow else { return nil }
         let cell = ov.makeView(withIdentifier: SidebarCell.id, owner: nil) as? SidebarCell ?? SidebarCell()
         cell.toolTip = nil
+        if let ink = last?.ink { cell.ink = ink }
         switch row.kind {
         case .header(let isFiles):
             cell.show(.header(isFiles ? "Files" : "Outline"))
@@ -268,16 +302,18 @@ final class MenuAction: NSMenuItem {
     @objc private func fire() { run() }
 }
 
-/// Where you are: a thin bar in the accent colour at the row's leading edge, fading into the row.
+/// Where you are: a thin bar in the theme's cursor colour at the row's leading edge, fading into
+/// the row.
 private final class HereRowView: NSTableRowView {
     var isHere = false { didSet { if isHere != oldValue { needsDisplay = true } } }
+    var colour: NSColor = .controlAccentColor { didSet { if isHere && colour != oldValue { needsDisplay = true } } }
 
     override func drawBackground(in dirtyRect: NSRect) {
         super.drawBackground(in: dirtyRect)
         guard isHere else { return }
-        NSColor.controlAccentColor.setFill()
+        colour.setFill()
         NSRect(x: bounds.minX, y: bounds.minY, width: 2, height: bounds.height).fill()
-        NSGradient(starting: NSColor.controlAccentColor.withAlphaComponent(0.14), ending: .clear)?
+        NSGradient(starting: colour.withAlphaComponent(0.14), ending: .clear)?
             .draw(in: NSRect(x: bounds.minX + 2, y: bounds.minY, width: bounds.width - 2, height: bounds.height), angle: 0)
     }
 }
@@ -294,48 +330,52 @@ private enum RowContent {
     case note(String)
 }
 
-/// A row's contents, drawn by SwiftUI so that they take the sidebar's vibrancy, as a SwiftUI
-/// list's do: the dimmer text is tinted by what is behind it. (AppKit's labels get none there.)
+/// A row's contents, drawn by SwiftUI, in the editor's colours (`SidebarInk`).
 private struct RowView: View {
     static let notePadding: CGFloat = 6
     let content: RowContent
     let indent: CGFloat
+    let ink: SidebarInk?
     @Environment(\.controlActiveState) private var active
+
+    private var primary: AnyShapeStyle { ink.map { AnyShapeStyle($0.primary) } ?? AnyShapeStyle(.primary) }
+    private var secondary: AnyShapeStyle { ink.map { AnyShapeStyle($0.secondary) } ?? AnyShapeStyle(.secondary) }
+    private var tertiary: AnyShapeStyle { ink.map { AnyShapeStyle($0.tertiary) } ?? AnyShapeStyle(.tertiary) }
 
     /// A name or title, which dims in a window in the background, as in any sidebar.
     private func main(_ text: String) -> some View {
-        Text(text).foregroundStyle(active == .inactive ? .secondary : .primary)
+        Text(text).foregroundStyle(active == .inactive ? secondary : primary)
     }
 
     var body: some View {
         switch content {
         case .header(let title):
-            line { Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary) }
+            line { Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(secondary) }
         case .file(let name, let symbol, let isMain):
             line(.center) {
-                Image(systemName: symbol).foregroundStyle(.secondary).frame(width: 16)
+                Image(systemName: symbol).foregroundStyle(secondary).frame(width: 16)
                 main(name)
                 if isMain {
                     Spacer()
-                    Image(systemName: "star.fill").font(.caption2).foregroundStyle(.tertiary)
+                    Image(systemName: "star.fill").font(.caption2).foregroundStyle(tertiary)
                         .accessibilityLabel("Main file")
                 }
             }
         case .heading(let number, let title, let file):
             line {
-                Text(number).font(.callout.monospacedDigit()).foregroundStyle(.tertiary)
+                Text(number).font(.callout.monospacedDigit()).foregroundStyle(tertiary)
                     .frame(width: 24, alignment: .leading)
                 main(title)
                 trailing(file)
             }
         case .item(let kind, let title, let file):
             line {
-                Text(kind).foregroundStyle(.secondary).fixedSize()      // only the title is cut short
+                Text(kind).foregroundStyle(secondary).fixedSize()      // only the title is cut short
                 if !title.isEmpty { main(title) }
                 trailing(file)
             }
         case .note(let text):
-            Text(text).font(.callout).foregroundStyle(.tertiary)
+            Text(text).font(.callout).foregroundStyle(tertiary)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, Self.notePadding)
@@ -354,7 +394,7 @@ private struct RowView: View {
     @ViewBuilder private func trailing(_ file: String?) -> some View {
         if let file {
             Spacer(minLength: 4)
-            Text(file).font(.caption).foregroundStyle(.tertiary).truncationMode(.head)
+            Text(file).font(.caption).foregroundStyle(tertiary).truncationMode(.head)
         }
     }
 }
@@ -363,7 +403,10 @@ private struct RowView: View {
 private final class SidebarCell: NSTableCellView {
     static let id = NSUserInterfaceItemIdentifier("SidebarCell")
 
-    private let host = NSHostingView(rootView: RowView(content: .header(""), indent: 0))
+    private let host = NSHostingView(rootView: RowView(content: .header(""), indent: 0, ink: nil))
+    var ink: SidebarInk? {
+        didSet { if ink != oldValue { host.rootView = RowView(content: host.rootView.content, indent: host.rootView.indent, ink: ink) } }
+    }
     /// Never shown: holds a note's row open, as a hosting view can't say how tall it is at a width.
     private let sizer = NSTextField(wrappingLabelWithString: "")
     private var fitsNote: [NSLayoutConstraint] = []
@@ -396,7 +439,7 @@ private final class SidebarCell: NSTableCellView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     func show(_ content: RowContent, indent: CGFloat = 0) {
-        host.rootView = RowView(content: content, indent: indent)
+        host.rootView = RowView(content: content, indent: indent, ink: ink)
         if case .note(let text) = content {
             sizer.stringValue = text
             NSLayoutConstraint.activate(fitsNote)

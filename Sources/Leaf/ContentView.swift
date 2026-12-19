@@ -54,7 +54,7 @@ struct ContentView: View {
         let titled = layout.showsEditor || !focus
         let sidebar: NavigationSplitViewVisibility = pdfOnly ? .detailOnly : columns
         return NavigationSplitView(columnVisibility: $shownColumns) {
-            Sidebar(outline: store.outline)
+            Sidebar(outline: store.outline, palette: look.palette)
                 .navigationSplitViewColumnWidth(min: 180, ideal: 240, max: 480)
         } detail: {
             // Both panes always exist; the layout only hides one (see `SplitPane`), so switching
