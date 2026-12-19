@@ -658,15 +658,12 @@ extension EnvironmentValues {
     private static let views = NSHashTable<LeafPDFView>.weakObjects()
     static func add(_ view: LeafPDFView) { views.add(view) }
 
-    /// Whether most of `rect` (window coordinates) lies over a page. Given what it `was`, it
-    /// changes only once clearly past half, so a tone doesn't flip back and forth on an edge.
+    /// Whether `rect` (window coordinates) lies over a page: once two thirds of it does (a
+    /// page's edge comes in faded, still dark), until under half does. Between, it keeps what
+    /// it `was`, so a tone doesn't flip back and forth on an edge.
     static func overPages(_ rect: NSRect, in window: NSWindow, was: Bool? = nil) -> Bool {
         let paper = coverage(of: rect, in: window)
-        switch was {
-        case true?: return paper > 0.45
-        case false?: return paper > 0.55
-        case nil: return paper > 0.5
-        }
+        return was == true ? paper >= 0.5 : paper > 2.0 / 3
     }
 
     /// The narrow gap between one page and the next counts as paper: passing under a control,

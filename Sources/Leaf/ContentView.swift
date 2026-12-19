@@ -232,8 +232,10 @@ private struct SidebarButton: View {
 }
 
 /// What a project window shows. Split is the default.
+/// In order from the editor alone to the PDF on its own, then apart: the title bar's slider
+/// (`LayoutSwitcher`), the View menu and their shortcuts all follow it.
 enum PaneLayout: String, CaseIterable, Identifiable {
-    case split, editor, pdf, windows
+    case editor, split, pdf, windows
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -258,8 +260,6 @@ enum PaneLayout: String, CaseIterable, Identifiable {
         case .windows: return "rectangle.on.rectangle"
         }
     }
-    /// Outlined sheets read smaller than line drawings (`TitlebarHover.outlineScale`).
-    var symbolScale: CGFloat { self == .split || self == .windows ? TitlebarHover.outlineScale : 1 }
 }
 
 /// The views to choose from, with their shortcuts: the same items in the View menu and in the
@@ -306,14 +306,11 @@ struct LayoutSwitcher: View {
     @ObservedObject var look: LookPrefs
     @Namespace private var slide
 
-    /// The order on the slider: from the editor alone to the PDF on its own, then apart.
-    private static let order: [PaneLayout] = [.editor, .split, .pdf, .windows]
-
     var body: some View {
         TitlebarFit(steps: 1) { step in
             if step == 0 {
                 HStack(spacing: 0) {
-                    ForEach(Self.order) { segment($0) }
+                    ForEach(PaneLayout.allCases) { segment($0) }
                 }
                 .modifier(TitlebarGlass())
                 .animation(.snappy(duration: 0.25), value: look.layout)
@@ -323,13 +320,14 @@ struct LayoutSwitcher: View {
 
     private func segment(_ layout: PaneLayout) -> some View {
         Button { look.layout = layout } label: {
-            TitlebarSymbol(name: layout.symbol, scale: layout.symbolScale)
+            // All four are outlined sheets (`TitlebarHover.outlineScale`).
+            TitlebarSymbol(name: layout.symbol, scale: TitlebarHover.outlineScale)
                 .frame(width: TitlebarHover.size.width, height: TitlebarHover.size.height)
                 .background {
                     // In the segment's own tone, as its icon is.
                     if look.layout == layout {
                         Capsule()
-                            .fill(.primary.opacity(0.14))
+                            .fill(.primary.opacity(0.22))
                             .padding(Self.thumbInset)
                             .matchedGeometryEffect(id: "thumb", in: slide)
                     }

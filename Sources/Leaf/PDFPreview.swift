@@ -36,6 +36,24 @@ final class LeafPDFView: PDFView {
     /// The title bar can change height without this view resizing (a toolbar taken off or put back).
     private var layoutRect: NSKeyValueObservation?
 
+    /// Pages that leave a window, or are hidden or shown, leave or come under its title bar too.
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if let old = window, old !== newWindow {
+            DispatchQueue.main.async { NotificationCenter.default.post(name: .titlebarPaperMoved, object: old) }
+        }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        pagesMoved()
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        pagesMoved()
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         needsLayout = true                              // measure the title bar in the new window
