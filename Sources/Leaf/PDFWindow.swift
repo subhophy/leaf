@@ -41,9 +41,10 @@ private struct PDFWindowContent: View {
             TitlebarStrip(height: bar) { PDFTitlebarControls(pdf: store.windowPDF).environmentObject(store) }
         }
             .modifier(StatusNotice(store: store))
+            .modifier(WindowEdge())
             .overlay(alignment: .top) { TitlebarDragBand(height: bar) }
             // The view switcher too, the one control in both windows: either window can join
-            // the book again.
+            // the panes again.
             .overlay(alignment: .top) {
                 if !focus {
                     TitlebarHost(.centre) { LayoutSwitcher(look: settings.prefs) }

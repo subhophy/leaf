@@ -511,3 +511,25 @@ final class PaperHaze: NSView {
         MainActor.assumeIsolated { views.allObjects.forEach { $0.scrollerStyle = .overlay } }
     }
 }
+
+/// The window's top and bottom edges read as one straight line over anything. macOS draws a
+/// faint light rim just inside a window's edge: it shows over a dark pane but vanishes on white
+/// paper, so where a page met a dark pane the edge seemed to step. A hairline of shade along
+/// both edges (multiplied, so it shows on light content and all but vanishes on dark) gives the
+/// edge one tone across the panes.
+struct WindowEdge: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: .top) { line }
+            .overlay(alignment: .bottom) { line }
+    }
+
+    private var line: some View {
+        Rectangle()
+            .fill(Color.black.opacity(0.1))
+            .blendMode(.multiply)
+            .frame(height: 1)
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+    }
+}
