@@ -207,17 +207,20 @@ extension NSScrollView {
     /// bar fades softly, a haze with every shape kept (no blur), into what lies behind it, under
     /// the bar's controls on their glass pills (`TitlebarGlass`): text into the pane's
     /// background (`fadeUnderTitlebar`); print on `paper` into the paper itself (`PaperHaze`),
-    /// since seen through, a page turned grey over a dark pane.
+    /// since seen through, a page turned grey over a dark pane. Pages need no room made for the
+    /// bar: a page's own top margin lies under it, so on `paper` the content rests at the
+    /// window's top edge, the controls floating over the margin.
     func fitUnderTitlebar(_ area: NSView, titled: Bool = true, softEdge: Bool = true, paper: NSColor? = nil) {
         guard let w = area.window else { return }
         let covered = titled ? max(0, area.convert(area.bounds, to: nil).maxY - w.contentLayoutRect.maxY) : 0
         hazeUnderTitlebar(softEdge ? covered : 0, paper: paper)
         fadeUnderTitlebar(softEdge && paper == nil ? covered : 0)
-        guard automaticallyAdjustsContentInsets || abs(contentInsets.top - covered) > 0.5 else { return }
+        let room = paper == nil ? covered : 0
+        guard automaticallyAdjustsContentInsets || abs(contentInsets.top - room) > 0.5 else { return }
         let wasAtTop = isAtTop
         automaticallyAdjustsContentInsets = false
         var insets = contentInsets
-        insets.top = covered
+        insets.top = room
         contentInsets = insets
         if wasAtTop { scrollToTop() }
     }
