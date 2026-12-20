@@ -49,10 +49,11 @@ struct ContentView: View {
         // sidebar is only kept out meanwhile: leaving PDF Only shows it again if it was shown.
         let pdfOnly = layout == .pdf
         // The window's controls end its title bar, over the last pane that has one: the PDF,
-        // unless Focus Mode takes its title bar off (see `PDFPane`), else the editor. A window
-        // with no pane that has a title bar shows no title either.
+        // unless Focus Mode takes its title bar off (see `PDFPane`), else the editor. Focus Mode
+        // keeps only the sidebar button and the editor's own controls (Typeset): no title or
+        // sync status.
         let controlsOverPDF = layout.showsPDF && !focus
-        let titled = layout.showsEditor || !focus
+        let titled = !focus
         let sidebar: NavigationSplitViewVisibility = pdfOnly ? .detailOnly : columns
         return NavigationSplitView(columnVisibility: $shownColumns) {
             Sidebar(outline: store.outline, palette: look.palette)
@@ -131,20 +132,19 @@ struct ContentView: View {
         // over the panes (above), and the actions at the end (in the panes).
         .overlay(alignment: .top) { TitlebarDragBand(height: bar) }
         .overlay(alignment: .top) {
-            if titled {
-                // The title and the status are over the first pane, on one pill (`TitlebarBacking`).
-                TitlebarHost(.afterTitle) {
-                    SyncBadge(onOpenSettings: { showSyncSettings = true }).environmentObject(store)
-                }
-                .background(TitlebarBacking())
-                .frame(height: TitlebarHover.band(bar))
-                .ignoresSafeArea(.container, edges: .top)
+            // The title and the status are over the first pane, on one pill, and the sidebar
+            // button on its own (`TitlebarBacking`).
+            TitlebarHost(.afterTitle) {
+                if titled { SyncBadge(onOpenSettings: { showSyncSettings = true }).environmentObject(store) }
             }
+            .background(TitlebarBacking())
+            .frame(height: TitlebarHover.band(bar))
+            .ignoresSafeArea(.container, edges: .top)
         }
         .transparentToolbar()
         // The sidebar button: Leaf's own, on a pill like the other title bar controls (the system's
-        // has Liquid Glass, and is taken off in `Sidebar`), and none in PDF Only or Focus Mode.
-        .toolbar { TitlebarToolbar(columns: pdfOnly || focus ? nil : $columns) }
+        // has Liquid Glass, and is taken off in `Sidebar`), and none in PDF Only.
+        .toolbar { TitlebarToolbar(columns: pdfOnly ? nil : $columns) }
         .background(TitlebarClear())
         .background(TitlebarHeight(height: $bar))
         .navigationTitle(pdfOnly ? (store.pdfURL?.lastPathComponent ?? store.root?.lastPathComponent ?? "PDF")
