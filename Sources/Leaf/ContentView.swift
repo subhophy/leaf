@@ -385,7 +385,6 @@ struct LayoutSwitcher: View {
     /// The icon on the thumb: white.
     private struct OnThumb: ViewModifier {
         var shown: Bool
-        @Environment(\.signals) private var signals
         @ViewBuilder func body(content: Content) -> some View {
             if shown { content.foregroundStyle(.white) } else { content }
         }
