@@ -124,7 +124,7 @@ struct SignInButtons: View {
     var body: some View {
         HStack {
             Button("Sign In with Google…") { OverleafLogin.present(provider: "google", completion: done) }
-                .help("Google's page opens in a small private browser window; Leaf keeps only Overleaf's session cookie")
+                .help("Google's page opens in a small browser window of Leaf's own; Leaf keeps only Overleaf's session cookie")
             Button("Sign In with Email…") { OverleafLogin.present(completion: done) }
         }
     }

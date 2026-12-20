@@ -203,6 +203,7 @@ final class OverleafAccount: ObservableObject {
 
     func disconnect() {
         Keychain.delete(account: ProjectConfig.cookieAccount)
+        BrowserLogin.forget()
         connected = false
         sessionChanged()
     }
