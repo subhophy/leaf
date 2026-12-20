@@ -340,6 +340,7 @@ final class LeafPDFView: PDFView {
     /// take the tone of what now lies under them (`TitlebarPaper`), and the page in view is
     /// counted again.
     private func pagesMoved() {
+        restOnBottom()
         scrollView?.titlebarHaze?.limit(to: sheets)
         if let w = window { NotificationCenter.default.post(name: .titlebarPaperMoved, object: w) }
         onPagesMoved?()
@@ -363,6 +364,18 @@ final class LeafPDFView: PDFView {
         let below = sv.contentInsets.top + 1
         let top = convert(NSPoint(x: sv.bounds.midX, y: sv.isFlipped ? sv.bounds.minY + below : sv.bounds.maxY - below), from: sv)
         return page(for: top, nearest: true) ?? currentPage
+    }
+
+    /// The last page rests on the pane's bottom edge as the first rests on its top: PDFKit's gap
+    /// between pages lies all below each page (`PDFPreview.makeNSView`), and after the last one
+    /// it is scrolled past, by a negative bottom inset as tall as that gap on screen (it scales
+    /// with the zoom).
+    private func restOnBottom() {
+        guard let sv = scrollView else { return }
+        let gap = displaysPageBreaks ? -pageBreakMargins.bottom * scaleFactor : 0
+        guard abs(sv.contentInsets.bottom - gap) > 0.25 else { return }
+        sv.automaticallyAdjustsContentInsets = false
+        sv.contentInsets.bottom = gap
     }
 
     /// Pages move under the bar with every scroll and zoom (the clip view's bounds).
@@ -508,8 +521,9 @@ struct PDFPreview: NSViewRepresentable {
         v.displayMode = .singlePageContinuous
         v.displaysPageBreaks = true
         // Fit to width, a page meets the pane's edges, with no strip of background beside it
-        // (a dark line in dark themes), and the first page meets the window's top; pages keep
-        // PDFKit's own gap between them, all of it below each page. No shadows, which
+        // (a dark line in dark themes), the first page meets the window's top and the last its
+        // bottom (`restOnBottom`); pages keep PDFKit's own gap between them, all of it below each
+        // page. No shadows, which
         // darken the page's rim.
         v.pageShadowsEnabled = false
         var margins = v.pageBreakMargins
