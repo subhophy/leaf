@@ -511,7 +511,8 @@ final class LeafTextView: NSTextView {
     /// rules above sections.
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
-        if let grain { PaperGrain.draw(grain, in: rect) }
+        // See-through, the pane behind carries the paper's texture; opaque, the text view does.
+        if let grain, drawsBackground { PaperGrain.draw(grain, in: rect) }
         drawMatch(in: rect)
         drawMarkUnderlines(in: rect)
         for f in folds.ranges {

@@ -397,10 +397,44 @@ struct PaneBackground: View {
             ZStack {
                 MaterialBackground(dark: look.palette.isDark)
                 Color(nsColor: look.paneColor).opacity(look.paneOpacity)
+                if look.palette.grain { PaperSurface(palette: look.palette, opaque: false) }
             }
+        } else if look.palette.grain {
+            PaperSurface(palette: look.palette, opaque: true)
         } else {
             Color(nsColor: look.palette.background)
         }
+    }
+}
+
+/// A textured paper's surface (`PaperGrain`): its texture, over its base colour when opaque.
+struct PaperSurface: NSViewRepresentable {
+    var palette: EditorPalette
+    var opaque: Bool
+
+    func makeNSView(context: Context) -> PaperView { PaperView() }
+    func updateNSView(_ v: PaperView, context: Context) {
+        v.set(palette: palette, opaque: opaque)
+    }
+
+    final class PaperView: NSView {
+        private var key = "", base: NSColor?, pattern: NSColor?
+
+        func set(palette: EditorPalette, opaque: Bool) {
+            let key = "\(palette.name)|\(opaque)"
+            guard key != self.key else { return }
+            self.key = key
+            base = opaque ? PaperGrain.base(ink: palette.text, paper: palette.background) : nil
+            pattern = PaperGrain.pattern(ink: palette.text, paper: palette.background)
+            needsDisplay = true
+        }
+
+        override func draw(_ dirtyRect: NSRect) {
+            if let base { base.setFill(); dirtyRect.fill() }
+            if let pattern { PaperGrain.draw(pattern, in: dirtyRect) }
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 }
 

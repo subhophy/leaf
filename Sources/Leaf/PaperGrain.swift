@@ -62,8 +62,8 @@ enum PaperGrain {
         return NSColor(patternImage: NSImage(size: NSSize(width: tile, height: tile), flipped: false) { rect in
             guard let cg = NSGraphicsContext.current?.cgContext else { return false }
             let scale = max(1, Int(abs(cg.userSpaceToDeviceSpaceTransform.a).rounded()))
-            for (layer, paint) in zip(layers, paints) {
-                guard let mask = layer.mask(scale: scale) else { continue }
+            for (mask, paint) in zip(masks(scale: scale), paints) {
+                guard let mask else { continue }
                 cg.saveGState()
                 cg.clip(to: rect, mask: mask)
                 paint.setFill()
@@ -99,6 +99,18 @@ enum PaperGrain {
         let step = max(abs(Contrast.oklch(colour).L - paperL), layer.strength)
         return colour.withAlphaComponent(layer.strength / step)
     }
+
+    /// The layers' masks at `scale`, made once and shared by every pane that shows paper.
+    private static func masks(scale: Int) -> [CGImage?] {
+        maskLock.withLock {
+            if let made = madeMasks[scale] { return made }
+            let made = layers.map { $0.mask(scale: scale) }
+            madeMasks[scale] = made
+            return made
+        }
+    }
+    private static let maskLock = NSLock()
+    private static var madeMasks: [Int: [CGImage?]] = [:]
 
     /// Fills `rect` with `pattern`. In a layer-backed view the pattern is fixed to the view's own
     /// coordinates already, so it scrolls with the text.
