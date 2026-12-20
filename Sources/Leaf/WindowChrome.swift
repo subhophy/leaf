@@ -213,8 +213,9 @@ extension NSScrollView {
     func fitUnderTitlebar(_ area: NSView, titled: Bool = true, softEdge: Bool = true, paper: NSColor? = nil) {
         guard let w = area.window else { return }
         let covered = titled ? max(0, area.convert(area.bounds, to: nil).maxY - w.contentLayoutRect.maxY) : 0
-        hazeUnderTitlebar(softEdge ? covered : 0, paper: paper)
-        fadeUnderTitlebar(softEdge && paper == nil ? covered : 0)
+        let reach = (covered * Self.fadeReach).rounded()
+        hazeUnderTitlebar(softEdge ? reach : 0, paper: paper)
+        fadeUnderTitlebar(softEdge && paper == nil ? reach : 0)
         let room = paper == nil ? covered : 0
         guard automaticallyAdjustsContentInsets || abs(contentInsets.top - room) > 0.5 else { return }
         let wasAtTop = isAtTop
@@ -226,7 +227,7 @@ extension NSScrollView {
     }
 
     /// A soft scroll edge, as macOS 26 and iPadOS draw under their bars: content scrolled up
-    /// under the title bar (`bar` high) fades towards the window's top edge, to the pane's
+    /// under the title bar fades, over the top `bar` points (the fade's reach, `fadeReach`), towards the window's top edge, to the pane's
     /// own background, whatever it is (opaque or see-through), so no band is drawn over it and
     /// no edge shows. The fade eases in and out (smoothstep) over the bar, down to `fadeFloor`
     /// at the top, so the content stays in view.
@@ -250,8 +251,8 @@ extension NSScrollView {
         CATransaction.commit()
     }
 
-    /// The haze over pages (`PaperHaze`), over the content under the bar (so content at rest
-    /// below it is never touched) and under the scrollers.
+    /// The haze over pages (`PaperHaze`), over the top `bar` points of content (the fade's
+    /// reach, `fadeReach`) and under the scrollers.
     private func hazeUnderTitlebar(_ bar: CGFloat, paper: NSColor?) {
         let haze = paperHaze
         guard bar > 0, let paper else { haze?.removeFromSuperview(); return }
@@ -273,7 +274,10 @@ extension NSScrollView {
 
     /// How much of the content still shows at the window's top edge: faded well back, as under
     /// iOS's bars, so the pills read on it with no blur.
-    static let fadeFloor = 0.45
+    static let fadeFloor = 0.3
+    /// How far down the fade reaches, in title bar heights: a little past the bar, so it eases
+    /// out over the content's first line at rest (smoothstep: barely touched there).
+    static let fadeReach: CGFloat = 1.4
 
     /// Resting at the top, to within a point on screen (the clip view's units are the document's,
     /// scaled by any zoom).
