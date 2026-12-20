@@ -1,4 +1,5 @@
 import PDFKit
+import CoreImage
 import SwiftUI
 
 /// PDFView that reports ⌘-click or double-click as "show the source for this spot".
@@ -204,8 +205,61 @@ final class LeafPDFView: PDFView {
         guard !leaving, let clip = scrollView?.contentView else { return [] }
         let shown = clip.convert(clip.bounds, to: nil)
         let across = shown.insetBy(dx: 0, dy: -1e6)
-        return visiblePages.map { convert(convert($0.bounds(for: displayBox), from: $0), to: nil).intersection(across) }
-            .filter { !$0.isNull && !$0.isEmpty }
+        return visiblePages.map { frame(of: $0).intersection(across) }.filter { !$0.isNull && !$0.isEmpty }
+    }
+
+    /// The pages in view for the haze under the title bar: whole, in window coordinates, each
+    /// with its colours.
+    private var sheets: [TitlebarHaze.Sheet] {
+        guard !leaving else { return [] }
+        return visiblePages.map { TitlebarHaze.Sheet(frame: frame(of: $0), ground: ground($0)) }
+    }
+
+    /// A page's frame in window coordinates.
+    private func frame(of page: PDFPage) -> NSRect {
+        convert(convert(page.bounds(for: displayBox), from: page), to: nil)
+    }
+
+    /// Each page's ground colour (`TitlebarHaze`): the haze over a page fades into it, white for
+    /// paper, dark for a dark slide. Found once a page, off the main thread.
+    private var grounds: [ObjectIdentifier: CGColor] = [:], grounding: Set<ObjectIdentifier> = []
+
+    private func ground(_ page: PDFPage) -> CGColor? {
+        let id = ObjectIdentifier(page)
+        if let look = grounds[id] { return look }
+        guard grounding.insert(id).inserted else { return nil }
+        let box = displayBox, doc = document
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let look = Self.ground(of: page, box: box)
+            DispatchQueue.main.async {
+                guard let self, self.document === doc else { return }
+                self.grounds[id] = look
+                if look != nil { self.pagesMoved() }
+            }
+        }
+        return nil
+    }
+
+    /// A page's most common colour, from a small picture of it, colours alike to within 1/16
+    /// counted together.
+    nonisolated private static func ground(of page: PDFPage, box: PDFDisplayBox) -> CGColor? {
+        let thumb = page.thumbnail(of: NSSize(width: 96, height: 96), for: box)
+        guard let cg = thumb.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let bitmap = CGContext(data: nil, width: cg.width, height: cg.height, bitsPerComponent: 8, bytesPerRow: cg.width * 4,
+                                     space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        bitmap.draw(cg, in: CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
+        guard let data = bitmap.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+        var counts: [Int: (n: Int, r: Int, g: Int, b: Int)] = [:]
+        for i in 0..<(cg.width * cg.height) {
+            let r = Int(data[i * 4]), g = Int(data[i * 4 + 1]), b = Int(data[i * 4 + 2])
+            let bin = (r >> 4) << 8 | (g >> 4) << 4 | b >> 4
+            let c = counts[bin] ?? (0, 0, 0, 0)
+            counts[bin] = (c.n + 1, c.r + r, c.g + g, c.b + b)
+        }
+        guard let top = counts.values.max(by: { $0.n < $1.n }) else { return nil }
+        let n = CGFloat(top.n) * 255
+        return CGColor(srgbRed: CGFloat(top.r) / n, green: CGFloat(top.g) / n, blue: CGFloat(top.b) / n, alpha: 1)
     }
 
     /// Called as pages move in view (a scroll, a zoom, a resize).
@@ -215,8 +269,7 @@ final class LeafPDFView: PDFView {
     /// take the tone of what now lies under them (`TitlebarPaper`), and the page in view is
     /// counted again.
     private func pagesMoved() {
-        let pages = pagesInWindow
-        scrollView?.titlebarHaze?.limit(to: pages)
+        scrollView?.titlebarHaze?.limit(to: sheets)
         if let w = window { NotificationCenter.default.post(name: .titlebarPaperMoved, object: w) }
         onPagesMoved?()
         // Once more when the pages have settled: PDFKit lays them out again later, without a
@@ -225,7 +278,7 @@ final class LeafPDFView: PDFView {
         settled?.cancel()
         let again = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            self.scrollView?.titlebarHaze?.limit(to: self.pagesInWindow)
+            self.scrollView?.titlebarHaze?.limit(to: self.sheets)
             if let w = self.window { NotificationCenter.default.post(name: .titlebarPaperMoved, object: w) }
         }
         settled = again
@@ -274,7 +327,9 @@ final class LeafPDFView: PDFView {
 
     /// PDFKit makes its scroll view with the first document, and no layout pass need follow
     /// (beside the editor none did, so the first page rested under the title bar): fit it now.
-    override var document: PDFDocument? { didSet { fitUnderTitlebar(); needsLayout = true } }
+    override var document: PDFDocument? {
+        didSet { grounds = [:]; grounding = []; fitUnderTitlebar(); needsLayout = true }
+    }
     func scrollToTop() { scrollView?.scrollToTop() }
 
     // MARK: Reading position

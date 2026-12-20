@@ -625,9 +625,9 @@ private struct PageField: View {
     @FocusState private var editing: Bool
 
     var body: some View {
-        // One unit, "22 of 44": the label as far from the box as the number sits inside it. An
-        // icon's room after the zoom icon, a text's inset at the pill's end.
-        HStack(spacing: Self.pad) {
+        // One unit, "22 of 44": "of" close to the box, and as far from the total as the number
+        // sits inside its box. An icon's room after the zoom icon, a text's inset at the pill's end.
+        HStack(spacing: Self.gap) {
             TextField("Page", text: $text)
                 .labelsHidden()
                 .textFieldStyle(.plain)
@@ -645,7 +645,10 @@ private struct PageField: View {
                 }
                 .onExitCommand { editing = false }
                 .help("Go to page")
-            Text("of \(pdf.pageCount)")
+            HStack(spacing: Self.pad) {
+                Text("of")
+                Text("\(pdf.pageCount)")
+            }
         }
         .font(.body.monospacedDigit())
         .padding(.leading, TitlebarHover.room)
@@ -659,8 +662,10 @@ private struct PageField: View {
         }
     }
 
-    /// The number's room inside its box, and the label's from the box.
+    /// The number's room inside its box, and the total's from "of".
     private static let pad: CGFloat = 7
+    /// The label's from the box.
+    private static let gap: CGFloat = 5
 }
 
 // MARK: - Log
