@@ -344,25 +344,23 @@ struct LayoutSwitcher: View {
     /// The thumb's inset in the slider's pill.
     private static let thumbInset: CGFloat = 3
 
-    /// The thumb: ink on the pill's glass at a strength that stands 3:1 from the glass around it
-    /// on any theme's background, as WCAG asks of a control's state (1.4.11), while its icon
-    /// stays legible on it. It takes its pill's tone, as the icons do.
-    /// Near white in dark; in light a soft grey (over a page as well), the chosen icon's dark
-    /// ink on it.
+    /// The thumb: a soft shade of the pill's ink, as iOS's tab bars draw it; the chosen view's
+    /// icon in the theme's accent says which it is (`OnThumb`). It takes its pill's tone, as the
+    /// icons do.
     private struct Thumb: View {
         @Environment(\.colorScheme) private var scheme
         var body: some View {
-            Capsule().fill(scheme == .dark ? Color.white.opacity(0.85) : Color.black.opacity(0.28))
+            Capsule().fill(scheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.08))
         }
     }
 
-    /// The chosen view's icon, on the thumb: in dark, the thumb is near white (a grey one could
-    /// not stand out from the pill and keep white ink legible both), so its ink is dark.
+    /// The chosen view's icon, on the thumb: in the theme's accent, the one over a page on a
+    /// pill gone light (`TitlebarTone`).
     private struct OnThumb: ViewModifier {
         var shown: Bool
-        @Environment(\.colorScheme) private var scheme
-        func body(content: Content) -> some View {
-            content.environment(\.colorScheme, shown && scheme == .dark ? .light : scheme)
+        @Environment(\.signals) private var signals
+        @ViewBuilder func body(content: Content) -> some View {
+            if shown { content.foregroundStyle(Color(nsColor: signals.accent)) } else { content }
         }
     }
 }

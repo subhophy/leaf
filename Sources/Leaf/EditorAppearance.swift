@@ -48,11 +48,13 @@ struct EditorPalette: Equatable {
 
 /// The colours that signal, in the theme's own key: red for errors and amber for warnings at the
 /// lightness and chroma of its code colours (so as legible, and as loud, as they are), and the
-/// comment colour for notes and advice.
+/// comment colour for notes and advice; and the theme's own command colour for what is chosen
+/// (`accent`).
 struct Signals: Equatable {
-    let error, warning, note: NSColor
+    let error, warning, note, accent: NSColor
     /// The system's, where no theme applies.
-    static let system = Signals(error: .systemRed, warning: .systemOrange, note: .secondaryLabelColor)
+    static let system = Signals(error: .systemRed, warning: .systemOrange, note: .secondaryLabelColor,
+                                accent: .controlAccentColor)
 }
 
 extension EditorPalette {
@@ -63,7 +65,7 @@ extension EditorPalette {
             let v = Contrast.fromOKLCH(L, C, degrees * .pi / 180)
             return NSColor(srgbRed: v.r, green: v.g, blue: v.b, alpha: 1)
         }
-        return Signals(error: hue(25), warning: hue(70), note: comment)
+        return Signals(error: hue(25), warning: hue(70), note: comment, accent: command)
     }
 }
 
