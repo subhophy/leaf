@@ -28,20 +28,23 @@ enum EditorColors: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 
     /// The hue (OKLCH, radians) a neutral paper takes where it must show a tint (see
-    /// `Contrast.veil`): the middle of the widest gap between the tinted papers' hues, so it is
-    /// told apart from every scheme. Dark grounds keep out of 40–110°, where they turn muddy.
-    static func spareHue(dark: Bool) -> Double { dark ? spareDark : spareLight }
-    private static let spareLight = spare(dark: false), spareDark = spare(dark: true)
-    private static func spare(dark: Bool) -> Double {
-        let hues = allCases.compactMap { c -> Double? in
-            let s = Contrast.srgb(c.palette(dark: dark).background)
-            let (_, C, h) = Contrast.oklch(s.r, s.g, s.b)
-            return C > 0.005 ? (h * 180 / .pi + 360).truncatingRemainder(dividingBy: 360) : nil
-        }
-        func gap(_ h: Double) -> Double { hues.map { min(abs($0 - h), 360 - abs($0 - h)) }.min() ?? 180 }
-        let allowed = (0..<360).map(Double.init).filter { !dark || !(40...110).contains($0) }
-        return (allowed.max { gap($0) < gap($1) } ?? 250) * .pi / 180
+    /// `Contrast.veil`). Light papers are all pale, told apart by hue alone, so a light one takes
+    /// the middle of the widest gap between the tinted papers' hues. Dark grounds are told apart
+    /// by strength as well, and a free hue there falls in the muddy olive band, so a dark one
+    /// takes its own selection's hue.
+    static func spareHue(for palette: EditorPalette) -> Double {
+        let s = Contrast.srgb(palette.selection)
+        return palette.isDark ? Contrast.oklch(s.r, s.g, s.b).2 : spareLight
     }
+    private static let spareLight: Double = {
+        let hues = allCases.compactMap { c -> Double? in
+            let s = Contrast.srgb(c.palette(dark: false).background)
+            let (_, C, h) = Contrast.oklch(s.r, s.g, s.b)
+            return C > 0.005 ? h * 180 / .pi : nil
+        }
+        func gap(_ h: Double) -> Double { hues.map { abs((h - $0 + 540).truncatingRemainder(dividingBy: 360) - 180) }.min() ?? 180 }
+        return Double((0..<360).max { gap(Double($0)) < gap(Double($1)) } ?? 185) * .pi / 180
+    }()
 
     var label: String {
         switch self {
