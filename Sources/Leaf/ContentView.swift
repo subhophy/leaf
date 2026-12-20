@@ -265,11 +265,6 @@ enum PaneLayout: String, CaseIterable, Identifiable {
         case .windows: return "rectangle.on.rectangle"
         }
     }
-
-    /// The same, filled: the chosen view's on the switcher.
-    var filledSymbol: String {
-        self == .windows ? "rectangle.fill.on.rectangle.fill" : symbol + ".fill"
-    }
 }
 
 /// The views to choose from, with their shortcuts: the same items in the View menu and in the
@@ -309,10 +304,23 @@ struct AppearanceItems: View {
 
 /// The switcher in the middle of the title bar: a slider of the four views (Editor Only,
 /// Editor and PDF, PDF Only, Separate Windows), the window's view lit by a thumb that slides to
-/// the one chosen. The view is told by where the thumb is, never by a colour. Short of room,
-/// the slider leaves the bar (`TitlebarFit`); the View menu has every view.
+/// the one chosen, or dragged along it. Short of room, the slider leaves the bar (`TitlebarFit`); the View menu has every view.
 struct LayoutSwitcher: View {
     @ObservedObject var look: LookPrefs
+    /// Where a drag holds the thumb (its leading edge), while the thumb is dragged.
+    @State private var dragged: CGFloat?
+
+    private static let cell = TitlebarHover.size.width
+    private static let views = PaneLayout.allCases
+
+    /// Where the thumb rests on `layout`.
+    private static func rest(_ layout: PaneLayout) -> CGFloat { CGFloat(layout.number - 1) * cell }
+
+    /// The view under the thumb: the chosen one, or while dragged the one it is nearest.
+    private var lit: PaneLayout {
+        guard let dragged else { return look.layout }
+        return Self.views[min(max(Int((dragged / Self.cell).rounded()), 0), Self.views.count - 1)]
+    }
 
     var body: some View {
         TitlebarFit(steps: 1) { step in
@@ -320,25 +328,41 @@ struct LayoutSwitcher: View {
                 HStack(spacing: 0) {
                     ForEach(PaneLayout.allCases) { segment($0) }
                 }
-                // One thumb, always under the icons, moved (not swapped) to the view chosen.
+                // One thumb, always under the icons, moved (not swapped) to the view chosen, or
+                // following the pointer while dragged.
                 .background(alignment: .leading) {
                     Thumb()
                         .padding(Self.thumbInset)
-                        .frame(width: TitlebarHover.size.width, height: TitlebarHover.size.height)
-                        .padding(.leading, CGFloat(look.layout.number - 1) * TitlebarHover.size.width)
+                        .frame(width: Self.cell, height: TitlebarHover.size.height)
+                        .padding(.leading, dragged ?? Self.rest(look.layout))
                 }
+                // Dragged, the thumb follows the pointer and the view changes where it is let go,
+                // as a switch's does; a click still goes to the icon under it.
+                .simultaneousGesture(DragGesture(minimumDistance: 4)
+                    .onChanged { drag in
+                        dragged = min(max(Self.rest(look.layout) + drag.translation.width, 0), Self.rest(.windows))
+                    }
+                    .onEnded { _ in
+                        let chosen = lit
+                        withAnimation(Self.slide) {
+                            dragged = nil
+                            look.layout = chosen
+                        }
+                    })
                 .modifier(TitlebarGlass())
-                .animation(.snappy(duration: 0.25), value: look.layout)
+                .animation(Self.slide, value: look.layout)
             }
         }
     }
 
+    private static let slide = Animation.snappy(duration: 0.25)
+
     private func segment(_ layout: PaneLayout) -> some View {
         Button { look.layout = layout } label: {
-            // Outlined sheets (`TitlebarHover.outlineScale`); the chosen one filled, as iOS's tab bars do.
+            // All four are outlined sheets (`TitlebarHover.outlineScale`).
             TitlebarSymbol(name: layout.symbol, scale: TitlebarHover.outlineScale)
-                .frame(width: TitlebarHover.size.width, height: TitlebarHover.size.height)
-                .modifier(OnThumb(shown: look.layout == layout))
+                .frame(width: Self.cell, height: TitlebarHover.size.height)
+                .modifier(OnThumb(shown: lit == layout))
         }
         .buttonStyle(TitlebarButtonStyle())
         .titlebarHelp("\(layout.label) (⌥⌘\(layout.number))")
@@ -349,9 +373,8 @@ struct LayoutSwitcher: View {
     /// The thumb's inset in the slider's pill.
     private static let thumbInset: CGFloat = 3
 
-    /// The thumb: a shade into the pill's glass, as iOS's tab bars draw it (darker than the
-    /// glass in dark, a soft grey in light); the chosen view's icon in the theme's accent says
-    /// which it is (`OnThumb`). It takes its pill's tone, as the icons do.
+    /// The thumb: the theme's accent (over a page, its light twin's, `TitlebarTone`), the icon
+    /// on it white (`OnThumb`).
     private struct Thumb: View {
         @Environment(\.signals) private var signals
         var body: some View {
@@ -359,8 +382,7 @@ struct LayoutSwitcher: View {
         }
     }
 
-    /// The chosen view's icon, on the thumb: in the theme's accent, the one over a page on a
-    /// pill gone light (`TitlebarTone`).
+    /// The icon on the thumb: white.
     private struct OnThumb: ViewModifier {
         var shown: Bool
         @Environment(\.signals) private var signals
