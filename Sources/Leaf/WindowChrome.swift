@@ -1,5 +1,4 @@
 import AppKit
-import CoreImage
 import Combine
 import SwiftUI
 
@@ -91,8 +90,10 @@ struct TitlebarBacking: NSViewRepresentable {
             watchTitle([field, documentIcon].compactMap { $0 })
             var ink: [NSRect] = []
             if let t = field {
-                var r = local(t)
-                r.size.width = min(t.attributedStringValue.size().width, r.width)
+                // The text starts where the cell draws it, a little inside the field.
+                let text = t.cell?.drawingRect(forBounds: t.bounds) ?? t.bounds
+                var r = bar.convert(text, from: t)
+                r.size.width = min(t.attributedStringValue.size().width, local(t).maxX - r.minX)
                 ink.append(r)
             }
             if let d = documentIcon, !d.isHiddenOrHasHiddenAncestor, d.alphaValue > 0, d.bounds.width > 0 {

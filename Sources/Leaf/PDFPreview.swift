@@ -1,5 +1,4 @@
 import PDFKit
-import CoreImage
 import SwiftUI
 
 /// PDFView that reports ⌘-click or double-click as "show the source for this spot".
