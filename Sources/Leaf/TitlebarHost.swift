@@ -546,10 +546,12 @@ struct TitlebarStrip<Content: View>: View {
 struct TitlebarGlass: ViewModifier {
     /// On a pill of its own; or, false, on the title's (`TitlebarBacking`), taking only the ink.
     var pill = true
+    /// Whether the whole content fades in an inactive window; false where it fades its own ink.
+    var fadesInk = true
 
     func body(content: Content) -> some View {
         content
-            .modifier(TitlebarInk.Fade())
+            .modifier(TitlebarInk.Fade(shown: fadesInk))
             .modifier(Glass(shown: pill))
             .modifier(TitlebarTone())
     }
@@ -780,17 +782,18 @@ struct TitlebarInk: ViewModifier {
     }
 
     struct Fade: ViewModifier {
+        var shown = true
         @Environment(\.controlActiveState) private var state
         @Environment(\.colorScheme) private var scheme
 
         func body(content: Content) -> some View {
-            content.opacity(state == .inactive ? TitlebarInk.fade(scheme) : 1)
+            content.opacity(shown && state == .inactive ? TitlebarInk.fade(scheme) : 1)
         }
     }
 
     /// The secondary label colour's strength over the label colour's, in the scheme's appearance
     /// (the tertiary one, the plain title bar's, all but vanished on clear glass).
-    private static func fade(_ scheme: ColorScheme) -> CGFloat {
+    static func fade(_ scheme: ColorScheme) -> CGFloat {
         var fade: CGFloat = 1
         NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
             func alpha(_ c: NSColor) -> CGFloat { c.usingColorSpace(.sRGB)?.alphaComponent ?? 1 }
@@ -920,7 +923,7 @@ extension EnvironmentValues {
 }
 
 /// A symbol sized by its ink, at the optical area of `TitlebarHover.glyph` (each side times
-/// `scale`), and centred on its ink. How large a glyph reads goes with both the box its ink spans
+/// `scale`), and centred on its ink to the eye (see `image`). How large a glyph reads goes with both the box its ink spans
 /// and how much ink fills it: a tall document reads larger than a square magnifier of the same box
 /// area. So a sparse icon is drawn larger: each side is √(glyph area / A) · (lineCoverage /
 /// coverage)^¼, the optical area (box area A times √coverage) of a line drawing of
@@ -936,24 +939,35 @@ extension EnvironmentValues {
     /// The share of its box a regular-weight line drawing inks (the bar's magnifiers, palette and
     /// » measure 0.26 to 0.34); a symbol at this coverage or more keeps the plain box area.
     private static let lineCoverage: CGFloat = 0.3
-    private static var drawn: [String: (symbol: NSImage, ink: CGRect, coverage: CGFloat)] = [:]
+    /// The share of its box a solid shape inks: ▶ measures 0.58; the bar's outlined sheets, the
+    /// densest line drawings, 0.32 to 0.48.
+    private static let solidCoverage: CGFloat = 0.53
+    private static var drawn: [String: (symbol: NSImage, ink: CGRect, centre: CGPoint, coverage: CGFloat)] = [:]
     private static var cache: [String: NSImage] = [:]
 
     static func image(_ name: String, scale larger: CGFloat = 1) -> NSImage {
         let key = "\(name)@\(larger)"
         if let i = cache[key] { return i }
-        guard let (symbol, ink, coverage) = inked(name) else { return NSImage(size: NSSize(width: 1, height: 1)) }
+        guard let (symbol, ink, centre, coverage) = inked(name) else { return NSImage(size: NSSize(width: 1, height: 1)) }
         // The ink's size in points, at one optical area for every symbol.
         let g = TitlebarHover.glyph
         let k = larger * (g.width * g.height / (ink.width * ink.height)).squareRoot()   // points per pixel of the large drawing
             * max(1, pow(lineCoverage / coverage, 0.25))
         let inked = CGSize(width: ink.width * k, height: ink.height * k)
         let margin: CGFloat = 1                          // room for the edges' anti-aliasing
-        let size = NSSize(width: (inked.width + 2 * margin).rounded(.up), height: (inked.height + 2 * margin).rounded(.up))
+        // The point drawn at the image's centre. A solid shape is seen by its mass: halfway from
+        // its box centre to its centre of mass, so a ▶, heavy at its flat side, sits centred to
+        // the eye. A line drawing is seen by its outline (its strokes' mass says little about its
+        // shape), so it stays centred on its box, as does any symmetric symbol.
+        let pull: CGFloat = coverage >= solidCoverage ? 0.5 : 0
+        let optical = CGPoint(x: ink.midX + pull * (centre.x - ink.midX), y: ink.midY + pull * (centre.y - ink.midY))
+        let shift = CGSize(width: abs(optical.x - ink.midX) * k, height: abs(optical.y - ink.midY) * k)
+        let size = NSSize(width: (inked.width + 2 * (margin + shift.width)).rounded(.up),
+                          height: (inked.height + 2 * (margin + shift.height)).rounded(.up))
         // The symbol's own outlines, drawn at the size they are shown (for whatever display, at
-        // whatever scale), its ink centred: as sharp as the system's own symbols. (A bitmap of
-        // the large drawing, resampled, smeared straight strokes across pixels.)
-        let origin = CGPoint(x: (size.width - inked.width) / 2 - ink.minX * k, y: (size.height - inked.height) / 2 - ink.minY * k)
+        // whatever scale), its optical centre at the image's: as sharp as the system's own
+        // symbols. (A bitmap of the large drawing, resampled, smeared straight strokes across pixels.)
+        let origin = CGPoint(x: size.width / 2 - optical.x * k, y: size.height / 2 - optical.y * k)
         let image = NSImage(size: size, flipped: true) { _ in
             symbol.draw(in: NSRect(x: origin.x, y: origin.y, width: symbol.size.width * k, height: symbol.size.height * k),
                         from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
@@ -964,10 +978,10 @@ extension EnvironmentValues {
         return image
     }
 
-    /// The symbol at `fine` times its text size, its ink's bounds in its pixels when drawn so, and
-    /// the share of those bounds its ink covers.
-    private static func inked(_ name: String) -> (NSImage, CGRect, CGFloat)? {
-        if let d = drawn[name] { return (d.symbol, d.ink, d.coverage) }
+    /// The symbol at `fine` times its text size, its ink's bounds in its pixels when drawn so, the
+    /// ink's centre of mass, and the share of those bounds its ink covers.
+    private static func inked(_ name: String) -> (NSImage, CGRect, CGPoint, CGFloat)? {
+        if let d = drawn[name] { return (d.symbol, d.ink, d.centre, d.coverage) }
         // The symbol itself drawn large (its image at the default size is whole points, a little
         // off its proportions), one pixel per point.
         guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
@@ -983,21 +997,23 @@ extension EnvironmentValues {
         NSGraphicsContext.current = context
         symbol.draw(in: NSRect(origin: .zero, size: symbol.size))
         NSGraphicsContext.restoreGraphicsState()
-        var minX = rep.pixelsWide, minY = rep.pixelsHigh, maxX = -1, maxY = -1, alpha = 0
+        var minX = rep.pixelsWide, minY = rep.pixelsHigh, maxX = -1, maxY = -1, alpha = 0, sumX = 0, sumY = 0
         for y in 0..<rep.pixelsHigh {                    // rows from the top
             for x in 0..<rep.pixelsWide {
                 let a = Int(data[y * rep.bytesPerRow + x * 4 + 3])
                 guard a > 0 else { continue }
-                alpha += a
+                alpha += a; sumX += a * x; sumY += a * y
                 minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y)
             }
         }
         guard maxX >= 0 else { return nil }
         // Top-left origin, as CGImage cropping counts.
         let ink = CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1)
+        // Pixel centres, so a symmetric ink's centre of mass is its box's centre.
+        let centre = CGPoint(x: CGFloat(sumX) / CGFloat(alpha) + 0.5, y: CGFloat(sumY) / CGFloat(alpha) + 0.5)
         let coverage = CGFloat(alpha) / 255 / (ink.width * ink.height)
-        drawn[name] = (symbol, ink, coverage)
-        return (symbol, ink, coverage)
+        drawn[name] = (symbol, ink, centre, coverage)
+        return (symbol, ink, centre, coverage)
     }
 }
 
