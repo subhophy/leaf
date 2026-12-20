@@ -350,7 +350,7 @@ struct LayoutSwitcher: View {
                             look.layout = chosen
                         }
                     })
-                .modifier(TitlebarGlass())
+                .modifier(TitlebarGlass(fadesInk: false))      // the icons fade one by one, off the thumb
                 .animation(Self.slide, value: look.layout)
             }
         }
@@ -360,13 +360,14 @@ struct LayoutSwitcher: View {
 
     private func segment(_ layout: PaneLayout) -> some View {
         Button { look.layout = layout } label: {
-            // All four are outlined sheets (`TitlebarHover.outlineScale`); white just where the
-            // thumb lies under it, wherever the thumb is.
+            // All four are outlined sheets (`TitlebarHover.outlineScale`), in the bar's ink (faded
+            // in an inactive window); in the thumb's ink just where the thumb lies under it,
+            // wherever the thumb is.
             let icon = TitlebarSymbol(name: layout.symbol)
                 .frame(width: Self.cell, height: TitlebarHover.size.height)
-            icon.overlay {
-                icon.foregroundStyle(.white)
-                    .mask(alignment: .leading) { Thumb().offset(x: thumb - Self.rest(layout)) }
+            icon.modifier(TitlebarInk.Fade()).overlay {
+                icon.modifier(Thumb.Ink())
+                    .mask(alignment: .leading) { Thumb(shape: true).offset(x: thumb - Self.rest(layout)) }
             }
         }
         .buttonStyle(TitlebarButtonStyle())
@@ -379,13 +380,28 @@ struct LayoutSwitcher: View {
     private static let thumbInset: CGFloat = 3
 
     /// The thumb: the theme's accent (over a page, its light twin's, `TitlebarTone`), the icons
-    /// white over it. One cell wide, inset in it.
+    /// white over it. In an inactive window, as macOS drops the accent there, the bar's faded ink
+    /// (`TitlebarInk.fade`), the icon over it in the window's ground: never faded itself, so the
+    /// view chosen stays as clear as in a key window. One cell wide, inset in it.
     private struct Thumb: View {
+        /// Just its shape, opaque (to mask the icons over it by), whatever its colour.
+        var shape = false
         @Environment(\.signals) private var signals
+        @Environment(\.controlActiveState) private var state
+        @Environment(\.colorScheme) private var scheme
         var body: some View {
-            Capsule().fill(Color(nsColor: signals.accent))
+            Capsule()
+                .fill(shape ? .black : state == .inactive ? Color.primary.opacity(TitlebarInk.fade(scheme)) : Color(nsColor: signals.accent))
                 .padding(LayoutSwitcher.thumbInset)
                 .frame(width: LayoutSwitcher.cell, height: TitlebarHover.size.height)
+        }
+
+        /// The ink of an icon over the thumb.
+        struct Ink: ViewModifier {
+            @Environment(\.controlActiveState) private var state
+            func body(content: Content) -> some View {
+                content.foregroundStyle(state == .inactive ? Color(nsColor: .windowBackgroundColor) : .white)
+            }
         }
     }
 }
