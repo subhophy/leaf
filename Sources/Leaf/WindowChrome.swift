@@ -428,8 +428,9 @@ extension View {
 
 /// How content under the title bar fades, a haze with every shape kept (no blur), as under
 /// iOS's bars: one even strip across the window, faded by `strength` from the window's top edge
-/// down to the pills' lower edge, then easing out (smoothstep) over `span`, just short of the
-/// first line at rest. Even, so content runs under every pill alike, wherever the pills are.
+/// down to the pills' middle, then easing out gently (smoothstep) to clear at `reach` title bar
+/// heights, so no line marks where the bar ends; the first line at rest is barely touched.
+/// Even, so content runs under every pill alike, wherever the pills are.
 /// The field `f` (how much is faded) is the same for both panes. Content fades into what lies
 /// behind it, never painted over, so nothing can glow: text is masked by 1 − f into the pane's
 /// own background, whatever it is (opaque or see-through); print on `paper` is washed by its
@@ -444,11 +445,11 @@ final class TitlebarHaze: NSView {
     private var washes: [CALayer] = []
     private let observers = Observers()
 
-    /// How much is faded under the pills (as under iOS's bars: about a tenth still shows), and
-    /// over how many points below them it clears.
-    static let strength: CGFloat = 0.88, span: CGFloat = 16
+    /// How much is faded beside the pills (as under iOS's bars: about a tenth still shows), and
+    /// how far down, in title bar heights, it has cleared.
+    static let strength: CGFloat = 0.88, reach: CGFloat = 1.5
 
-    /// The field's height: faded fully down to `hold`, clear by `height`.
+    /// The field: faded fully down to `hold`, clear by `height`.
     private struct Key: Equatable {
         var hold: CGFloat, height: CGFloat
     }
@@ -487,12 +488,10 @@ final class TitlebarHaze: NSView {
 
     private func update() {
         guard let sv = superview as? NSScrollView, let w = window, covered > 0 else { return }
-        // Down to the lowest pill anywhere on the bar (the same for both panes), or the pills'
-        // lower edge in the bar's middle while none is shown.
+        // Down to the pills' middle (the same for both panes), or the bar's while none is shown.
         let top = sv.convert(sv.bounds, to: nil).maxY
-        let hold = TitlebarPills.frames(in: w).map { top - $0.minY }.max()
-            ?? (covered + TitlebarHover.size.height) / 2
-        let key = Key(hold: hold.rounded(), height: min(sv.bounds.height, (hold + Self.span).rounded(.up)))
+        let hold = TitlebarPills.frames(in: w).map { top - $0.midY }.max() ?? covered / 2
+        let key = Key(hold: hold.rounded(), height: min(sv.bounds.height, max(hold + 1, covered * Self.reach).rounded(.up)))
         if drawn?.key != key, let images = Self.field(key) { drawn = (key, images.haze, images.clear) }
         frame = NSRect(x: 0, y: sv.isFlipped ? 0 : sv.bounds.height - key.height, width: sv.bounds.width, height: key.height)
         guard let drawn else { return }
@@ -563,7 +562,7 @@ final class TitlebarHaze: NSView {
         func ease(_ t: CGFloat) -> CGFloat { let t = min(max(t, 0), 1); return t * t * (3 - 2 * t) }
         var haze = [UInt8](repeating: 0, count: h * 4), clear = haze
         for y in 0..<h {
-            let f = strength * (1 - ease((CGFloat(y) + 0.5 - key.hold) / span))
+            let f = strength * (1 - ease((CGFloat(y) + 0.5 - key.hold) / (key.height - key.hold)))
             haze[y * 4 + 3] = UInt8((f * 255).rounded())
             clear[y * 4 + 3] = UInt8(((1 - f) * 255).rounded())
         }
