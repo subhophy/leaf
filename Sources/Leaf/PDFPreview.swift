@@ -41,6 +41,7 @@ final class LeafPDFView: PDFView {
     /// already counted out (`leaving`).
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         if let old = window, old !== newWindow {
+            stopZooming()
             leaving = true
             NotificationCenter.default.post(name: .titlebarPaperMoved, object: old)
         }
@@ -70,6 +71,7 @@ final class LeafPDFView: PDFView {
         gestureWatcher = NSEvent.addLocalMonitorForEvents(matching: [.magnify, .smartMagnify]) { [weak self] e in
             if let self, e.window === self.window, !self.isHiddenOrHasHiddenAncestor,
                self.visibleRect.contains(self.convert(e.locationInWindow, from: nil)) {
+                self.stopZooming()
                 self.leaveFitToWidth()
             }
             return e                                   // PDFKit still handles the gesture itself
@@ -84,14 +86,51 @@ final class LeafPDFView: PDFView {
         scaleFactor = s
     }
 
-    /// Zoom In and Zoom Out: PDFKit's own steps, leaving fit-to-width as a pinch does.
+    // Zoom In and Zoom Out ease the scale over a few frames. A zoom made at
+    // once tore: PDFKit draws the part of a page a zoom out uncovers a frame late, so for a frame
+    // text was cut off along blank tiles. A little more every frame is drawn in time (as a pinch
+    // is, and the PDF that zooms beside a sliding divider).
+
+    /// Zoom In and Zoom Out: a step of √2, leaving fit-to-width as a pinch does.
+    /// Steps in quick succession add up, from where the last one was going.
     func zoom(in bigger: Bool) {
         leaveFitToWidth()
-        if bigger { zoomIn(nil) } else { zoomOut(nil) }
+        let goal = min(max((zooming?.to ?? scaleFactor) * (bigger ? CGFloat(2).squareRoot() : 1 / CGFloat(2).squareRoot()),
+                           minScaleFactor), maxScaleFactor)
+        guard window != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            stopZooming()
+            scaleFactor = goal
+            return
+        }
+        zooming = (from: scaleFactor, to: goal, start: CACurrentMediaTime())
+        guard zoomLink == nil else { return }
+        let link = displayLink(target: self, selector: #selector(zoomStep(_:)))
+        link.add(to: .main, forMode: .common)
+        zoomLink = link
+    }
+
+    private var zooming: (from: CGFloat, to: CGFloat, start: CFTimeInterval)?
+    private var zoomLink: CADisplayLink?
+    private static let zoomDuration: CFTimeInterval = 0.25
+
+    /// The scale for the moment this frame shows: eased (smoothstep), and even in ratio, since a
+    /// zoom is felt as a ratio.
+    @objc private func zoomStep(_ link: CADisplayLink) {
+        guard let z = zooming else { return stopZooming() }
+        let t = min(1, max(0, (link.targetTimestamp - z.start) / Self.zoomDuration))
+        let eased = CGFloat(t * t * (3 - 2 * t))
+        scaleFactor = z.from * pow(z.to / z.from, eased)
+        if t >= 1 { stopZooming() }
+    }
+
+    private func stopZooming() {
+        zoomLink?.invalidate()
+        zoomLink = nil
+        zooming = nil
     }
 
     /// Back to the page fitted to the width, as a new PDF opens.
-    func fitToWidth() { keepingPlace { autoScales = true } }
+    func fitToWidth() { stopZooming(); keepingPlace { autoScales = true } }
 
     deinit { if let gestureWatcher { NSEvent.removeMonitor(gestureWatcher) } }
 
