@@ -66,9 +66,9 @@ extension EditorPalette {
             return NSColor(srgbRed: v.r, green: v.g, blue: v.b, alpha: 1)
         }
         func hue(_ degrees: Double) -> NSColor { color(L, C, degrees * .pi / 180) }
-        // The accent at the strength of the system's (iOS's tab bar blue: L .60, C .22 in light,
-        // .66 and .20 in dark), as vivid as the hue allows.
-        let accent = isDark ? color(0.66, 0.20, h) : color(0.60, 0.22, h)
+        // The accent at the strength of the system's (iOS's tab bar blue: L .60, C .22), as vivid
+        // as the hue allows; in dark a little lighter, as far as white ink on it keeps 3:1.
+        let accent = isDark ? color(0.62, 0.20, h) : color(0.60, 0.22, h)
         return Signals(error: hue(25), warning: hue(70), note: comment, accent: accent)
     }
 }
@@ -92,6 +92,13 @@ extension EnvironmentValues {
 }
 
 private struct PaperSignalsKey: EnvironmentKey { static let defaultValue = Signals.system }
+
+extension View {
+    /// The look's signal colours, on its own ground and on paper, for everything in a window.
+    func signals(of look: Look) -> some View {
+        environment(\.signals, look.palette.signals).environment(\.paperSignals, look.paperSignals)
+    }
+}
 
 extension EditorColors {
     /// The signal colours on white paper: the light theme's, in either look.

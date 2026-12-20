@@ -29,8 +29,7 @@ struct ContentView: View {
             if store.root == nil { EmptyStateView() } else { workspace }
         }
         .frame(minWidth: 900, minHeight: 560)
-        .environment(\.signals, settings.look.palette.signals)
-        .environment(\.paperSignals, settings.look.paperSignals)
+        .signals(of: settings.look)
         .background(WindowClearBackground(look: settings.look))
         // In PDF Only no file is named in the title bar (no icon or path menu), as on the PDF's window.
         .background(WindowHooks(store: store, document: settings.prefs.layout == .pdf ? nil : store.shownFile ?? store.selection ?? store.root))
@@ -316,10 +315,12 @@ struct LayoutSwitcher: View {
     /// Where the thumb rests on `layout`.
     private static func rest(_ layout: PaneLayout) -> CGFloat { CGFloat(layout.number - 1) * cell }
 
-    /// The view under the thumb: the chosen one, or while dragged the one it is nearest.
-    private var lit: PaneLayout {
-        guard let dragged else { return look.layout }
-        return Self.views[min(max(Int((dragged / Self.cell).rounded()), 0), Self.views.count - 1)]
+    /// Where the thumb is (its leading edge).
+    private var thumb: CGFloat { dragged ?? Self.rest(look.layout) }
+
+    /// The view nearest the thumb.
+    private var nearest: PaneLayout {
+        Self.views[min(max(Int((thumb / Self.cell).rounded()), 0), Self.views.count - 1)]
     }
 
     var body: some View {
@@ -331,19 +332,20 @@ struct LayoutSwitcher: View {
                 // One thumb, always under the icons, moved (not swapped) to the view chosen, or
                 // following the pointer while dragged.
                 .background(alignment: .leading) {
-                    Thumb()
-                        .padding(Self.thumbInset)
-                        .frame(width: Self.cell, height: TitlebarHover.size.height)
-                        .padding(.leading, dragged ?? Self.rest(look.layout))
+                    Thumb().padding(.leading, thumb)
                 }
-                // Dragged, the thumb follows the pointer and the view changes where it is let go,
-                // as a switch's does; a click still goes to the icon under it.
+                // Dragged, the thumb follows the pointer (from where it was, if the drag began on
+                // it; else centred under it) and the view changes where it is let go, as a
+                // switch's does. A click still goes to the icon under it.
                 .simultaneousGesture(DragGesture(minimumDistance: 4)
                     .onChanged { drag in
-                        dragged = min(max(Self.rest(look.layout) + drag.translation.width, 0), Self.rest(.windows))
+                        let rest = Self.rest(look.layout)
+                        let x = (rest...rest + Self.cell).contains(drag.startLocation.x)
+                            ? rest + drag.translation.width : drag.location.x - Self.cell / 2
+                        dragged = min(max(x, 0), Self.rest(.windows))
                     }
                     .onEnded { _ in
-                        let chosen = lit
+                        let chosen = nearest
                         withAnimation(Self.slide) {
                             dragged = nil
                             look.layout = chosen
@@ -359,10 +361,14 @@ struct LayoutSwitcher: View {
 
     private func segment(_ layout: PaneLayout) -> some View {
         Button { look.layout = layout } label: {
-            // All four are outlined sheets (`TitlebarHover.outlineScale`).
-            TitlebarSymbol(name: layout.symbol, scale: TitlebarHover.outlineScale)
+            // All four are outlined sheets (`TitlebarHover.outlineScale`); white just where the
+            // thumb lies under it, wherever the thumb is.
+            let icon = TitlebarSymbol(name: layout.symbol, scale: TitlebarHover.outlineScale)
                 .frame(width: Self.cell, height: TitlebarHover.size.height)
-                .modifier(OnThumb(shown: lit == layout))
+            icon.overlay {
+                icon.foregroundStyle(.white)
+                    .mask(alignment: .leading) { Thumb().offset(x: thumb - Self.rest(layout)) }
+            }
         }
         .buttonStyle(TitlebarButtonStyle())
         .titlebarHelp("\(layout.label) (⌥⌘\(layout.number))")
@@ -373,20 +379,14 @@ struct LayoutSwitcher: View {
     /// The thumb's inset in the slider's pill.
     private static let thumbInset: CGFloat = 3
 
-    /// The thumb: the theme's accent (over a page, its light twin's, `TitlebarTone`), the icon
-    /// on it white (`OnThumb`).
+    /// The thumb: the theme's accent (over a page, its light twin's, `TitlebarTone`), the icons
+    /// white over it. One cell wide, inset in it.
     private struct Thumb: View {
         @Environment(\.signals) private var signals
         var body: some View {
             Capsule().fill(Color(nsColor: signals.accent))
-        }
-    }
-
-    /// The icon on the thumb: white.
-    private struct OnThumb: ViewModifier {
-        var shown: Bool
-        @ViewBuilder func body(content: Content) -> some View {
-            if shown { content.foregroundStyle(.white) } else { content }
+                .padding(LayoutSwitcher.thumbInset)
+                .frame(width: LayoutSwitcher.cell, height: TitlebarHover.size.height)
         }
     }
 }
