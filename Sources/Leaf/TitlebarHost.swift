@@ -564,7 +564,7 @@ struct TitlebarGlass: ViewModifier {
         var shown: Bool
         @Environment(\.titlebarOnPaper) private var onPaper
         /// How much of the page shows through the material over paper, unblurred.
-        private static let paperClear = 0.07
+        private static let paperClear = 0.03
         func body(content: Content) -> some View {
             content
                 .background {
