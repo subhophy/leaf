@@ -6,7 +6,7 @@ import AppKit
 /// with its own command colour, the one seen most.
 ///
 /// Every scheme follows one rule in OKLCH (Ottosson 2020). Light variants are pastel: papers
-/// are pale tints at L 0.97 (Classic's white with a paper texture, set apart from a PDF's plain white
+/// are pale tints at L 0.97 (Classic's a textured white, set apart from a PDF's plain white
 /// pages) with a soft tinted ink; the three code colours share one lightness
 /// and chroma (0.105 at L ≈ 0.55), at least 55° apart.
 ///
@@ -65,15 +65,16 @@ enum EditorColors: String, CaseIterable, Identifiable {
 
     private static func hex(_ v: UInt32) -> NSColor { EditorPalette.hex(v) }
 
-    // Classic: white or charcoal paper with a faint paper texture (light's F9F9F9 is white paper
-    // and its texture on average, see `PaperGrain.base`). Light takes Tomorrow's colours (Chris
-    // Kempson, 2011), darkened to the floors: blue commands, aqua environments, orange maths, grey
+    // Classic: white or charcoal paper with a faint paper texture. Light's F4F4F4 is the paper's
+    // average, at the other papers' L 0.97 so a PDF's white pages stand apart from it (texture
+    // over a lighter base, see `PaperGrain.base`). Light takes Tomorrow's colours (Chris Kempson,
+    // 2011), darkened to the floors: blue commands, aqua environments, orange maths, grey
     // comments. Dark: blue, teal, apricot, green.
     private static let classicLight = EditorPalette(
         name: "classic-light", isDark: false,
-        background: hex(0xF9F9F9), text: hex(0x4D4D4C), command: hex(0x4271AE),
-        environment: hex(0x1A7D83), math: hex(0xAF5B00), brace: hex(0x6E6E6E),
-        comment: hex(0x70726E), heading: hex(0x3A3A39),
+        background: hex(0xF4F4F4), text: hex(0x4D4D4C), command: hex(0x4170AD),
+        environment: hex(0x157A80), math: hex(0xAA5800), brace: hex(0x6E6E6E),
+        comment: hex(0x6D6F6B), heading: hex(0x3A3A39),
         selection: hex(0xE0EFFF), cursor: hex(0x346AAC), grain: true)
     private static let classicDark = EditorPalette(
         name: "classic-dark", isDark: true,
