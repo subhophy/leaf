@@ -11,13 +11,15 @@ import AppKit
 /// - Grains, after Newson, Delon & Galerne, "A Stochastic Film Grain Model for
 ///   Resolution-Independent Rendering" (Computer Graphics Forum, 2017): disks of log-normal
 ///   radius at Poisson-distributed centres, λ = ln(1 / (1 − coverage)) / (π E[r²]), so a fraction
-///   `coverage` of the paper lies under them. Three kinds: fine film grain in ink, paler flecks,
-///   and rare dust specks of mixed sizes, so the texture is irregular, not even noise.
+///   `coverage` of the paper lies under them. Two kinds: fine film grain in ink and paler flecks,
+///   so the texture is irregular, not even noise. No grain grows past `largestGrain` times its
+///   median, so none reads as a dot.
 ///
 /// All are drawn at the screen's own resolution into one seamless tile, the same in every run,
 /// over a base colour chosen so that the textured paper averages the palette's paper.
 enum PaperGrain {
     static let tile = 256.0                       // points
+    static let largestGrain = 2.0                 // times the median radius
 
     /// Fibres, in points: length, width, the paper's mean number of fibres over a spot, the share
     /// of fibres in flocs, flocs per square point and their spread.
@@ -46,13 +48,12 @@ enum PaperGrain {
         }
     }
 
-    /// Bottom to top: fibres, fine film grain, paler flecks and rare dust specks. Radii in points
+    /// Bottom to top: fibres, fine film grain and paler flecks. Radii in points
     /// (median and log-normal spread).
     private static let layers = [
         Layer(kind: .fibres, strength: 0.04, towardInk: true),
-        Layer(kind: .grains(coverage: 0.18, radius: 0.16, spread: 0.6, seed: 3), strength: 0.06, towardInk: true),
+        Layer(kind: .grains(coverage: 0.18, radius: 0.16, spread: 0.4, seed: 3), strength: 0.06, towardInk: true),
         Layer(kind: .grains(coverage: 0.06, radius: 0.16, spread: 0.5, seed: 7), strength: 0.05, towardInk: false),
-        Layer(kind: .grains(coverage: 0.008, radius: 0.22, spread: 0.7, seed: 11), strength: 0.16, towardInk: true),
     ]
 
     /// A pattern of paper in `ink`, for `draw(_:in:)` over `base(ink:paper:)`.
@@ -160,7 +161,7 @@ enum PaperGrain {
         let count = Int(log(1 / (1 - coverage)) / (.pi * meanSquare) * tile * tile)
         for _ in 0..<count {
             let x = Double.random(in: 0..<tile, using: &rng), y = Double.random(in: 0..<tile, using: &rng)
-            let r = radius * exp(spread * rng.normal())
+            let r = radius * min(exp(spread * rng.normal()), largestGrain)
             for dx in [-tile, 0, tile] where x + dx + r > 0 && x + dx - r < tile {
                 for dy in [-tile, 0, tile] where y + dy + r > 0 && y + dy - r < tile {
                     cg.fillEllipse(in: CGRect(x: x + dx - r, y: y + dy - r, width: 2 * r, height: 2 * r))

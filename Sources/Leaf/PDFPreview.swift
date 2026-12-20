@@ -556,7 +556,7 @@ struct PDFPreview: NSViewRepresentable {
     }
 }
 
-/// A page that draws its to-dos' pins in its right margin, level with their lines: small dashed
+/// A page that draws a hairline round itself and its to-dos' pins in its right margin, level with their lines: small dashed
 /// rings, as the editor marks a to-do that isn't in the PDF. Drawn with the page (PDFKit's own way
 /// to add to a page: `PDFDocumentDelegate.classForPage`), so they are as sharp as its text at any
 /// zoom, and never saved into the file.
@@ -589,6 +589,14 @@ final class LeafPDFPage: PDFPage {
 
     override func draw(with box: PDFDisplayBox, to context: CGContext) {
         super.draw(with: box, to: context)
+        // A hairline round the page, one device pixel at any zoom, so a white page stands apart
+        // from a pale paper around it, as from a dark one.
+        let pixel = 1 / max(abs(context.userSpaceToDeviceSpaceTransform.a), .ulpOfOne)
+        context.saveGState()
+        context.setStrokeColor(NSColor.black.withAlphaComponent(0.16).cgColor)
+        context.setLineWidth(pixel)
+        context.stroke(bounds(for: box).insetBy(dx: pixel / 2, dy: pixel / 2))
+        context.restoreGState()
         let pins = self.pins
         guard !pins.isEmpty else { return }
         context.saveGState()
