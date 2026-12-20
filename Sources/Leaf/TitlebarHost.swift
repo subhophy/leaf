@@ -581,17 +581,18 @@ struct TitlebarGlass: ViewModifier {
     }
 
     /// A soft haze round the pill: what lies under it, the page or the pane, faded further
-    /// towards its own ground, easing out with no edge, so content running into a pill meets
-    /// it gently. A wash of the ground's colour, feathered; nothing under it is blurred.
+    /// towards its own ground, strongest at the pill and easing out smoothly away from it (a
+    /// Gaussian falloff over about `reach`), so content running into a pill meets it gently.
+    /// A wash of the ground's colour, feathered; nothing under it is blurred.
     private struct Halo: View {
         @Environment(\.titlebarOnPaper) private var onPaper
         @Environment(\.paneGround) private var ground
-        private static let spread: CGFloat = 10, strength = 0.55
+        private static let reach: CGFloat = 16, strength = 0.6
         var body: some View {
             Capsule().fill(onPaper ? Color.white : Color(nsColor: ground))
                 .opacity(Self.strength)
-                .padding(-Self.spread)
-                .blur(radius: Self.spread)
+                .padding(-Self.reach / 2)
+                .blur(radius: Self.reach / 2)
                 .allowsHitTesting(false)
         }
     }
