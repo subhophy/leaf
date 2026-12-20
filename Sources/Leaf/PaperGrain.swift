@@ -17,13 +17,13 @@ import AppKit
 enum PaperGrain {
     static let tile = 256.0                       // points
     /// The strongest lightness change of each layer.
-    static let fibreStrength = 0.03, grainStrength = 0.03
+    static let fibreStrength = 0.04, grainStrength = 0.07
     /// Fibres, in points: length, width, the paper's mean number of fibres over a spot, the share
     /// of fibres in flocs, flocs per square point and their spread.
     static let fibreLength = 7.0, fibreWidth = 0.15, fibreCover = 2.0
     static let flocShare = 0.35, flocDensity = 0.006, flocSpread = 7.0
     /// Grains, in points: median radius and its log-normal spread.
-    static let coverage = 0.18, grainRadius = 0.14, radiusSpread = 0.4
+    static let coverage = 0.18, grainRadius = 0.18, radiusSpread = 0.4
 
     /// A pattern of paper in `ink`, for `draw(_:in:)` over `base(ink:paper:)`.
     static func pattern(ink: NSColor, paper: NSColor) -> NSColor {
