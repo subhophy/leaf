@@ -108,7 +108,8 @@ struct ContentView: View {
                 .environmentObject(store)       // each pane is its own hosting view
             } right: {
                 PDFPane(store: store, controls: store.panePDF, colors: settings.prefs.colors,
-                        onCommandClick: { store.inverseSearch(pageIndex: $0, x: $1, y: $2) }) {
+                        onCommandClick: { store.inverseSearch(pageIndex: $0, x: $1, y: $2) },
+                        beside: layout.showsEditor ? look : nil) {
                     if layout.showsPDF { windowControls(layout) }
                 }
                     .environmentObject(store)
@@ -403,9 +404,12 @@ struct PDFPane<Titlebar: View>: View {
     /// Leaf's colours, for the to-do pins.
     let colors: EditorColors
     var onCommandClick: (Int, Double, Double) -> Void
+    /// The look of the editor beside the pages, if one is.
+    var beside: Look? = nil
     @ViewBuilder var titlebar: Titlebar
     @AppStorage(FocusMode.key) private var focus = false
     @AppStorage(TodoPins.key) private var showsPins = true
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         PDFPreview(url: store.pdfURL, revision: store.pdfRevision, highlight: store.pdfHighlight,
@@ -418,6 +422,27 @@ struct PDFPane<Titlebar: View>: View {
             .overlay(alignment: .top) {
                 if !focus { titlebar }
             }
+            .modifier(Level(look: scheme == .dark ? beside : nil))
+    }
+
+    /// In the dark, macOS draws a faint light rim 1 pt inside the window's top and bottom edges:
+    /// it shows on a dark pane but not on white paper, so beside the editor the page seemed to
+    /// reach a point further. A band of the pane's own colour along both edges over the pages
+    /// lines them up. Not with the pages alone, where it would read as a border.
+    private struct Level: ViewModifier {
+        let look: Look?
+        func body(content: Content) -> some View {
+            if let look {
+                content
+                    .overlay(alignment: .top) { band(look) }
+                    .overlay(alignment: .bottom) { band(look) }
+            } else {
+                content
+            }
+        }
+        private func band(_ look: Look) -> some View {
+            PaneBackground(look: look).frame(height: 1).ignoresSafeArea().allowsHitTesting(false)
+        }
     }
 }
 
