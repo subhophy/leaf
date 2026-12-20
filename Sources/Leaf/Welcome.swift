@@ -30,6 +30,7 @@ struct WelcomeView: View {
             .ignoresSafeArea()
         }
         .tint(Color(nsColor: fern.cursor))
+        .focusEffectDisabled()                          // no ring in the system accent on the first button
         .navigationTitle("")
         .background(TitlebarClear())
     }
@@ -153,27 +154,27 @@ private struct RecentRow: View {
             .foregroundStyle(synced ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
     }
 
-    @ViewBuilder private var place: some View {
-        if connected {
-            Menu {
-                Picker("", selection: Binding(get: { onOverleaf }, set: { on in
-                    if Projects.setOnOverleaf(on, url, from: store) { onOverleaf = on }
-                })) {
-                    Text("Keep in Sync with Overleaf").tag(true)
-                    Text("Only on This Mac").tag(false)
-                }
-                .pickerStyle(.inline)
-                .labelsHidden()
-            } label: {
-                label(onOverleaf)
+    /// The project's place; a menu to change it once Leaf is connected (one control either way,
+    /// so the label looks the same).
+    private var place: some View {
+        Menu {
+            Picker("", selection: Binding(get: { onOverleaf }, set: { on in
+                if Projects.setOnOverleaf(on, url, from: store) { onOverleaf = on }
+            })) {
+                Text("Keep in Sync with Overleaf").tag(true)
+                Text("Only on This Mac").tag(false)
             }
-            .menuStyle(.borderlessButton)
-            .controlSize(.small)
-            .fixedSize()
-            .help("Turning sync off never deletes anything on Overleaf.")
-        } else {
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
             label(onOverleaf)
         }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(connected ? .visible : .hidden)
+        .disabled(!connected)
+        .controlSize(.small)
+        .fixedSize()
+        .help(connected ? "Turning sync off never deletes anything on Overleaf." : "Connect to Overleaf to change this.")
     }
 }
 
