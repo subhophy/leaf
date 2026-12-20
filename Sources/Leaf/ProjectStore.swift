@@ -69,8 +69,11 @@ final class ProjectStore: ObservableObject {
     let panePDF = PDFControls(), windowPDF = PDFControls()
     /// The view of `shownFile`.
     let filePDF = PDFControls()
-    /// The PDF this window's layout shows, for the View menu's zoom.
+    /// The PDF this window's layout shows.
     var shownPDF: PDFControls { look.layout == .windows ? windowPDF : panePDF }
+    /// The PDF the View menu's zoom acts on: a file shown in the editor's place while it has the
+    /// keys, else the layout's.
+    var zoomedPDF: PDFControls { filePDF.hasKeys ? filePDF : shownPDF }
     /// This window's look: Leaf's, with the view kept with the project (see `LookPrefs`).
     let look = LookPrefs()
 
@@ -407,8 +410,6 @@ final class ProjectStore: ObservableObject {
 
     func select(_ url: URL) {
         guard url.isFolderOnDisk == false else { return }
-        // Leaf's copy of the typeset PDF beside the main .tex is the PDF it already shows.
-        if let pdfCopy, Projects.key(url) == Projects.key(pdfCopy) { return showPDF() }
         guard Self.isTextFile(url) else { return show(url) }
         show(nil)
         // Selecting the open file again (the sidebar re-asserts its selection when it redraws)

@@ -94,7 +94,12 @@ struct ContentView: View {
                            root: store.root,
                            mainFile: store.mainFile)
                 .opacity(store.shownFile == nil ? 1 : 0)
-                .overlay { if let file = store.shownFile { FileView(url: file, revision: store.shownFileRevision, controls: store.filePDF) } }
+                .overlay {
+                    if let file = store.shownFile {
+                        FileView(url: file, revision: store.shownFileRevision, controls: store.filePDF,
+                                 besidePDF: layout.showsEditor && layout.showsPDF)
+                    }
+                }
                 // Run under the title bar, as macOS 26 windows do: the text scrolls beneath it,
                 // sharp (the scroll view makes room for it at the top, so nothing starts hidden),
                 // and the bar's controls float over it on glass, as over pages.
@@ -419,7 +424,7 @@ struct PDFPane<Titlebar: View>: View {
     let controls: PDFControls
     /// Leaf's colours, for the to-do pins.
     let colors: EditorColors
-    /// The PDF shares its window with the editor (see `LeafPDFView.holdsWidth`).
+    /// The PDF shares its window with the editor (see `LeafPDFView.holdsFit`).
     var besideEditor = false
     var onCommandClick: (Int, Double, Double) -> Void
     @ViewBuilder var titlebar: Titlebar
@@ -428,7 +433,7 @@ struct PDFPane<Titlebar: View>: View {
 
     var body: some View {
         PDFPreview(url: store.pdfURL, revision: store.pdfRevision, highlight: store.pdfHighlight,
-                   controls: controls, underTitlebar: !focus, holdsWidth: besideEditor, onCommandClick: onCommandClick,
+                   controls: controls, underTitlebar: !focus, holdsFit: besideEditor, onCommandClick: onCommandClick,
                    pins: showsPins ? store.todoPins : [], pinColor: colors.pin, onPin: { id in store.todos.item(id).map(store.reveal) })
             .overlay {
                 if store.pdfURL == nil { Text("Press ⌘B to typeset").foregroundStyle(.tertiary) }
@@ -465,9 +470,11 @@ struct FileView: View {
     let url: URL
     let revision: Int
     @ObservedObject var controls: PDFControls
+    /// The file shares the window with the PDF, and holds its fit as the PDF does there.
+    var besidePDF = false
 
     var body: some View {
-        PDFPreview(url: url, revision: revision, controls: controls)
+        PDFPreview(url: url, revision: revision, controls: controls, holdsFit: besidePDF)
             .overlay { if controls.pageCount == 0 { Text("No preview").foregroundStyle(.tertiary) } }
     }
 }
@@ -575,7 +582,7 @@ struct PDFTitlebarControls: View {
     }
 }
 
-/// Zoom out, fit to width and zoom in, then the page in view (a field to go to another).
+/// Zoom out, zoom to fit and zoom in, then the page in view (a field to go to another).
 struct PDFNavigation: View {
     @EnvironmentObject var store: ProjectStore
     @ObservedObject var pdf: PDFControls
@@ -584,7 +591,7 @@ struct PDFNavigation: View {
         TitlebarGroup {
             Group {
                 PDFActions.button("minus.magnifyingglass", "Zoom Out (⌥⌘−)") { pdf.zoom(in: false) }
-                PDFActions.button(PDFActions.fitSymbol, "Fit to Width (⌥⌘0)") { pdf.fitToWidth() }
+                PDFActions.button(PDFActions.fitSymbol, "Zoom to Fit (⌥⌘0)") { pdf.zoomToFit() }
                 PDFActions.button("plus.magnifyingglass", "Zoom In (⌥⌘+)") { pdf.zoom(in: true) }
             }
             .disabled(store.pdfURL == nil)
@@ -597,7 +604,7 @@ struct PDFNavigation: View {
         Group {
             Button("Zoom In", systemImage: "plus.magnifyingglass") { pdf.zoom(in: true) }
             Button("Zoom Out", systemImage: "minus.magnifyingglass") { pdf.zoom(in: false) }
-            Button("Fit to Width", systemImage: PDFActions.fitSymbol) { pdf.fitToWidth() }
+            Button("Zoom to Fit", systemImage: PDFActions.fitSymbol) { pdf.zoomToFit() }
             Button("Go to Page…") { pdf.askForPage() }
         }
         .disabled(pdf.pageCount == 0)
