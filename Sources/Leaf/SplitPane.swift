@@ -43,20 +43,53 @@ final class LeafSplitView: NSSplitView {
         let pixel = 1 / (window?.backingScaleFactor ?? 2)
         let line = onPixels(NSRect(x: rect.midX - pixel / 2, y: rect.minY, width: pixel, height: rect.height))
         let g = Self.grip
-        let grip = NSBezierPath(roundedRect: onPixels(NSRect(x: rect.midX - g.width / 2, y: rect.midY - g.height / 2,
-                                                             width: g.width, height: g.height)),
-                                xRadius: g.width / 2, yRadius: g.width / 2)
-        // The line stops at the grip rather than showing through it.
+        let gripRect = onPixels(NSRect(x: rect.midX - g.width / 2, y: rect.midY - g.height / 2, width: g.width, height: g.height))
+        let grip = NSBezierPath(roundedRect: gripRect, xRadius: gripRect.width / 2, yRadius: gripRect.width / 2)
+        // The line marks the boundary only where nothing else does: a page that meets the
+        // divider is its own edge (a line beside it read as a second edge), and the grip covers it.
+        let covered = [gripRect] + pagesAtDivider(rect, within: pixel)
         NSGraphicsContext.saveGraphicsState()
-        let outside = NSBezierPath(rect: rect)
-        outside.append(grip)
-        outside.windingRule = .evenOdd
-        outside.addClip()
+        let shown = NSBezierPath()
+        for (from, to) in Self.uncovered(line.minY..<line.maxY, by: covered.map { $0.minY..<$0.maxY }) {
+            shown.appendRect(NSRect(x: line.minX, y: from, width: line.width, height: to - from))
+        }
+        shown.addClip()
         let faint = NSColor.separatorColor, clear = faint.withAlphaComponent(0)
         NSGradient(colorsAndLocations: (clear, 0), (faint, 0.25), (faint, 0.75), (clear, 1))?.draw(in: line, angle: 90)
         NSGraphicsContext.restoreGraphicsState()
         gripColor.setFill()
         grip.fill()
+    }
+
+    /// The pages of a PDF in the trailing pane that reach the divider `rect` (to within `slack`),
+    /// in this view's coordinates.
+    private func pagesAtDivider(_ rect: NSRect, within slack: CGFloat) -> [NSRect] {
+        guard let pdf = arrangedSubviews.last?.descendant(LeafPDFView.self) else { return [] }
+        return pdf.pagesInWindow.map { convert($0, from: nil) }.filter { $0.minX <= rect.maxX + slack }
+    }
+
+    /// What is left of `span` once every one of `cuts` is taken out, in order.
+    static func uncovered(_ span: Range<CGFloat>, by cuts: [Range<CGFloat>]) -> [(CGFloat, CGFloat)] {
+        var left: [(CGFloat, CGFloat)] = [], from = span.lowerBound
+        for cut in cuts.sorted(by: { $0.lowerBound < $1.lowerBound }) where cut.upperBound > from {
+            if cut.lowerBound > from { left.append((from, min(cut.lowerBound, span.upperBound))) }
+            from = max(from, cut.upperBound)
+            if from >= span.upperBound { break }
+        }
+        if from < span.upperBound { left.append((from, span.upperBound)) }
+        return left
+    }
+
+    /// Pages move beside the divider with every scroll and zoom of the PDF.
+    private let pageWatch = Observers()
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        pageWatch.removeAll()
+        guard let window else { return }
+        pageWatch.observe(.titlebarPaperMoved, object: window) { [weak self] _ in
+            guard let self, self.dividerRect != .zero else { return }
+            self.setNeedsDisplay(self.dividerRect)
+        }
     }
 
     /// `r` moved onto the nearest whole device pixels, its size rounded on its own, so a line
@@ -590,5 +623,14 @@ private struct TitlebarDragArea: NSViewRepresentable {
                 w.performDrag(with: event)
             }
         }
+    }
+}
+
+extension NSView {
+    /// The first view of type `T` in this view's subtree, this view included.
+    func descendant<T: NSView>(_ type: T.Type) -> T? {
+        if let me = self as? T { return me }
+        for sub in subviews { if let found = sub.descendant(type) { return found } }
+        return nil
     }
 }
