@@ -29,8 +29,7 @@ struct ContentView: View {
             if store.root == nil { EmptyStateView() } else { workspace }
         }
         .frame(minWidth: 900, minHeight: 560)
-        .environment(\.signals, settings.look.palette.signals)
-        .environment(\.paperSignals, settings.look.paperSignals)
+        .signals(of: settings.look)
         .background(WindowClearBackground(look: settings.look))
         // In PDF Only no file is named in the title bar (no icon or path menu), as on the PDF's window.
         .background(WindowHooks(store: store, document: settings.prefs.layout == .pdf ? nil : store.shownFile ?? store.selection ?? store.root))
@@ -304,10 +303,25 @@ struct AppearanceItems: View {
 
 /// The switcher in the middle of the title bar: a slider of the four views (Editor Only,
 /// Editor and PDF, PDF Only, Separate Windows), the window's view lit by a thumb that slides to
-/// the one chosen. The view is told by where the thumb is, never by a colour. Short of room,
-/// the slider leaves the bar (`TitlebarFit`); the View menu has every view.
+/// the one chosen, or dragged along it. Short of room, the slider leaves the bar (`TitlebarFit`); the View menu has every view.
 struct LayoutSwitcher: View {
     @ObservedObject var look: LookPrefs
+    /// Where a drag holds the thumb (its leading edge), while the thumb is dragged.
+    @State private var dragged: CGFloat?
+
+    private static let cell = TitlebarHover.size.width
+    private static let views = PaneLayout.allCases
+
+    /// Where the thumb rests on `layout`.
+    private static func rest(_ layout: PaneLayout) -> CGFloat { CGFloat(layout.number - 1) * cell }
+
+    /// Where the thumb is (its leading edge).
+    private var thumb: CGFloat { dragged ?? Self.rest(look.layout) }
+
+    /// The view nearest the thumb.
+    private var nearest: PaneLayout {
+        Self.views[min(max(Int((thumb / Self.cell).rounded()), 0), Self.views.count - 1)]
+    }
 
     var body: some View {
         TitlebarFit(steps: 1) { step in
@@ -315,25 +329,46 @@ struct LayoutSwitcher: View {
                 HStack(spacing: 0) {
                     ForEach(PaneLayout.allCases) { segment($0) }
                 }
-                // One thumb, always under the icons, moved (not swapped) to the view chosen.
+                // One thumb, always under the icons, moved (not swapped) to the view chosen, or
+                // following the pointer while dragged.
                 .background(alignment: .leading) {
-                    Thumb()
-                        .padding(Self.thumbInset)
-                        .frame(width: TitlebarHover.size.width, height: TitlebarHover.size.height)
-                        .padding(.leading, CGFloat(look.layout.number - 1) * TitlebarHover.size.width)
+                    Thumb().padding(.leading, thumb)
                 }
+                // Dragged, the thumb follows the pointer (from where it was, if the drag began on
+                // it; else centred under it) and the view changes where it is let go, as a
+                // switch's does. A click still goes to the icon under it.
+                .simultaneousGesture(DragGesture(minimumDistance: 4)
+                    .onChanged { drag in
+                        let rest = Self.rest(look.layout)
+                        let x = (rest...rest + Self.cell).contains(drag.startLocation.x)
+                            ? rest + drag.translation.width : drag.location.x - Self.cell / 2
+                        dragged = min(max(x, 0), Self.rest(.windows))
+                    }
+                    .onEnded { _ in
+                        let chosen = nearest
+                        withAnimation(Self.slide) {
+                            dragged = nil
+                            look.layout = chosen
+                        }
+                    })
                 .modifier(TitlebarGlass())
-                .animation(.snappy(duration: 0.25), value: look.layout)
+                .animation(Self.slide, value: look.layout)
             }
         }
     }
 
+    private static let slide = Animation.snappy(duration: 0.25)
+
     private func segment(_ layout: PaneLayout) -> some View {
         Button { look.layout = layout } label: {
-            // All four are outlined sheets (`TitlebarHover.outlineScale`).
-            TitlebarSymbol(name: layout.symbol, scale: TitlebarHover.outlineScale)
-                .frame(width: TitlebarHover.size.width, height: TitlebarHover.size.height)
-                .modifier(OnThumb(shown: look.layout == layout))
+            // All four are outlined sheets (`TitlebarHover.outlineScale`); white just where the
+            // thumb lies under it, wherever the thumb is.
+            let icon = TitlebarSymbol(name: layout.symbol, scale: TitlebarHover.outlineScale)
+                .frame(width: Self.cell, height: TitlebarHover.size.height)
+            icon.overlay {
+                icon.foregroundStyle(.white)
+                    .mask(alignment: .leading) { Thumb().offset(x: thumb - Self.rest(layout)) }
+            }
         }
         .buttonStyle(TitlebarButtonStyle())
         .titlebarHelp("\(layout.label) (⌥⌘\(layout.number))")
@@ -344,25 +379,14 @@ struct LayoutSwitcher: View {
     /// The thumb's inset in the slider's pill.
     private static let thumbInset: CGFloat = 3
 
-    /// The thumb: ink on the pill's glass at a strength that stands 3:1 from the glass around it
-    /// on any theme's background, as WCAG asks of a control's state (1.4.11), while its icon
-    /// stays legible on it. It takes its pill's tone, as the icons do.
-    /// Near white in dark; in light a soft grey (over a page as well), the chosen icon's dark
-    /// ink on it.
+    /// The thumb: the theme's accent (over a page, its light twin's, `TitlebarTone`), the icons
+    /// white over it. One cell wide, inset in it.
     private struct Thumb: View {
-        @Environment(\.colorScheme) private var scheme
+        @Environment(\.signals) private var signals
         var body: some View {
-            Capsule().fill(scheme == .dark ? Color.white.opacity(0.85) : Color.black.opacity(0.28))
-        }
-    }
-
-    /// The chosen view's icon, on the thumb: in dark, the thumb is near white (a grey one could
-    /// not stand out from the pill and keep white ink legible both), so its ink is dark.
-    private struct OnThumb: ViewModifier {
-        var shown: Bool
-        @Environment(\.colorScheme) private var scheme
-        func body(content: Content) -> some View {
-            content.environment(\.colorScheme, shown && scheme == .dark ? .light : scheme)
+            Capsule().fill(Color(nsColor: signals.accent))
+                .padding(LayoutSwitcher.thumbInset)
+                .frame(width: LayoutSwitcher.cell, height: TitlebarHover.size.height)
         }
     }
 }

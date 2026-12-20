@@ -48,22 +48,28 @@ struct EditorPalette: Equatable {
 
 /// The colours that signal, in the theme's own key: red for errors and amber for warnings at the
 /// lightness and chroma of its code colours (so as legible, and as loud, as they are), and the
-/// comment colour for notes and advice.
+/// comment colour for notes and advice; and the theme's own command colour for what is chosen
+/// (`accent`).
 struct Signals: Equatable {
-    let error, warning, note: NSColor
+    let error, warning, note, accent: NSColor
     /// The system's, where no theme applies.
-    static let system = Signals(error: .systemRed, warning: .systemOrange, note: .secondaryLabelColor)
+    static let system = Signals(error: .systemRed, warning: .systemOrange, note: .secondaryLabelColor,
+                                accent: .controlAccentColor)
 }
 
 extension EditorPalette {
     var signals: Signals {
         let s = Contrast.srgb(command)
-        let (L, C, _) = Contrast.oklch(s.r, s.g, s.b)
-        func hue(_ degrees: Double) -> NSColor {
-            let v = Contrast.fromOKLCH(L, C, degrees * .pi / 180)
+        let (L, C, h) = Contrast.oklch(s.r, s.g, s.b)
+        func color(_ L: Double, _ C: Double, _ h: Double) -> NSColor {
+            let v = Contrast.fromOKLCH(L, C, h)
             return NSColor(srgbRed: v.r, green: v.g, blue: v.b, alpha: 1)
         }
-        return Signals(error: hue(25), warning: hue(70), note: comment)
+        func hue(_ degrees: Double) -> NSColor { color(L, C, degrees * .pi / 180) }
+        // The accent at the strength of the system's (iOS's tab bar blue: L .60, C .22), as vivid
+        // as the hue allows; in dark a little lighter, as far as white ink on it keeps 3:1.
+        let accent = isDark ? color(0.62, 0.20, h) : color(0.60, 0.22, h)
+        return Signals(error: hue(25), warning: hue(70), note: comment, accent: accent)
     }
 }
 
@@ -86,6 +92,13 @@ extension EnvironmentValues {
 }
 
 private struct PaperSignalsKey: EnvironmentKey { static let defaultValue = Signals.system }
+
+extension View {
+    /// The look's signal colours, on its own ground and on paper, for everything in a window.
+    func signals(of look: Look) -> some View {
+        environment(\.signals, look.palette.signals).environment(\.paperSignals, look.paperSignals)
+    }
+}
 
 extension EditorColors {
     /// The signal colours on white paper: the light theme's, in either look.
