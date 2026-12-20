@@ -116,7 +116,7 @@ final class LeafPDFView: PDFView {
     /// Steps in quick succession add up, from where the last one was going.
     func zoom(in bigger: Bool) {
         leaveFitToWidth()
-        let goal = min(max((zooming?.to ?? scaleFactor) * (bigger ? Self.zoomStep : 1 / Self.zoomStep),
+        let goal = min(max((zooming?.to ?? scaleFactor) * (bigger ? Self.zoomRatio : 1 / Self.zoomRatio),
                            minScaleFactor), maxScaleFactor)
         guard window != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
             stopZooming()
@@ -133,7 +133,7 @@ final class LeafPDFView: PDFView {
     private var zooming: (from: CGFloat, to: CGFloat, start: CFTimeInterval)?
     private var zoomLink: CADisplayLink?
     private static let zoomDuration: CFTimeInterval = 0.25
-    private static let zoomStep = pow(2, 0.25) as CGFloat
+    private static let zoomRatio = pow(2, 0.25) as CGFloat
 
     /// The scale for the moment this frame shows: eased (smoothstep), and even in ratio, since a
     /// zoom is felt as a ratio.
