@@ -365,7 +365,7 @@ struct WindowEdge: ViewModifier {
 
     func body(content: Content) -> some View {
         content.overlay {
-            PaneBackground(look: look)
+            PaneBackground(look: look, textured: false)   // a 1 pt line: the paper's average is enough
                 .mask { outline }
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
@@ -391,15 +391,17 @@ struct WindowEdge: ViewModifier {
 /// which then showed as a sharp-edged smudge for seconds. The material updates as a whole.)
 struct PaneBackground: View {
     var look: Look
+    /// Whether a textured paper (`PaperGrain`) shows its texture, or only its average colour.
+    var textured = true
 
     var body: some View {
         if look.isClear {
             ZStack {
                 MaterialBackground(dark: look.palette.isDark)
                 Color(nsColor: look.paneColor).opacity(look.paneOpacity)
-                if look.palette.grain { PaperSurface(palette: look.palette, opaque: false) }
+                if textured && look.palette.grain { PaperSurface(palette: look.palette, opaque: false) }
             }
-        } else if look.palette.grain {
+        } else if textured && look.palette.grain {
             PaperSurface(palette: look.palette, opaque: true)
         } else {
             Color(nsColor: look.palette.background)
@@ -429,6 +431,14 @@ struct PaperSurface: NSViewRepresentable {
             base = opaque ? PaperGrain.base(ink: palette.text, paper: palette.background) : nil
             texture = PaperGrain.texture(ink: palette.text, paper: palette.background, strength: strength)
             needsDisplay = true
+        }
+
+        /// Paper is plain 8-bit colour: a layer in the window's 16-bit format paints the texture
+        /// several times slower, for nothing to see.
+        override func makeBackingLayer() -> CALayer {
+            let layer = super.makeBackingLayer()
+            layer.contentsFormat = .RGBA8Uint
+            return layer
         }
 
         override func draw(_ dirtyRect: NSRect) {

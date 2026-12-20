@@ -56,7 +56,7 @@ enum PaperGrain {
     /// (median and log-normal spread).
     private static let layers = [
         Layer(kind: .fibres, strength: 0.04, towardInk: true),
-        Layer(kind: .grains(coverage: 0.18, radius: 0.16, spread: 0.4, seed: 3), strength: 0.06, towardInk: true),
+        Layer(kind: .grains(coverage: 0.18, radius: 0.16, spread: 0.4, seed: 3), strength: 0.05, towardInk: true),
         Layer(kind: .grains(coverage: 0.06, radius: 0.16, spread: 0.5, seed: 7), strength: 0.05, towardInk: false),
     ]
 
