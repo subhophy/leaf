@@ -21,7 +21,7 @@ struct TitlebarClear: NSViewRepresentable {
 /// after it (`TitlebarPlacement.afterTitle`), on one pill, as a group of controls is. It is the
 /// same pill as theirs (`TitlebarGlass`), in the same tone, lying under everything on the bar.
 /// (The window buttons need none: the content fades out under them, see
-/// `NSScrollView.fadeUnderTitlebar`.)
+/// `TitlebarHaze`.)
 struct TitlebarBacking: NSViewRepresentable {
     func makeNSView(context: Context) -> Anchor { Anchor() }
     func updateNSView(_ v: Anchor, context: Context) {
@@ -205,17 +205,15 @@ extension NSScrollView {
     /// the panes run under a see-through title bar.) Without a title bar of its own (`titled`
     /// false), the content rests at the area's top edge. With a `softEdge`, content under the
     /// bar fades softly, a haze with every shape kept (no blur), into what lies behind it, under
-    /// the bar's controls on their glass pills (`TitlebarGlass`): text into the pane's
-    /// background (`fadeUnderTitlebar`); print on `paper` into the paper itself (`PaperHaze`),
-    /// since seen through, a page turned grey over a dark pane. Pages need no room made for the
+    /// the bar's controls on their glass pills (`TitlebarGlass`), most round the pills
+    /// (`TitlebarHaze`): text into the pane's background; print on `paper` into the paper
+    /// itself, since seen through, a page turned grey over a dark pane. Pages need no room made for the
     /// bar: a page's own top margin lies under it, so on `paper` the content rests at the
     /// window's top edge, the controls floating over the margin.
     func fitUnderTitlebar(_ area: NSView, titled: Bool = true, softEdge: Bool = true, paper: NSColor? = nil) {
         guard let w = area.window else { return }
         let covered = titled ? max(0, area.convert(area.bounds, to: nil).maxY - w.contentLayoutRect.maxY) : 0
-        let reach = (covered * Self.fadeReach).rounded()
-        hazeUnderTitlebar(softEdge ? reach : 0, paper: paper)
-        fadeUnderTitlebar(softEdge && paper == nil ? reach : 0)
+        hazeUnderTitlebar(softEdge ? (covered * Self.fadeReach).rounded() : 0, paper: paper)
         let room = paper == nil ? covered : 0
         guard automaticallyAdjustsContentInsets || abs(contentInsets.top - room) > 0.5 else { return }
         let wasAtTop = isAtTop
@@ -226,38 +224,16 @@ extension NSScrollView {
         if wasAtTop { scrollToTop() }
     }
 
-    /// A soft scroll edge, as macOS 26 and iPadOS draw under their bars: content scrolled up
-    /// under the title bar fades, over the top `bar` points (the fade's reach, `fadeReach`), towards the window's top edge, to the pane's
-    /// own background, whatever it is (opaque or see-through), so no band is drawn over it and
-    /// no edge shows. The fade eases in and out (smoothstep) over the bar, down to `fadeFloor`
-    /// at the top, so the content stays in view.
-    /// It masks the scroll view's own layer, whose bounds stay put as the content scrolls.
-    func fadeUnderTitlebar(_ bar: CGFloat) {
-        wantsLayer = true
-        guard let layer else { return }
-        guard bar > 0, bounds.height > bar else { layer.mask = nil; return }
-        let mask = layer.mask as? CAGradientLayer ?? CAGradientLayer()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        mask.frame = layer.bounds
-        mask.startPoint = CGPoint(x: 0.5, y: layer.isGeometryFlipped ? 0 : 1)     // the top
-        mask.endPoint = CGPoint(x: 0.5, y: layer.isGeometryFlipped ? 1 : 0)
-        let floor = Self.fadeFloor, steps = 24, f = Double(bar / bounds.height)
-        let ts = (0...steps).map { Double($0) / Double(steps) }        // from the top
-        mask.locations = (ts.map { $0 * f } + [1]).map { NSNumber(value: $0) }
-        mask.colors = (ts.map { t -> CGFloat in floor + (1 - floor) * t * t * (3 - 2 * t) } + [1])
-            .map { CGColor(gray: 0, alpha: $0) }
-        if layer.mask !== mask { layer.mask = mask }
-        CATransaction.commit()
-    }
-
-    /// The haze over pages (`PaperHaze`), over the top `bar` points of content (the fade's
-    /// reach, `fadeReach`) and under the scrollers.
-    private func hazeUnderTitlebar(_ bar: CGFloat, paper: NSColor?) {
-        let haze = paperHaze
-        guard bar > 0, let paper else { haze?.removeFromSuperview(); return }
-        let view = haze ?? PaperHaze()
-        view.paper = paper
+    /// The haze under the title bar (`TitlebarHaze`), over the top `reach` points of content
+    /// (`fadeReach`) and round the pills; none with no `reach`.
+    private func hazeUnderTitlebar(_ reach: CGFloat, paper: NSColor?) {
+        let haze = titlebarHaze
+        guard reach > 0 else {
+            haze?.removeFromSuperview()
+            layer?.mask = nil
+            return
+        }
+        let view = haze ?? TitlebarHaze()
         if haze == nil {
             if let scroller = verticalScroller, scroller.superview === self {
                 addSubview(view, positioned: .below, relativeTo: scroller)
@@ -265,12 +241,11 @@ extension NSScrollView {
                 addSubview(view, positioned: .above, relativeTo: contentView)
             }
         }
-        let h = min(bounds.height, bar.rounded())
-        view.frame = NSRect(x: 0, y: isFlipped ? 0 : bounds.height - h, width: bounds.width, height: h)
+        view.set(reach: reach, paper: paper)
     }
 
-    /// The haze over pages, while they run under a title bar.
-    var paperHaze: PaperHaze? { subviews.lazy.compactMap { $0 as? PaperHaze }.first }
+    /// The haze under a title bar, while content runs under one.
+    var titlebarHaze: TitlebarHaze? { subviews.lazy.compactMap { $0 as? TitlebarHaze }.first }
 
     /// How much of the content still shows at the window's top edge: faded well back, as under
     /// iOS's bars, so the pills read on it with no blur.
@@ -439,14 +414,29 @@ extension View {
     }
 }
 
-/// Print on paper under the title bar fades into the paper (`NSScrollView.fadeFloor`): over each
-/// region (`limit`, the pages) the paper's colour, strongest at the window's top and easing out
-/// (smoothstep) to nothing at the bar's end. A haze: every shape under it keeps its outline, as
-/// under iOS's bars. Cut at each region's edges, so the gap beside a page is untouched.
-final class PaperHaze: NSView {
-    var paper: NSColor = .white { didSet { if paper != oldValue { place() } } }
-    private var washes: [CAGradientLayer] = []
+/// How content under the title bar fades, a haze with every shape kept (no blur), as under
+/// iOS's bars: towards the window's top edge over the top `reach` points (smoothstep, down to
+/// `NSScrollView.fadeFloor` left), and further round each pill (`TitlebarPills`): strongest at
+/// the pill and easing out over `pillReach`, so content running into a pill meets it gently.
+/// One field `f` (how much is faded) for both panes, the two combined as independent fades:
+/// f = 1 − (1 − edge)(1 − pill). The content fades into what lies behind it, never painted
+/// over, so nothing can glow: text is masked by 1 − f into the pane's own background, whatever
+/// it is (opaque or see-through); print on `paper` is washed by its own colour at strength f,
+/// over the pages only (`limit`), so the gap beside a page is untouched.
+final class TitlebarHaze: NSView {
+    private var reach: CGFloat = 0
+    private var paper: NSColor?
     private var regions: [NSRect] = []
+    /// What the field was last drawn for, and the drawing.
+    private var drawn: (key: Key, image: CGImage)?
+    private var washes: [CALayer] = []
+    private let observers = Observers()
+
+    static let pillStrength: CGFloat = 0.6, pillReach: CGFloat = 16
+
+    private struct Key: Equatable {
+        var size: CGSize, reach: CGFloat, pills: [CGRect], inverted: Bool
+    }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -458,47 +448,127 @@ final class PaperHaze: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    override func layout() {
-        super.layout()
-        place()
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        observers.removeAll()
+        guard let w = window else { return }
+        // Pills move with the sidebar and the views, and grow or shrink with what they hold.
+        for name in [Notification.Name.titlebarControlsMoved, .titlebarPaperMoved] {
+            observers.observe(name, object: w) { [weak self] _ in self?.update() }
+        }
     }
 
-    /// Haze only over `regions` (in this view's coordinates).
+    func set(reach: CGFloat, paper: NSColor?) {
+        self.reach = reach
+        self.paper = paper
+        update()
+    }
+
+    /// Haze the pages only: `regions`, in window coordinates.
     func limit(to regions: [NSRect]) {
         self.regions = regions
-        place()
+        update()
     }
 
-    /// One wash per region, cut to it and to what the scroll view shows of it.
-    private func place() {
-        guard let layer else { return }
-        let shown = (superview as? NSScrollView).map { convert($0.contentView.frame, from: $0) } ?? bounds
-        let frames = regions.map { backingAlignedRect($0.intersection(shown).intersection(bounds), options: .alignAllEdgesNearest) }
-            .filter { !$0.isEmpty }
+    private func update() {
+        guard let sv = superview as? NSScrollView, let w = window, reach > 0 else { return }
+        let top = { (r: NSRect) in sv.isFlipped ? r.minY : sv.bounds.height - r.maxY }
+        let pills = TitlebarPills.frames(in: w).map { sv.convert($0, from: nil) }
+            .filter { $0.intersects(sv.bounds) }
+            .map { CGRect(x: $0.minX, y: top($0), width: $0.width, height: $0.height) }
+        let height = min(sv.bounds.height, max(reach, (pills.map(\.maxY).max() ?? 0) + Self.pillReach).rounded(.up))
+        let key = Key(size: CGSize(width: sv.bounds.width.rounded(.up), height: height), reach: reach,
+                      pills: pills, inverted: paper == nil)
+        if drawn?.key != key, let image = Self.field(key) { drawn = (key, image) }
+        frame = NSRect(x: 0, y: sv.isFlipped ? 0 : sv.bounds.height - height, width: sv.bounds.width, height: height)
+        guard let image = drawn?.image else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        if paper == nil { mask(sv, with: image) } else { wash(with: image) }
+        CATransaction.commit()
+    }
+
+    /// Text: the scroll view's layer masked by 1 − f along its top, whole below.
+    private func mask(_ sv: NSScrollView, with image: CGImage) {
+        washes.forEach { $0.removeFromSuperlayer() }
+        washes = []
+        sv.wantsLayer = true
+        guard let host = sv.layer else { return }
+        let mask = host.mask ?? CALayer()
+        let strip = mask.sublayers?.first ?? CALayer(), below = mask.sublayers?.dropFirst().first ?? CALayer()
+        if strip.superlayer !== mask { mask.addSublayer(strip); mask.addSublayer(below) }
+        mask.frame = host.bounds
+        let h = frame.height, flipped = host.isGeometryFlipped
+        strip.frame = CGRect(x: 0, y: flipped ? 0 : host.bounds.height - h, width: host.bounds.width, height: h)
+        strip.contents = image
+        strip.contentsGravity = .resize
+        strip.contentsScale = 1
+        below.frame = CGRect(x: 0, y: flipped ? h : 0, width: host.bounds.width, height: host.bounds.height - h)
+        below.backgroundColor = .black
+        if host.mask !== mask { host.mask = mask }
+    }
+
+    /// Print: a wash of the paper's colour over each page, at strength f.
+    private func wash(with image: CGImage) {
+        if let sv = superview as? NSScrollView { sv.layer?.mask = nil }
+        guard let layer, let paper else { return }
+        let shown = (superview as? NSScrollView).map { convert($0.contentView.frame, from: $0) } ?? bounds
+        let frames = regions.map { backingAlignedRect(convert($0, from: nil).intersection(shown).intersection(bounds),
+                                                      options: .alignAllEdgesNearest) }
+            .filter { !$0.isEmpty }
         while washes.count > frames.count { washes.removeLast().removeFromSuperlayer() }
         while washes.count < frames.count {
-            let new = CAGradientLayer()
+            let new = CALayer()
+            new.mask = CALayer()
             layer.addSublayer(new)
             washes.append(new)
         }
-        let ts = (0...16).map { CGFloat($0) / 16 }, cover = 1 - NSScrollView.fadeFloor
-        let colors = ts.map { t -> CGColor in
-            let s = 1 - t                                              // 1 at the top
-            return paper.withAlphaComponent(paper.alphaComponent * cover * s * s * (3 - 2 * s)).cgColor
+        for (wash, region) in zip(washes, frames) {
+            wash.frame = region
+            wash.backgroundColor = paper.cgColor
+            // The field spans this view; place it under the region.
+            wash.mask?.frame = CGRect(x: bounds.minX - region.minX, y: bounds.minY - region.minY,
+                                      width: bounds.width, height: bounds.height)
+            wash.mask?.contents = image
+            wash.mask?.contentsGravity = .resize
         }
-        for (wash, frame) in zip(washes, frames) {
-            wash.frame = frame
-            // The strength runs over the whole bar, not the region: map the bar's top and
-            // bottom into the wash's unit space.
-            func unit(_ y: CGFloat) -> CGFloat { (y - frame.minY) / frame.height }
-            wash.startPoint = CGPoint(x: 0.5, y: unit(isFlipped ? bounds.minY : bounds.maxY))
-            wash.endPoint = CGPoint(x: 0.5, y: unit(isFlipped ? bounds.maxY : bounds.minY))
-            wash.locations = ts.map { NSNumber(value: Double($0)) }
-            wash.colors = colors
+    }
+
+    /// The field as alpha (1 − f where `inverted`), a point a pixel, the top row first.
+    private static func field(_ key: Key) -> CGImage? {
+        let w = Int(key.size.width), h = Int(key.size.height)
+        guard w > 0, h > 0 else { return nil }
+        func ease(_ t: CGFloat) -> CGFloat { let t = min(max(t, 0), 1); return t * t * (3 - 2 * t) }
+        // Round each pill (capsules), the most of any pill.
+        var pill = [CGFloat](repeating: 0, count: w * h)
+        for r in key.pills {
+            let radius = min(r.width, r.height) / 2, c = CGPoint(x: r.midX, y: r.midY)
+            let half = CGSize(width: r.width / 2 - radius, height: r.height / 2 - radius)
+            let x0 = max(0, Int(r.minX - pillReach)), x1 = min(w, Int((r.maxX + pillReach).rounded(.up)))
+            let y0 = max(0, Int(r.minY - pillReach)), y1 = min(h, Int((r.maxY + pillReach).rounded(.up)))
+            guard x0 < x1, y0 < y1 else { continue }
+            for y in y0..<y1 {
+                for x in x0..<x1 {
+                    let qx = abs(CGFloat(x) + 0.5 - c.x) - half.width, qy = abs(CGFloat(y) + 0.5 - c.y) - half.height
+                    let d = max(0, hypot(max(qx, 0), max(qy, 0)) + min(max(qx, qy), 0) - radius)
+                    let s = pillStrength * (1 - ease(d / pillReach))
+                    if s > pill[y * w + x] { pill[y * w + x] = s }
+                }
+            }
         }
-        CATransaction.commit()
+        var alpha = [UInt8](repeating: 0, count: w * h * 4)
+        for y in 0..<h {
+            let edge = (1 - NSScrollView.fadeFloor) * (1 - ease((CGFloat(y) + 0.5) / key.reach))
+            for x in 0..<w {
+                let f = 1 - (1 - edge) * (1 - pill[y * w + x])
+                alpha[(y * w + x) * 4 + 3] = UInt8(((key.inverted ? 1 - f : f) * 255).rounded())
+            }
+        }
+        guard let data = CGDataProvider(data: Data(alpha) as CFData) else { return nil }
+        return CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4,
+                       space: CGColorSpaceCreateDeviceRGB(),
+                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                       provider: data, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
     }
 }
 

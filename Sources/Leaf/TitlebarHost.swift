@@ -58,7 +58,6 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             .environmentObject(host.pointer)
             .environment(\.signals, context.environment.signals)    // a host of its own: pass the window's on
             .environment(\.paperSignals, context.environment.paperSignals)
-            .environment(\.paneGround, context.environment.paneGround)
             .coordinateSpace(.named(TitlebarCells.space))
             .onPreferenceChange(TitlebarCells.self) { [weak host] cells in MainActor.assumeIsolated { host?.cells = cells } })
         v.place()
@@ -570,30 +569,10 @@ struct TitlebarGlass: ViewModifier {
             content
                 .background {
                     if shown {
-                        ZStack {
-                            Halo()
-                            Capsule().fill(.ultraThinMaterial).opacity(onPaper ? 1 - Self.paperClear : 1)
-                        }
+                        Capsule().fill(.ultraThinMaterial).opacity(onPaper ? 1 - Self.paperClear : 1)
                     }
                 }
                 .overlay { if shown { Rim() } }
-        }
-    }
-
-    /// A soft haze round the pill: what lies under it, the page or the pane, faded further
-    /// towards its own ground, strongest at the pill and easing out smoothly away from it (a
-    /// Gaussian falloff over about `reach`), so content running into a pill meets it gently.
-    /// A wash of the ground's colour, feathered; nothing under it is blurred.
-    private struct Halo: View {
-        @Environment(\.titlebarOnPaper) private var onPaper
-        @Environment(\.paneGround) private var ground
-        private static let reach: CGFloat = 16, strength = 0.6
-        var body: some View {
-            Capsule().fill(onPaper ? Color.white : Color(nsColor: ground))
-                .opacity(Self.strength)
-                .padding(-Self.reach / 2)
-                .blur(radius: Self.reach / 2)
-                .allowsHitTesting(false)
         }
     }
 
@@ -663,6 +642,7 @@ struct TitlebarTone: ViewModifier {
             override func viewDidMoveToWindow() {
                 super.viewDidMoveToWindow()
                 observers.removeAll()
+                TitlebarPills.views.add(self)
                 if let w = window {
                     observers.observe(.titlebarPaperMoved, object: w) { [weak self] _ in self?.check() }
                 }
@@ -725,6 +705,17 @@ extension EnvironmentValues {
     var windowTone: WindowTone? {
         get { self[WindowToneKey.self] }
         set { self[WindowToneKey.self] = newValue }
+    }
+}
+
+/// Every pill on the title bars, for the haze round them (`TitlebarHaze`).
+@MainActor enum TitlebarPills {
+    static let views = NSHashTable<NSView>.weakObjects()
+
+    /// The pills on `window`'s title bar, in window coordinates.
+    static func frames(in window: NSWindow) -> [NSRect] {
+        views.allObjects.filter { $0.window === window && !$0.isHiddenOrHasHiddenAncestor && $0.bounds.width > 0 }
+            .map { $0.convert($0.bounds, to: nil) }
     }
 }
 

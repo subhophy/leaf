@@ -95,22 +95,11 @@ private struct PaperSignalsKey: EnvironmentKey { static let defaultValue = Signa
 
 extension View {
     /// The look's colours for everything in a window: its signal colours, on its own ground and
-    /// on paper, and the panes' ground.
+    /// on paper.
     func windowColors(of look: Look) -> some View {
         environment(\.signals, look.palette.signals).environment(\.paperSignals, look.paperSignals)
-            .environment(\.paneGround, look.palette.background.withAlphaComponent(look.paneOpacity))
     }
 }
-
-extension EnvironmentValues {
-    /// The panes' own colour, as it covers what is behind them (`PaneBackground`).
-    var paneGround: NSColor {
-        get { self[PaneGroundKey.self] }
-        set { self[PaneGroundKey.self] = newValue }
-    }
-}
-
-private struct PaneGroundKey: EnvironmentKey { static let defaultValue = NSColor.windowBackgroundColor }
 
 extension EditorColors {
     /// The signal colours on white paper: the light theme's, in either look.
