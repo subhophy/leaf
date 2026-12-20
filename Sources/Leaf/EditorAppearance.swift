@@ -94,8 +94,9 @@ extension EnvironmentValues {
 private struct PaperSignalsKey: EnvironmentKey { static let defaultValue = Signals.system }
 
 extension View {
-    /// The look's signal colours, on its own ground and on paper, for everything in a window.
-    func signals(of look: Look) -> some View {
+    /// The look's colours for everything in a window: its signal colours, on its own ground and
+    /// on paper.
+    func windowColors(of look: Look) -> some View {
         environment(\.signals, look.palette.signals).environment(\.paperSignals, look.paperSignals)
     }
 }

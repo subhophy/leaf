@@ -41,7 +41,6 @@ private struct PDFWindowContent: View {
             TitlebarStrip(height: bar) { PDFTitlebarControls(pdf: store.windowPDF).environmentObject(store) }
         }
             .modifier(StatusNotice(store: store))
-            .modifier(WindowEdge(look: look))
             .overlay(alignment: .top) { TitlebarDragBand(height: bar) }
             // The view switcher too, the one control in both windows: either window can join
             // the panes again.
@@ -64,7 +63,7 @@ private struct PDFWindowContent: View {
             .background(TitlebarClear())
             .background(TitlebarHeight(height: $bar))
             .preferredColorScheme(look.colorScheme)
-            .signals(of: look)
+            .windowColors(of: look)
             .navigationTitle(store.pdfURL?.lastPathComponent ?? store.root?.lastPathComponent ?? "PDF")
             .windowTitle(shown: !focus)                     // no title bar on the PDF (see `PDFPane`)
             .focusedSceneObject(store)                      // ⌘B and the other menus act on the project

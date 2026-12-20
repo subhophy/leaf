@@ -642,6 +642,7 @@ struct TitlebarTone: ViewModifier {
             override func viewDidMoveToWindow() {
                 super.viewDidMoveToWindow()
                 observers.removeAll()
+                TitlebarPills.views.add(self)
                 if let w = window {
                     observers.observe(.titlebarPaperMoved, object: w) { [weak self] _ in self?.check() }
                 }
@@ -704,6 +705,17 @@ extension EnvironmentValues {
     var windowTone: WindowTone? {
         get { self[WindowToneKey.self] }
         set { self[WindowToneKey.self] = newValue }
+    }
+}
+
+/// Every pill on the title bars, for the haze round them (`TitlebarHaze`).
+@MainActor enum TitlebarPills {
+    static let views = NSHashTable<NSView>.weakObjects()
+
+    /// The pills on `window`'s title bar, in window coordinates.
+    static func frames(in window: NSWindow) -> [NSRect] {
+        views.allObjects.filter { $0.window === window && !$0.isHiddenOrHasHiddenAncestor && $0.bounds.width > 0 }
+            .map { $0.convert($0.bounds, to: nil) }
     }
 }
 
@@ -837,15 +849,25 @@ struct TitlebarHover: ViewModifier {
     /// drawn with the same optical area (`SymbolInk`), so a wide one is a little lower, a tall
     /// one a little narrower, and a heavy one a little smaller.
     static let glyph = CGSize(width: 16.5, height: 14.5)
-    /// How much larger an outlined sheet (the sidebar's, some views') is drawn: a thin
-    /// outline reads smaller than a line drawing of the same size.
+    /// How much larger an outlined sheet (a document, a window, the sidebar) is drawn: a thin
+    /// outline round an empty sheet reads smaller than a line drawing of the same size.
     static let outlineScale: CGFloat = 1.12
+    /// Whether a symbol is an outlined sheet, by SF Symbols' names: one with a sheet (`doc`,
+    /// `rectangle`, `sidebar`, `macwindow`, as in `arrow.down.doc`) and nothing filled.
+    static func isOutlinedSheet(_ symbol: String) -> Bool {
+        let parts = symbol.split(separator: ".")
+        return parts.contains { ["doc", "rectangle", "sidebar", "macwindow"].contains($0) }
+            && !parts.contains { $0.hasPrefix("fill") }
+    }
     /// The bar's labels (the page).
     static let font = Font.system(size: 15.5)
     /// The status beside the title (`SyncBadge`), set as body text.
     static var statusFont: NSFont { .preferredFont(forTextStyle: .body) }
     /// Space either side of a control's text, as on a toolbar's text button.
     static let textInset: CGFloat = 14 * scale
+    /// The room an icon has on either side in its control: the gap between a control's ink and
+    /// the next thing on its pill.
+    static var room: CGFloat { (size.width - glyph.width) / 2 }
 
     var pressed = false
     @EnvironmentObject private var pointer: TitlebarPointer
@@ -872,13 +894,16 @@ struct TitlebarHover: ViewModifier {
 /// pressed a little smaller (`titlebarGrow`): drawn at that size, never a scaled bitmap.
 struct TitlebarSymbol: View {
     let name: String
-    /// Each side's scale from the common optical area: `TitlebarHover.outlineScale` for an
-    /// outlined sheet.
-    var scale: CGFloat = 1
     @Environment(\.titlebarGrow) private var grow
 
+    /// Each side's scale from the common optical area: `TitlebarHover.outlineScale` for an
+    /// outlined sheet, wherever it is on the bar.
+    static func scale(_ name: String) -> CGFloat {
+        TitlebarHover.isOutlinedSheet(name) ? TitlebarHover.outlineScale : 1
+    }
+
     var body: some View {
-        Image(nsImage: SymbolInk.image(name, scale: scale * grow)).renderingMode(.template)
+        Image(nsImage: SymbolInk.image(name, scale: Self.scale(name) * grow)).renderingMode(.template)
     }
 }
 
@@ -897,10 +922,10 @@ extension EnvironmentValues {
 /// A symbol sized by its ink, at the optical area of `TitlebarHover.glyph` (each side times
 /// `scale`), and centred on its ink. How large a glyph reads goes with both the box its ink spans
 /// and how much ink fills it: a tall document reads larger than a square magnifier of the same box
-/// area, and a solid ▶ larger than an outline. So the optical area is the geometric mean of the
-/// two, box area A times √(coverage), and every icon gets the one of a line drawing of
-/// `TitlebarHover.glyph`'s box at `lineCoverage`: each side is √(glyph area / A) · (lineCoverage /
-/// coverage)^¼. The symbol is drawn once, large (`fine` times the text size), to measure its ink;
+/// area. So a sparse icon is drawn larger: each side is √(glyph area / A) · (lineCoverage /
+/// coverage)^¼, the optical area (box area A times √coverage) of a line drawing of
+/// `TitlebarHover.glyph`'s box at `lineCoverage`. A dense one (a solid ▶) keeps the box area,
+/// never smaller: on the bar, shrunk by its ink, it read smaller than the rest. The symbol is drawn once, large (`fine` times the text size), to measure its ink;
 /// each icon is that drawing, cropped to the ink and resampled to the display's pixels, so what is
 /// measured is what is shown, in the symbol's own proportions. (Drawing the symbol again at the
 /// small size let the system fit it to whole pixels, a little flatter or narrower each time.) The
@@ -909,7 +934,7 @@ extension EnvironmentValues {
 @MainActor enum SymbolInk {
     private static let fine: CGFloat = 8
     /// The share of its box a regular-weight line drawing inks (the bar's magnifiers, palette and
-    /// » measure 0.26 to 0.34); a symbol at this coverage keeps the plain equal-box-area size.
+    /// » measure 0.26 to 0.34); a symbol at this coverage or more keeps the plain box area.
     private static let lineCoverage: CGFloat = 0.3
     private static var drawn: [String: (symbol: NSImage, ink: CGRect, coverage: CGFloat)] = [:]
     private static var cache: [String: NSImage] = [:]
@@ -921,7 +946,7 @@ extension EnvironmentValues {
         // The ink's size in points, at one optical area for every symbol.
         let g = TitlebarHover.glyph
         let k = larger * (g.width * g.height / (ink.width * ink.height)).squareRoot()   // points per pixel of the large drawing
-            * pow(lineCoverage / coverage, 0.25)
+            * max(1, pow(lineCoverage / coverage, 0.25))
         let inked = CGSize(width: ink.width * k, height: ink.height * k)
         let margin: CGFloat = 1                          // room for the edges' anti-aliasing
         let size = NSSize(width: (inked.width + 2 * margin).rounded(.up), height: (inked.height + 2 * margin).rounded(.up))
