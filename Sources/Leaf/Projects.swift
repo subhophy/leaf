@@ -154,6 +154,7 @@ final class RecentProjects: ObservableObject {
     }
 
     func add(_ url: URL) { save(Array(([url] + urls.filter { Projects.key($0) != Projects.key(url) }).prefix(10))) }
+    func remove(_ url: URL) { save(urls.filter { Projects.key($0) != Projects.key(url) }) }
     func clear() { save([]) }
 
     private func save(_ new: [URL]) {

@@ -276,23 +276,25 @@ final class ProjectStore: ObservableObject {
         """
 
     /// File ▸ New File…: an empty file anywhere inside the project (the panel can make folders).
+    /// With no project open, a document anywhere: its folder opens as the project.
     func newFile(in folder: URL? = nil) {
-        guard let root else { return }
         let panel = NSSavePanel()
         panel.title = "New File"
         panel.prompt = "Create"
         panel.directoryURL = folder ?? root
-        panel.nameFieldStringValue = "untitled.tex"
+        panel.nameFieldStringValue = root == nil ? "main.tex" : "untitled.tex"
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        guard relativePath(url) != nil else {
+        if let root, relativePath(url) == nil {
             return alert("Choose a place inside the project folder.", "“\(root.lastPathComponent)” holds the project's files.")
         }
         if !FileManager.default.fileExists(atPath: url.path) {      // an existing file is opened, never emptied
-            guard FileManager.default.createFile(atPath: url.path, contents: Data()) else {
+            let contents = root == nil && url.pathExtension == "tex" ? Data(Self.mainTemplate.utf8) : Data()
+            guard FileManager.default.createFile(atPath: url.path, contents: contents) else {
                 return alert("Couldn't create “\(url.lastPathComponent)”.", "Check that the folder is writable.")
             }
         }
+        guard root != nil else { return Projects.open(url.deletingLastPathComponent(), from: self) { $0.select(url) } }
         refreshTree()
         select(url)
         sync.noteSaved()
