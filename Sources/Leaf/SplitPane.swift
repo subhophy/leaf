@@ -4,28 +4,32 @@ import SwiftUI
 /// NSSplitView whose divider is the boundary itself: a 3 pt gap between the panes, which share
 /// one background, so the window reads as one seamless surface: nothing marks the boundary at
 /// rest (beside the editor the PDF always fills its pane, so the page's own edge shows it), and
-/// the gap itself lights up in the accent colour while the pointer is over the divider or drags
-/// it. The divider can
-/// be grabbed `reach` into the trailing pane too, like the system's thin dividers. Only into that
-/// one: scrollers sit at a pane's trailing edge, so the leading pane's edge at the divider is its
-/// scroller's. In the grab area the split view, not the pane, takes the click and keeps the
-/// cursor: the PDF sets its own cursor as the pointer moves, so moves over the grab area stop here.
+/// the page's edge lights up in the accent colour while the pointer is over the divider or drags
+/// it (`placeGlow`). The divider can be grabbed `reach` into the trailing pane too, like the
+/// system's thin dividers. Only into that one: scrollers sit at a pane's trailing edge, so the
+/// leading pane's edge at the divider is its scroller's. In the grab area the split view, not the
+/// pane, takes the click and keeps the cursor: the PDF sets its own cursor as the pointer moves,
+/// so moves over the grab area stop here.
 final class LeafSplitView: NSSplitView {
     override var dividerThickness: CGFloat { 3 }
     /// How far the grab area reaches into the trailing pane.
     static let reach: CGFloat = 12
 
     /// The pointer is over the divider, or the divider is being dragged.
-    private var hovering = false { didSet { if hovering != oldValue { highlightChanged() } } }
-    private var dragging = false { didSet { if dragging != oldValue { highlightChanged() } } }
+    private var hovering = false { didSet { if hovering != oldValue { placeGlow() } } }
+    private var dragging = false { didSet { if dragging != oldValue { placeGlow() } } }
 
     /// The edge's highlight, only while the divider is in use: at rest the panes meet in one
-    /// clean edge, as macOS's thin dividers show nothing.
+    /// clean edge, as macOS's thin dividers show nothing. Opaque, so it is one colour over the
+    /// editor and the page alike: on hover the accent softened towards the panes' colour.
     private var highlight: NSColor? {
-        dragging ? .controlAccentColor : hovering ? .controlAccentColor.withAlphaComponent(0.6) : nil
+        let accent = NSColor.controlAccentColor.usingColorSpace(.sRGB) ?? .controlAccentColor
+        guard !dragging else { return accent }
+        guard hovering else { return nil }
+        let pane = window?.backgroundColor.usingColorSpace(.sRGB)?.withAlphaComponent(1)
+        return pane.flatMap { accent.blended(withFraction: 0.4, of: $0) } ?? accent
     }
 
-    private func highlightChanged() { setNeedsDisplay(dividerRect) }
     private var tracking: NSTrackingArea?
 
     /// Where the first divider is, with its grab margin; empty while one pane is hidden.
@@ -34,20 +38,46 @@ final class LeafSplitView: NSSplitView {
         return NSRect(x: first.frame.maxX, y: bounds.minY, width: dividerThickness + Self.reach, height: bounds.height)
     }
 
-    override func drawDivider(in rect: NSRect) {
-        // AppKit still asks for the divider of a hidden pane, as a zero-width rect at the edge;
-        // with one pane there is none. At rest nothing is drawn: the pane colour fills the gap.
-        // In use, the gap itself lights up its whole height, fading out at the window's ends.
-        guard rect.width > 0, dividerRect != .zero, let color = highlight else { return }
-        let clear = color.withAlphaComponent(0), fade = min(0.08, 40 / max(rect.height, 1))
-        NSGradient(colorsAndLocations: (clear, 0), (color, fade), (color, 1 - fade), (clear, 1))?
-            .draw(in: onPixels(rect), angle: 90)
+    /// Nothing is drawn in the gap: the pane colour fills it.
+    override func drawDivider(in rect: NSRect) {}
+
+    /// How wide the highlight is, centred on the boundary (the trailing pane's edge), half over
+    /// each side.
+    static let glowWidth: CGFloat = 10
+    /// The highlight: a layer above the panes, so it takes no room and nothing moves for it.
+    private lazy var glow: CAGradientLayer = {
+        let l = CAGradientLayer()
+        l.zPosition = 1
+        wantsLayer = true
+        layer?.addSublayer(l)
+        return l
+    }()
+
+    /// Every move of the divider resizes the panes, though not every one lays the split view out.
+    private let resizes = Observers()
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        resizes.removeAll()
+        guard window != nil else { return }
+        resizes.observe(NSSplitView.didResizeSubviewsNotification, object: self, queue: nil) { [weak self] _ in
+            self?.placeGlow()                     // at once, so it moves with the edge
+        }
     }
 
-    /// `r` moved onto the nearest whole device pixels, its size rounded on its own, so its edges
-    /// are sharp at any scale.
-    private func onPixels(_ r: NSRect) -> NSRect {
-        backingAlignedRect(r, options: [.alignMinXNearest, .alignWidthNearest, .alignMinYNearest, .alignHeightNearest])
+    /// The highlight on the trailing pane's edge, its whole height, fading out at both ends;
+    /// hidden at rest and while one pane is hidden.
+    private func placeGlow() {
+        let gap = dividerRect
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        guard let color = highlight, gap != .zero else { return glow.isHidden = true }
+        let fade = min(0.08, 40 / max(gap.height, 1)), clear = color.withAlphaComponent(0)
+        glow.isHidden = false
+        glow.colors = [clear, color, color, clear].map(\.cgColor)
+        glow.locations = [0, fade, 1 - fade, 1].map { NSNumber(value: Double($0)) }
+        glow.frame = backingAlignedRect(NSRect(x: gap.minX + dividerThickness - Self.glowWidth / 2, y: gap.minY,
+                                               width: Self.glowWidth, height: gap.height), options: .alignAllEdgesNearest)
     }
 
     /// The grab area takes the click, also where it reaches over the trailing pane.
