@@ -46,7 +46,7 @@ struct EditorPalette: Equatable {
     }
 }
 
-/// The colours that signal, in the theme's own key: red for errors and amber for warnings at the
+/// The colours that signal, in the theme's own key: red for errors and orange for warnings at the
 /// lightness of its code colours but louder, and kept apart from their hues (see `signals`), the
 /// comment colour for notes and advice; and the theme's own command colour for what is chosen
 /// (`accent`).
@@ -64,21 +64,26 @@ extension EditorPalette {
             let v = Contrast.fromOKLCH(L, C, h)
             return NSColor(srgbRed: v.r, green: v.g, blue: v.b, alpha: 1)
         }
-        // Signals must pop from the code: each takes the hue in its band (red, amber) farthest
+        // Signals must pop from the code: each takes the hue in its band (red, orange) farthest
         // from the code colours', half again their chroma (as far as the gamut allows), and
-        // never less contrast than the command colour (its luminance, or further from the paper).
-        let code = [command, environment, math].map { Contrast.oklch($0).h }
-        let Y = Contrast.luminance(command), step = isDark ? 0.005 : -0.005
+        // never less contrast than the faintest code colour. Warnings range from orange to gold in
+        // dark, but stop at orange in light: amber at the depth a light paper needs turns brown.
+        let codes = [command, environment, math]
+        let code = codes.map { Contrast.oklch($0).h }
+        let byLuminance = codes.sorted { Contrast.luminance($0) < Contrast.luminance($1) }
+        let faintest = isDark ? byLuminance.first! : byLuminance.last!   // the nearest the paper
+        let Y = Contrast.luminance(faintest), start = Contrast.oklch(faintest).L
+        let step = isDark ? 0.005 : -0.005
         func signal(_ band: ClosedRange<Int>) -> NSColor {
             let hue = Contrast.freeHue(apartFrom: code, in: band)
-            var l = L
+            var l = start
             while (0.05...0.98).contains(l), (Contrast.luminance(color(l, 1.5 * C, hue)) - Y) * step < 0 { l += step }
             return color(l, 1.5 * C, hue)
         }
         // The accent at the strength of the system's (iOS's tab bar blue: L .60, C .22), as vivid
         // as the hue allows; in dark a little lighter, as far as white ink on it keeps 3:1.
         let accent = isDark ? color(0.62, 0.20, h) : color(0.60, 0.22, h)
-        return Signals(error: signal(15...40), warning: signal(55...90), note: comment, accent: accent)
+        return Signals(error: signal(15...35), warning: signal(isDark ? 45...90 : 45...58), note: comment, accent: accent)
     }
 }
 
