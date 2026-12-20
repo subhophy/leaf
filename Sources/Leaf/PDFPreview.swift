@@ -592,7 +592,11 @@ final class LeafPDFPage: PDFPage {
         // A hairline round the page, one device pixel at any zoom, so a white page stands apart
         // from a pale paper around it, as from a dark one. Laid on whole device pixels, so every
         // side is as crisp as the others.
-        let device = context.convertToDeviceSpace(bounds(for: box)).integral.insetBy(dx: 0.5, dy: 0.5)
+        // Whole pixels inside the page, since PDFKit clips to the page.
+        let page = context.convertToDeviceSpace(bounds(for: box))
+        let device = CGRect(x: page.minX.rounded(.up), y: page.minY.rounded(.up),
+                            width: page.maxX.rounded(.down) - page.minX.rounded(.up),
+                            height: page.maxY.rounded(.down) - page.minY.rounded(.up)).insetBy(dx: 0.5, dy: 0.5)
         context.saveGState()
         context.concatenate(context.userSpaceToDeviceSpaceTransform.inverted())   // draw in pixels
         context.setStrokeColor(NSColor.black.withAlphaComponent(0.25).cgColor)
