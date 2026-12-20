@@ -652,7 +652,11 @@ private struct PageField: View {
         .padding(.trailing, TitlebarHover.textInset)
         .onAppear { text = "\(pdf.page)" }
         .onChange(of: pdf.page) { _, p in if !editing { text = "\(p)" } }
-        .onChange(of: editing) { _, on in if !on { text = "\(pdf.page)" } }
+        .onChange(of: editing) { _, on in
+            // Clicked into, the number is selected, so typing replaces it (as in Preview).
+            if on { DispatchQueue.main.async { NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: nil) } }
+            else { text = "\(pdf.page)" }
+        }
     }
 
     /// The number's room inside its box, and the label's from the box.
