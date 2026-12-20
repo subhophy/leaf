@@ -5,11 +5,13 @@ import AppKit
 /// Some identity providers refuse embedded web views (Google has, since 2021: "403
 /// disallowed_useragent"). Leaf does not disguise its web view to get round that. Instead the
 /// sign-in stays in Leaf's own window, and only the provider's pages are shown in a small,
-/// chromeless window of an installed Chromium browser, with a brand-new temporary profile.
+/// chromeless window of an installed Chromium browser, with a profile of its own that only Leaf
+/// uses.
 /// When the provider sends the browser back to the site, Leaf stops that request before it
 /// leaves the browser (DevTools `Fetch` domain), closes the window and hands the URL back, so
-/// the site finishes the sign-in in Leaf's window. The browser never holds the site's session,
-/// and its profile is deleted afterwards. Your own browser profile is never touched.
+/// the site finishes the sign-in in Leaf's window. The browser never holds the site's session.
+/// Its profile is kept so that Google can remember this Mac and passkey permissions stick, until
+/// `forget()` (Disconnect) deletes it. Your own browser profile is never touched.
 @MainActor
 enum BrowserLogin {
     struct Browser { let name: String; let executable: URL }
@@ -21,6 +23,13 @@ enum BrowserLogin {
         guard let host = url.host else { return false }
         return browserOnlyHosts.contains { host == $0 || host.hasSuffix("." + $0) }
     }
+
+    /// The browser profile only Leaf's sign-in uses.
+    private static let profile = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("Leaf/Sign-in Browser", isDirectory: true)
+
+    /// Signs Google out of Leaf's sign-in window by deleting its profile.
+    static func forget() { try? FileManager.default.removeItem(at: profile) }
 
     static var availableBrowser: Browser? {
         let candidates: [(String, String)] = [
@@ -45,7 +54,6 @@ enum BrowserLogin {
     static func roundTrip(to url: URL, over frame: NSRect, timeout: TimeInterval = 600,
                           until isReturn: @escaping (URL) -> Bool) async -> URL? {
         guard let browser = availableBrowser else { return nil }
-        let profile = FileManager.default.temporaryDirectory.appendingPathComponent("leaf-login-\(UUID().uuidString)")
         let port = Int.random(in: 41000...48999)
         // Chromium places windows in top-left screen coordinates.
         let top = (NSScreen.screens.first?.frame.maxY ?? frame.maxY) - frame.maxY
@@ -56,7 +64,7 @@ enum BrowserLogin {
             "--user-data-dir=\(profile.path)",
             "--remote-debugging-port=\(port)",
             "--remote-allow-origins=http://127.0.0.1:\(port)",
-            "--no-first-run", "--no-default-browser-check", "--disable-sync",
+            "--no-first-run", "--no-default-browser-check", "--disable-sync", "--hide-crash-restore-bubble",
             "--window-position=\(Int(frame.minX)),\(Int(top))",
             "--window-size=\(Int(frame.width)),\(Int(frame.height))",
             "--app=\(url.absoluteString)",
@@ -66,7 +74,6 @@ enum BrowserLogin {
         defer {
             timer.cancel()
             if p.isRunning { p.terminate() }
-            DispatchQueue.global().asyncAfter(deadline: .now() + 2) { try? FileManager.default.removeItem(at: profile) }
         }
         return await withTaskCancellationHandler {
             guard let devTools = await DevTools.connect(port: port) else { return nil }
