@@ -600,10 +600,8 @@ struct TitlebarTone: ViewModifier {
             .background(Probe(overPages: $overPages))
     }
 
-    /// For what a pill opens (a popover): the window's own tone again, not the pill's, on a solid
-    /// panel. (With the pill's tone a dark window's popover drew dark ink on its dark panel, and
-    /// the see-through panel turned grey over a white page, so even light ink read poorly.)
-    struct Opened: ViewModifier {
+    /// The window's own tone again, not the pill's: for what a pill opens (`titlebarPopover`).
+    struct Undone: ViewModifier {
         @Environment(\.colorScheme) private var scheme
         @Environment(\.signals) private var signals
         @Environment(\.windowTone) private var window
@@ -611,7 +609,6 @@ struct TitlebarTone: ViewModifier {
             content
                 .environment(\.colorScheme, window?.scheme ?? scheme)
                 .environment(\.signals, window?.signals ?? signals)
-                .presentationBackground(.background)
         }
     }
 
@@ -652,6 +649,21 @@ struct TitlebarTone: ViewModifier {
                 over = now
                 report(now)
             }
+        }
+    }
+}
+
+extension View {
+    /// A popover from a title bar pill, in the window's own tone, panel and content alike, on a
+    /// solid panel. It hangs from a stand-in behind the pill that keeps the window's tone: a
+    /// popover takes its panel's appearance where it is attached, so one attached to a pill gone
+    /// light over a page drew a white panel in a dark window. Solid, because a see-through panel
+    /// turned grey over a white page, where no ink reads well.
+    func titlebarPopover<P: View>(isPresented: Binding<Bool>, @ViewBuilder content: @escaping () -> P) -> some View {
+        background {
+            Color.clear
+                .popover(isPresented: isPresented, arrowEdge: .bottom) { content().presentationBackground(.background) }
+                .modifier(TitlebarTone.Undone())
         }
     }
 }
