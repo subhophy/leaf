@@ -29,7 +29,7 @@ struct EditorPalette: Equatable {
     let name: String
     let isDark: Bool
     let background, text, command, environment, math, brace, comment, heading, selection, cursor: NSColor
-    /// Paper with a faint film grain (`FilmGrain`) behind the text.
+    /// Paper with a faint texture of fibres and grain (`PaperGrain`) behind the text.
     var grain = false
 
     static func hex(_ v: UInt32, _ a: CGFloat = 1) -> NSColor {
