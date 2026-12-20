@@ -15,8 +15,6 @@ final class Observers {
         })
     }
 
-    var isEmpty: Bool { tokens.isEmpty }
-
     func removeAll() {
         tokens.forEach(NotificationCenter.default.removeObserver)
         tokens = []
