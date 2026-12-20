@@ -1,12 +1,13 @@
 import AppKit
 
-/// The editor's colour schemes, each in a light and a dark variant: Classic, plain white or
+/// The editor's colour schemes, each in a light and a dark variant: Classic, plain off-white or
 /// charcoal paper with the familiar code-editor colours, and six tinted ones, each in its own
 /// part of the colour wheel (pink, apricot, butter, green, sky-blue and lilac papers), and
 /// with its own command colour, the one seen most.
 ///
 /// Every scheme follows one rule in OKLCH (Ottosson 2020). Light variants are pastel: papers
-/// are pale tints (L 0.97) with a soft tinted ink; the three code colours share one lightness
+/// are pale tints at L 0.97 (Classic's untinted, an off-white set apart from a PDF's white
+/// pages) with a soft tinted ink; the three code colours share one lightness
 /// and chroma (0.105 at L ≈ 0.55), at least 55° apart.
 ///
 /// A dark variant is its light twin at night, on a deep jewel-toned ground like Ubuntu's
@@ -72,14 +73,14 @@ enum EditorColors: String, CaseIterable, Identifiable {
 
     private static func hex(_ v: UInt32) -> NSColor { EditorPalette.hex(v) }
 
-    // Classic: no tint, white or charcoal paper, with the colours most code editors use by
+    // Classic: no tint, off-white or charcoal paper, with the colours most code editors use by
     // default, softened: blue commands, teal environments, rose (dark: apricot) maths, green
     // comments.
     private static let classicLight = EditorPalette(
         name: "classic-light", isDark: false,
-        background: hex(0xFDFDFD), text: hex(0x424242), command: hex(0x4776B0),
-        environment: hex(0x008181), math: hex(0xAC5D51), brace: hex(0x737373),
-        comment: hex(0x537D54), heading: hex(0x303030),
+        background: hex(0xF4F4F4), text: hex(0x424242), command: hex(0x4170AA),
+        environment: hex(0x007B7B), math: hex(0xA7584D), brace: hex(0x6E6E6E),
+        comment: hex(0x4E7850), heading: hex(0x303030),
         selection: hex(0xE0EFFF), cursor: hex(0x346AAC))
     private static let classicDark = EditorPalette(
         name: "classic-dark", isDark: true,
