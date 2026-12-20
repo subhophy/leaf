@@ -336,8 +336,7 @@ struct LayoutSwitcher: View {
     private func segment(_ layout: PaneLayout) -> some View {
         Button { look.layout = layout } label: {
             // Outlined sheets (`TitlebarHover.outlineScale`); the chosen one filled, as iOS's tab bars do.
-            TitlebarSymbol(name: look.layout == layout ? layout.filledSymbol : layout.symbol,
-                           scale: look.layout == layout ? 1 : TitlebarHover.outlineScale)
+            TitlebarSymbol(name: layout.symbol, scale: TitlebarHover.outlineScale)
                 .frame(width: TitlebarHover.size.width, height: TitlebarHover.size.height)
                 .modifier(OnThumb(shown: look.layout == layout))
         }
@@ -354,9 +353,9 @@ struct LayoutSwitcher: View {
     /// glass in dark, a soft grey in light); the chosen view's icon in the theme's accent says
     /// which it is (`OnThumb`). It takes its pill's tone, as the icons do.
     private struct Thumb: View {
-        @Environment(\.colorScheme) private var scheme
+        @Environment(\.signals) private var signals
         var body: some View {
-            Capsule().fill(Color.black.opacity(scheme == .dark ? 0.45 : 0.08))
+            Capsule().fill(Color(nsColor: signals.accent))
         }
     }
 
@@ -366,7 +365,7 @@ struct LayoutSwitcher: View {
         var shown: Bool
         @Environment(\.signals) private var signals
         @ViewBuilder func body(content: Content) -> some View {
-            if shown { content.foregroundStyle(Color(nsColor: signals.accent)) } else { content }
+            if shown { content.foregroundStyle(.white) } else { content }
         }
     }
 }
