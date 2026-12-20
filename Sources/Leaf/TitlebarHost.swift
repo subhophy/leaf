@@ -37,9 +37,10 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
 
     func makeNSView(context: Context) -> Anchor { Anchor() }
 
-    /// Only a trailing row takes what it is offered; the others take their controls' size.
+    /// The title's follower takes its controls' size; a row or the centrepiece takes what it is
+    /// offered: the panes it may go over (the centrepiece picks one, see `Anchor.centre`).
     func sizeThatFits(_ proposal: ProposedViewSize, nsView v: Anchor, context: Context) -> CGSize? {
-        placement == .trailing ? nil : v.host.fittingSize
+        placement == .afterTitle ? v.host.fittingSize : nil
     }
 
     func updateNSView(_ v: Anchor, context: Context) {
