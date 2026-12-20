@@ -949,10 +949,12 @@ extension EnvironmentValues {
             * max(1, pow(lineCoverage / coverage, 0.25))
         let inked = CGSize(width: ink.width * k, height: ink.height * k)
         let margin: CGFloat = 1                          // room for the edges' anti-aliasing
-        // The point drawn at the image's centre: halfway from the ink's box centre to its centre
-        // of mass, so a lopsided shape (a ▶ heavy at its flat side) sits centred to the eye.
-        // A symmetric symbol's two centres coincide, and it stays box-centred.
-        let optical = CGPoint(x: (ink.midX + centre.x) / 2, y: (ink.midY + centre.y) / 2)
+        // The point drawn at the image's centre. A solid shape is seen by its mass: halfway from
+        // its box centre to its centre of mass, so a ▶, heavy at its flat side, sits centred to
+        // the eye. A line drawing is seen by its outline (its strokes' mass says little about its
+        // shape), so it stays centred on its box, as does any symmetric symbol.
+        let pull: CGFloat = coverage >= lineCoverage ? 0.5 : 0
+        let optical = CGPoint(x: ink.midX + pull * (centre.x - ink.midX), y: ink.midY + pull * (centre.y - ink.midY))
         let shift = CGSize(width: abs(optical.x - ink.midX) * k, height: abs(optical.y - ink.midY) * k)
         let size = NSSize(width: (inked.width + 2 * (margin + shift.width)).rounded(.up),
                           height: (inked.height + 2 * (margin + shift.height)).rounded(.up))
