@@ -85,19 +85,41 @@ final class LeafPDFView: PDFView {
 
     /// A pinch begun over the pages, until the fingers lift: all of it is ours.
     private var pinching = false
+    /// The scale the fingers ask for, before the floor's resistance (`resisted`).
+    private var pinchScale: CGFloat = 1
 
-    /// Zoom by a pinch's step, about the point under the fingers.
+    /// Zoom by a pinch's step, about the point under the fingers. The pages never come loose from
+    /// the pane's sides: below the width (`floorScale`) the pinch meets an elastic resistance, and
+    /// as the fingers lift a scale below or near it settles back onto it, as photos do on iOS.
     private func pinch(_ e: NSEvent) {
+        if !pinching { pinchScale = scaleFactor }
         pinching = !e.phase.isDisjoint(with: [.began, .changed])
         stopZooming()
         leaveFitToWidth()
         let at = convert(e.locationInWindow, from: nil)
-        guard e.magnification != 0, let page = page(for: at, nearest: true) else { return }
+        guard let page = page(for: at, nearest: true) else { return }
         let p = convert(at, to: page)
-        scaleFactor = min(max(scaleFactor * (1 + e.magnification), minScaleFactor), maxScaleFactor)
+        guard pinching else { return settle(about: (page, p, at)) }
+        guard e.magnification != 0 else { return }
+        pinchScale = clamped(pinchScale * (1 + e.magnification))
+        scaleFactor = resisted(pinchScale)
         layoutDocumentView()
         place(p, on: page, at: at)
     }
+
+    /// Past the floor a pinch moves the pages only as the cube root of its ratio: felt, but held.
+    private func resisted(_ scale: CGFloat) -> CGFloat {
+        guard let floor = floorScale, scale < floor else { return scale }
+        return floor * pow(scale / floor, 1 / 3)
+    }
+
+    /// A pinch let go below the floor, or within `snap` of it, eases onto it and fits the width
+    /// again (so a page let go about full width is full width, and stays so as the pane resizes).
+    private func settle(about anchor: Anchor) {
+        guard let floor = floorScale, scaleFactor < floor * Self.snap else { return }
+        zoom(to: floor, about: anchor)
+    }
+    private static let snap: CGFloat = 1.05
 
     /// Keep the current scale, but no longer refit it to the width.
     private func leaveFitToWidth() { fitsWidth = false }
@@ -114,16 +136,19 @@ final class LeafPDFView: PDFView {
         guard !fitsWidth else { return fitWidth() }
         guard old > 0, bounds.width > 0, bounds.width != old else { return }
         let ratio = bounds.width / old
-        let clamp = { (s: CGFloat) in min(max(s, self.minScaleFactor), self.maxScaleFactor) }
-        if let z = zooming { zooming = (clamp(z.from * ratio), clamp(z.to * ratio), z.start) }
-        scaleFactor = clamp(scaleFactor * ratio)
+        if var z = zooming { z.from = clamped(z.from * ratio); z.to = clamped(z.to * ratio); zooming = z }
+        scaleFactor = clamped(scaleFactor * ratio)
     }
+
+    private func clamped(_ scale: CGFloat) -> CGFloat { min(max(scale, minScaleFactor), maxScaleFactor) }
 
     /// The widest page's width at scale 1, per document.
     private var widest: (of: ObjectIdentifier, width: CGFloat)?
 
-    func fitWidth() {
-        guard fitsWidth, let doc = document, bounds.width > 0 else { return }
+    /// The scale at which the widest page spans the view: the least a zoom goes to, so the pages
+    /// always fill the pane from side to side.
+    private var floorScale: CGFloat? {
+        guard let doc = document, bounds.width > 0 else { return nil }
         if widest?.of != ObjectIdentifier(doc) {
             let width = (0..<doc.pageCount).compactMap { doc.page(at: $0) }.map { page in
                 let box = page.bounds(for: displayBox)
@@ -131,48 +156,69 @@ final class LeafPDFView: PDFView {
             }.max() ?? 0
             widest = (ObjectIdentifier(doc), width)
         }
-        guard let width = widest?.width, width > 0 else { return }
-        let fit = min(max(bounds.width / width, minScaleFactor), maxScaleFactor)
+        guard let width = widest?.width, width > 0 else { return nil }
+        return clamped(bounds.width / width)
+    }
+
+    func fitWidth() {
+        guard fitsWidth, let fit = floorScale else { return }
         if abs(scaleFactor - fit) > 1e-4 { scaleFactor = fit }
         holdSideways()
     }
 
-    // Zoom In and Zoom Out ease the scale over a few frames. A zoom made at
-    // once tore: PDFKit draws the part of a page a zoom out uncovers a frame late, so for a frame
-    // text was cut off along blank tiles. A little more every frame is drawn in time (as a pinch
-    // is, and the PDF that zooms beside a sliding divider).
+    // Zooms ease the scale over a few frames. A zoom made at once tore: PDFKit draws the part of
+    // a page a zoom out uncovers a frame late, so for a frame text was cut off along blank tiles.
+    // A little more every frame is drawn in time (as a pinch is, and the PDF that zooms beside a
+    // sliding divider).
 
-    /// Zoom In and Zoom Out: a step of 2^¼ (PDFKit's own), leaving fit-to-width as a pinch does.
-    /// Steps in quick succession add up, from where the last one was going.
+    /// A point on a page held at a point in this view through a zoom.
+    typealias Anchor = (page: PDFPage, point: NSPoint, at: NSPoint)
+
+    /// Zoom In and Zoom Out: a step of 2^¼ (PDFKit's own), leaving fit-to-width as a pinch does,
+    /// and no further out than the width. Steps in quick succession add up, from where the last
+    /// one was going.
     func zoom(in bigger: Bool) {
+        let goal = clamped((zooming?.to ?? scaleFactor) * (bigger ? Self.zoomRatio : 1 / Self.zoomRatio))
+        zoom(to: floorScale.map { max(goal, $0) } ?? goal)
+    }
+
+    /// Ease to `goal`, about `anchor` if given (else PDFKit's own centre). Reaching the floor
+    /// fits the width again.
+    private func zoom(to goal: CGFloat, about anchor: Anchor? = nil) {
         leaveFitToWidth()
-        let goal = min(max((zooming?.to ?? scaleFactor) * (bigger ? Self.zoomRatio : 1 / Self.zoomRatio),
-                           minScaleFactor), maxScaleFactor)
+        zooming = (from: scaleFactor, to: goal, start: CACurrentMediaTime(), anchor: anchor)
         guard window != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
-            stopZooming()
-            scaleFactor = goal
-            return
+            return zoomFrame(1)
         }
-        zooming = (from: scaleFactor, to: goal, start: CACurrentMediaTime())
         guard zoomLink == nil else { return }
         let link = displayLink(target: self, selector: #selector(zoomStep(_:)))
         link.add(to: .main, forMode: .common)
         zoomLink = link
     }
 
-    private var zooming: (from: CGFloat, to: CGFloat, start: CFTimeInterval)?
+    private var zooming: (from: CGFloat, to: CGFloat, start: CFTimeInterval, anchor: Anchor?)?
     private var zoomLink: CADisplayLink?
     private static let zoomDuration: CFTimeInterval = 0.25
     private static let zoomRatio = pow(2, 0.25) as CGFloat
 
-    /// The scale for the moment this frame shows: eased (smoothstep), and even in ratio, since a
-    /// zoom is felt as a ratio.
     @objc private func zoomStep(_ link: CADisplayLink) {
+        zoomFrame((link.targetTimestamp - (zooming?.start ?? 0)) / Self.zoomDuration)
+    }
+
+    /// The scale for the moment `t` (0…1) of the zoom: eased (smoothstep), and even in ratio,
+    /// since a zoom is felt as a ratio.
+    private func zoomFrame(_ t: Double) {
         guard let z = zooming else { return stopZooming() }
-        let t = min(1, max(0, (link.targetTimestamp - z.start) / Self.zoomDuration))
+        let t = min(1, max(0, t))
         let eased = CGFloat(t * t * (3 - 2 * t))
         scaleFactor = z.from * pow(z.to / z.from, eased)
-        if t >= 1 { stopZooming() }
+        if let a = z.anchor, a.page.document === document {
+            layoutDocumentView()
+            place(a.point, on: a.page, at: a.at)
+        }
+        guard t >= 1 else { return }
+        stopZooming()
+        if let floor = floorScale, abs(z.to - floor) < 1e-4 { fitsWidth = true; fitWidth() }
     }
 
     private func stopZooming() {
