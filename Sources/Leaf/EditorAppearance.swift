@@ -59,29 +59,21 @@ struct Signals: Equatable {
 
 extension EditorPalette {
     var signals: Signals {
-        let s = Contrast.srgb(command)
-        let (L, C, h) = Contrast.oklch(s.r, s.g, s.b)
+        let (L, C, h) = Contrast.oklch(command)
         func color(_ L: Double, _ C: Double, _ h: Double) -> NSColor {
             let v = Contrast.fromOKLCH(L, C, h)
             return NSColor(srgbRed: v.r, green: v.g, blue: v.b, alpha: 1)
         }
         // Signals must pop from the code: each takes the hue in its band (red, amber) farthest
-        // from the code colours', and half again their chroma (as far as the hue's gamut allows).
-        let code = [command, environment, math].map { c -> Double in
-            let v = Contrast.srgb(c); return Contrast.oklch(v.r, v.g, v.b).2 * 180 / .pi
-        }
-        func apart(_ a: Double) -> Double {
-            code.map { abs((a - $0 + 540).truncatingRemainder(dividingBy: 360) - 180) }.min() ?? 180
-        }
-        // Never fainter than the command colour: its luminance (and so its contrast) is kept.
-        let Y = Contrast.luminance(command)
+        // from the code colours', half again their chroma (as far as the gamut allows), and
+        // never less contrast than the command colour (its luminance, or further from the paper).
+        let code = [command, environment, math].map { Contrast.oklch($0).h }
+        let Y = Contrast.luminance(command), step = isDark ? 0.005 : -0.005
         func signal(_ band: ClosedRange<Int>) -> NSColor {
-            let h = Double(band.max { apart(Double($0)) < apart(Double($1)) } ?? band.lowerBound) * .pi / 180
+            let hue = Contrast.freeHue(apartFrom: code, in: band)
             var l = L
-            while l > 0.05, l < 0.98, isDark ? Contrast.luminance(color(l, 1.5 * C, h)) < Y : Contrast.luminance(color(l, 1.5 * C, h)) > Y {
-                l += isDark ? 0.005 : -0.005
-            }
-            return color(l, 1.5 * C, h)
+            while (0.05...0.98).contains(l), (Contrast.luminance(color(l, 1.5 * C, hue)) - Y) * step < 0 { l += step }
+            return color(l, 1.5 * C, hue)
         }
         // The accent at the strength of the system's (iOS's tab bar blue: L .60, C .22), as vivid
         // as the hue allows; in dark a little lighter, as far as white ink on it keeps 3:1.

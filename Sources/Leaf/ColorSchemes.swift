@@ -33,18 +33,11 @@ enum EditorColors: String, CaseIterable, Identifiable {
     /// by strength as well, and a free hue there falls in the muddy olive band, so a dark one
     /// takes its own selection's hue.
     static func spareHue(for palette: EditorPalette) -> Double {
-        let s = Contrast.srgb(palette.selection)
-        return palette.isDark ? Contrast.oklch(s.r, s.g, s.b).2 : spareLight
+        palette.isDark ? Contrast.oklch(palette.selection).h : spareLight
     }
-    private static let spareLight: Double = {
-        let hues = allCases.compactMap { c -> Double? in
-            let s = Contrast.srgb(c.palette(dark: false).background)
-            let (_, C, h) = Contrast.oklch(s.r, s.g, s.b)
-            return C > 0.005 ? h * 180 / .pi : nil
-        }
-        func gap(_ h: Double) -> Double { hues.map { abs((h - $0 + 540).truncatingRemainder(dividingBy: 360) - 180) }.min() ?? 180 }
-        return Double((0..<360).max { gap(Double($0)) < gap(Double($1)) } ?? 185) * .pi / 180
-    }()
+    private static let spareLight = Contrast.freeHue(
+        apartFrom: allCases.map { Contrast.oklch($0.palette(dark: false).background) }.filter { $0.C > Contrast.tinted }.map(\.h),
+        in: 0...359)
 
     var label: String {
         switch self {
