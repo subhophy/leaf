@@ -232,9 +232,9 @@ extension NSScrollView {
     /// window's top edge, the controls floating over the margin.
     func fitUnderTitlebar(_ area: NSView, titled: Bool = true, softEdge: Bool = true, paper: NSColor? = nil) {
         guard let w = area.window else { return }
-        let covered = titled ? max(0, area.convert(area.bounds, to: nil).maxY - w.contentLayoutRect.maxY) : 0
-        // The controls' band, also in full screen, where the bar covers nothing.
-        hazeUnderTitlebar(softEdge && titled ? TitlebarHover.band(covered) : 0, paper: paper)
+        // What the bar covers, or in full screen, where it covers nothing, the controls' band.
+        let covered = titled ? TitlebarHover.band(max(0, area.convert(area.bounds, to: nil).maxY - w.contentLayoutRect.maxY)) : 0
+        hazeUnderTitlebar(softEdge ? covered : 0, paper: paper)
         let room = paper == nil ? covered : 0
         guard automaticallyAdjustsContentInsets || abs(contentInsets.top - room) > 0.5 else { return }
         let wasAtTop = isAtTop
