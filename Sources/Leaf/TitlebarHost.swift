@@ -867,6 +867,9 @@ struct TitlebarHover: ViewModifier {
     static var statusFont: NSFont { .preferredFont(forTextStyle: .body) }
     /// Space either side of a control's text, as on a toolbar's text button.
     static let textInset: CGFloat = 14 * scale
+    /// The room an icon has on either side in its control: the gap between a control's ink and
+    /// the next thing on its pill.
+    static var room: CGFloat { (size.width - glyph.width) / 2 }
 
     var pressed = false
     @EnvironmentObject private var pointer: TitlebarPointer

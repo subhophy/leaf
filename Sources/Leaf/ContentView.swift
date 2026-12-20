@@ -626,7 +626,9 @@ private struct PageField: View {
     @FocusState private var editing: Bool
 
     var body: some View {
-        HStack(spacing: 5) {
+        // Spaced as the icons are: an icon's room after the zoom icon, between the field and its
+        // label; a text's inset at the pill's end.
+        HStack(spacing: TitlebarHover.room) {
             TextField("Page", text: $text)
                 .labelsHidden()
                 .textFieldStyle(.plain)
@@ -647,7 +649,8 @@ private struct PageField: View {
             Text("of \(pdf.pageCount)")
         }
         .font(.body.monospacedDigit())
-        .padding(.horizontal, 8)
+        .padding(.leading, TitlebarHover.room)
+        .padding(.trailing, TitlebarHover.textInset)
         .onAppear { text = "\(pdf.page)" }
         .onChange(of: pdf.page) { _, p in if !editing { text = "\(p)" } }
         .onChange(of: editing) { _, on in if !on { text = "\(pdf.page)" } }
