@@ -60,12 +60,16 @@ struct Signals: Equatable {
 extension EditorPalette {
     var signals: Signals {
         let s = Contrast.srgb(command)
-        let (L, C, _) = Contrast.oklch(s.r, s.g, s.b)
-        func hue(_ degrees: Double) -> NSColor {
-            let v = Contrast.fromOKLCH(L, C, degrees * .pi / 180)
+        let (L, C, h) = Contrast.oklch(s.r, s.g, s.b)
+        func color(_ L: Double, _ C: Double, _ h: Double) -> NSColor {
+            let v = Contrast.fromOKLCH(L, C, h)
             return NSColor(srgbRed: v.r, green: v.g, blue: v.b, alpha: 1)
         }
-        return Signals(error: hue(25), warning: hue(70), note: comment, accent: command)
+        func hue(_ degrees: Double) -> NSColor { color(L, C, degrees * .pi / 180) }
+        // The accent at the strength of the system's (iOS's tab bar blue: L .60, C .22 in light,
+        // .66 and .20 in dark), as vivid as the hue allows.
+        let accent = isDark ? color(0.66, 0.20, h) : color(0.60, 0.22, h)
+        return Signals(error: hue(25), warning: hue(70), note: comment, accent: accent)
     }
 }
 
