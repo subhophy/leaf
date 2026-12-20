@@ -90,8 +90,9 @@ struct TitlebarBacking: NSViewRepresentable {
             watchTitle([field, documentIcon].compactMap { $0 })
             var ink: [NSRect] = []
             if let t = field {
-                // The text starts where the cell draws it, a little inside the field.
-                let text = t.cell?.drawingRect(forBounds: t.bounds) ?? t.bounds
+                // The text sits inside the field by its alignment insets.
+                let i = t.alignmentRectInsets
+                let text = NSRect(x: i.left, y: 0, width: max(0, t.bounds.width - i.left - i.right), height: t.bounds.height)
                 var r = bar.convert(text, from: t)
                 r.size.width = min(t.attributedStringValue.size().width, local(t).maxX - r.minX)
                 ink.append(r)
