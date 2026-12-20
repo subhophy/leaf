@@ -97,6 +97,8 @@ enum Contrast {
     /// The tone of the system's blurred material behind a see-through pane, over a desktop in the
     /// theme's own tone (measured: sRGB 226 over white, 39 over black).
     static func material(dark: Bool) -> Double { dark ? 39 / 255 : 226 / 255 }
+    /// The least OKLCH chroma a see-through pane's tint keeps (see `veil`).
+    static let minimumTint = 0.035
 
     /// The colour a see-through pane lays over the blurred material, at `alpha`, so the pane shows
     /// the theme's tint at every transparency rather than fading toward grey as it gets clearer.
@@ -104,18 +106,22 @@ enum Contrast {
     /// can; where it can't (a pane at a third strength can't lift white material to a pastel
     /// paper, or darken black material to a deep ground) it keeps the paper's hue and chroma and
     /// comes as near its lightness as it can, giving up chroma only if no lightness will do.
+    ///
+    /// A tinted paper's chroma is first raised to `minimumTint`: the palest papers, barely tinted
+    /// on solid paper, read as grey once the desktop shows through.
     static func veil(_ paper: NSColor, alpha: Double, dark: Bool) -> NSColor {
         guard alpha < 1 else { return paper }
         let p = srgb(paper), d = material(dark: dark)
-        let (L0, C0, h) = oklch(p.r, p.g, p.b)
+        let (L0, C, h) = oklch(p.r, p.g, p.b)
+        let C0 = C > 0.005 ? max(C, minimumTint) : 0           // a tinted paper never turns grey
         let lo = (1 - alpha) * d, hi = lo + alpha              // what the pane can show, per channel
         let toward: Double = oklch(d, d, d).0 > L0 ? 1 : -1     // the material's side of the paper
         for k in 0...20 {
-            let C = C0 * Double(20 - k) / 20
+            let chroma = C0 * Double(20 - k) / 20
             for i in 0...500 {
                 let L = L0 + toward * Double(i) * 0.002
                 guard (0...1).contains(L) else { break }
-                let t = fromOKLCH(L, C, h)
+                let t = fromOKLCH(L, chroma, h)
                 if [t.r, t.g, t.b].allSatisfy({ $0 >= lo - 1e-9 && $0 <= hi + 1e-9 }) {
                     return color(((t.r - lo) / alpha, (t.g - lo) / alpha, (t.b - lo) / alpha), alpha: paper.alphaComponent)
                 }
