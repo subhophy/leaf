@@ -7,7 +7,8 @@ import Foundation
 /// endpoints and may change them; using them may go against Overleaf's terms.
 ///
 ///   download : GET  /project/{id}/download/zip                    → whole project as .zip
-///              (stored copies; text docs are then replaced by their live text via joinDoc)
+///              (stored copies; text docs are then replaced by their live text via joinDoc,
+///              which answers in either of Overleaf's two document forms, see `docText`)
 ///   csrf     : GET  /project/{id}  → <meta name="ol-csrfToken" content="…">
 ///   upload   : POST /project/{id}/upload?folder_id={rootFolderId}  multipart field "qqfile",
 ///              plus "relativePath" for files in sub-folders; same name overwrites
@@ -35,10 +36,13 @@ struct OverleafWebBackend: SyncBackend {
         return URLSession(configuration: cfg)
     }()
 
-    private func request(_ path: String, method: String = "GET") -> URLRequest {
+    /// A request carrying the session cookie, plus any `extraCookies` (the real-time channel's
+    /// load-balancer affinity cookies).
+    private func request(_ path: String, method: String = "GET", extraCookies: [String: String] = [:]) -> URLRequest {
         var r = URLRequest(url: URL(string: path, relativeTo: host)!)
         r.httpMethod = method
-        r.setValue("overleaf_session2=\(sessionCookie)", forHTTPHeaderField: "Cookie")
+        let cookies = ["overleaf_session2=\(sessionCookie)"] + extraCookies.map { "\($0.key)=\($0.value)" }
+        r.setValue(cookies.joined(separator: "; "), forHTTPHeaderField: "Cookie")
         return r
     }
 
@@ -149,18 +153,17 @@ struct OverleafWebBackend: SyncBackend {
     func rootFolder() async throws -> String {
         if let id = rootFolderId?.trimmingCharacters(in: .whitespaces), !id.isEmpty { return id }
         if let id = Self.cacheLock.withLock({ Self.rootFolderCache[projectId] }) { return id }
-        let project = try await joinProject()
-        guard let folders = project["rootFolder"] as? [[String: Any]],
-              let id = folders.first?["_id"] as? String, !id.isEmpty else {
+        return try await withRealtime { project, _ in try rootFolder(of: project).id }
+    }
+
+    /// The root folder of a joined project's file tree, with its id remembered for uploads.
+    private func rootFolder(of project: [String: Any]) throws -> (id: String, tree: [String: Any]) {
+        guard let root = (project["rootFolder"] as? [[String: Any]])?.first,
+              let id = root["_id"] as? String, !id.isEmpty else {
             throw SyncError.remote("Overleaf's project data has no root folder")
         }
         Self.cacheLock.withLock { Self.rootFolderCache[projectId] = id }
-        return id
-    }
-
-    /// The project object (the whole file tree with entity ids), from the real-time channel.
-    func joinProject() async throws -> [String: Any] {
-        try await withRealtime { project, _ in project }
+        return (id, root)
     }
 
     /// Every doc's current text, keyed by path, read the way the editor reads it ("joinDoc").
@@ -171,12 +174,7 @@ struct OverleafWebBackend: SyncBackend {
     /// too, so Leaf neither misses them nor uploads over them.
     func liveDocs() async throws -> [String: String] {
         try await withRealtime { project, emit in
-            guard let root = (project["rootFolder"] as? [[String: Any]])?.first else {
-                throw SyncError.remote("Overleaf's project data has no root folder")
-            }
-            if let id = root["_id"] as? String, !id.isEmpty {
-                Self.cacheLock.withLock { Self.rootFolderCache[projectId] = id }
-            }
+            let root = try rootFolder(of: project).tree
             var docs: [(path: String, id: String)] = []
             func walk(_ folder: [String: Any], _ prefix: String) {
                 for d in folder["docs"] as? [[String: Any]] ?? [] {
@@ -189,21 +187,44 @@ struct OverleafWebBackend: SyncBackend {
             walk(root, "")
             var out: [String: String] = [:]
             for d in docs {
-                // ack: [err, lines, version, updates, ranges]
-                let r = try await emit("joinDoc", [d.id])
+                // ack: [err, snapshot, version, updates, ranges, type]. Announcing history-ot
+                // support is required: without it the server refuses documents in that form.
+                let r = try await emit("joinDoc", [d.id, ["supportsHistoryOT": true]])
                 if let err = r.first, !(err is NSNull) {
                     throw SyncError.remote("Overleaf would not open \(d.path) for reading: \(err)")
                 }
-                guard r.count > 1, let lines = r[1] as? [String] else {
+                guard r.count > 1, let text = Self.docText(r[1]) else {
                     throw SyncError.remote("Overleaf sent \(d.path) in an unexpected form")
                 }
-                out[d.path] = lines.map(Self.decodeSocketLine).joined(separator: "\n")
+                out[d.path] = text
             }
             return out
         }
     }
 
-    /// The real-time server sends each line as its UTF-8 bytes, one per character
+    /// A joinDoc snapshot as the file's text. Overleaf sends one of two forms, chosen per project:
+    ///   • ShareJS text: an array of lines, each as its UTF-8 bytes (see `decodeSocketLine`);
+    ///   • history-ot:   an object {content, comments, trackedChanges}. `content` is the whole text,
+    ///                   but it still holds text under tracked deletion, listed in trackedChanges as
+    ///                   {range: {pos, length}, tracking: {type: "delete"}} with UTF-16 offsets.
+    ///                   That text is cut out, so both forms give what Overleaf compiles.
+    static func docText(_ snapshot: Any) -> String? {
+        if let lines = snapshot as? [String] { return lines.map(decodeSocketLine).joined(separator: "\n") }
+        guard let doc = snapshot as? [String: Any], let content = doc["content"] as? String else { return nil }
+        let deleted: [NSRange] = (doc["trackedChanges"] as? [[String: Any]] ?? []).compactMap { change in
+            guard (change["tracking"] as? [String: Any])?["type"] as? String == "delete",
+                  let range = change["range"] as? [String: Any],
+                  let pos = range["pos"] as? Int, let length = range["length"] as? Int else { return nil }
+            return NSRange(location: pos, length: length)
+        }
+        let text = NSMutableString(string: content)
+        for r in deleted.sorted(by: { $0.location > $1.location }) where NSMaxRange(r) <= text.length {
+            text.deleteCharacters(in: r)
+        }
+        return text as String
+    }
+
+    /// The real-time server sends each ShareJS line as its UTF-8 bytes, one per character
     /// (`unescape(encodeURIComponent(line))`); undo that.
     static func decodeSocketLine(_ s: String) -> String {
         var bytes: [UInt8] = []
@@ -228,11 +249,9 @@ struct OverleafWebBackend: SyncBackend {
     /// their own are sent "joinProject" and answer with the ack [err, project, …].
     func withRealtime<T>(_ body: ([String: Any], (String, [Any]) async throws -> [Any]) async throws -> T)
         async throws -> T {
-        var cookies = ["overleaf_session2": sessionCookie]   // plus load-balancer affinity cookies
+        var affinity: [String: String] = [:]                 // load-balancer cookies the channel hands out
         func req(_ path: String, method: String = "GET", body: String? = nil) -> URLRequest {
-            var r = URLRequest(url: URL(string: path, relativeTo: host)!)
-            r.httpMethod = method
-            r.setValue(cookies.map { "\($0.key)=\($0.value)" }.joined(separator: "; "), forHTTPHeaderField: "Cookie")
+            var r = request(path, method: method, extraCookies: affinity)
             r.setValue(host.appendingPathComponent("project/\(projectId)").absoluteString, forHTTPHeaderField: "Referer")
             if let body {
                 r.httpBody = Data(body.utf8)
@@ -246,7 +265,7 @@ struct OverleafWebBackend: SyncBackend {
                 if let k = kv.key as? String, let v = kv.value as? String { d[k] = v }
             }
             for c in HTTPCookie.cookies(withResponseHeaderFields: fields, for: http.url ?? host)
-            where c.name != "overleaf_session2" { cookies[c.name] = c.value }
+            where c.name != "overleaf_session2" { affinity[c.name] = c.value }
             return String(decoding: data, as: UTF8.self)
         }
         func stamp() -> Int { Int(Date().timeIntervalSince1970 * 1000) }
@@ -331,14 +350,10 @@ struct OverleafWebBackend: SyncBackend {
             throw SyncError.remote("Overleaf's real-time server did not send the project's file tree")
         }
 
-        do {
-            let result = try await body(try await join(), emit)
-            _ = try? await call(req(channel + "&t=\(stamp())", method: "POST", body: "0::"))   // disconnect
-            return result
-        } catch {
-            _ = try? await call(req(channel + "&t=\(stamp())", method: "POST", body: "0::"))
-            throw error
-        }
+        let outcome: Result<T, Error>
+        do { outcome = .success(try await body(try await join(), emit)) } catch { outcome = .failure(error) }
+        _ = try? await call(req(channel + "&t=\(stamp())", method: "POST", body: "0::"))   // disconnect
+        return try outcome.get()
     }
 
     /// Split an xhr-polling body into socket.io packets. Several packets come framed as
