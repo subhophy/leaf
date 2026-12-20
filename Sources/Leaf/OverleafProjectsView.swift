@@ -115,6 +115,11 @@ struct OverleafProjectsView: View {
 /// login page inside Leaf for email/password and other providers.
 struct SignInButtons: View {
     var onDone: (Bool) -> Void
+    /// Every sign-in also updates the app's Overleaf account state.
+    private func done(_ ok: Bool) {
+        OverleafAccount.shared.refresh()
+        onDone(ok)
+    }
     @State private var waitingForBrowser = false
 
     var body: some View {
@@ -122,7 +127,7 @@ struct SignInButtons: View {
             if let browser = BrowserLogin.availableBrowser {
                 Button {
                     waitingForBrowser = true
-                    BrowserLogin.start { ok in waitingForBrowser = false; onDone(ok) }
+                    BrowserLogin.start { ok in waitingForBrowser = false; done(ok) }
                 } label: {
                     if waitingForBrowser { ProgressView().controlSize(.small) }
                     Text(waitingForBrowser ? "Finish signing in in \(browser.name)…" : "Sign In with Google…")
@@ -130,7 +135,7 @@ struct SignInButtons: View {
                 .disabled(waitingForBrowser)
                 .help("Opens a private \(browser.name) window; Leaf keeps only Overleaf's session cookie")
             }
-            Button("Sign In with Email…") { OverleafLogin.present(completion: onDone) }
+            Button("Sign In with Email…") { OverleafLogin.present(completion: done) }
         }
     }
 }

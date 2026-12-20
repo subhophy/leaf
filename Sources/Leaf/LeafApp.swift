@@ -39,6 +39,7 @@ struct LeafApp: App {
             ProjectWindow(url: $url)
         }
         .defaultSize(width: 1280, height: 800)
+        .windowResizability(.contentSize)              // the welcome has one size; projects any
         .windowToolbarStyle(.unified)
         .commands { LeafCommands() }
 
@@ -94,7 +95,7 @@ struct LeafCommands: Commands {
         CommandGroup(replacing: .newItem) {
             Button("New Project…") { ProjectStore.newProject(from: store) }.keyboardShortcut("n")
             Button("New File…") { store?.newFile() }.keyboardShortcut("n", modifiers: [.command, .option])
-                .disabled(store?.root == nil)
+                .disabled(store == nil)
             Divider()
             Button("Open Project…") { ProjectStore.chooseFolder(from: store) }.keyboardShortcut("o")
             Menu("Open Recent") {

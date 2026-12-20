@@ -25,6 +25,13 @@ enum Keychain {
         lock.withLock { cache[account] = .some(secret) }
     }
 
+    static func delete(account: String) {
+        SecItemDelete([kSecClass as String: kSecClassGenericPassword,
+                       kSecAttrService as String: service,
+                       kSecAttrAccount as String: account] as CFDictionary)
+        lock.withLock { cache[account] = .some(nil) }
+    }
+
     static func load(account: String) -> String? {
         lock.lock()
         defer { lock.unlock() }

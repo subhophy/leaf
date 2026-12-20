@@ -26,9 +26,8 @@ struct ContentView: View {
 
     var body: some View {
         Group {
-            if store.root == nil { EmptyStateView() } else { workspace }
+            if store.root == nil { WelcomeView() } else { workspace.frame(minWidth: 900, minHeight: 560) }
         }
-        .frame(minWidth: 900, minHeight: 560)
         .windowColors(of: settings.look)
         .background(WindowClearBackground(look: settings.look))
         // In PDF Only no file is named in the title bar (no icon or path menu), as on the PDF's window.
@@ -690,30 +689,3 @@ struct LogView: View {
         .frame(width: 720, height: 480)
     }
 }
-
-// MARK: - Empty state
-
-struct EmptyStateView: View {
-    @EnvironmentObject var store: ProjectStore
-
-    var body: some View {
-        VStack(spacing: 14) {
-            Image(systemName: "leaf")
-                .font(.system(size: 44, weight: .thin))
-                .foregroundStyle(.secondary)
-            Text("Leaf").font(.system(size: 28, weight: .light))
-            Text("Open a folder with your LaTeX project.\nEverything works offline.")
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
-            HStack(spacing: 12) {
-                Button("Open Project…") { store.chooseFolder() }
-                    .keyboardShortcut("o")
-                Button("Open from Overleaf…") { store.showOverleafPicker = true }
-            }
-            .controlSize(.large)
-            .padding(.top, 6)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-}
-
