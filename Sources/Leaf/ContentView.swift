@@ -107,6 +107,7 @@ struct ContentView: View {
                 .environmentObject(store)       // each pane is its own hosting view
             } right: {
                 PDFPane(store: store, controls: store.panePDF, colors: settings.prefs.colors,
+                        besideEditor: layout.showsEditor && layout.showsPDF,
                         onCommandClick: { store.inverseSearch(pageIndex: $0, x: $1, y: $2) }) {
                     if layout.showsPDF { windowControls(layout) }
                 }
@@ -418,6 +419,8 @@ struct PDFPane<Titlebar: View>: View {
     let controls: PDFControls
     /// Leaf's colours, for the to-do pins.
     let colors: EditorColors
+    /// The PDF shares its window with the editor (see `LeafPDFView.holdsWidth`).
+    var besideEditor = false
     var onCommandClick: (Int, Double, Double) -> Void
     @ViewBuilder var titlebar: Titlebar
     @AppStorage(FocusMode.key) private var focus = false
@@ -425,7 +428,7 @@ struct PDFPane<Titlebar: View>: View {
 
     var body: some View {
         PDFPreview(url: store.pdfURL, revision: store.pdfRevision, highlight: store.pdfHighlight,
-                   controls: controls, underTitlebar: !focus, onCommandClick: onCommandClick,
+                   controls: controls, underTitlebar: !focus, holdsWidth: besideEditor, onCommandClick: onCommandClick,
                    pins: showsPins ? store.todoPins : [], pinColor: colors.pin, onPin: { id in store.todos.item(id).map(store.reveal) })
             .overlay {
                 if store.pdfURL == nil { Text("Press ⌘B to typeset").foregroundStyle(.tertiary) }

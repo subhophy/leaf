@@ -88,9 +88,10 @@ final class LeafPDFView: PDFView {
     /// The scale the fingers ask for, before the floor's resistance (`resisted`).
     private var pinchScale: CGFloat = 1
 
-    /// Zoom by a pinch's step, about the point under the fingers. The pages never come loose from
-    /// the pane's sides: below the width (`floorScale`) the pinch meets an elastic resistance, and
-    /// as the fingers lift a scale below or near it settles back onto it, as photos do on iOS.
+    /// Zoom by a pinch's step, about the point under the fingers. Where the pages hold the width
+    /// (`holdsWidth`) they never come loose from the pane's sides: below it the pinch meets an
+    /// elastic resistance, and as the fingers lift a scale below or near it settles back onto
+    /// it, as photos do on iOS.
     private func pinch(_ e: NSEvent) {
         if !pinching { pinchScale = scaleFactor }
         pinching = !e.phase.isDisjoint(with: [.began, .changed])
@@ -145,9 +146,21 @@ final class LeafPDFView: PDFView {
     /// The widest page's width at scale 1, per document.
     private var widest: (of: ObjectIdentifier, width: CGFloat)?
 
-    /// The scale at which the widest page spans the view: the least a zoom goes to, so the pages
-    /// always fill the pane from side to side.
-    private var floorScale: CGFloat? {
+    /// Beside the editor the pages hold the pane's width: zooms go no further out than
+    /// `widthScale`, so the pages always fill the pane from side to side. With the window to
+    /// itself the PDF zooms freely, out to several pages at once.
+    var holdsWidth = true {
+        didSet {
+            guard holdsWidth, !oldValue, !fitsWidth, let floor = floorScale, scaleFactor < floor else { return }
+            zoom(to: floor)
+        }
+    }
+
+    /// The least a zoom goes to, if any (`holdsWidth`).
+    private var floorScale: CGFloat? { holdsWidth ? widthScale : nil }
+
+    /// The scale at which the widest page spans the view.
+    private var widthScale: CGFloat? {
         guard let doc = document, bounds.width > 0 else { return nil }
         if widest?.of != ObjectIdentifier(doc) {
             let width = (0..<doc.pageCount).compactMap { doc.page(at: $0) }.map { page in
@@ -161,7 +174,7 @@ final class LeafPDFView: PDFView {
     }
 
     func fitWidth() {
-        guard fitsWidth, let fit = floorScale else { return }
+        guard fitsWidth, let fit = widthScale else { return }
         if abs(scaleFactor - fit) > 1e-4 { scaleFactor = fit }
         holdSideways()
     }
@@ -175,15 +188,15 @@ final class LeafPDFView: PDFView {
     typealias Anchor = (page: PDFPage, point: NSPoint, at: NSPoint)
 
     /// Zoom In and Zoom Out: a step of 2^¼ (PDFKit's own), leaving fit-to-width as a pinch does,
-    /// and no further out than the width. Steps in quick succession add up, from where the last
+    /// and no further out than the floor. Steps in quick succession add up, from where the last
     /// one was going.
     func zoom(in bigger: Bool) {
         let goal = clamped((zooming?.to ?? scaleFactor) * (bigger ? Self.zoomRatio : 1 / Self.zoomRatio))
         zoom(to: floorScale.map { max(goal, $0) } ?? goal)
     }
 
-    /// Ease to `goal`, about `anchor` if given (else PDFKit's own centre). Reaching the floor
-    /// fits the width again.
+    /// Ease to `goal`, about `anchor` if given (else PDFKit's own centre). Reaching the width
+    /// fits it again.
     private func zoom(to goal: CGFloat, about anchor: Anchor? = nil) {
         leaveFitToWidth()
         zooming = (from: scaleFactor, to: goal, start: CACurrentMediaTime(), anchor: anchor)
@@ -218,7 +231,7 @@ final class LeafPDFView: PDFView {
         }
         guard t >= 1 else { return }
         stopZooming()
-        if let floor = floorScale, abs(z.to - floor) < 1e-4 { fitsWidth = true; fitWidth() }
+        if let fit = widthScale, abs(z.to - fit) < 1e-4 { fitsWidth = true; fitWidth() }
     }
 
     private func stopZooming() {
@@ -479,6 +492,8 @@ struct PDFPreview: NSViewRepresentable {
     let controls: PDFControls
     /// See `LeafPDFView.underTitlebar`.
     var underTitlebar = true
+    /// See `LeafPDFView.holdsWidth`.
+    var holdsWidth = true
     var onCommandClick: ((Int, Double, Double) -> Void)?
     /// To-dos the PDF doesn't typeset, pinned at their lines, and what a click on one does.
     var pins: [TodoPin] = []
@@ -513,6 +528,7 @@ struct PDFPreview: NSViewRepresentable {
         v.onCommandClick = onCommandClick
         v.onPin = onPin
         v.underTitlebar = underTitlebar
+        v.holdsWidth = holdsWidth
         reloadIfNeeded(v, context.coordinator)
         pin(in: v, context.coordinator)
         // PDFKit's own scroll view paints a grey backdrop even with a clear backgroundColor;
