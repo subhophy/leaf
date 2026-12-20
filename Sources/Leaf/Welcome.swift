@@ -196,11 +196,20 @@ final class OverleafAccount: ObservableObject {
     private static var hasSession: Bool { !(Keychain.load(account: ProjectConfig.cookieAccount) ?? "").isEmpty }
 
     /// After a sign-in, or a session pasted in Sync Settings.
-    func refresh() { connected = Self.hasSession }
+    func refresh() {
+        connected = Self.hasSession
+        sessionChanged()
+    }
 
     func disconnect() {
         Keychain.delete(account: ProjectConfig.cookieAccount)
         connected = false
+        sessionChanged()
+    }
+
+    /// Open Overleaf projects take up the new session (or stop syncing without one) at once.
+    private func sessionChanged() {
+        for store in Projects.stores where store.config.kind == .overleaf { store.sync.reconfigure() }
     }
 }
 
