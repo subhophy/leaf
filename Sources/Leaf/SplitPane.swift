@@ -3,8 +3,8 @@ import SwiftUI
 
 /// NSSplitView whose divider is the boundary itself: a 3 pt gap between the panes, which share
 /// one background, so the window reads as one surface. A hairline, fading out towards the top and
-/// bottom, marks the boundary, and a small grip in its middle shows where to take it; the grip
-/// lights in the accent colour while the pointer is over the divider or drags it. The divider can
+/// bottom, marks the boundary where no page edge does, and a small grip in its middle, in the
+/// accent colour, shows while the pointer is over the divider or drags it. The divider can
 /// be grabbed `reach` into the trailing pane too, like the system's thin dividers. Only into that
 /// one: scrollers sit at a pane's trailing edge, so the leading pane's edge at the divider is its
 /// scroller's. In the grab area the split view, not the pane, takes the click and keeps the
@@ -18,9 +18,10 @@ final class LeafSplitView: NSSplitView {
     private var hovering = false { didSet { if hovering != oldValue { highlightChanged() } } }
     private var dragging = false { didSet { if dragging != oldValue { highlightChanged() } } }
 
-    /// The grip's colour: the accent while the divider is in use, else a quiet grey.
-    private var gripColor: NSColor {
-        dragging ? .controlAccentColor : hovering ? .controlAccentColor.withAlphaComponent(0.7) : .tertiaryLabelColor
+    /// The grip's colour, shown only while the divider is in use, as macOS's thin dividers show
+    /// nothing at rest: at rest the panes meet in one clean edge.
+    private var gripColor: NSColor? {
+        dragging ? .controlAccentColor : hovering ? .controlAccentColor.withAlphaComponent(0.7) : nil
     }
     /// The grip's size.
     static let grip = CGSize(width: 3, height: 28)
@@ -47,7 +48,8 @@ final class LeafSplitView: NSSplitView {
         let grip = NSBezierPath(roundedRect: gripRect, xRadius: gripRect.width / 2, yRadius: gripRect.width / 2)
         // The line marks the boundary only where nothing else does: a page that meets the
         // divider is its own edge (a line beside it read as a second edge), and the grip covers it.
-        let covered = [gripRect] + pagesAtDivider(rect, within: pixel)
+        let color = gripColor
+        let covered = (color == nil ? [] : [gripRect]) + pagesAtDivider(rect, within: pixel)
         NSGraphicsContext.saveGraphicsState()
         let shown = NSBezierPath()
         for (from, to) in Self.uncovered(line.minY..<line.maxY, by: covered.map { $0.minY..<$0.maxY }) {
@@ -57,8 +59,7 @@ final class LeafSplitView: NSSplitView {
         let faint = NSColor.separatorColor, clear = faint.withAlphaComponent(0)
         NSGradient(colorsAndLocations: (clear, 0), (faint, 0.25), (faint, 0.75), (clear, 1))?.draw(in: line, angle: 90)
         NSGraphicsContext.restoreGraphicsState()
-        gripColor.setFill()
-        grip.fill()
+        if let color { color.setFill(); grip.fill() }
     }
 
     /// The pages of a PDF in the trailing pane that reach the divider `rect` (to within `slack`),
