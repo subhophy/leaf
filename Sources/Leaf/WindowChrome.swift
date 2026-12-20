@@ -407,25 +407,27 @@ struct PaneBackground: View {
     }
 }
 
-/// A textured paper's surface (`PaperGrain`): its texture, over its base colour when opaque.
+/// A textured paper's surface (`PaperGrain`): its texture, over its base colour when opaque,
+/// at `strength` times the paper's own.
 struct PaperSurface: NSViewRepresentable {
     var palette: EditorPalette
     var opaque: Bool
+    var strength = 1.0
 
     func makeNSView(context: Context) -> PaperView { PaperView() }
     func updateNSView(_ v: PaperView, context: Context) {
-        v.set(palette: palette, opaque: opaque)
+        v.set(palette: palette, opaque: opaque, strength: strength)
     }
 
     final class PaperView: NSView {
         private var key = "", base: NSColor?, pattern: NSColor?
 
-        func set(palette: EditorPalette, opaque: Bool) {
-            let key = "\(palette.name)|\(opaque)"
+        func set(palette: EditorPalette, opaque: Bool, strength: Double) {
+            let key = "\(palette.name)|\(opaque)|\(strength)"
             guard key != self.key else { return }
             self.key = key
             base = opaque ? PaperGrain.base(ink: palette.text, paper: palette.background) : nil
-            pattern = PaperGrain.pattern(ink: palette.text, paper: palette.background)
+            pattern = PaperGrain.pattern(ink: palette.text, paper: palette.background, strength: strength)
             needsDisplay = true
         }
 

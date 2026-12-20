@@ -56,9 +56,10 @@ enum PaperGrain {
         Layer(kind: .grains(coverage: 0.06, radius: 0.16, spread: 0.5, seed: 7), strength: 0.05, towardInk: false),
     ]
 
-    /// A pattern of paper in `ink`, for `draw(_:in:)` over `base(ink:paper:)`.
-    static func pattern(ink: NSColor, paper: NSColor) -> NSColor {
-        let paints = layers.map { paint($0, ink: ink, paper: paper) }
+    /// A pattern of paper in `ink`, for `draw(_:in:)` over `base(ink:paper:)`; `strength` scales
+    /// every layer (a lighter texture for a surface beside the paper, such as the sidebar).
+    static func pattern(ink: NSColor, paper: NSColor, strength: Double = 1) -> NSColor {
+        let paints = layers.map { paint($0, ink: ink, paper: paper, strength: strength) }
         return NSColor(patternImage: NSImage(size: NSSize(width: tile, height: tile), flipped: false) { rect in
             guard let cg = NSGraphicsContext.current?.cgContext else { return false }
             let scale = max(1, Int(abs(cg.userSpaceToDeviceSpaceTransform.a).rounded()))
@@ -93,11 +94,11 @@ enum PaperGrain {
     }
 
     /// A layer's colour, at the alpha that moves OKLab lightness by its strength on this paper.
-    private static func paint(_ layer: Layer, ink: NSColor, paper: NSColor) -> NSColor {
+    private static func paint(_ layer: Layer, ink: NSColor, paper: NSColor, strength: Double = 1) -> NSColor {
         let paperL = Contrast.oklch(paper).L
         let colour = layer.towardInk ? ink : (paperL > Contrast.oklch(ink).L ? NSColor.white : NSColor.black)
         let step = max(abs(Contrast.oklch(colour).L - paperL), layer.strength)
-        return colour.withAlphaComponent(layer.strength / step)
+        return colour.withAlphaComponent(strength * layer.strength / step)
     }
 
     /// The layers' masks at `scale`, made once and shared by every pane that shows paper.
