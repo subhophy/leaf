@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Needed when launched via `swift run` (no .app bundle): become a normal foreground app.
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
+        PaperGrain.prepare()
         Bench.startIfRequested()
     }
     /// As other Mac apps: closing the last window leaves Leaf running (the Dock icon or File ▸ Open

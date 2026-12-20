@@ -420,20 +420,20 @@ struct PaperSurface: NSViewRepresentable {
     }
 
     final class PaperView: NSView {
-        private var key = "", base: NSColor?, pattern: NSColor?
+        private var key = "", base: NSColor?, texture: PaperGrain.Texture?
 
         func set(palette: EditorPalette, opaque: Bool, strength: Double) {
             let key = "\(palette.name)|\(opaque)|\(strength)"
             guard key != self.key else { return }
             self.key = key
             base = opaque ? PaperGrain.base(ink: palette.text, paper: palette.background) : nil
-            pattern = PaperGrain.pattern(ink: palette.text, paper: palette.background, strength: strength)
+            texture = PaperGrain.texture(ink: palette.text, paper: palette.background, strength: strength)
             needsDisplay = true
         }
 
         override func draw(_ dirtyRect: NSRect) {
             if let base { base.setFill(); dirtyRect.fill() }
-            if let pattern { PaperGrain.draw(pattern, in: dirtyRect) }
+            texture?.draw(in: dirtyRect)
         }
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }

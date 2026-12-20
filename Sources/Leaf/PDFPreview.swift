@@ -590,12 +590,14 @@ final class LeafPDFPage: PDFPage {
     override func draw(with box: PDFDisplayBox, to context: CGContext) {
         super.draw(with: box, to: context)
         // A hairline round the page, one device pixel at any zoom, so a white page stands apart
-        // from a pale paper around it, as from a dark one.
-        let pixel = 1 / max(abs(context.userSpaceToDeviceSpaceTransform.a), .ulpOfOne)
+        // from a pale paper around it, as from a dark one. Laid on whole device pixels, so every
+        // side is as crisp as the others.
+        let device = context.convertToDeviceSpace(bounds(for: box)).integral.insetBy(dx: 0.5, dy: 0.5)
         context.saveGState()
-        context.setStrokeColor(NSColor.black.withAlphaComponent(0.16).cgColor)
-        context.setLineWidth(pixel)
-        context.stroke(bounds(for: box).insetBy(dx: pixel / 2, dy: pixel / 2))
+        context.concatenate(context.userSpaceToDeviceSpaceTransform.inverted())   // draw in pixels
+        context.setStrokeColor(NSColor.black.withAlphaComponent(0.25).cgColor)
+        context.setLineWidth(1)
+        context.stroke(device)
         context.restoreGState()
         let pins = self.pins
         guard !pins.isEmpty else { return }

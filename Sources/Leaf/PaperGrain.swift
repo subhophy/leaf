@@ -20,6 +20,13 @@ import AppKit
 enum PaperGrain {
     static let tile = 256.0                       // points
     static let largestGrain = 2.0                 // times the median radius
+    /// Each grain's density, uniform between `lightestShade` and 1, as a real grain's silver or
+    /// dye is never quite the same twice.
+    static let lightestShade = 0.4
+    static var meanShade: Double { (1 + lightestShade) / 2 }
+    private static func grainShade(using rng: inout SplitMix64) -> CGFloat {
+        CGFloat(Double.random(in: lightestShade...1, using: &rng))
+    }
 
     /// Fibres, in points: length, width, the paper's mean number of fibres over a spot, the share
     /// of fibres in flocs, flocs per square point and their spread.
@@ -34,7 +41,7 @@ enum PaperGrain {
         var meanMask: Double {
             switch kind {
             case .fibres: return 0.5
-            case .grains(let coverage, _, _, _): return coverage
+            case .grains(let coverage, _, _, _): return coverage * meanShade
             }
         }
         func mask(scale: Int) -> CGImage? {
@@ -56,23 +63,60 @@ enum PaperGrain {
         Layer(kind: .grains(coverage: 0.06, radius: 0.16, spread: 0.5, seed: 7), strength: 0.05, towardInk: false),
     ]
 
-    /// A pattern of paper in `ink`, for `draw(_:in:)` over `base(ink:paper:)`; `strength` scales
-    /// every layer (a lighter texture for a surface beside the paper, such as the sidebar).
-    static func pattern(ink: NSColor, paper: NSColor, strength: Double = 1) -> NSColor {
-        let paints = layers.map { paint($0, ink: ink, paper: paper, strength: strength) }
-        return NSColor(patternImage: NSImage(size: NSSize(width: tile, height: tile), flipped: false) { rect in
-            guard let cg = NSGraphicsContext.current?.cgContext else { return false }
+    /// The texture of a paper in `ink`, to draw over `base(ink:paper:)`; `strength` scales every
+    /// layer (a lighter texture for a surface beside the paper, such as the sidebar).
+    static func texture(ink: NSColor, paper: NSColor, strength: Double = 1) -> Texture {
+        Texture(paints: layers.map { paint($0, ink: ink, paper: paper, strength: strength).cgColor })
+    }
+
+    /// One paper's texture: its layers composed into a tile once per screen scale, then tiled.
+    final class Texture: @unchecked Sendable {
+        private let paints: [CGColor]
+        private let lock = NSLock()
+        private var tiles: [Int: CGImage] = [:]
+
+        fileprivate init(paints: [CGColor]) { self.paints = paints }
+
+        /// Fills `rect` of the current context. Tiles start at the view's own origin, so in a
+        /// scrolling view the texture moves with what the view shows.
+        func draw(in rect: NSRect) {
+            guard let cg = NSGraphicsContext.current?.cgContext else { return }
             let scale = max(1, Int(abs(cg.userSpaceToDeviceSpaceTransform.a).rounded()))
-            for (mask, paint) in zip(masks(scale: scale), paints) {
-                guard let mask else { continue }
-                cg.saveGState()
-                cg.clip(to: rect, mask: mask)
-                paint.setFill()
-                rect.fill(using: .sourceOver)
-                cg.restoreGState()
+            guard let image = tile(scale: scale) else { return }
+            cg.saveGState()
+            cg.clip(to: rect)
+            cg.draw(image, in: CGRect(x: 0, y: 0, width: PaperGrain.tile, height: PaperGrain.tile), byTiling: true)
+            cg.restoreGState()
+        }
+
+        private func tile(scale: Int) -> CGImage? {
+            lock.withLock {
+                if let made = tiles[scale] { return made }
+                let n = Int(PaperGrain.tile) * scale
+                guard let cg = CGContext(data: nil, width: n, height: n, bitsPerComponent: 8, bytesPerRow: 0,
+                                         space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+                let all = CGRect(x: 0, y: 0, width: n, height: n)
+                for (mask, paint) in zip(PaperGrain.masks(scale: scale), paints) {
+                    guard let mask else { continue }
+                    cg.saveGState()
+                    cg.clip(to: all, mask: mask)
+                    cg.setFillColor(paint)
+                    cg.fill(all)
+                    cg.restoreGState()
+                }
+                let made = cg.makeImage()
+                tiles[scale] = made
+                return made
             }
-            return true
-        })
+        }
+    }
+
+    /// Makes the masks ahead, off the main thread, so a textured paper's first window opens fast.
+    static func prepare() {
+        DispatchQueue.global(qos: .userInitiated).async {
+            for scale in [2, 1] { _ = masks(scale: scale) }
+        }
     }
 
     /// The colour under the texture, set so that the two together average `paper`: textured and
@@ -102,7 +146,7 @@ enum PaperGrain {
     }
 
     /// The layers' masks at `scale`, made once and shared by every pane that shows paper.
-    private static func masks(scale: Int) -> [CGImage?] {
+    fileprivate static func masks(scale: Int) -> [CGImage?] {
         maskLock.withLock {
             if let made = madeMasks[scale] { return made }
             let made = layers.map { $0.mask(scale: scale) }
@@ -112,13 +156,6 @@ enum PaperGrain {
     }
     private static let maskLock = NSLock()
     private static var madeMasks: [Int: [CGImage?]] = [:]
-
-    /// Fills `rect` with `pattern`. In a layer-backed view the pattern is fixed to the view's own
-    /// coordinates already, so it scrolls with the text.
-    static func draw(_ pattern: NSColor, in rect: NSRect) {
-        pattern.setFill()
-        rect.fill(using: .sourceOver)
-    }
 
     /// The fibres' shade at `scale` pixels a point: white where most fibres lie.
     private static func fibreMask(scale: Int) -> CGImage? {
@@ -168,13 +205,13 @@ enum PaperGrain {
         cg.setFillColor(gray: 0, alpha: 1)
         cg.fill(CGRect(x: 0, y: 0, width: n, height: n))
         cg.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
-        cg.setFillColor(gray: 1, alpha: 1)
         var rng = SplitMix64(seed: seed)
         let meanSquare = exp(2 * log(radius) + 2 * spread * spread)   // E[r²]
         let count = Int(log(1 / (1 - coverage)) / (.pi * meanSquare) * tile * tile)
         for _ in 0..<count {
             let x = Double.random(in: 0..<tile, using: &rng), y = Double.random(in: 0..<tile, using: &rng)
             let r = radius * min(exp(spread * rng.normal()), largestGrain)
+            cg.setFillColor(gray: grainShade(using: &rng), alpha: 1)     // each grain its own density
             for dx in [-tile, 0, tile] where x + dx + r > 0 && x + dx - r < tile {
                 for dy in [-tile, 0, tile] where y + dy + r > 0 && y + dy - r < tile {
                     cg.fillEllipse(in: CGRect(x: x + dx - r, y: y + dy - r, width: 2 * r, height: 2 * r))
