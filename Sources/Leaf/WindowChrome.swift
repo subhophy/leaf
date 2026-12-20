@@ -433,12 +433,14 @@ extension View {
 /// Even, so content runs under every pill alike, wherever the pills are.
 /// The field `f` (how much is faded) is the same for both panes. Content fades into what lies
 /// behind it, never painted over, so nothing can glow: text is masked by 1 − f into the pane's
-/// own background, whatever it is (opaque or see-through); print on `paper` is washed by its
-/// own colour at strength f, over the pages only (`limit`), so the gap beside a page is untouched.
+/// own background, whatever it is (opaque or see-through); a page is washed at strength f by
+/// a much softened picture of itself (`Sheet.look`), so the haze takes the page's own colours
+/// where it lies (white over paper, dark over a dark slide), over the pages only (`limit`), so
+/// the gap beside a page is untouched.
 final class TitlebarHaze: NSView {
     private var covered: CGFloat = 0
     private var paper: NSColor?
-    private var regions: [NSRect] = []
+    private var sheets: [Sheet] = []
     /// What the field was last drawn for, and the drawing: f, and 1 − f.
     private var drawn: (key: Key, haze: CGImage, clear: CGImage)?
     /// The paper's colour over each page, at strength f.
@@ -480,9 +482,15 @@ final class TitlebarHaze: NSView {
         update()
     }
 
-    /// Haze the pages only: `regions`, in window coordinates.
-    func limit(to regions: [NSRect]) {
-        self.regions = regions
+    /// A page under the bar: where it is (window coordinates, whole) and a softened picture of
+    /// it, upright, if made yet (else it is washed by `paper`).
+    struct Sheet {
+        var frame: NSRect, look: CGImage?
+    }
+
+    /// Haze the pages only.
+    func limit(to sheets: [Sheet]) {
+        self.sheets = sheets
         update()
     }
 
@@ -502,9 +510,8 @@ final class TitlebarHaze: NSView {
             mask(sv, with: drawn.clear)
         } else {
             sv.layer?.mask = nil
-            let shown = convert(sv.contentView.frame, from: sv)
-            wash(regions.map { backingAlignedRect(convert($0, from: nil).intersection(shown).intersection(bounds),
-                                                  options: .alignAllEdgesNearest) }.filter { !$0.isEmpty },
+            let shown = convert(sv.contentView.frame, from: sv).intersection(bounds)
+            wash(sheets.map { Sheet(frame: convert($0.frame, from: nil), look: $0.look) }.filter { $0.frame.intersects(shown) },
                  with: drawn.haze)
         }
         CATransaction.commit()
@@ -539,18 +546,20 @@ final class TitlebarHaze: NSView {
     }
 
     /// Print: a wash of the paper's colour over each page, at strength f.
-    private func wash(_ pages: [NSRect], with image: CGImage) {
+    private func wash(_ pages: [Sheet], with image: CGImage) {
         while washes.count > pages.count { washes.removeLast().removeFromSuperlayer() }
         guard let layer, let paper else { return }
         while washes.count < pages.count {
             let new = CALayer()
+            new.contentsGravity = .resize
             layer.addSublayer(new)
             washes.append(new)
         }
-        for (wash, region) in zip(washes, pages) {
-            wash.frame = region
+        for (wash, page) in zip(washes, pages) {
+            wash.frame = backingAlignedRect(page.frame, options: .alignAllEdgesNearest)
             wash.backgroundColor = paper.cgColor
-            mask(wash, by: image, under: region)
+            wash.contents = page.look
+            mask(wash, by: image, under: wash.frame)
         }
     }
 

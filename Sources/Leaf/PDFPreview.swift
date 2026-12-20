@@ -1,4 +1,5 @@
 import PDFKit
+import CoreImage
 import SwiftUI
 
 /// PDFView that reports ⌘-click or double-click as "show the source for this spot".
@@ -208,6 +209,47 @@ final class LeafPDFView: PDFView {
             .filter { !$0.isNull && !$0.isEmpty }
     }
 
+    /// The pages in view for the haze under the title bar: whole, in window coordinates, each
+    /// with its softened picture.
+    private var sheets: [TitlebarHaze.Sheet] {
+        guard !leaving else { return [] }
+        return visiblePages.map { TitlebarHaze.Sheet(frame: convert(convert($0.bounds(for: displayBox), from: $0), to: nil),
+                                                    look: softened($0)) }
+    }
+
+    /// Each page much reduced and softened (`TitlebarHaze`): the haze over a page takes its own
+    /// colours, white over paper, dark over a dark slide. Made once a page, off the main thread.
+    private var softened: [ObjectIdentifier: CGImage] = [:], softening: Set<ObjectIdentifier> = []
+
+    private func softened(_ page: PDFPage) -> CGImage? {
+        let id = ObjectIdentifier(page)
+        if let look = softened[id] { return look }
+        guard softening.insert(id).inserted else { return nil }
+        let box = displayBox, doc = document
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let look = Self.soften(page, box: box)
+            DispatchQueue.main.async {
+                guard let self, self.document === doc else { return }
+                self.softened[id] = look
+                if look != nil { self.pagesMoved() }
+            }
+        }
+        return nil
+    }
+
+    /// The page at an eighth of its size, blurred by about 16 points: its colours where it lies,
+    /// no shapes. Upright, the top row first.
+    nonisolated private static func soften(_ page: PDFPage, box: PDFDisplayBox) -> CGImage? {
+        let scale: CGFloat = 1.0 / 8, radius: CGFloat = 16
+        let b = page.bounds(for: box)
+        let size = page.rotation % 180 == 0 ? b.size : NSSize(width: b.height, height: b.width)
+        let thumb = page.thumbnail(of: NSSize(width: (size.width * scale).rounded(.up), height: (size.height * scale).rounded(.up)), for: box)
+        guard let cg = thumb.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        let image = CIImage(cgImage: cg), pixels = CGFloat(cg.width) / size.width
+        let soft = image.clampedToExtent().applyingGaussianBlur(sigma: radius * pixels).cropped(to: image.extent)
+        return CIContext().createCGImage(soft, from: image.extent)
+    }
+
     /// Called as pages move in view (a scroll, a zoom, a resize).
     var onPagesMoved: (() -> Void)?
 
@@ -215,8 +257,7 @@ final class LeafPDFView: PDFView {
     /// take the tone of what now lies under them (`TitlebarPaper`), and the page in view is
     /// counted again.
     private func pagesMoved() {
-        let pages = pagesInWindow
-        scrollView?.titlebarHaze?.limit(to: pages)
+        scrollView?.titlebarHaze?.limit(to: sheets)
         if let w = window { NotificationCenter.default.post(name: .titlebarPaperMoved, object: w) }
         onPagesMoved?()
         // Once more when the pages have settled: PDFKit lays them out again later, without a
@@ -225,7 +266,7 @@ final class LeafPDFView: PDFView {
         settled?.cancel()
         let again = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            self.scrollView?.titlebarHaze?.limit(to: self.pagesInWindow)
+            self.scrollView?.titlebarHaze?.limit(to: self.sheets)
             if let w = self.window { NotificationCenter.default.post(name: .titlebarPaperMoved, object: w) }
         }
         settled = again
@@ -274,7 +315,9 @@ final class LeafPDFView: PDFView {
 
     /// PDFKit makes its scroll view with the first document, and no layout pass need follow
     /// (beside the editor none did, so the first page rested under the title bar): fit it now.
-    override var document: PDFDocument? { didSet { fitUnderTitlebar(); needsLayout = true } }
+    override var document: PDFDocument? {
+        didSet { softened = [:]; softening = []; fitUnderTitlebar(); needsLayout = true }
+    }
     func scrollToTop() { scrollView?.scrollToTop() }
 
     // MARK: Reading position
