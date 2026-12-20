@@ -106,6 +106,19 @@ final class LeafPDFView: PDFView {
     /// (PDFKit's own fit, `autoScales`, left a strip of background beside the page.)
     private(set) var fitsWidth = true
 
+    /// The pages scale with the view's width, whatever the zoom (a dragged divider, a resized
+    /// window, another view): the part of the page in view stays in view, only larger or smaller.
+    /// Fitted to the width this is `fitWidth`, exact; zoomed, the scale goes with the width's
+    /// ratio, and so does a zoom under way.
+    private func scaleWithWidth(from old: CGFloat) {
+        guard !fitsWidth else { return fitWidth() }
+        guard old > 0, bounds.width > 0, bounds.width != old else { return }
+        let ratio = bounds.width / old
+        let clamp = { (s: CGFloat) in min(max(s, self.minScaleFactor), self.maxScaleFactor) }
+        if let z = zooming { zooming = (clamp(z.from * ratio), clamp(z.to * ratio), z.start) }
+        scaleFactor = clamp(scaleFactor * ratio)
+    }
+
     /// The widest page's width at scale 1, per document.
     private var widest: (of: ObjectIdentifier, width: CGFloat)?
 
@@ -333,8 +346,8 @@ final class LeafPDFView: PDFView {
 
     // MARK: Reading position
 
-    // When the pages are laid out again (the view resized, which in fit-to-width mode rescales
-    // them, or fitted to the width again), the point of the page at the top of the visible area stays there, as
+    // When the pages are laid out again (the view resized, which rescales them with its width,
+    // or fitted to the width again), the point of the page at the top of the visible area stays there, as
     // in Preview. (PDFKit's own anchoring doesn't count the title-bar inset, so a page drifted a
     // little with each rescale.) A reader at the top stays at the top: the point there lies in
     // the margin above the first page, which scales with the zoom. Either way the place is held
@@ -358,41 +371,50 @@ final class LeafPDFView: PDFView {
         }
     }
 
-    /// Returns what puts the reader back where they are now.
+    /// Returns what puts the reader back where they are now: the page point at the middle of the
+    /// top of what can be read stays there, both ways, so a zoomed page that scales with the
+    /// width keeps the same part in view. A reader at the top stays at the top.
     private func readingPlace() -> () -> Void {
-        guard let sv = scrollView, !sv.isAtTop else { return { [weak self] in self?.scrollToTop() } }
-        let fromTop = sv.contentInsets.top
-        let top = NSPoint(x: bounds.midX, y: isFlipped ? bounds.minY + fromTop : bounds.maxY - fromTop)
-        guard let page = page(for: top, nearest: true) else { return {} }
+        guard let sv = scrollView else { return {} }
+        let atTop = sv.isAtTop, fromTop = sv.contentInsets.top
+        let top = topMiddle(fromTop)
+        guard let page = page(for: top, nearest: true) else { return atTop ? { [weak self] in self?.scrollToTop() } : {} }
         let p = convert(top, to: page)
         return { [weak self] in
-            guard let self, page.document === self.document else { return }
-            self.place(p, on: page, fromTop: fromTop)
+            guard let self else { return }
+            if atTop { self.scrollToTop() }
+            guard page.document === self.document else { return }
+            self.place(p, on: page, at: self.topMiddle(fromTop), upAndDown: !atTop)
         }
     }
 
     override func setFrameSize(_ newSize: NSSize) {
         guard newSize != frame.size else { return super.setFrameSize(newSize) }
-        keepingPlace { super.setFrameSize(newSize); fitWidth() }
+        let old = frame.width
+        keepingPlace { super.setFrameSize(newSize); scaleWithWidth(from: old) }
+    }
+
+    /// The middle of this view's width, `fromTop` points below its top edge.
+    private func topMiddle(_ fromTop: CGFloat) -> NSPoint {
+        NSPoint(x: bounds.midX, y: isFlipped ? bounds.minY + fromTop : bounds.maxY - fromTop)
     }
 
     /// Scroll so that point `p` on `page` sits `fromTop` points below this view's top edge, as far
     /// as the document's ends allow. Unlike `go(to:)`, this means the same thing however PDFKit
     /// treats the title-bar inset.
     func place(_ p: NSPoint, on page: PDFPage, fromTop: CGFloat) {
-        place(p, on: page, at: NSPoint(x: bounds.midX, y: isFlipped ? bounds.minY + fromTop : bounds.maxY - fromTop),
-              sideways: false)
+        place(p, on: page, at: topMiddle(fromTop), sideways: false)
     }
 
     /// Scroll so that point `p` on `page` sits at `target` (in this view), as far as the
-    /// document's ends allow; up and down only unless `sideways`.
-    func place(_ p: NSPoint, on page: PDFPage, at target: NSPoint, sideways: Bool = true) {
+    /// document's ends allow, along the axes asked for.
+    func place(_ p: NSPoint, on page: PDFPage, at target: NSPoint, sideways: Bool = true, upAndDown: Bool = true) {
         guard let sv = scrollView else { return }
         let clip = sv.contentView
         let now = clip.convert(convert(p, from: page), from: self)
         let want = clip.convert(target, from: self)
         var b = clip.bounds
-        b.origin.y += now.y - want.y
+        if upAndDown { b.origin.y += now.y - want.y }
         if sideways { b.origin.x += now.x - want.x }
         let o = clip.constrainBoundsRect(b).origin
         guard abs(o.y - clip.bounds.origin.y) > 0.25 || abs(o.x - clip.bounds.origin.x) > 0.25 else { return }
