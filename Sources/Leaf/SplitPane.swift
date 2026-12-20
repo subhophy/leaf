@@ -38,15 +38,22 @@ final class LeafSplitView: NSSplitView {
         // AppKit still asks for the divider of a hidden pane, as a zero-width rect at the edge;
         // with one pane there is none.
         guard rect.width > 0, dividerRect != .zero else { return }
+        // Both marks sit on whole device pixels, so their edges are sharp at any scale (centred
+        // in the gap, a one-pixel line fell across two pixels at half strength on Retina).
         let pixel = 1 / (window?.backingScaleFactor ?? 2)
-        let line = NSRect(x: rect.midX - pixel / 2, y: rect.minY, width: pixel, height: rect.height)
+        let line = onPixels(NSRect(x: rect.midX - pixel / 2, y: rect.minY, width: pixel, height: rect.height))
         let faint = NSColor.separatorColor, clear = faint.withAlphaComponent(0)
         NSGradient(colorsAndLocations: (clear, 0), (faint, 0.25), (faint, 0.75), (clear, 1))?.draw(in: line, angle: 90)
         let g = Self.grip
+        let grip = onPixels(NSRect(x: rect.midX - g.width / 2, y: rect.midY - g.height / 2, width: g.width, height: g.height))
         gripColor.setFill()
-        NSBezierPath(roundedRect: NSRect(x: rect.midX - g.width / 2, y: rect.midY - g.height / 2,
-                                         width: g.width, height: g.height),
-                     xRadius: g.width / 2, yRadius: g.width / 2).fill()
+        NSBezierPath(roundedRect: grip, xRadius: grip.width / 2, yRadius: grip.width / 2).fill()
+    }
+
+    /// `r` moved onto the nearest whole device pixels, its size rounded on its own, so a line
+    /// one pixel wide stays one pixel wide.
+    private func onPixels(_ r: NSRect) -> NSRect {
+        backingAlignedRect(r, options: [.alignMinXNearest, .alignWidthNearest, .alignMinYNearest, .alignHeightNearest])
     }
 
     /// The grab area takes the click, also where it reaches over the trailing pane.
