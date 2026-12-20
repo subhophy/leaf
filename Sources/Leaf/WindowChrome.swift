@@ -454,9 +454,10 @@ final class TitlebarHaze: NSView {
 
     /// How much is faded at most (as under iOS's bars: about a tenth still shows), how far
     /// down, in title bar heights, it has cleared, and how much sooner it is softened.
-    nonisolated static let strength: CGFloat = 0.9, reach: CGFloat = 1.5, softer: CGFloat = 3
-    /// The blur of the soft pictures, in points.
-    nonisolated static let blur: CGFloat = 4
+    nonisolated static let strength: CGFloat = 0.9, reach: CGFloat = 1.5, softer: CGFloat = 2
+    /// The blur of the soft pictures, in points: a light softening, so the haze reads as a
+    /// veil over the content (cloud, not a blur), every shape still there.
+    nonisolated static let blur: CGFloat = 2
 
     /// The fields: held down to `hold`, clear by `height`.
     private struct Key: Equatable {

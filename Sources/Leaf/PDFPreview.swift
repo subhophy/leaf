@@ -254,7 +254,7 @@ final class LeafPDFView: PDFView {
             guard let cg = thumb.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
             return TitlebarHaze.blurred(cg, by: blur * CGFloat(cg.width) / size.width)
         }
-        guard let soft = picture(0.5, blur: 4), let ground = picture(1.0 / 8, blur: 16) else { return nil }
+        guard let soft = picture(0.5, blur: TitlebarHaze.blur), let ground = picture(1.0 / 8, blur: 16) else { return nil }
         return (soft, ground)
     }
 
