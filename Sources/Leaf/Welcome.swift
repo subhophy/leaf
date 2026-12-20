@@ -177,18 +177,27 @@ private struct RecentRow: View {
 
 /// Whether Leaf is signed in to Overleaf: one account for the whole app, kept apart from any
 /// project. Signing out leaves every project's link in place; they sync again after signing in.
+/// The answer is kept in the settings too, so showing it never reads the Keychain (which can ask
+/// for your password); the Keychain is asked only once, when nothing is kept yet.
 @MainActor
 final class OverleafAccount: ObservableObject {
     static let shared = OverleafAccount()
-    @Published private(set) var connected = false
+    private static let key = "overleafConnected"
+    @Published private(set) var connected: Bool { didSet { UserDefaults.standard.set(connected, forKey: Self.key) } }
 
-    private init() { refresh() }
+    private init() {
+        connected = UserDefaults.standard.object(forKey: Self.key) as? Bool ?? Self.hasSession
+        UserDefaults.standard.set(connected, forKey: Self.key)
+    }
 
-    func refresh() { connected = !(Keychain.load(account: ProjectConfig.cookieAccount) ?? "").isEmpty }
+    private static var hasSession: Bool { !(Keychain.load(account: ProjectConfig.cookieAccount) ?? "").isEmpty }
+
+    /// After a sign-in, or a session pasted in Sync Settings.
+    func refresh() { connected = Self.hasSession }
 
     func disconnect() {
         Keychain.delete(account: ProjectConfig.cookieAccount)
-        refresh()
+        connected = false
     }
 }
 
