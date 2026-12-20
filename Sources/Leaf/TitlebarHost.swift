@@ -939,6 +939,9 @@ extension EnvironmentValues {
     /// The share of its box a regular-weight line drawing inks (the bar's magnifiers, palette and
     /// » measure 0.26 to 0.34); a symbol at this coverage or more keeps the plain box area.
     private static let lineCoverage: CGFloat = 0.3
+    /// The share of its box a solid shape inks: ▶ measures 0.58; the bar's outlined sheets, the
+    /// densest line drawings, 0.32 to 0.48.
+    private static let solidCoverage: CGFloat = 0.53
     private static var drawn: [String: (symbol: NSImage, ink: CGRect, centre: CGPoint, coverage: CGFloat)] = [:]
     private static var cache: [String: NSImage] = [:]
 
@@ -956,7 +959,7 @@ extension EnvironmentValues {
         // its box centre to its centre of mass, so a ▶, heavy at its flat side, sits centred to
         // the eye. A line drawing is seen by its outline (its strokes' mass says little about its
         // shape), so it stays centred on its box, as does any symmetric symbol.
-        let pull: CGFloat = coverage >= lineCoverage ? 0.5 : 0
+        let pull: CGFloat = coverage >= solidCoverage ? 0.5 : 0
         let optical = CGPoint(x: ink.midX + pull * (centre.x - ink.midX), y: ink.midY + pull * (centre.y - ink.midY))
         let shift = CGSize(width: abs(optical.x - ink.midX) * k, height: abs(optical.y - ink.midY) * k)
         let size = NSSize(width: (inked.width + 2 * (margin + shift.width)).rounded(.up),
