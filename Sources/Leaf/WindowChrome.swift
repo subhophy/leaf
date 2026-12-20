@@ -353,6 +353,32 @@ struct WindowClearBackground: NSViewRepresentable {
     }
 }
 
+/// The window's edge, one line all round, over pages and panes alike: macOS draws a faint rim
+/// 1 pt inside every window's edge, which shows on the theme's panes but not on white paper,
+/// so a page seemed to reach a point further than the editor. A 1 pt line of the panes' own
+/// colour round the window, following its rounded corners, gives the edge one look all round
+/// (over a pane it is the pane's own colour, so unseen).
+struct WindowEdge: ViewModifier {
+    var look: Look
+
+    func body(content: Content) -> some View {
+        content.overlay {
+            PaneBackground(look: look)
+                .mask { outline }
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+        }
+    }
+
+    @ViewBuilder private var outline: some View {
+        if #available(macOS 26.0, *) {
+            ConcentricRectangle().strokeBorder(lineWidth: 1)      // the window's own corners
+        } else {
+            RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(lineWidth: 1)
+        }
+    }
+}
+
 /// The one surface behind both panes: the theme's colour, part see-through over the blurred
 /// desktop when the look is clear (strengthened so the tint stays, see `Look.paneColor`).
 ///

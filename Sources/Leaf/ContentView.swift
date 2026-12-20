@@ -108,13 +108,14 @@ struct ContentView: View {
                 .environmentObject(store)       // each pane is its own hosting view
             } right: {
                 PDFPane(store: store, controls: store.panePDF, colors: settings.prefs.colors,
-                        onCommandClick: { store.inverseSearch(pageIndex: $0, x: $1, y: $2) }, look: look) {
+                        onCommandClick: { store.inverseSearch(pageIndex: $0, x: $1, y: $2) }) {
                     if layout.showsPDF { windowControls(layout) }
                 }
                     .environmentObject(store)
             }
             .ignoresSafeArea(.container, edges: .top)
             .modifier(StatusNotice(store: store))
+            .modifier(WindowEdge(look: look))
             // The view switcher, centred over the panes it switches: it moves with the sidebar.
             .overlay(alignment: .top) {
                 if !focus {
@@ -403,8 +404,6 @@ struct PDFPane<Titlebar: View>: View {
     /// Leaf's colours, for the to-do pins.
     let colors: EditorColors
     var onCommandClick: (Int, Double, Double) -> Void
-    /// The window's look, for the band along its edges (`Level`).
-    let look: Look
     @ViewBuilder var titlebar: Titlebar
     @AppStorage(FocusMode.key) private var focus = false
     @AppStorage(TodoPins.key) private var showsPins = true
@@ -420,23 +419,6 @@ struct PDFPane<Titlebar: View>: View {
             .overlay(alignment: .top) {
                 if !focus { titlebar }
             }
-            .modifier(Level(look: look))
-    }
-
-    /// macOS draws a faint rim 1 pt inside the window's top and bottom edges: it shows on the
-    /// theme's panes but not on white paper, so the page seemed to reach a point further than
-    /// the editor. A band of the panes' own colour along both edges over the pages makes the
-    /// window's edges one line from side to side, in every view.
-    private struct Level: ViewModifier {
-        let look: Look
-        func body(content: Content) -> some View {
-            content
-                .overlay(alignment: .top) { band }
-                .overlay(alignment: .bottom) { band }
-        }
-        private var band: some View {
-            PaneBackground(look: look).frame(height: 1).ignoresSafeArea().allowsHitTesting(false)
-        }
     }
 }
 
