@@ -1265,9 +1265,11 @@ struct EditorView: NSViewRepresentable {
             tv.appearance = NSAppearance(named: p.isDark ? .darkAqua : .aqua)
             scroll.appearance = tv.appearance             // overlay scroller contrasts with the background
             tv.drawsBackground = !parent.translucent
-            tv.backgroundColor = p.background
+            // A textured paper lies over its base colour; the two average the palette's paper.
+            let ground = p.grain ? PaperGrain.base(ink: p.text, paper: p.background) : p.background
+            tv.backgroundColor = ground
             scroll.drawsBackground = !parent.translucent
-            scroll.backgroundColor = p.background
+            scroll.backgroundColor = ground
             scroll.scrollerKnobStyle = p.isDark ? .light : .dark
             tv.insertionPointColor = p.cursor
             tv.smoothsFonts = !p.isDark

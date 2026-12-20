@@ -12,7 +12,8 @@ import AppKit
 ///   radius at Poisson-distributed centres, λ = ln(1 / (1 − coverage)) / (π E[r²]), so a fraction
 ///   `coverage` of the paper lies under grains.
 ///
-/// Both are drawn at the screen's own resolution into one seamless tile, the same in every run.
+/// Both are drawn at the screen's own resolution into one seamless tile, the same in every run,
+/// over a base colour chosen so that the textured paper averages the palette's paper.
 enum PaperGrain {
     static let tile = 256.0                       // points
     /// The strongest lightness change of each layer.
@@ -24,22 +25,40 @@ enum PaperGrain {
     /// Grains, in points: median radius and its log-normal spread.
     static let coverage = 0.18, grainRadius = 0.14, radiusSpread = 0.4
 
-    /// A pattern of paper in `ink` on `paper`, for `draw(_:in:)`.
+    /// A pattern of paper in `ink`, for `draw(_:in:)` over `base(ink:paper:)`.
     static func pattern(ink: NSColor, paper: NSColor) -> NSColor {
-        let step = max(abs(Contrast.oklch(ink).L - Contrast.oklch(paper).L), max(fibreStrength, grainStrength))
+        let alpha = alphas(ink: ink, paper: paper)
         return NSColor(patternImage: NSImage(size: NSSize(width: tile, height: tile), flipped: false) { rect in
             guard let cg = NSGraphicsContext.current?.cgContext else { return false }
             let scale = max(1, Int(abs(cg.userSpaceToDeviceSpaceTransform.a).rounded()))
-            for (mask, strength) in [(fibreMask(scale: scale), fibreStrength), (grainMask(scale: scale), grainStrength)] {
+            for (mask, a) in [(fibreMask(scale: scale), alpha.fibre), (grainMask(scale: scale), alpha.grain)] {
                 guard let mask else { continue }
                 cg.saveGState()
                 cg.clip(to: rect, mask: mask)
-                ink.withAlphaComponent(strength / step).setFill()
+                ink.withAlphaComponent(a).setFill()
                 rect.fill(using: .sourceOver)
                 cg.restoreGState()
             }
             return true
         })
+    }
+
+    /// The colour under the texture, set away from the ink so that the two together average
+    /// `paper`: textured and flat areas of one paper then meet without an edge.
+    static func base(ink: NSColor, paper: NSColor) -> NSColor {
+        let alpha = alphas(ink: ink, paper: paper)
+        // The masks average one half (fibres) and `coverage` (grains).
+        let kept = (1 - alpha.fibre / 2) * (1 - alpha.grain * coverage)
+        guard let p = paper.usingColorSpace(.sRGB), let i = ink.usingColorSpace(.sRGB) else { return paper }
+        func lift(_ p: CGFloat, _ i: CGFloat) -> CGFloat { max(0, min(1, (p - i * (1 - kept)) / kept)) }
+        return NSColor(srgbRed: lift(p.redComponent, i.redComponent), green: lift(p.greenComponent, i.greenComponent),
+                       blue: lift(p.blueComponent, i.blueComponent), alpha: 1)
+    }
+
+    /// Each layer's alpha, so that it moves OKLab lightness by its strength on this paper.
+    private static func alphas(ink: NSColor, paper: NSColor) -> (fibre: CGFloat, grain: CGFloat) {
+        let step = max(abs(Contrast.oklch(ink).L - Contrast.oklch(paper).L), max(fibreStrength, grainStrength))
+        return (fibreStrength / step, grainStrength / step)
     }
 
     /// Fills `rect` with `pattern`. In a layer-backed view the pattern is fixed to the view's own

@@ -65,12 +65,13 @@ enum EditorColors: String, CaseIterable, Identifiable {
 
     private static func hex(_ v: UInt32) -> NSColor { EditorPalette.hex(v) }
 
-    // Classic: white or charcoal paper. Light takes Tomorrow's colours (Chris Kempson,
-    // 2011), darkened to the floors on the textured paper: blue commands, aqua environments, orange maths, grey
-    // comments. Dark: blue, teal, apricot, green. Both papers carry a faint paper texture.
+    // Classic: white or charcoal paper with a faint paper texture (light's F9F9F9 is white paper
+    // and its texture on average, see `PaperGrain.base`). Light takes Tomorrow's colours (Chris
+    // Kempson, 2011), darkened to the floors: blue commands, aqua environments, orange maths, grey
+    // comments. Dark: blue, teal, apricot, green.
     private static let classicLight = EditorPalette(
         name: "classic-light", isDark: false,
-        background: hex(0xFFFFFF), text: hex(0x4D4D4C), command: hex(0x4271AE),
+        background: hex(0xF9F9F9), text: hex(0x4D4D4C), command: hex(0x4271AE),
         environment: hex(0x1A7D83), math: hex(0xAF5B00), brace: hex(0x6E6E6E),
         comment: hex(0x70726E), heading: hex(0x3A3A39),
         selection: hex(0xE0EFFF), cursor: hex(0x346AAC), grain: true)
