@@ -78,7 +78,7 @@ final class LeafTextView: NSTextView {
     /// thickens strokes), so it doesn't bloom into a soft glow; dark text on light keeps it.
     var smoothsFonts = true { didSet { if smoothsFonts != oldValue { needsDisplay = true } } }
     /// Film grain over the paper (`FilmGrain`), fixed to the text so it scrolls with it.
-    var grain = false { didSet { if grain != oldValue { needsDisplay = true } } }
+    var grain: NSColor? { didSet { needsDisplay = true } }
     override func draw(_ dirtyRect: NSRect) {
         if !smoothsFonts { NSGraphicsContext.current?.cgContext.setShouldSmoothFonts(false) }
         super.draw(dirtyRect)
@@ -511,7 +511,7 @@ final class LeafTextView: NSTextView {
     /// rules above sections.
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
-        if grain { FilmGrain.draw(in: rect, of: self) }
+        if let grain { FilmGrain.draw(grain, in: rect, of: self) }
         drawMatch(in: rect)
         drawMarkUnderlines(in: rect)
         for f in folds.ranges {
@@ -1271,7 +1271,7 @@ struct EditorView: NSViewRepresentable {
             scroll.scrollerKnobStyle = p.isDark ? .light : .dark
             tv.insertionPointColor = p.cursor
             tv.smoothsFonts = !p.isDark
-            tv.grain = p.grain
+            tv.grain = p.grain ? FilmGrain.pattern(ink: p.text, paper: p.background) : nil
             tv.selectedTextAttributes = [.backgroundColor: p.selection]
             tv.font = highlighter.theme.font
             tv.fitInsets()            // the numbers' width follows the font

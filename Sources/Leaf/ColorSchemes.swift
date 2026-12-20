@@ -67,11 +67,11 @@ enum EditorColors: String, CaseIterable, Identifiable {
 
     // Classic: white or charcoal paper. Light takes Tomorrow's colours (Chris Kempson,
     // 2011), darkened to the floors: blue commands, aqua environments, orange maths, grey
-    // comments, on paper with a faint film grain. Dark: blue, teal, apricot, green.
+    // comments. Dark: blue, teal, apricot, green. Both papers carry a faint film grain.
     private static let classicLight = EditorPalette(
         name: "classic-light", isDark: false,
         background: hex(0xFFFFFF), text: hex(0x4D4D4C), command: hex(0x4271AE),
-        environment: hex(0x1E8086), math: hex(0xB25D00), brace: hex(0x6E6E6E),
+        environment: hex(0x1D7F85), math: hex(0xB25D00), brace: hex(0x6E6E6E),
         comment: hex(0x727470), heading: hex(0x3A3A39),
         selection: hex(0xE0EFFF), cursor: hex(0x346AAC), grain: true)
     private static let classicDark = EditorPalette(
@@ -79,7 +79,7 @@ enum EditorColors: String, CaseIterable, Identifiable {
         background: hex(0x202020), text: hex(0xE8E8E8), command: hex(0x89BDFF),
         environment: hex(0x00D7D7), math: hex(0xFFAA9B), brace: hex(0xBABABA),
         comment: hex(0x9CC59C), heading: hex(0xFBEEF1),
-        selection: hex(0x1A3F63), cursor: hex(0x9CC7FF))
+        selection: hex(0x1A3F63), cursor: hex(0x9CC7FF), grain: true)
 
     // Seaside: sky-blue paper, navy ink: aqua commands, periwinkle environments, orange
     // maths; a deep ocean night.
