@@ -233,7 +233,8 @@ extension NSScrollView {
     func fitUnderTitlebar(_ area: NSView, titled: Bool = true, softEdge: Bool = true, paper: NSColor? = nil) {
         guard let w = area.window else { return }
         let covered = titled ? max(0, area.convert(area.bounds, to: nil).maxY - w.contentLayoutRect.maxY) : 0
-        hazeUnderTitlebar(softEdge ? covered : 0, paper: paper)
+        // The controls' band, also in full screen, where the bar covers nothing.
+        hazeUnderTitlebar(softEdge && titled ? TitlebarHover.band(covered) : 0, paper: paper)
         let room = paper == nil ? covered : 0
         guard automaticallyAdjustsContentInsets || abs(contentInsets.top - room) > 0.5 else { return }
         let wasAtTop = isAtTop
@@ -433,9 +434,9 @@ extension View {
 /// top edge down to the pills' middle, then easing out (smootherstep, level with no bend at
 /// both ends) by `reach` title bar heights, so the eye finds no line where it ends. Nothing is
 /// painted over, so nothing can glow. Text is masked by 1 − f into the pane's own background,
-/// opaque or see-through. A page is washed at f by its own colours where it lies
-/// (`Sheet.ground`: white over paper, dark over a dark slide), over the pages only (`limit`),
-/// so the gap beside a page is untouched.
+/// opaque or see-through. A page is washed at f by its own ground (`Sheet.ground`, its most
+/// common colour: white for paper, dark for a dark slide), flat, so no shape of the page is
+/// carried across an edge; over the pages only (`limit`), so the gap beside a page is untouched.
 final class TitlebarHaze: NSView {
     private var covered: CGFloat = 0
     private var paper: NSColor?
@@ -448,7 +449,7 @@ final class TitlebarHaze: NSView {
 
     /// How much is faded at most (beside the pills content has all but gone), and how far down,
     /// in title bar heights, it has cleared.
-    nonisolated static let strength: CGFloat = 0.95, reach: CGFloat = 1.5
+    nonisolated static let strength: CGFloat = 0.95, reach: CGFloat = 1.4
 
     /// The fields: held down to `hold`, clear by `height`.
     private struct Key: Equatable {
@@ -481,10 +482,10 @@ final class TitlebarHaze: NSView {
         update()
     }
 
-    /// A page under the bar: where it is (window coordinates, whole) and, once made, a picture
-    /// of its colours alone (its print taken out), upright.
+    /// A page under the bar: where it is (window coordinates, whole) and, once found, its
+    /// ground colour.
     struct Sheet {
-        var frame: NSRect, ground: CGImage?
+        var frame: NSRect, ground: CGColor?
     }
 
     /// Haze the pages only.
@@ -515,12 +516,6 @@ final class TitlebarHaze: NSView {
         }
         CATransaction.commit()
     }
-
-    /// A Core Image picture drawn, for a layer.
-    nonisolated static func render(_ image: CIImage) -> CGImage? {
-        context.createCGImage(image, from: image.extent)
-    }
-    nonisolated(unsafe) private static let context = CIContext()     // thread-safe
 
     /// Mask `layer`, which lies over `region`, by a field, which spans this view.
     private func mask(_ layer: CALayer?, by image: CGImage, under region: NSRect) {
@@ -556,15 +551,13 @@ final class TitlebarHaze: NSView {
         guard let layer, let paper else { return }
         while washes.count < pages.count {
             let new = CALayer()
-            new.contentsGravity = .resize
             layer.addSublayer(new)
             washes.append(new)
         }
         for (wash, page) in zip(washes, pages) {
             let r = backingAlignedRect(page.frame, options: .alignAllEdgesNearest)
             wash.frame = r
-            wash.backgroundColor = paper.cgColor
-            wash.contents = page.ground
+            wash.backgroundColor = page.ground ?? paper.cgColor
             mask(wash, by: field.f, under: r)
         }
     }

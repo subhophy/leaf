@@ -220,11 +220,11 @@ final class LeafPDFView: PDFView {
         convert(convert(page.bounds(for: displayBox), from: page), to: nil)
     }
 
-    /// Each page reduced to its colours where they lie (`TitlebarHaze`): the haze over a page
-    /// takes them, white over paper, dark over a dark slide. Made once a page, off the main thread.
-    private var grounds: [ObjectIdentifier: CGImage] = [:], grounding: Set<ObjectIdentifier> = []
+    /// Each page's ground colour (`TitlebarHaze`): the haze over a page fades into it, white for
+    /// paper, dark for a dark slide. Found once a page, off the main thread.
+    private var grounds: [ObjectIdentifier: CGColor] = [:], grounding: Set<ObjectIdentifier> = []
 
-    private func ground(_ page: PDFPage) -> CGImage? {
+    private func ground(_ page: PDFPage) -> CGColor? {
         let id = ObjectIdentifier(page)
         if let look = grounds[id] { return look }
         guard grounding.insert(id).inserted else { return nil }
@@ -240,24 +240,26 @@ final class LeafPDFView: PDFView {
         return nil
     }
 
-    /// The page's ground: its colours with the print taken out, edges kept. At half size, thin
-    /// marks (lines of text, dark on light or light on dark) are closed over, then opened out,
-    /// by `mark` points, so text goes but a figure or a dark slide keeps its sharp edge: the haze
-    /// never carries one side of an edge over to the other. Upright.
-    nonisolated private static func ground(of page: PDFPage, box: PDFDisplayBox) -> CGImage? {
-        let scale: CGFloat = 1.0 / 2, mark: CGFloat = 6
-        let b = page.bounds(for: box)
-        let size = page.rotation % 180 == 0 ? b.size : NSSize(width: b.height, height: b.width)
-        let thumb = page.thumbnail(of: NSSize(width: (size.width * scale).rounded(.up), height: (size.height * scale).rounded(.up)), for: box)
-        guard let cg = thumb.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
-        let r = mark * CGFloat(cg.width) / size.width
-        let input = CIImage(cgImage: cg)
-        func morph(_ image: CIImage, _ name: String) -> CIImage {
-            image.clampedToExtent().applyingFilter(name, parameters: [kCIInputRadiusKey: r])
+    /// A page's most common colour, from a small picture of it, colours alike to within 1/16
+    /// counted together.
+    nonisolated private static func ground(of page: PDFPage, box: PDFDisplayBox) -> CGColor? {
+        let thumb = page.thumbnail(of: NSSize(width: 96, height: 96), for: box)
+        guard let cg = thumb.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let bitmap = CGContext(data: nil, width: cg.width, height: cg.height, bitsPerComponent: 8, bytesPerRow: cg.width * 4,
+                                     space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        bitmap.draw(cg, in: CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
+        guard let data = bitmap.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+        var counts: [Int: (n: Int, r: Int, g: Int, b: Int)] = [:]
+        for i in 0..<(cg.width * cg.height) {
+            let r = Int(data[i * 4]), g = Int(data[i * 4 + 1]), b = Int(data[i * 4 + 2])
+            let bin = (r >> 4) << 8 | (g >> 4) << 4 | b >> 4
+            let c = counts[bin] ?? (0, 0, 0, 0)
+            counts[bin] = (c.n + 1, c.r + r, c.g + g, c.b + b)
         }
-        let ground = morph(morph(morph(morph(input, "CIMorphologyMaximum"), "CIMorphologyMinimum"),
-                                 "CIMorphologyMinimum"), "CIMorphologyMaximum")
-        return TitlebarHaze.render(ground.cropped(to: input.extent))
+        guard let top = counts.values.max(by: { $0.n < $1.n }) else { return nil }
+        let n = CGFloat(top.n) * 255
+        return CGColor(srgbRed: CGFloat(top.r) / n, green: CGFloat(top.g) / n, blue: CGFloat(top.b) / n, alpha: 1)
     }
 
     /// Called as pages move in view (a scroll, a zoom, a resize).
