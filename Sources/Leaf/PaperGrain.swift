@@ -20,9 +20,9 @@ import AppKit
 enum PaperGrain {
     static let tile = 256.0                       // points
     static let largestGrain = 2.0                 // times the median radius
-    /// Each grain's density, one of `shades` steps from `lightestShade` to 1, as a real grain's
-    /// silver or dye is never quite the same twice.
-    static let lightestShade = 0.4, shades = 8
+    /// Each grain's density, between `lightestShade` and 1, as a real grain's silver or dye is
+    /// never quite the same twice.
+    static let lightestShade = 0.4
     static var meanShade: Double { (1 + lightestShade) / 2 }
 
     /// Fibres, in points: length, width, the paper's mean number of fibres over a spot, the share
@@ -182,7 +182,11 @@ enum PaperGrain {
         // Shades spread over the middle 99% of a normal distribution: ±2.58 standard deviations.
         let mean = mass.reduce(0, +) / Float(mass.count)
         let sd = max((mass.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Float(mass.count)).squareRoot(), 1e-6)
-        let bytes = mass.map { UInt8(max(0, min(1, ($0 - mean) / (5.15 * sd) + 0.5)) * 255) }
+        return grayImage(mass.map { UInt8(max(0, min(1, ($0 - mean) / (5.15 * sd) + 0.5)) * 255) }, size: n)
+    }
+
+    /// An 8-bit grey image, `size` pixels square.
+    private static func grayImage(_ bytes: [UInt8], size n: Int) -> CGImage? {
         guard let data = CGDataProvider(data: Data(bytes) as CFData) else { return nil }
         return CGImage(width: n, height: n, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: n,
                        space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(rawValue: 0),
@@ -191,38 +195,32 @@ enum PaperGrain {
 
     private static func wrap(_ i: Int, _ n: Int) -> Int { (i % n + n) % n }
 
-    /// Grains at `scale` pixels a point: white under a grain. Grains across an edge are drawn on
-    /// the far side too, so tiles meet without a seam; overlapping grains show once.
+    /// Grains at `scale` pixels a point: each grain's density under it, written straight into the
+    /// pixels with an antialiased edge. Where grains overlap the denser shows, as in a union of
+    /// disks; positions wrap round, so tiles meet without a seam.
     private static func grainMask(scale: Int, coverage: Double, radius: Double, spread: Double,
                                   seed: UInt64) -> CGImage? {
-        let n = Int(tile) * scale
-        guard let cg = CGContext(data: nil, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n,
-                                 space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
-        else { return nil }
-        cg.setFillColor(gray: 0, alpha: 1)
-        cg.fill(CGRect(x: 0, y: 0, width: n, height: n))
-        cg.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
+        let n = Int(tile) * scale, s = Double(scale)
+        var bytes = [UInt8](repeating: 0, count: n * n)
         var rng = SplitMix64(seed: seed)
         let meanSquare = exp(2 * log(radius) + 2 * spread * spread)   // E[r²]
         let count = Int(log(1 / (1 - coverage)) / (.pi * meanSquare) * tile * tile)
-        // Grains fall into `shades` densities; each density is one path, filled at once.
-        var paths = (0..<shades).map { _ in CGMutablePath() }
         for _ in 0..<count {
-            let x = Double.random(in: 0..<tile, using: &rng), y = Double.random(in: 0..<tile, using: &rng)
-            let r = radius * min(exp(spread * rng.normal()), largestGrain)
-            let shade = Int.random(in: 0..<shades, using: &rng)
-            for dx in [-tile, 0, tile] where x + dx + r > 0 && x + dx - r < tile {
-                for dy in [-tile, 0, tile] where y + dy + r > 0 && y + dy - r < tile {
-                    paths[shade].addEllipse(in: CGRect(x: x + dx - r, y: y + dy - r, width: 2 * r, height: 2 * r))
+            let x = Double.random(in: 0..<tile, using: &rng) * s, y = Double.random(in: 0..<tile, using: &rng) * s
+            let r = radius * min(exp(spread * rng.normal()), largestGrain) * s
+            let shade = Double.random(in: lightestShade...1, using: &rng)
+            for py in Int((y - r - 1).rounded(.down))...Int((y + r + 1).rounded(.up)) {
+                for px in Int((x - r - 1).rounded(.down))...Int((x + r + 1).rounded(.up)) {
+                    // How much of the pixel the disk covers, to a pixel-wide edge.
+                    let cover = r + 0.5 - ((Double(px) + 0.5 - x) * (Double(px) + 0.5 - x)
+                                           + (Double(py) + 0.5 - y) * (Double(py) + 0.5 - y)).squareRoot()
+                    guard cover > 0 else { continue }
+                    let i = wrap(py, n) * n + wrap(px, n)
+                    bytes[i] = max(bytes[i], UInt8(min(cover, 1) * shade * 255))
                 }
             }
         }
-        for (shade, path) in paths.enumerated() {
-            cg.setFillColor(gray: lightestShade + (1 - lightestShade) * CGFloat(shade) / CGFloat(shades - 1), alpha: 1)
-            cg.addPath(path)
-            cg.fillPath()                         // non-zero: a density's overlapping grains show once
-        }
-        return cg.makeImage()
+        return grayImage(bytes, size: n)
     }
 }
 
