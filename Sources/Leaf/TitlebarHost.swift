@@ -849,9 +849,16 @@ struct TitlebarHover: ViewModifier {
     /// drawn with the same optical area (`SymbolInk`), so a wide one is a little lower, a tall
     /// one a little narrower, and a heavy one a little smaller.
     static let glyph = CGSize(width: 16.5, height: 14.5)
-    /// How much larger an outlined sheet (the sidebar's, some views') is drawn: a thin
-    /// outline reads smaller than a line drawing of the same size.
+    /// How much larger an outlined sheet (a document, a window, the sidebar) is drawn: a thin
+    /// outline round an empty sheet reads smaller than a line drawing of the same size.
     static let outlineScale: CGFloat = 1.12
+    /// Whether a symbol is an outlined sheet, by SF Symbols' names: one with a sheet (`doc`,
+    /// `rectangle`, `sidebar`, `macwindow`, as in `arrow.down.doc`) and nothing filled.
+    static func isOutlinedSheet(_ symbol: String) -> Bool {
+        let parts = symbol.split(separator: ".")
+        return parts.contains { ["doc", "rectangle", "sidebar", "macwindow"].contains($0) }
+            && !parts.contains { $0.hasPrefix("fill") }
+    }
     /// The bar's labels (the page).
     static let font = Font.system(size: 15.5)
     /// The status beside the title (`SyncBadge`), set as body text.
@@ -887,13 +894,16 @@ struct TitlebarHover: ViewModifier {
 /// pressed a little smaller (`titlebarGrow`): drawn at that size, never a scaled bitmap.
 struct TitlebarSymbol: View {
     let name: String
-    /// Each side's scale from the common optical area: `TitlebarHover.outlineScale` for an
-    /// outlined sheet.
-    var scale: CGFloat = 1
     @Environment(\.titlebarGrow) private var grow
 
+    /// Each side's scale from the common optical area: `TitlebarHover.outlineScale` for an
+    /// outlined sheet, wherever it is on the bar.
+    static func scale(_ name: String) -> CGFloat {
+        TitlebarHover.isOutlinedSheet(name) ? TitlebarHover.outlineScale : 1
+    }
+
     var body: some View {
-        Image(nsImage: SymbolInk.image(name, scale: scale * grow)).renderingMode(.template)
+        Image(nsImage: SymbolInk.image(name, scale: Self.scale(name) * grow)).renderingMode(.template)
     }
 }
 

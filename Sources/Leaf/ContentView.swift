@@ -114,7 +114,6 @@ struct ContentView: View {
             }
             .ignoresSafeArea(.container, edges: .top)
             .modifier(StatusNotice(store: store))
-            .modifier(WindowEdge(look: look))
             // The view switcher, centred over the panes it switches: it moves with the sidebar.
             .overlay(alignment: .top) {
                 if !focus {
@@ -226,7 +225,7 @@ private struct SidebarButton: View {
     var body: some View {
         TitlebarGroup(pill: false) {                  // on `TitlebarBacking`'s
             Button { withAnimation(PaneSlide.animation) { columns.wrappedValue = columns.wrappedValue == .detailOnly ? .all : .detailOnly } } label: {
-                TitlebarSymbol(name: "sidebar.left", scale: TitlebarHover.outlineScale)
+                TitlebarSymbol(name: "sidebar.left")
             }
             .titlebarHelp(columns.wrappedValue == .detailOnly ? "Show Sidebar" : "Hide Sidebar")
         }
@@ -363,7 +362,7 @@ struct LayoutSwitcher: View {
         Button { look.layout = layout } label: {
             // All four are outlined sheets (`TitlebarHover.outlineScale`); white just where the
             // thumb lies under it, wherever the thumb is.
-            let icon = TitlebarSymbol(name: layout.symbol, scale: TitlebarHover.outlineScale)
+            let icon = TitlebarSymbol(name: layout.symbol)
                 .frame(width: Self.cell, height: TitlebarHover.size.height)
             icon.overlay {
                 icon.foregroundStyle(.white)

@@ -52,6 +52,8 @@ struct TitlebarBacking: NSViewRepresentable {
         /// The system's title views, which change size by themselves (the document icon shows
         /// beside the name when you point at it or click it).
         private var titleViews: [NSView] = [], titleChanges: [NSKeyValueObservation] = []
+        /// Whether the title's pill lies over pages.
+        private var onPaper = false
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
@@ -102,8 +104,13 @@ struct TitlebarBacking: NSViewRepresentable {
                                                 options: .alignAllEdgesNearest)
             pill.isHidden = false
             keepClear(of: bar, in: w)
-            // The title's ink takes the pill's tone (the system makes a new field with each title).
-            field?.appearance = TitlebarPaper.overPages(bar.convert(pill.frame, to: nil), in: w) ? NSAppearance(named: .aqua) : nil
+            // The title's ink takes the pill's tone, decided as the other pills' are (the system
+            // makes a new field with each title, and keeps the old ink until told to redraw).
+            onPaper = TitlebarPaper.overPages(bar.convert(pill.frame, to: nil), in: w, was: onPaper)
+            if let field, (field.appearance != nil) != onPaper {
+                field.appearance = onPaper ? NSAppearance(named: .aqua) : nil
+                field.needsDisplay = true
+            }
         }
 
         /// The pill under the control before the title, as high as the others, on its centre.
@@ -432,9 +439,12 @@ final class TitlebarHaze: NSView {
     private var regions: [NSRect] = []
     /// What the field was last drawn for, and the drawing: f, and 1 − f.
     private var drawn: (key: Key, haze: CGImage, clear: CGImage)?
-    private var washes: [CALayer] = []
-    /// The content under the bar, blurred, shown in proportion to f.
-    private let blur = CALayer()
+    /// The content under the bar, blurred, shown in proportion to f: one for each page, or one
+    /// for all the text. Each blurs only what lies behind it, so a page's white never spreads
+    /// past its edge.
+    private var softeners: [NSView] = []
+    /// Above them, the paper's colour over each page, at strength f.
+    private let washes = NSView()
     private let observers = Observers()
 
     static let pillStrength: CGFloat = 0.85, pillReach: CGFloat = 16, blurRadius: CGFloat = 5
@@ -446,14 +456,9 @@ final class TitlebarHaze: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layerUsesCoreImageFilters = true
         layer?.masksToBounds = true
-        // Clamped first: a blur reaches past the edges into transparent black, which darkened a
-        // rim along the window's edges.
-        blur.backgroundFilters = [CIFilter(name: "CIAffineClamp"),
-                                  CIFilter(name: "CIGaussianBlur", parameters: [kCIInputRadiusKey: Self.blurRadius])].compactMap { $0 }
-        blur.mask = CALayer()
-        layer?.addSublayer(blur)
+        washes.wantsLayer = true
+        addSubview(washes)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -492,21 +497,56 @@ final class TitlebarHaze: NSView {
         let key = Key(size: CGSize(width: sv.bounds.width.rounded(.up), height: height), reach: reach, pills: pills)
         if drawn?.key != key, let images = Self.field(key) { drawn = (key, images.haze, images.clear) }
         frame = NSRect(x: 0, y: sv.isFlipped ? 0 : sv.bounds.height - height, width: sv.bounds.width, height: height)
+        washes.frame = bounds
         guard let drawn else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        blur.frame = bounds
-        blur.mask?.frame = blur.bounds
-        blur.mask?.contents = drawn.haze
-        blur.mask?.contentsGravity = .resize
-        if paper == nil { mask(sv, with: drawn.clear) } else { wash(with: drawn.haze) }
+        if paper == nil {
+            soften([bounds], with: drawn.haze)
+            mask(sv, with: drawn.clear)
+        } else {
+            sv.layer?.mask = nil
+            let shown = convert(sv.contentView.frame, from: sv)
+            let pages = regions.map { backingAlignedRect(convert($0, from: nil).intersection(shown).intersection(bounds),
+                                                         options: .alignAllEdgesNearest) }
+                .filter { !$0.isEmpty }
+            soften(pages, with: drawn.haze)
+            wash(pages, with: drawn.haze)
+        }
         CATransaction.commit()
+    }
+
+    /// Mask `layer`, which lies over `region`, by the field, which spans this view.
+    private func mask(_ layer: CALayer?, by image: CGImage, under region: NSRect) {
+        guard let layer else { return }
+        let mask = layer.mask ?? CALayer()
+        mask.frame = CGRect(x: bounds.minX - region.minX, y: bounds.minY - region.minY, width: bounds.width, height: bounds.height)
+        mask.contents = image
+        mask.contentsGravity = .resize
+        if layer.mask !== mask { layer.mask = mask }
+    }
+
+    /// A blur of what lies behind each of `regions`, shown at strength f. Not clamped at the
+    /// edges: there the blur thins out and the content itself shows, so no rim forms.
+    private func soften(_ regions: [NSRect], with image: CGImage) {
+        while softeners.count > regions.count { softeners.removeLast().removeFromSuperview() }
+        while softeners.count < regions.count {
+            let view = NSView()
+            view.wantsLayer = true
+            view.layerUsesCoreImageFilters = true
+            view.backgroundFilters = [CIFilter(name: "CIGaussianBlur", parameters: [kCIInputRadiusKey: Self.blurRadius])].compactMap { $0 }
+            addSubview(view, positioned: .below, relativeTo: washes)
+            softeners.append(view)
+        }
+        for (view, region) in zip(softeners, regions) {
+            view.frame = region
+            mask(view.layer, by: image, under: region)
+        }
     }
 
     /// Text: the scroll view's layer masked by 1 − f along its top, whole below.
     private func mask(_ sv: NSScrollView, with image: CGImage) {
-        washes.forEach { $0.removeFromSuperlayer() }
-        washes = []
+        washes.layer?.sublayers = nil
         sv.wantsLayer = true
         guard let host = sv.layer else { return }
         let mask = host.mask ?? CALayer()
@@ -524,28 +564,19 @@ final class TitlebarHaze: NSView {
     }
 
     /// Print: a wash of the paper's colour over each page, at strength f.
-    private func wash(with image: CGImage) {
-        if let sv = superview as? NSScrollView { sv.layer?.mask = nil }
-        guard let layer, let paper else { return }
-        let shown = (superview as? NSScrollView).map { convert($0.contentView.frame, from: $0) } ?? bounds
-        let frames = regions.map { backingAlignedRect(convert($0, from: nil).intersection(shown).intersection(bounds),
-                                                      options: .alignAllEdgesNearest) }
-            .filter { !$0.isEmpty }
-        while washes.count > frames.count { washes.removeLast().removeFromSuperlayer() }
-        while washes.count < frames.count {
+    private func wash(_ pages: [NSRect], with image: CGImage) {
+        guard let host = washes.layer, let paper else { return }
+        var layers = host.sublayers ?? []
+        while layers.count > pages.count { layers.removeLast().removeFromSuperlayer() }
+        while layers.count < pages.count {
             let new = CALayer()
-            new.mask = CALayer()
-            layer.addSublayer(new)
-            washes.append(new)
+            host.addSublayer(new)
+            layers.append(new)
         }
-        for (wash, region) in zip(washes, frames) {
+        for (wash, region) in zip(layers, pages) {
             wash.frame = region
             wash.backgroundColor = paper.cgColor
-            // The field spans this view; place it under the region.
-            wash.mask?.frame = CGRect(x: bounds.minX - region.minX, y: bounds.minY - region.minY,
-                                      width: bounds.width, height: bounds.height)
-            wash.mask?.contents = image
-            wash.mask?.contentsGravity = .resize
+            mask(wash, by: image, under: region)
         }
     }
 
@@ -608,24 +639,3 @@ final class TitlebarHaze: NSView {
     }
 }
 
-/// The window's top and bottom edges read as one straight line over anything. Around a window
-/// macOS draws a thin dark outline and, inside it, a faint light rim: beside a dark pane both
-/// blend in, beside white paper they stand out, so where a page met a dark pane the edge seemed
-/// to step. A 1 pt band of the panes' own surface (`PaneBackground`) along both edges, over
-/// pages and panes alike, gives the edge one look from side to side.
-struct WindowEdge: ViewModifier {
-    var look: Look
-
-    func body(content: Content) -> some View {
-        content
-            .overlay(alignment: .top) { band }
-            .overlay(alignment: .bottom) { band }
-    }
-
-    private var band: some View {
-        PaneBackground(look: look)
-            .frame(height: 1)
-            .ignoresSafeArea()
-            .allowsHitTesting(false)
-    }
-}
