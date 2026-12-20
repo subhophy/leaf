@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import CoreImage
 import SwiftUI
 
 /// Title bar with no backing of its own and no separator line or shadow under it, so the area
@@ -419,29 +420,37 @@ extension View {
 /// `NSScrollView.fadeFloor` left), and further round each pill (`TitlebarPills`): strongest at
 /// the pill and easing out over `pillReach`, so content running into a pill meets it gently.
 /// One field `f` (how much is faded) for both panes, the two combined as independent fades:
-/// f = 1 − (1 − edge)(1 − pill). The content fades into what lies behind it, never painted
-/// over, so nothing can glow: text is masked by 1 − f into the pane's own background, whatever
+/// f = 1 − (1 − edge)(1 − pill). As iOS's soft scroll edge does, the content is softened where
+/// it fades: a blur of it (`blurRadius`, the same everywhere, so no shape bends) shows through
+/// in proportion to f. Then it fades into what lies behind it, never painted over, so nothing
+/// can glow: text is masked by 1 − f into the pane's own background, whatever
 /// it is (opaque or see-through); print on `paper` is washed by its own colour at strength f,
 /// over the pages only (`limit`), so the gap beside a page is untouched.
 final class TitlebarHaze: NSView {
     private var reach: CGFloat = 0
     private var paper: NSColor?
     private var regions: [NSRect] = []
-    /// What the field was last drawn for, and the drawing.
-    private var drawn: (key: Key, image: CGImage)?
+    /// What the field was last drawn for, and the drawing: f, and 1 − f.
+    private var drawn: (key: Key, haze: CGImage, clear: CGImage)?
     private var washes: [CALayer] = []
+    /// The content under the bar, blurred, shown in proportion to f.
+    private let blur = CALayer()
     private let observers = Observers()
 
-    static let pillStrength: CGFloat = 0.6, pillReach: CGFloat = 16
+    static let pillStrength: CGFloat = 0.6, pillReach: CGFloat = 16, blurRadius: CGFloat = 4
 
     private struct Key: Equatable {
-        var size: CGSize, reach: CGFloat, pills: [CGRect], inverted: Bool
+        var size: CGSize, reach: CGFloat, pills: [CGRect]
     }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
+        layerUsesCoreImageFilters = true
         layer?.masksToBounds = true
+        blur.backgroundFilters = [CIFilter(name: "CIGaussianBlur", parameters: [kCIInputRadiusKey: Self.blurRadius])].compactMap { $0 }
+        blur.mask = CALayer()
+        layer?.addSublayer(blur)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -477,14 +486,17 @@ final class TitlebarHaze: NSView {
             .filter { $0.intersects(sv.bounds) }
             .map { CGRect(x: $0.minX, y: top($0), width: $0.width, height: $0.height) }
         let height = min(sv.bounds.height, max(reach, (pills.map(\.maxY).max() ?? 0) + Self.pillReach).rounded(.up))
-        let key = Key(size: CGSize(width: sv.bounds.width.rounded(.up), height: height), reach: reach,
-                      pills: pills, inverted: paper == nil)
-        if drawn?.key != key, let image = Self.field(key) { drawn = (key, image) }
+        let key = Key(size: CGSize(width: sv.bounds.width.rounded(.up), height: height), reach: reach, pills: pills)
+        if drawn?.key != key, let images = Self.field(key) { drawn = (key, images.haze, images.clear) }
         frame = NSRect(x: 0, y: sv.isFlipped ? 0 : sv.bounds.height - height, width: sv.bounds.width, height: height)
-        guard let image = drawn?.image else { return }
+        guard let drawn else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        if paper == nil { mask(sv, with: image) } else { wash(with: image) }
+        blur.frame = bounds
+        blur.mask?.frame = blur.bounds
+        blur.mask?.contents = drawn.haze
+        blur.mask?.contentsGravity = .resize
+        if paper == nil { mask(sv, with: drawn.clear) } else { wash(with: drawn.haze) }
         CATransaction.commit()
     }
 
@@ -534,8 +546,8 @@ final class TitlebarHaze: NSView {
         }
     }
 
-    /// The field as alpha (1 − f where `inverted`), a point a pixel, the top row first.
-    private static func field(_ key: Key) -> CGImage? {
+    /// The field as alpha, f and 1 − f, a point a pixel, the top row first.
+    private static func field(_ key: Key) -> (haze: CGImage, clear: CGImage)? {
         let w = Int(key.size.width), h = Int(key.size.height)
         guard w > 0, h > 0 else { return nil }
         func ease(_ t: CGFloat) -> CGFloat { let t = min(max(t, 0), 1); return t * t * (3 - 2 * t) }
@@ -556,19 +568,24 @@ final class TitlebarHaze: NSView {
                 }
             }
         }
-        var alpha = [UInt8](repeating: 0, count: w * h * 4)
+        var haze = [UInt8](repeating: 0, count: w * h * 4), clear = haze
         for y in 0..<h {
             let edge = (1 - NSScrollView.fadeFloor) * (1 - ease((CGFloat(y) + 0.5) / key.reach))
             for x in 0..<w {
                 let f = 1 - (1 - edge) * (1 - pill[y * w + x])
-                alpha[(y * w + x) * 4 + 3] = UInt8(((key.inverted ? 1 - f : f) * 255).rounded())
+                haze[(y * w + x) * 4 + 3] = UInt8((f * 255).rounded())
+                clear[(y * w + x) * 4 + 3] = UInt8(((1 - f) * 255).rounded())
             }
         }
-        guard let data = CGDataProvider(data: Data(alpha) as CFData) else { return nil }
-        return CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4,
-                       space: CGColorSpaceCreateDeviceRGB(),
-                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
-                       provider: data, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+        func image(_ alpha: [UInt8]) -> CGImage? {
+            guard let data = CGDataProvider(data: Data(alpha) as CFData) else { return nil }
+            return CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4,
+                           space: CGColorSpaceCreateDeviceRGB(),
+                           bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                           provider: data, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+        }
+        guard let a = image(haze), let b = image(clear) else { return nil }
+        return (a, b)
     }
 }
 
