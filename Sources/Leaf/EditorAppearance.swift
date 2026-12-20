@@ -58,32 +58,36 @@ struct Signals: Equatable {
 }
 
 extension EditorPalette {
+    /// The most chroma (OKLCH) a signal colour takes: vivid, short of neon.
+    static let signalChroma = 0.18
+
     var signals: Signals {
         let (L, C, h) = Contrast.oklch(command)
         func color(_ L: Double, _ C: Double, _ h: Double) -> NSColor {
             let v = Contrast.fromOKLCH(L, C, h)
             return NSColor(srgbRed: v.r, green: v.g, blue: v.b, alpha: 1)
         }
-        // Signals must pop from the code: each takes the hue in its band (red, orange) farthest
-        // from the code colours', half again their chroma (as far as the gamut allows), and
-        // never less contrast than the faintest code colour. Warnings range from orange to gold in
-        // dark, but stop at orange in light: amber at the depth a light paper needs turns brown.
-        let codes = [command, environment, math]
-        let code = codes.map { Contrast.oklch($0).h }
-        let byLuminance = codes.sorted { Contrast.luminance($0) < Contrast.luminance($1) }
-        let faintest = isDark ? byLuminance.first! : byLuminance.last!   // the nearest the paper
-        let Y = Contrast.luminance(faintest), start = Contrast.oklch(faintest).L
-        let step = isDark ? 0.005 : -0.005
+        // Signals must pop from the code: each takes the hue in its band farthest from the code
+        // colours' and is as vivid as that hue gets (up to `signalChroma`) while it keeps the
+        // contrast floor on the paper, nearest the code's lightness among equals. Warnings range
+        // from orange to gold in dark, but stop at orange in light, where amber at the depth a
+        // light paper needs turns brown.
+        let code = [command, environment, math].map { Contrast.oklch($0).h }
+        let paper = Contrast.luminance(background)
         func signal(_ band: ClosedRange<Int>) -> NSColor {
             let hue = Contrast.freeHue(apartFrom: code, in: band)
-            var l = start
-            while (0.05...0.98).contains(l), (Contrast.luminance(color(l, 1.5 * C, hue)) - Y) * step < 0 { l += step }
-            return color(l, 1.5 * C, hue)
+            let fits = stride(from: 0.30, through: 0.94, by: 0.01).map { l in (l, color(l, Self.signalChroma, hue)) }
+                .filter { Contrast.ratio(Contrast.luminance($0.1), paper) >= Contrast.otherTarget }
+            let best = fits.max { a, b in
+                let (ca, cb) = ((Contrast.oklch(a.1).C * 1000).rounded(), (Contrast.oklch(b.1).C * 1000).rounded())
+                return ca != cb ? ca < cb : abs(a.0 - L) > abs(b.0 - L)
+            }
+            return best?.1 ?? color(L, C, hue)
         }
         // The accent at the strength of the system's (iOS's tab bar blue: L .60, C .22), as vivid
         // as the hue allows; in dark a little lighter, as far as white ink on it keeps 3:1.
         let accent = isDark ? color(0.62, 0.20, h) : color(0.60, 0.22, h)
-        return Signals(error: signal(15...35), warning: signal(isDark ? 45...90 : 45...58), note: comment, accent: accent)
+        return Signals(error: signal(15...35), warning: signal(isDark ? 45...90 : 45...52), note: comment, accent: accent)
     }
 }
 
