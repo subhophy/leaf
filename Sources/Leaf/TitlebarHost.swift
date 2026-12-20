@@ -546,10 +546,12 @@ struct TitlebarStrip<Content: View>: View {
 struct TitlebarGlass: ViewModifier {
     /// On a pill of its own; or, false, on the title's (`TitlebarBacking`), taking only the ink.
     var pill = true
+    /// Whether the whole content fades in an inactive window; false where it fades its own ink.
+    var fadesInk = true
 
     func body(content: Content) -> some View {
         content
-            .modifier(TitlebarInk.Fade())
+            .modifier(TitlebarInk.Fade(shown: fadesInk))
             .modifier(Glass(shown: pill))
             .modifier(TitlebarTone())
     }
@@ -780,17 +782,18 @@ struct TitlebarInk: ViewModifier {
     }
 
     struct Fade: ViewModifier {
+        var shown = true
         @Environment(\.controlActiveState) private var state
         @Environment(\.colorScheme) private var scheme
 
         func body(content: Content) -> some View {
-            content.opacity(state == .inactive ? TitlebarInk.fade(scheme) : 1)
+            content.opacity(shown && state == .inactive ? TitlebarInk.fade(scheme) : 1)
         }
     }
 
     /// The secondary label colour's strength over the label colour's, in the scheme's appearance
     /// (the tertiary one, the plain title bar's, all but vanished on clear glass).
-    private static func fade(_ scheme: ColorScheme) -> CGFloat {
+    static func fade(_ scheme: ColorScheme) -> CGFloat {
         var fade: CGFloat = 1
         NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
             func alpha(_ c: NSColor) -> CGFloat { c.usingColorSpace(.sRGB)?.alphaComponent ?? 1 }
