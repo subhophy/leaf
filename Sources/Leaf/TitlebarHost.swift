@@ -554,14 +554,14 @@ struct TitlebarGlass: ViewModifier {
             .modifier(TitlebarTone())
     }
 
-    /// Frosted glass of Leaf's own: a material (a blur of what lies under it, lightly tinted)
-    /// and the lit rim. macOS's Liquid Glass drew pills made after the window opened (on a view
+    /// Glass of Leaf's own: the clearest material (a blur of what lies under it, faintly
+    /// tinted; the haze under the bar keeps the ink readable on it) and the lit rim. macOS's Liquid Glass drew pills made after the window opened (on a view
     /// switch) whiter and clearer than the ones made with it, whatever variant was asked for.
     private struct Glass: ViewModifier {
         var shown: Bool
         func body(content: Content) -> some View {
             content
-                .background { if shown { Capsule().fill(.thinMaterial) } }
+                .background { if shown { Capsule().fill(.ultraThinMaterial) } }
                 .overlay { if shown { Rim() } }
         }
     }
