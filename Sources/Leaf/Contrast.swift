@@ -98,7 +98,7 @@ enum Contrast {
     /// theme's own tone (measured: sRGB 226 over white, 39 over black).
     static func material(dark: Bool) -> Double { dark ? 39 / 255 : 226 / 255 }
     /// The least OKLCH chroma a see-through pane's tint keeps (see `veil`).
-    static let minimumTint = 0.035
+    static let minimumTint = 0.025
 
     /// The colour a see-through pane lays over the blurred material, at `alpha`, so the pane shows
     /// the theme's tint at every transparency rather than fading toward grey as it gets clearer.
