@@ -58,6 +58,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             .environmentObject(host.pointer)
             .environment(\.signals, context.environment.signals)    // a host of its own: pass the window's on
             .environment(\.paperSignals, context.environment.paperSignals)
+            .environment(\.paneGround, context.environment.paneGround)
             .coordinateSpace(.named(TitlebarCells.space))
             .onPreferenceChange(TitlebarCells.self) { [weak host] cells in MainActor.assumeIsolated { host?.cells = cells } })
         v.place()
@@ -569,10 +570,29 @@ struct TitlebarGlass: ViewModifier {
             content
                 .background {
                     if shown {
-                        Capsule().fill(.ultraThinMaterial).opacity(onPaper ? 1 - Self.paperClear : 1)
+                        ZStack {
+                            Halo()
+                            Capsule().fill(.ultraThinMaterial).opacity(onPaper ? 1 - Self.paperClear : 1)
+                        }
                     }
                 }
                 .overlay { if shown { Rim() } }
+        }
+    }
+
+    /// A soft haze round the pill: what lies under it, the page or the pane, faded further
+    /// towards its own ground, easing out with no edge, so content running into a pill meets
+    /// it gently. A wash of the ground's colour, feathered; nothing under it is blurred.
+    private struct Halo: View {
+        @Environment(\.titlebarOnPaper) private var onPaper
+        @Environment(\.paneGround) private var ground
+        private static let spread: CGFloat = 10, strength = 0.55
+        var body: some View {
+            Capsule().fill(onPaper ? Color.white : Color(nsColor: ground))
+                .opacity(Self.strength)
+                .padding(-Self.spread)
+                .blur(radius: Self.spread)
+                .allowsHitTesting(false)
         }
     }
 
