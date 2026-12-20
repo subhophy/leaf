@@ -1,41 +1,71 @@
 import AppKit
 
-/// The texture of a sheet of paper, in two layers drawn in the ink's colour, so they darken a light
-/// paper and lighten a dark one by the same OKLab lightness step on any paper:
+/// The texture of a sheet of paper: layers, each a grey mask laid on in one colour by the same
+/// OKLab lightness step on any paper. Ink-coloured layers darken a light paper and lighten a dark
+/// one; the others go the other way, toward white or black.
 ///
 /// - Fibres, after the random fibre network of Kallmes & Corte, "The structure of paper I"
 ///   (Tappi 43, 1960): thin segments at random places and angles, part of them clumped into flocs
 ///   (Dodson, J. R. Stat. Soc. B 33, 1971). How many fibres cover a spot sets its shade, which
 ///   gives both single fibres and paper's soft, cloudy formation.
-/// - Film grain on top, after Newson, Delon & Galerne, "A Stochastic Film Grain Model for
+/// - Grains, after Newson, Delon & Galerne, "A Stochastic Film Grain Model for
 ///   Resolution-Independent Rendering" (Computer Graphics Forum, 2017): disks of log-normal
 ///   radius at Poisson-distributed centres, λ = ln(1 / (1 − coverage)) / (π E[r²]), so a fraction
-///   `coverage` of the paper lies under grains.
+///   `coverage` of the paper lies under them. Three kinds: fine film grain in ink, paler flecks,
+///   and rare dust specks of mixed sizes, so the texture is irregular, not even noise.
 ///
-/// Both are drawn at the screen's own resolution into one seamless tile, the same in every run,
+/// All are drawn at the screen's own resolution into one seamless tile, the same in every run,
 /// over a base colour chosen so that the textured paper averages the palette's paper.
 enum PaperGrain {
     static let tile = 256.0                       // points
-    /// The strongest lightness change of each layer.
-    static let fibreStrength = 0.04, grainStrength = 0.07
+
     /// Fibres, in points: length, width, the paper's mean number of fibres over a spot, the share
     /// of fibres in flocs, flocs per square point and their spread.
     static let fibreLength = 7.0, fibreWidth = 0.15, fibreCover = 2.0
     static let flocShare = 0.35, flocDensity = 0.006, flocSpread = 7.0
-    /// Grains, in points: median radius and its log-normal spread.
-    static let coverage = 0.18, grainRadius = 0.18, radiusSpread = 0.4
+
+    /// One layer: its mask, how much it moves lightness at most, and whether it goes toward the ink.
+    private struct Layer {
+        enum Kind { case fibres, grains(coverage: Double, radius: Double, spread: Double, seed: UInt64) }
+        let kind: Kind, strength: Double, towardInk: Bool
+        /// The mask's mean: one half for fibres (shades spread round the middle), `coverage` for grains.
+        var meanMask: Double {
+            switch kind {
+            case .fibres: return 0.5
+            case .grains(let coverage, _, _, _): return coverage
+            }
+        }
+        func mask(scale: Int) -> CGImage? {
+            switch kind {
+            case .fibres:
+                return PaperGrain.fibreMask(scale: scale)
+            case .grains(let coverage, let radius, let spread, let seed):
+                return PaperGrain.grainMask(scale: scale, coverage: coverage, radius: radius, spread: spread,
+                                            seed: seed)
+            }
+        }
+    }
+
+    /// Bottom to top: fibres, fine film grain, paler flecks and rare dust specks. Radii in points
+    /// (median and log-normal spread).
+    private static let layers = [
+        Layer(kind: .fibres, strength: 0.04, towardInk: true),
+        Layer(kind: .grains(coverage: 0.18, radius: 0.16, spread: 0.6, seed: 3), strength: 0.06, towardInk: true),
+        Layer(kind: .grains(coverage: 0.06, radius: 0.16, spread: 0.5, seed: 7), strength: 0.05, towardInk: false),
+        Layer(kind: .grains(coverage: 0.008, radius: 0.22, spread: 0.7, seed: 11), strength: 0.16, towardInk: true),
+    ]
 
     /// A pattern of paper in `ink`, for `draw(_:in:)` over `base(ink:paper:)`.
     static func pattern(ink: NSColor, paper: NSColor) -> NSColor {
-        let alpha = alphas(ink: ink, paper: paper)
+        let paints = layers.map { paint($0, ink: ink, paper: paper) }
         return NSColor(patternImage: NSImage(size: NSSize(width: tile, height: tile), flipped: false) { rect in
             guard let cg = NSGraphicsContext.current?.cgContext else { return false }
             let scale = max(1, Int(abs(cg.userSpaceToDeviceSpaceTransform.a).rounded()))
-            for (mask, a) in [(fibreMask(scale: scale), alpha.fibre), (grainMask(scale: scale), alpha.grain)] {
-                guard let mask else { continue }
+            for (layer, paint) in zip(layers, paints) {
+                guard let mask = layer.mask(scale: scale) else { continue }
                 cg.saveGState()
                 cg.clip(to: rect, mask: mask)
-                ink.withAlphaComponent(a).setFill()
+                paint.setFill()
                 rect.fill(using: .sourceOver)
                 cg.restoreGState()
             }
@@ -43,22 +73,30 @@ enum PaperGrain {
         })
     }
 
-    /// The colour under the texture, set away from the ink so that the two together average
-    /// `paper`: textured and flat areas of one paper then meet without an edge.
+    /// The colour under the texture, set so that the two together average `paper`: textured and
+    /// flat areas of one paper then meet without an edge. Each layer, on average, takes a share
+    /// ā of its colour c: x ↦ (1 − ā) x + ā c, so the whole is linear in the base and inverts.
     static func base(ink: NSColor, paper: NSColor) -> NSColor {
-        let alpha = alphas(ink: ink, paper: paper)
-        // The masks average one half (fibres) and `coverage` (grains).
-        let kept = (1 - alpha.fibre / 2) * (1 - alpha.grain * coverage)
-        guard let p = paper.usingColorSpace(.sRGB), let i = ink.usingColorSpace(.sRGB) else { return paper }
-        func lift(_ p: CGFloat, _ i: CGFloat) -> CGFloat { max(0, min(1, (p - i * (1 - kept)) / kept)) }
-        return NSColor(srgbRed: lift(p.redComponent, i.redComponent), green: lift(p.greenComponent, i.greenComponent),
-                       blue: lift(p.blueComponent, i.blueComponent), alpha: 1)
+        guard let p = paper.usingColorSpace(.sRGB) else { return paper }
+        var gain = 1.0, offset = [0.0, 0.0, 0.0]          // average = gain · base + offset
+        for layer in layers {
+            guard let c = paint(layer, ink: ink, paper: paper).usingColorSpace(.sRGB) else { continue }
+            let a = Double(c.alphaComponent) * layer.meanMask
+            let rgb = [c.redComponent, c.greenComponent, c.blueComponent].map(Double.init)
+            gain *= 1 - a
+            offset = zip(offset, rgb).map { (1 - a) * $0 + a * $1 }
+        }
+        let target = [p.redComponent, p.greenComponent, p.blueComponent].map(Double.init)
+        let b = zip(target, offset).map { max(0, min(1, ($0 - $1) / gain)) }
+        return NSColor(srgbRed: CGFloat(b[0]), green: CGFloat(b[1]), blue: CGFloat(b[2]), alpha: 1)
     }
 
-    /// Each layer's alpha, so that it moves OKLab lightness by its strength on this paper.
-    private static func alphas(ink: NSColor, paper: NSColor) -> (fibre: CGFloat, grain: CGFloat) {
-        let step = max(abs(Contrast.oklch(ink).L - Contrast.oklch(paper).L), max(fibreStrength, grainStrength))
-        return (fibreStrength / step, grainStrength / step)
+    /// A layer's colour, at the alpha that moves OKLab lightness by its strength on this paper.
+    private static func paint(_ layer: Layer, ink: NSColor, paper: NSColor) -> NSColor {
+        let paperL = Contrast.oklch(paper).L
+        let colour = layer.towardInk ? ink : (paperL > Contrast.oklch(ink).L ? NSColor.white : NSColor.black)
+        let step = max(abs(Contrast.oklch(colour).L - paperL), layer.strength)
+        return colour.withAlphaComponent(layer.strength / step)
     }
 
     /// Fills `rect` with `pattern`. In a layer-backed view the pattern is fixed to the view's own
@@ -105,9 +143,10 @@ enum PaperGrain {
 
     private static func wrap(_ i: Int, _ n: Int) -> Int { (i % n + n) % n }
 
-    /// The grains at `scale` pixels a point: white under a grain. Grains across an edge are drawn
-    /// on the far side too, so tiles meet without a seam; overlapping grains show once.
-    private static func grainMask(scale: Int) -> CGImage? {
+    /// Grains at `scale` pixels a point: white under a grain. Grains across an edge are drawn on
+    /// the far side too, so tiles meet without a seam; overlapping grains show once.
+    private static func grainMask(scale: Int, coverage: Double, radius: Double, spread: Double,
+                                  seed: UInt64) -> CGImage? {
         let n = Int(tile) * scale
         guard let cg = CGContext(data: nil, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n,
                                  space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
@@ -116,12 +155,12 @@ enum PaperGrain {
         cg.fill(CGRect(x: 0, y: 0, width: n, height: n))
         cg.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
         cg.setFillColor(gray: 1, alpha: 1)
-        var rng = SplitMix64(seed: 3)
-        let meanSquare = exp(2 * log(grainRadius) + 2 * radiusSpread * radiusSpread)   // E[r²]
+        var rng = SplitMix64(seed: seed)
+        let meanSquare = exp(2 * log(radius) + 2 * spread * spread)   // E[r²]
         let count = Int(log(1 / (1 - coverage)) / (.pi * meanSquare) * tile * tile)
         for _ in 0..<count {
             let x = Double.random(in: 0..<tile, using: &rng), y = Double.random(in: 0..<tile, using: &rng)
-            let r = grainRadius * exp(radiusSpread * rng.normal())
+            let r = radius * exp(spread * rng.normal())
             for dx in [-tile, 0, tile] where x + dx + r > 0 && x + dx - r < tile {
                 for dy in [-tile, 0, tile] where y + dy + r > 0 && y + dy - r < tile {
                     cg.fillEllipse(in: CGRect(x: x + dx - r, y: y + dy - r, width: 2 * r, height: 2 * r))
