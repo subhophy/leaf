@@ -347,10 +347,12 @@ struct LayoutSwitcher: View {
     /// The thumb: ink on the pill's glass at a strength that stands 3:1 from the glass around it
     /// on any theme's background, as WCAG asks of a control's state (1.4.11), while its icon
     /// stays legible on it. It takes its pill's tone, as the icons do.
+    /// Near white in dark; in light a soft grey (over a page as well), the chosen icon's dark
+    /// ink on it.
     private struct Thumb: View {
         @Environment(\.colorScheme) private var scheme
         var body: some View {
-            Capsule().fill(scheme == .dark ? Color.white.opacity(0.85) : Color.black.opacity(0.45))
+            Capsule().fill(scheme == .dark ? Color.white.opacity(0.85) : Color.black.opacity(0.28))
         }
     }
 
