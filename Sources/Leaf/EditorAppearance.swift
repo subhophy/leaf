@@ -77,9 +77,21 @@ extension EnvironmentValues {
 
 private struct SignalsKey: EnvironmentKey { static let defaultValue = Signals.system }
 
+extension EnvironmentValues {
+    /// The signal colours on white paper (`Look.paperSignals`), for symbols over a page.
+    var paperSignals: Signals {
+        get { self[PaperSignalsKey.self] }
+        set { self[PaperSignalsKey.self] = newValue }
+    }
+}
+
+private struct PaperSignalsKey: EnvironmentKey { static let defaultValue = Signals.system }
+
 extension EditorColors {
-    /// The to-do pins' colour: they sit on white paper, so the light theme's warning in either look.
-    var pin: NSColor { palette(dark: false).signals.warning }
+    /// The signal colours on white paper: the light theme's, in either look.
+    var paperSignals: Signals { palette(dark: false).signals }
+    /// The to-do pins' colour: they sit on white paper.
+    var pin: NSColor { paperSignals.warning }
 }
 
 // MARK: - Background and the resolved look
@@ -119,6 +131,8 @@ enum EditorBackground: String, CaseIterable, Identifiable {
 /// PDF side, title bar band, window) draws from this, so no combination can disagree.
 struct Look: Equatable {
     let palette: EditorPalette
+    /// The signal colours on white paper (`EditorColors.paperSignals`).
+    let paperSignals: Signals
     /// How see-through the panes are, 0 … 1; nil when they are opaque.
     let transparency: Double?
     /// What the window asks of the system's appearance; nil follows macOS.
@@ -133,6 +147,7 @@ struct Look: Equatable {
     init(theme: EditorThemeChoice, colors: EditorColors = .seaside, background: EditorBackground, scheme: ColorScheme,
          reduceTransparency: Bool, increaseContrast: Bool) {
         let base = colors.palette(dark: theme.isDark(for: scheme))
+        paperSignals = colors.paperSignals
         overridden = background != .opaque && (reduceTransparency || increaseContrast)
         let shown: EditorBackground = overridden ? .opaque : background
         transparency = shown.transparency

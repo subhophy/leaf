@@ -57,6 +57,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             }
             .environmentObject(host.pointer)
             .environment(\.signals, context.environment.signals)    // a host of its own: pass the window's on
+            .environment(\.paperSignals, context.environment.paperSignals)
             .coordinateSpace(.named(TitlebarCells.space))
             .onPreferenceChange(TitlebarCells.self) { [weak host] cells in MainActor.assumeIsolated { host?.cells = cells } })
         v.place()
@@ -587,22 +588,30 @@ struct TitlebarGlass: ViewModifier {
 struct TitlebarTone: ViewModifier {
     @State private var overPages = false
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.windowScheme) private var window
+    @Environment(\.signals) private var signals
+    @Environment(\.paperSignals) private var paperSignals
+    @Environment(\.windowTone) private var window
 
     func body(content: Content) -> some View {
         content
             .environment(\.colorScheme, overPages ? .light : scheme)
-            .environment(\.windowScheme, window ?? scheme)
+            .environment(\.signals, overPages ? paperSignals : signals)       // amber that reads on light glass
+            .environment(\.windowTone, window ?? WindowTone(scheme: scheme, signals: signals))
             .background(Probe(overPages: $overPages))
     }
 
-    /// For what a pill opens (a popover): the window's scheme again, not the pill's tone, or a
-    /// dark window's popover drew dark ink on its dark panel.
-    struct Undone: ViewModifier {
+    /// For what a pill opens (a popover): the window's own tone again, not the pill's, on a solid
+    /// panel. (With the pill's tone a dark window's popover drew dark ink on its dark panel, and
+    /// the see-through panel turned grey over a white page, so even light ink read poorly.)
+    struct Opened: ViewModifier {
         @Environment(\.colorScheme) private var scheme
-        @Environment(\.windowScheme) private var window
+        @Environment(\.signals) private var signals
+        @Environment(\.windowTone) private var window
         func body(content: Content) -> some View {
-            content.environment(\.colorScheme, window ?? scheme)
+            content
+                .environment(\.colorScheme, window?.scheme ?? scheme)
+                .environment(\.signals, window?.signals ?? signals)
+                .presentationBackground(.background)
         }
     }
 
@@ -647,15 +656,21 @@ struct TitlebarTone: ViewModifier {
     }
 }
 
-private struct WindowSchemeKey: EnvironmentKey {
-    static let defaultValue: ColorScheme? = nil
+/// The window's own scheme and signal colours (the theme's), kept under a pill's tone.
+struct WindowTone: Equatable {
+    let scheme: ColorScheme
+    let signals: Signals
+}
+
+private struct WindowToneKey: EnvironmentKey {
+    static let defaultValue: WindowTone? = nil
 }
 
 extension EnvironmentValues {
-    /// The window's own scheme (the theme's), under a pill's tone (`TitlebarTone`).
-    var windowScheme: ColorScheme? {
-        get { self[WindowSchemeKey.self] }
-        set { self[WindowSchemeKey.self] = newValue }
+    /// See `TitlebarTone`.
+    var windowTone: WindowTone? {
+        get { self[WindowToneKey.self] }
+        set { self[WindowToneKey.self] = newValue }
     }
 }
 

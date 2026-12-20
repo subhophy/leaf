@@ -91,11 +91,11 @@ final class LeafPDFView: PDFView {
     // text was cut off along blank tiles. A little more every frame is drawn in time (as a pinch
     // is, and the PDF that zooms beside a sliding divider).
 
-    /// Zoom In and Zoom Out: a step of √2, leaving fit-to-width as a pinch does.
+    /// Zoom In and Zoom Out: a step of 2^¼ (PDFKit's own), leaving fit-to-width as a pinch does.
     /// Steps in quick succession add up, from where the last one was going.
     func zoom(in bigger: Bool) {
         leaveFitToWidth()
-        let goal = min(max((zooming?.to ?? scaleFactor) * (bigger ? CGFloat(2).squareRoot() : 1 / CGFloat(2).squareRoot()),
+        let goal = min(max((zooming?.to ?? scaleFactor) * (bigger ? Self.zoomStep : 1 / Self.zoomStep),
                            minScaleFactor), maxScaleFactor)
         guard window != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
             stopZooming()
@@ -112,6 +112,7 @@ final class LeafPDFView: PDFView {
     private var zooming: (from: CGFloat, to: CGFloat, start: CFTimeInterval)?
     private var zoomLink: CADisplayLink?
     private static let zoomDuration: CFTimeInterval = 0.25
+    private static let zoomStep = pow(2, 0.25) as CGFloat
 
     /// The scale for the moment this frame shows: eased (smoothstep), and even in ratio, since a
     /// zoom is felt as a ratio.

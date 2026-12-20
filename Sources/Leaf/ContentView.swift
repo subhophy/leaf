@@ -30,6 +30,7 @@ struct ContentView: View {
         }
         .frame(minWidth: 900, minHeight: 560)
         .environment(\.signals, settings.look.palette.signals)
+        .environment(\.paperSignals, settings.look.paperSignals)
         .background(WindowClearBackground(look: settings.look))
         // In PDF Only no file is named in the title bar (no icon or path menu), as on the PDF's window.
         .background(WindowHooks(store: store, document: settings.prefs.layout == .pdf ? nil : store.shownFile ?? store.selection ?? store.root))
