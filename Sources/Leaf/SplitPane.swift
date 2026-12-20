@@ -4,8 +4,8 @@ import SwiftUI
 /// NSSplitView whose divider is the boundary itself: a 3 pt gap between the panes, which share
 /// one background, so the window reads as one seamless surface: nothing marks the boundary at
 /// rest (beside the editor the PDF always fills its pane, so the page's own edge shows it), and
-/// a small grip in its middle, in the accent colour, shows while the pointer is over the divider
-/// or drags it. The divider can
+/// the gap itself lights up in the accent colour while the pointer is over the divider or drags
+/// it. The divider can
 /// be grabbed `reach` into the trailing pane too, like the system's thin dividers. Only into that
 /// one: scrollers sit at a pane's trailing edge, so the leading pane's edge at the divider is its
 /// scroller's. In the grab area the split view, not the pane, takes the click and keeps the
@@ -19,13 +19,11 @@ final class LeafSplitView: NSSplitView {
     private var hovering = false { didSet { if hovering != oldValue { highlightChanged() } } }
     private var dragging = false { didSet { if dragging != oldValue { highlightChanged() } } }
 
-    /// The grip's colour, shown only while the divider is in use, as macOS's thin dividers show
-    /// nothing at rest: at rest the panes meet in one clean edge.
-    private var gripColor: NSColor? {
-        dragging ? .controlAccentColor : hovering ? .controlAccentColor.withAlphaComponent(0.7) : nil
+    /// The edge's highlight, only while the divider is in use: at rest the panes meet in one
+    /// clean edge, as macOS's thin dividers show nothing.
+    private var highlight: NSColor? {
+        dragging ? .controlAccentColor : hovering ? .controlAccentColor.withAlphaComponent(0.6) : nil
     }
-    /// The grip's size.
-    static let grip = CGSize(width: 3, height: 28)
 
     private func highlightChanged() { setNeedsDisplay(dividerRect) }
     private var tracking: NSTrackingArea?
@@ -39,11 +37,11 @@ final class LeafSplitView: NSSplitView {
     override func drawDivider(in rect: NSRect) {
         // AppKit still asks for the divider of a hidden pane, as a zero-width rect at the edge;
         // with one pane there is none. At rest nothing is drawn: the pane colour fills the gap.
-        guard rect.width > 0, dividerRect != .zero, let color = gripColor else { return }
-        let g = Self.grip
-        let grip = onPixels(NSRect(x: rect.midX - g.width / 2, y: rect.midY - g.height / 2, width: g.width, height: g.height))
-        color.setFill()
-        NSBezierPath(roundedRect: grip, xRadius: grip.width / 2, yRadius: grip.width / 2).fill()
+        // In use, the gap itself lights up its whole height, fading out at the window's ends.
+        guard rect.width > 0, dividerRect != .zero, let color = highlight else { return }
+        let clear = color.withAlphaComponent(0), fade = min(0.08, 40 / max(rect.height, 1))
+        NSGradient(colorsAndLocations: (clear, 0), (color, fade), (color, 1 - fade), (clear, 1))?
+            .draw(in: onPixels(rect), angle: 90)
     }
 
     /// `r` moved onto the nearest whole device pixels, its size rounded on its own, so its edges
