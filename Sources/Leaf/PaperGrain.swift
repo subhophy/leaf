@@ -24,33 +24,29 @@ enum PaperGrain {
     /// Grains, in points: median radius and its log-normal spread.
     static let coverage = 0.18, grainRadius = 0.14, radiusSpread = 0.4
 
-    /// A pattern of paper in `ink` on `paper`, for `draw(_:in:of:)`.
+    /// A pattern of paper in `ink` on `paper`, for `draw(_:in:)`.
     static func pattern(ink: NSColor, paper: NSColor) -> NSColor {
         let step = max(abs(Contrast.oklch(ink).L - Contrast.oklch(paper).L), max(fibreStrength, grainStrength))
         return NSColor(patternImage: NSImage(size: NSSize(width: tile, height: tile), flipped: false) { rect in
             guard let cg = NSGraphicsContext.current?.cgContext else { return false }
             let scale = max(1, Int(abs(cg.userSpaceToDeviceSpaceTransform.a).rounded()))
-            if let fibres = fibreMask(scale: scale) {
+            for (mask, strength) in [(fibreMask(scale: scale), fibreStrength), (grainMask(scale: scale), grainStrength)] {
+                guard let mask else { continue }
                 cg.saveGState()
-                cg.clip(to: rect, mask: fibres)
-                ink.withAlphaComponent(fibreStrength / step).setFill()
+                cg.clip(to: rect, mask: mask)
+                ink.withAlphaComponent(strength / step).setFill()
                 rect.fill(using: .sourceOver)
                 cg.restoreGState()
             }
-            ink.withAlphaComponent(grainStrength / step).setFill()
-            grainPath.fill()
             return true
         })
     }
 
-    /// Fills `rect` with `pattern`, fixed to `view` so it moves with what the view shows.
-    static func draw(_ pattern: NSColor, in rect: NSRect, of view: NSView) {
-        guard let context = NSGraphicsContext.current else { return }
-        context.saveGraphicsState()
-        context.patternPhase = view.convert(NSPoint.zero, to: nil)
+    /// Fills `rect` with `pattern`. In a layer-backed view the pattern is fixed to the view's own
+    /// coordinates already, so it scrolls with the text.
+    static func draw(_ pattern: NSColor, in rect: NSRect) {
         pattern.setFill()
         rect.fill(using: .sourceOver)
-        context.restoreGraphicsState()
     }
 
     /// The fibres' shade at `scale` pixels a point: white where most fibres lie.
@@ -90,25 +86,31 @@ enum PaperGrain {
 
     private static func wrap(_ i: Int, _ n: Int) -> Int { (i % n + n) % n }
 
-    /// The grains, with copies across each edge so tiles meet without a seam. One path, filled
-    /// with the non-zero rule, so overlapping grains show once: the union of the disks.
-    private static let grainPath: NSBezierPath = {
+    /// The grains at `scale` pixels a point: white under a grain. Grains across an edge are drawn
+    /// on the far side too, so tiles meet without a seam; overlapping grains show once.
+    private static func grainMask(scale: Int) -> CGImage? {
+        let n = Int(tile) * scale
+        guard let cg = CGContext(data: nil, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n,
+                                 space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
+        else { return nil }
+        cg.setFillColor(gray: 0, alpha: 1)
+        cg.fill(CGRect(x: 0, y: 0, width: n, height: n))
+        cg.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
+        cg.setFillColor(gray: 1, alpha: 1)
         var rng = SplitMix64(seed: 3)
         let meanSquare = exp(2 * log(grainRadius) + 2 * radiusSpread * radiusSpread)   // E[r²]
         let count = Int(log(1 / (1 - coverage)) / (.pi * meanSquare) * tile * tile)
-        let path = NSBezierPath()
         for _ in 0..<count {
             let x = Double.random(in: 0..<tile, using: &rng), y = Double.random(in: 0..<tile, using: &rng)
             let r = grainRadius * exp(radiusSpread * rng.normal())
             for dx in [-tile, 0, tile] where x + dx + r > 0 && x + dx - r < tile {
                 for dy in [-tile, 0, tile] where y + dy + r > 0 && y + dy - r < tile {
-                    path.appendOval(in: NSRect(x: x + dx - r, y: y + dy - r, width: 2 * r, height: 2 * r))
+                    cg.fillEllipse(in: CGRect(x: x + dx - r, y: y + dy - r, width: 2 * r, height: 2 * r))
                 }
             }
         }
-        path.windingRule = .nonZero
-        return path
-    }()
+        return cg.makeImage()
+    }
 }
 
 /// A small seeded generator (Steele, Lea & Flood 2014), so the texture is the same in every run.

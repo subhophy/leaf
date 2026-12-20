@@ -511,7 +511,7 @@ final class LeafTextView: NSTextView {
     /// rules above sections.
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
-        if let grain { PaperGrain.draw(grain, in: rect, of: self) }
+        if let grain { PaperGrain.draw(grain, in: rect) }
         drawMatch(in: rect)
         drawMarkUnderlines(in: rect)
         for f in folds.ranges {
