@@ -448,7 +448,10 @@ final class TitlebarHaze: NSView {
         wantsLayer = true
         layerUsesCoreImageFilters = true
         layer?.masksToBounds = true
-        blur.backgroundFilters = [CIFilter(name: "CIGaussianBlur", parameters: [kCIInputRadiusKey: Self.blurRadius])].compactMap { $0 }
+        // Clamped first: a blur reaches past the edges into transparent black, which darkened a
+        // rim along the window's edges.
+        blur.backgroundFilters = [CIFilter(name: "CIAffineClamp"),
+                                  CIFilter(name: "CIGaussianBlur", parameters: [kCIInputRadiusKey: Self.blurRadius])].compactMap { $0 }
         blur.mask = CALayer()
         layer?.addSublayer(blur)
     }
