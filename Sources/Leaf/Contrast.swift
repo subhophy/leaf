@@ -25,13 +25,14 @@ enum Contrast {
     static let darkMaxLightness = 0.92
     /// `palette` tuned for a pane of opacity `alpha` (1 = opaque) over each of `desktops` (sRGB).
     /// Results are cached: a look is resolved on every redraw.
-    static func tuned(_ palette: EditorPalette, paneOpacity alpha: Double, desktops: [RGB], raised: Bool) -> EditorPalette {
+    /// `pane` is the colour laid at `alpha` (see `veil`).
+    static func tuned(_ palette: EditorPalette, pane: NSColor, paneOpacity alpha: Double, desktops: [RGB], raised: Bool) -> EditorPalette {
         let key = Key(name: palette.name, alpha: alpha, raised: raised, desktops: desktops.flatMap { [$0.r, $0.g, $0.b] })
         lock.lock(); defer { lock.unlock() }
         if let t = cache[key] { return t }
         if cache.count > 512 { cache.removeAll() }      // keep it bounded
         let dark = palette.isDark
-        let bg = srgb(veil(palette.background, hue: palette.selection, alpha: alpha, dark: dark))
+        let bg = srgb(pane)
         let panes: [RGB] = alpha >= 1 || desktops.isEmpty ? [bg] : desktops.map { d -> RGB in
             (alpha * bg.r + (1 - alpha) * d.r, alpha * bg.g + (1 - alpha) * d.g, alpha * bg.b + (1 - alpha) * d.b)
         }
@@ -47,7 +48,7 @@ enum Contrast {
             return true
         }
         struct Ink { var L, C, h: Double }
-        func ink(_ c: NSColor) -> Ink { let s = srgb(c); let (L, C, h) = oklch(s.r, s.g, s.b); return Ink(L: L, C: C, h: h) }
+        func ink(_ c: NSColor) -> Ink { let o = oklch(c); return Ink(L: o.L, C: o.C, h: o.h) }
         func rgb(_ i: Ink, _ L: Double) -> RGB { fromOKLCH(L, i.C, i.h) }
         let extreme = dark ? darkMaxLightness : 0
         /// The lightness `i` must move to (toward contrast) to pass; nil if it can't.
@@ -109,12 +110,12 @@ enum Contrast {
     ///
     /// No pane is grey: the paper's chroma is first raised to `minimumTint` (the palest papers,
     /// barely tinted on solid paper, read as grey once the desktop shows through), and a neutral
-    /// paper (Classic) takes the hue of `tint`, the theme's selection colour.
-    static func veil(_ paper: NSColor, hue tint: NSColor, alpha: Double, dark: Bool) -> NSColor {
+    /// paper (Classic) takes `spareHue` (radians), one no other scheme's paper uses.
+    static func veil(_ paper: NSColor, spareHue: Double, alpha: Double, dark: Bool) -> NSColor {
         guard alpha < 1 else { return paper }
-        let p = srgb(paper), t = srgb(tint), d = material(dark: dark)
-        let (L0, C, paperHue) = oklch(p.r, p.g, p.b)
-        let h = C > 0.005 ? paperHue : oklch(t.r, t.g, t.b).2   // a neutral paper takes `tint`'s hue
+        let d = material(dark: dark)
+        let (L0, C, paperHue) = oklch(paper)
+        let h = C > tinted ? paperHue : spareHue                // a neutral paper takes the spare hue
         let C0 = max(C, minimumTint)                            // no pane turns grey
         let lo = (1 - alpha) * d, hi = lo + alpha              // what the pane can show, per channel
         let toward: Double = oklch(d, d, d).0 > L0 ? 1 : -1     // the material's side of the paper
@@ -197,6 +198,23 @@ enum Contrast {
         let a = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s
         let bb = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
         return (L, (a * a + bb * bb).squareRoot(), atan2(bb, a))
+    }
+
+    /// A colour in OKLCH (hue in radians).
+    static func oklch(_ c: NSColor) -> (L: Double, C: Double, h: Double) {
+        let s = srgb(c); let (L, C, h) = oklch(s.r, s.g, s.b); return (L, C, h)
+    }
+    /// Below this OKLCH chroma a colour reads as grey and has no hue to speak of.
+    static let tinted = 0.005
+
+    /// The hue (radians) in `band` (degrees) farthest from every one of `hues` (radians): one that
+    /// can't be mistaken for any of them.
+    static func freeHue(apartFrom hues: [Double], in band: ClosedRange<Int>) -> Double {
+        func gap(_ d: Int) -> Double {
+            let h = Double(d) * .pi / 180
+            return hues.map { abs(remainder(h - $0, 2 * .pi)) }.min() ?? .pi
+        }
+        return Double(band.max { gap($0) < gap($1) } ?? band.lowerBound) * .pi / 180
     }
 
     /// Back to sRGB; chroma is reduced, keeping lightness and hue, if the colour is out of gamut.

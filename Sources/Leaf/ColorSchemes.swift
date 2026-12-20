@@ -27,6 +27,18 @@ enum EditorColors: String, CaseIterable, Identifiable {
     case classic, seaside, coral, picnic, fern, blossom, lavender
     var id: String { rawValue }
 
+    /// The hue (OKLCH, radians) a neutral paper takes where it must show a tint (see
+    /// `Contrast.veil`). Light papers are all pale, told apart by hue alone, so a light one takes
+    /// the middle of the widest gap between the tinted papers' hues. Dark grounds are told apart
+    /// by strength as well, and a free hue there falls in the muddy olive band, so a dark one
+    /// takes its own selection's hue.
+    static func spareHue(for palette: EditorPalette) -> Double {
+        palette.isDark ? Contrast.oklch(palette.selection).h : spareLight
+    }
+    private static let spareLight = Contrast.freeHue(
+        apartFrom: allCases.map { Contrast.oklch($0.palette(dark: false).background) }.filter { $0.C > Contrast.tinted }.map(\.h),
+        in: 0...359)
+
     var label: String {
         switch self {
         case .classic: return "Classic"
