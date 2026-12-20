@@ -45,8 +45,8 @@ final class LeafSplitView: NSSplitView {
     /// each side.
     static let glowWidth: CGFloat = 6
     /// The highlight: a layer above the panes, so it takes no room and nothing moves for it.
-    private lazy var glow: CAGradientLayer = {
-        let l = CAGradientLayer()
+    private lazy var glow: CALayer = {
+        let l = CALayer()
         l.zPosition = 1
         wantsLayer = true
         layer?.addSublayer(l)
@@ -64,18 +64,16 @@ final class LeafSplitView: NSSplitView {
         }
     }
 
-    /// The highlight on the trailing pane's edge, its whole height, fading out at both ends;
-    /// hidden at rest and while one pane is hidden.
+    /// The highlight on the trailing pane's edge, solid over its whole height; hidden at rest and
+    /// while one pane is hidden.
     private func placeGlow() {
         let gap = dividerRect
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         guard let color = highlight, gap != .zero else { return glow.isHidden = true }
-        let fade = min(0.08, 40 / max(gap.height, 1)), clear = color.withAlphaComponent(0)
         glow.isHidden = false
-        glow.colors = [clear, color, color, clear].map(\.cgColor)
-        glow.locations = [0, fade, 1 - fade, 1].map { NSNumber(value: Double($0)) }
+        glow.backgroundColor = color.cgColor
         glow.frame = backingAlignedRect(NSRect(x: gap.minX + dividerThickness - Self.glowWidth / 2, y: gap.minY,
                                                width: Self.glowWidth, height: gap.height), options: .alignAllEdgesNearest)
     }
