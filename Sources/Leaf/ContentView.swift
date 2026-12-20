@@ -265,6 +265,11 @@ enum PaneLayout: String, CaseIterable, Identifiable {
         case .windows: return "rectangle.on.rectangle"
         }
     }
+
+    /// The same, filled: the chosen view's on the switcher.
+    var filledSymbol: String {
+        self == .windows ? "rectangle.fill.on.rectangle.fill" : symbol + ".fill"
+    }
 }
 
 /// The views to choose from, with their shortcuts: the same items in the View menu and in the
@@ -330,8 +335,9 @@ struct LayoutSwitcher: View {
 
     private func segment(_ layout: PaneLayout) -> some View {
         Button { look.layout = layout } label: {
-            // All four are outlined sheets (`TitlebarHover.outlineScale`).
-            TitlebarSymbol(name: layout.symbol, scale: TitlebarHover.outlineScale)
+            // Outlined sheets (`TitlebarHover.outlineScale`); the chosen one filled, as iOS's tab bars do.
+            TitlebarSymbol(name: look.layout == layout ? layout.filledSymbol : layout.symbol,
+                           scale: look.layout == layout ? 1 : TitlebarHover.outlineScale)
                 .frame(width: TitlebarHover.size.width, height: TitlebarHover.size.height)
                 .modifier(OnThumb(shown: look.layout == layout))
         }
