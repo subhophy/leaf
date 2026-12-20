@@ -29,7 +29,7 @@ struct ContentView: View {
             if store.root == nil { EmptyStateView() } else { workspace }
         }
         .frame(minWidth: 900, minHeight: 560)
-        .signals(of: settings.look)
+        .windowColors(of: settings.look)
         .background(WindowClearBackground(look: settings.look))
         // In PDF Only no file is named in the title bar (no icon or path menu), as on the PDF's window.
         .background(WindowHooks(store: store, document: settings.prefs.layout == .pdf ? nil : store.shownFile ?? store.selection ?? store.root))
@@ -49,10 +49,11 @@ struct ContentView: View {
         // sidebar is only kept out meanwhile: leaving PDF Only shows it again if it was shown.
         let pdfOnly = layout == .pdf
         // The window's controls end its title bar, over the last pane that has one: the PDF,
-        // unless Focus Mode takes its title bar off (see `PDFPane`), else the editor. A window
-        // with no pane that has a title bar shows no title either.
+        // unless Focus Mode takes its title bar off (see `PDFPane`), else the editor. Focus Mode
+        // keeps only the sidebar button and the editor's own controls (Typeset): no title or
+        // sync status.
         let controlsOverPDF = layout.showsPDF && !focus
-        let titled = layout.showsEditor || !focus
+        let titled = !focus
         let sidebar: NavigationSplitViewVisibility = pdfOnly ? .detailOnly : columns
         return NavigationSplitView(columnVisibility: $shownColumns) {
             Sidebar(outline: store.outline, palette: look.palette)
@@ -114,7 +115,6 @@ struct ContentView: View {
             }
             .ignoresSafeArea(.container, edges: .top)
             .modifier(StatusNotice(store: store))
-            .modifier(WindowEdge(look: look))
             // The view switcher, centred over the panes it switches: it moves with the sidebar.
             .overlay(alignment: .top) {
                 if !focus {
@@ -132,20 +132,19 @@ struct ContentView: View {
         // over the panes (above), and the actions at the end (in the panes).
         .overlay(alignment: .top) { TitlebarDragBand(height: bar) }
         .overlay(alignment: .top) {
-            if titled {
-                // The title and the status are over the first pane, on one pill (`TitlebarBacking`).
-                TitlebarHost(.afterTitle) {
-                    SyncBadge(onOpenSettings: { showSyncSettings = true }).environmentObject(store)
-                }
-                .background(TitlebarBacking())
-                .frame(height: TitlebarHover.band(bar))
-                .ignoresSafeArea(.container, edges: .top)
+            // The title and the status are over the first pane, on one pill, and the sidebar
+            // button on its own (`TitlebarBacking`).
+            TitlebarHost(.afterTitle) {
+                if titled { SyncBadge(onOpenSettings: { showSyncSettings = true }).environmentObject(store) }
             }
+            .background(TitlebarBacking())
+            .frame(height: TitlebarHover.band(bar))
+            .ignoresSafeArea(.container, edges: .top)
         }
         .transparentToolbar()
         // The sidebar button: Leaf's own, on a pill like the other title bar controls (the system's
-        // has Liquid Glass, and is taken off in `Sidebar`), and none in PDF Only or Focus Mode.
-        .toolbar { TitlebarToolbar(columns: pdfOnly || focus ? nil : $columns) }
+        // has Liquid Glass, and is taken off in `Sidebar`), and none in PDF Only.
+        .toolbar { TitlebarToolbar(columns: pdfOnly ? nil : $columns) }
         .background(TitlebarClear())
         .background(TitlebarHeight(height: $bar))
         .navigationTitle(pdfOnly ? (store.pdfURL?.lastPathComponent ?? store.root?.lastPathComponent ?? "PDF")
@@ -226,7 +225,7 @@ private struct SidebarButton: View {
     var body: some View {
         TitlebarGroup(pill: false) {                  // on `TitlebarBacking`'s
             Button { withAnimation(PaneSlide.animation) { columns.wrappedValue = columns.wrappedValue == .detailOnly ? .all : .detailOnly } } label: {
-                TitlebarSymbol(name: "sidebar.left", scale: TitlebarHover.outlineScale)
+                TitlebarSymbol(name: "sidebar.left")
             }
             .titlebarHelp(columns.wrappedValue == .detailOnly ? "Show Sidebar" : "Hide Sidebar")
         }
@@ -363,7 +362,7 @@ struct LayoutSwitcher: View {
         Button { look.layout = layout } label: {
             // All four are outlined sheets (`TitlebarHover.outlineScale`); white just where the
             // thumb lies under it, wherever the thumb is.
-            let icon = TitlebarSymbol(name: layout.symbol, scale: TitlebarHover.outlineScale)
+            let icon = TitlebarSymbol(name: layout.symbol)
                 .frame(width: Self.cell, height: TitlebarHover.size.height)
             icon.overlay {
                 icon.foregroundStyle(.white)
@@ -626,7 +625,9 @@ private struct PageField: View {
     @FocusState private var editing: Bool
 
     var body: some View {
-        HStack(spacing: 5) {
+        // One unit, "22 of 44": the label as far from the box as the number sits inside it. An
+        // icon's room after the zoom icon, a text's inset at the pill's end.
+        HStack(spacing: Self.pad) {
             TextField("Page", text: $text)
                 .labelsHidden()
                 .textFieldStyle(.plain)
@@ -634,7 +635,7 @@ private struct PageField: View {
                 .focused($editing)
                 .frame(width: CGFloat(max(2, String(pdf.pageCount).count)) * 9 + 4)
                 .padding(.vertical, 3)
-                .padding(.horizontal, 6)
+                .padding(.horizontal, Self.pad)
                 .background(.primary.opacity(editing ? 0.12 : 0.06), in: RoundedRectangle(cornerRadius: 6))
                 .onSubmit {
                     if let n = Int(text.trimmingCharacters(in: .whitespaces)) {
@@ -647,11 +648,19 @@ private struct PageField: View {
             Text("of \(pdf.pageCount)")
         }
         .font(.body.monospacedDigit())
-        .padding(.horizontal, 8)
+        .padding(.leading, TitlebarHover.room)
+        .padding(.trailing, TitlebarHover.textInset)
         .onAppear { text = "\(pdf.page)" }
         .onChange(of: pdf.page) { _, p in if !editing { text = "\(p)" } }
-        .onChange(of: editing) { _, on in if !on { text = "\(pdf.page)" } }
+        .onChange(of: editing) { _, on in
+            // Clicked into, the number is selected, so typing replaces it (as in Preview).
+            if on { DispatchQueue.main.async { NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: nil) } }
+            else { text = "\(pdf.page)" }
+        }
     }
+
+    /// The number's room inside its box, and the label's from the box.
+    private static let pad: CGFloat = 7
 }
 
 // MARK: - Log
