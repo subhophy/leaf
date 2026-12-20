@@ -344,13 +344,13 @@ struct LayoutSwitcher: View {
     /// The thumb's inset in the slider's pill.
     private static let thumbInset: CGFloat = 3
 
-    /// The thumb: a soft shade of the pill's ink, as iOS's tab bars draw it; the chosen view's
-    /// icon in the theme's accent says which it is (`OnThumb`). It takes its pill's tone, as the
-    /// icons do.
+    /// The thumb: a shade into the pill's glass, as iOS's tab bars draw it (darker than the
+    /// glass in dark, a soft grey in light); the chosen view's icon in the theme's accent says
+    /// which it is (`OnThumb`). It takes its pill's tone, as the icons do.
     private struct Thumb: View {
         @Environment(\.colorScheme) private var scheme
         var body: some View {
-            Capsule().fill(scheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.08))
+            Capsule().fill(Color.black.opacity(scheme == .dark ? 0.45 : 0.08))
         }
     }
 
