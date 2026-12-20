@@ -119,7 +119,9 @@ final class LeafPDFView: PDFView {
             widest = (ObjectIdentifier(doc), width)
         }
         guard let width = widest?.width, width > 0 else { return }
-        let fit = min(max(bounds.width / width, minScaleFactor), maxScaleFactor)
+        // To a whole point: PDFKit lays pages out on whole points, so a page fitted to a pane
+        // a fraction of a point wide stopped short of its edge, a hairline of the pane showing.
+        let fit = min(max(bounds.width.rounded(.up) / width, minScaleFactor), maxScaleFactor)
         if abs(scaleFactor - fit) > 1e-4 { scaleFactor = fit }
     }
 
@@ -218,7 +220,18 @@ final class LeafPDFView: PDFView {
         scrollView?.titlebarHaze?.limit(to: pages)
         if let w = window { NotificationCenter.default.post(name: .titlebarPaperMoved, object: w) }
         onPagesMoved?()
+        // Once more after PDFKit's own deferred layout: a jump to a page moves the pages again
+        // without a scroll, and the pills kept the tone of where they were.
+        guard !settling else { return }
+        settling = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.settling = false
+            self.scrollView?.titlebarHaze?.limit(to: self.pagesInWindow)
+            if let w = self.window { NotificationCenter.default.post(name: .titlebarPaperMoved, object: w) }
+        }
     }
+    private var settling = false
 
     /// The page at the top of what can be read: just below the title bar, not under it.
     var pageInView: PDFPage? {
