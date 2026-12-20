@@ -368,14 +368,28 @@ final class LeafPDFView: PDFView {
 
     /// The last page rests on the pane's bottom edge as the first rests on its top: PDFKit's gap
     /// between pages lies all below each page (`PDFPreview.makeNSView`), and after the last one
-    /// it is scrolled past, by a negative bottom inset as tall as that gap on screen (it scales
-    /// with the zoom).
+    /// the scrollable document ends at the page instead. (The scroll view won't scroll past the
+    /// document's end, even with a negative inset.) Measured from the last page itself, so it
+    /// holds however PDFKit lays the pages out, and does nothing once trimmed.
     private func restOnBottom() {
-        guard let sv = scrollView else { return }
-        let gap = displaysPageBreaks ? -pageBreakMargins.bottom * scaleFactor : 0
-        guard abs(sv.contentInsets.bottom - gap) > 0.25 else { return }
-        sv.automaticallyAdjustsContentInsets = false
-        sv.contentInsets.bottom = gap
+        guard let pages = documentView, let doc = document, doc.pageCount > 0,
+              let last = doc.page(at: doc.pageCount - 1) else { return }
+        let end = pages.convert(convert(last.bounds(for: displayBox), from: last), from: self)
+        let b = pages.bounds
+        let excess = pages.isFlipped ? b.maxY - end.maxY : end.minY - b.minY
+        guard excess > 0.01, excess < b.height else { return }
+        if pages.isFlipped {
+            pages.setFrameSize(NSSize(width: pages.frame.width, height: pages.frame.height - excess))
+        } else {
+            pages.setFrameOrigin(NSPoint(x: pages.frame.minX, y: pages.frame.minY + excess))
+            pages.setFrameSize(NSSize(width: pages.frame.width, height: pages.frame.height - excess))
+            pages.setBoundsOrigin(NSPoint(x: b.minX, y: b.minY + excess))
+        }
+    }
+
+    override func layoutDocumentView() {
+        super.layoutDocumentView()
+        restOnBottom()
     }
 
     /// Pages move under the bar with every scroll and zoom (the clip view's bounds).
