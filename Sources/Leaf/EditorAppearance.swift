@@ -172,8 +172,9 @@ struct Look: Equatable {
         // Each colour placed for legibility on this background (see `Contrast`); with Increase
         // Contrast the faint colours are first pulled toward the text as well.
         paneOpacity = transparency.map { 1 - 0.75 * $0 } ?? 1
-        paneColor = Contrast.veil(base.background, hue: base.selection, alpha: paneOpacity, dark: base.isDark)
-        palette = Contrast.tuned(base.emphasized(increaseContrast ? 0.6 : 0), paneOpacity: paneOpacity,
+        paneColor = Contrast.veil(base.background, spareHue: EditorColors.spareHue(dark: base.isDark),
+                                  alpha: paneOpacity, dark: base.isDark)
+        palette = Contrast.tuned(base.emphasized(increaseContrast ? 0.6 : 0), pane: paneColor, paneOpacity: paneOpacity,
                                  desktops: shown.desktops(dark: base.isDark), raised: increaseContrast)
         colorScheme = theme == .system ? nil : (base.isDark ? .dark : .light)
     }

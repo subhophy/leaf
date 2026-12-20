@@ -27,6 +27,22 @@ enum EditorColors: String, CaseIterable, Identifiable {
     case classic, seaside, coral, picnic, fern, blossom, lavender
     var id: String { rawValue }
 
+    /// The hue (OKLCH, radians) a neutral paper takes where it must show a tint (see
+    /// `Contrast.veil`): the middle of the widest gap between the tinted papers' hues, so it is
+    /// told apart from every scheme. Dark grounds keep out of 40–110°, where they turn muddy.
+    static func spareHue(dark: Bool) -> Double { dark ? spareDark : spareLight }
+    private static let spareLight = spare(dark: false), spareDark = spare(dark: true)
+    private static func spare(dark: Bool) -> Double {
+        let hues = allCases.compactMap { c -> Double? in
+            let s = Contrast.srgb(c.palette(dark: dark).background)
+            let (_, C, h) = Contrast.oklch(s.r, s.g, s.b)
+            return C > 0.005 ? (h * 180 / .pi + 360).truncatingRemainder(dividingBy: 360) : nil
+        }
+        func gap(_ h: Double) -> Double { hues.map { min(abs($0 - h), 360 - abs($0 - h)) }.min() ?? 180 }
+        let allowed = (0..<360).map(Double.init).filter { !dark || !(40...110).contains($0) }
+        return (allowed.max { gap($0) < gap($1) } ?? 250) * .pi / 180
+    }
+
     var label: String {
         switch self {
         case .classic: return "Classic"
