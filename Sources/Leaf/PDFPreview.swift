@@ -100,11 +100,27 @@ final class LeafPDFView: PDFView {
     }
 
     /// Keep the current scale, but no longer refit it to the width.
-    private func leaveFitToWidth() {
-        guard autoScales else { return }
-        let s = scaleFactor
-        autoScales = false
-        scaleFactor = s
+    private func leaveFitToWidth() { fitsWidth = false }
+
+    /// The widest page spans the view exactly, refitted as the view resizes, until a zoom.
+    /// (PDFKit's own fit, `autoScales`, left a strip of background beside the page.)
+    private(set) var fitsWidth = true
+
+    /// The widest page's width at scale 1, per document.
+    private var widest: (of: ObjectIdentifier, width: CGFloat)?
+
+    func fitWidth() {
+        guard fitsWidth, let doc = document, bounds.width > 0 else { return }
+        if widest?.of != ObjectIdentifier(doc) {
+            let width = (0..<doc.pageCount).compactMap { doc.page(at: $0) }.map { page in
+                let box = page.bounds(for: displayBox)
+                return page.rotation % 180 == 0 ? box.width : box.height
+            }.max() ?? 0
+            widest = (ObjectIdentifier(doc), width)
+        }
+        guard let width = widest?.width, width > 0 else { return }
+        let fit = min(max(bounds.width / width, minScaleFactor), maxScaleFactor)
+        if abs(scaleFactor - fit) > 1e-4 { scaleFactor = fit }
     }
 
     // Zoom In and Zoom Out ease the scale over a few frames. A zoom made at
@@ -152,7 +168,7 @@ final class LeafPDFView: PDFView {
     }
 
     /// Back to the page fitted to the width, as a new PDF opens.
-    func fitToWidth() { stopZooming(); keepingPlace { autoScales = true } }
+    func fitToWidth() { stopZooming(); keepingPlace { fitsWidth = true; fitWidth() } }
 
     deinit { if let gestureWatcher { NSEvent.removeMonitor(gestureWatcher) } }
 
@@ -166,6 +182,7 @@ final class LeafPDFView: PDFView {
 
     override func layout() {
         super.layout()
+        fitWidth()
         fitUnderTitlebar()
         held?()
     }
@@ -269,7 +286,7 @@ final class LeafPDFView: PDFView {
 
     override func setFrameSize(_ newSize: NSSize) {
         guard newSize != frame.size else { return super.setFrameSize(newSize) }
-        keepingPlace { super.setFrameSize(newSize) }
+        keepingPlace { super.setFrameSize(newSize); fitWidth() }
     }
 
     /// Scroll so that point `p` on `page` sits `fromTop` points below this view's top edge, as far
@@ -318,13 +335,12 @@ struct PDFPreview: NSViewRepresentable {
 
     func makeNSView(context: Context) -> LeafPDFView {
         let v = LeafPDFView()
-        v.autoScales = true
         v.displayMode = .singlePageContinuous
         v.displaysPageBreaks = true
         // Fit to width, a page meets the pane's edges, with no strip of background beside it
         // (a dark line in dark themes), and the first page meets the window's top; pages keep
-        // PDFKit's own gap between them, all of it below each page. No shadows: fit to width
-        // leaves them room, a strip short of the edge, and they darken the page's rim.
+        // PDFKit's own gap between them, all of it below each page. No shadows, which
+        // darken the page's rim.
         v.pageShadowsEnabled = false
         var margins = v.pageBreakMargins
         margins.bottom += margins.top
@@ -378,12 +394,11 @@ struct PDFPreview: NSViewRepresentable {
         let oldPage = v.document == nil ? nil : v.page(for: corner, nearest: true)
         let pageIndex = oldPage.flatMap { v.document?.index(for: $0) }
         let pointOnPage = oldPage.map { v.convert(corner, to: $0) }
-        let wasAutoScaling = v.autoScales
         let scale = v.scaleFactor
 
         func load() {
             v.document = doc
-            if !wasAutoScaling { v.scaleFactor = scale }
+            if v.fitsWidth { v.fitWidth() } else { v.scaleFactor = scale }
             v.layoutDocumentView()
         }
         guard !(v.scrollView?.isAtTop ?? true), let pageIndex, let page = doc.page(at: min(pageIndex, max(doc.pageCount - 1, 0))) else {
