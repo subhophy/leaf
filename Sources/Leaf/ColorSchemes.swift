@@ -1,13 +1,13 @@
 import AppKit
 
-/// The editor's colour schemes, each in a light and a dark variant: Classic, grainy peach or
+/// The editor's colour schemes, each in a light and a dark variant: Classic, grainy white or
 /// charcoal paper with the familiar code-editor colours, and six tinted ones, each in its own
 /// part of the colour wheel (pink, apricot, butter, green, sky-blue and lilac papers), and
 /// with its own command colour, the one seen most.
 ///
 /// Every scheme follows one rule in OKLCH (Ottosson 2020). Light variants are pastel: papers
-/// are pale tints at L 0.97 (Classic's a deeper peach with film grain, set apart from the others
-/// and from a PDF's white pages) with a soft tinted ink; the three code colours share one lightness
+/// are pale tints at L 0.97 (Classic's white with film grain, set apart from a PDF's plain white
+/// pages) with a soft tinted ink; the three code colours share one lightness
 /// and chroma (0.105 at L ≈ 0.55), at least 55° apart.
 ///
 /// A dark variant is its light twin at night, on a deep jewel-toned ground like Ubuntu's
@@ -65,14 +65,14 @@ enum EditorColors: String, CaseIterable, Identifiable {
 
     private static func hex(_ v: UInt32) -> NSColor { EditorPalette.hex(v) }
 
-    // Classic: peach or charcoal paper. Light takes Tomorrow's colours (Chris Kempson,
+    // Classic: white or charcoal paper. Light takes Tomorrow's colours (Chris Kempson,
     // 2011), darkened to the floors: blue commands, aqua environments, orange maths, grey
     // comments, on paper with a faint film grain. Dark: blue, teal, apricot, green.
     private static let classicLight = EditorPalette(
         name: "classic-light", isDark: false,
-        background: hex(0xFFE8D4), text: hex(0x4D4D4C), command: hex(0x3B6AA6),
-        environment: hex(0x06747A), math: hex(0xA15400), brace: hex(0x686868),
-        comment: hex(0x686966), heading: hex(0x3A3A39),
+        background: hex(0xFFFFFF), text: hex(0x4D4D4C), command: hex(0x4271AE),
+        environment: hex(0x1E8086), math: hex(0xB25D00), brace: hex(0x6E6E6E),
+        comment: hex(0x727470), heading: hex(0x3A3A39),
         selection: hex(0xE0EFFF), cursor: hex(0x346AAC), grain: true)
     private static let classicDark = EditorPalette(
         name: "classic-dark", isDark: true,
