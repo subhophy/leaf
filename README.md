@@ -10,16 +10,16 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/seaside-light-opaque.png" width="32%" alt="Leaf with LaTeX source on the left and the typeset PDF on the right: Seaside colors, light theme, opaque background, IBM Plex Mono">
-  <img src="docs/screenshots/coral-dark-opaque.png" width="32%" alt="Leaf with LaTeX source on the left and the typeset PDF on the right: Coral colors, dark theme, opaque background, JetBrains Mono">
-  <img src="docs/screenshots/fern-light-frosted.png" width="32%" alt="Leaf with LaTeX source on the left and the typeset PDF on the right: Fern colors, light theme, frosted background, Fira Code">
+  <img src="docs/screenshots/seaside-light.png" width="32%" alt="Leaf with the sidebar, LaTeX source and the typeset PDF side by side: Seaside colors, light theme, IBM Plex Mono">
+  <img src="docs/screenshots/coral-dark.png" width="32%" alt="Leaf with the sidebar, LaTeX source and the typeset PDF side by side: Coral colors, dark theme, JetBrains Mono">
+  <img src="docs/screenshots/fern-light.png" width="32%" alt="Leaf with the sidebar, LaTeX source and the typeset PDF side by side: Fern colors, light theme, Fira Code">
 </p>
 <p align="center">
-  <img src="docs/screenshots/blossom-dark-frosted.png" width="32%" alt="Leaf with LaTeX source on the left and the typeset PDF on the right: Blossom colors, dark theme, frosted background, Source Code Pro">
-  <img src="docs/screenshots/picnic-light-light.png" width="32%" alt="Leaf with LaTeX source on the left and the typeset PDF on the right: Picnic colors, light theme, light see-through background, SF Mono">
-  <img src="docs/screenshots/sage-dark-frosted.png" width="32%" alt="Leaf with LaTeX source on the left and the typeset PDF on the right: Sage colors, dark theme, frosted background, Menlo">
+  <img src="docs/screenshots/blossom-dark.png" width="32%" alt="Leaf with the sidebar, LaTeX source and the typeset PDF side by side: Blossom colors, dark theme, Source Code Pro">
+  <img src="docs/screenshots/picnic-light.png" width="32%" alt="Leaf with the sidebar, LaTeX source and the typeset PDF side by side: Picnic colors, light theme, SF Mono">
+  <img src="docs/screenshots/lavender-dark.png" width="32%" alt="Leaf with the sidebar, LaTeX source and the typeset PDF side by side: Lavender colors, dark theme, Menlo">
 </p>
-<p align="center"><sub>Color schemes in light and dark, on opaque, frosted and see-through windows, with a choice of fonts.</sub></p>
+<p align="center"><sub>Pastel color schemes in light and dark, with a choice of fonts.</sub></p>
 
 > [!NOTE]
 > Leaf is an independent hobby project, **not affiliated with, endorsed by, or supported by Overleaf**
@@ -47,7 +47,8 @@
   TeX's other build files stay in `.leaf/build`; any that other tools leave beside your sources are hidden in Finder too. File ▸ Export
   PDF… saves it anywhere; File ▸ Export Project… saves the source files as a `.zip`, like Overleaf's Download Source.
 - **Native and minimal.** AppKit editing with LaTeX and BibTeX highlighting, the standard find bar, and a PDF preview
-  that keeps your page and zoom across rebuilds, all from one quiet title bar. View ▸ Focus Mode (⇧⌘F) leaves just the file name, its sync status and ▶.
+  that keeps your page and zoom across rebuilds, all from one quiet title bar that floats over your text and pages, its controls on small glass pills. A slider
+  switches between editor, PDF, both side by side, or separate windows. View ▸ Focus Mode (⇧⌘F) leaves just the sidebar button and ▶.
 - **Your look.** Light or dark; opaque, frosted or see‑through windows; seven color schemes and a choice of
   fonts and margins. Optional reading aids: quiet line numbers, space between paragraphs, a line above each
   section, guides beside nested environments (click one to fold it) and a soft mark on the bracket
@@ -56,6 +57,13 @@
 - **Completes as you write.** The commands, environments, labels, citations and files your project knows
   pop up as you type them. Leaf also learns your project's habits: when a line starts the way you often
   write it, the rest appears faintly after the cursor, and Tab takes it. It learns on your Mac, from your own files only.
+- **To-dos that coauthors see too.** Notes from `todonotes`, `fixme`, `changes` and `easy-todo`, and
+  `% TODO:` comments, show as marks beside the text, in a list in the title bar and in the sidebar. Showing or
+  hiding them in the PDF only ever sets the packages' own options, so the file typesets the same on Overleaf.
+  Edit ▸ Insert To-Do (⌃⌘T) adds one.
+- **Promote to Macro.** Select some LaTeX and choose Edit ▸ Promote to Macro… (⌃⌘M): Leaf finds the places
+  like it in your project, turns what differs among them into the macro's arguments, and replaces the ones
+  you pick in one undoable step.
 - **Outline beside the files.** The sidebar lists the project's files and, below them, the document's
   sections, theorems, labelled equations and figures, across `\input` files, kept current as you type.
   The part you are in stays highlighted; click any entry to go there.
@@ -164,6 +172,7 @@ downloaded, deleted or held as a conflict, so the local copy always wins.
 | ⌥⌘P | Present the PDF full screen: ← → turn pages, Esc ends |
 | ⌘‑click | Jump between source and PDF |
 | ⌘F · ⌘/ | Find & replace · comment lines |
+| ⌃⌘T · ⌃⌘M | Insert a to-do · promote the selection to a macro |
 | ⌥⌘← ⌥⌘→ · ⇧⌥⌘→ | Fold · unfold the environment or section at the caret · unfold all |
 | ⇧⌘S | Sync now |
 | ⌘+ ⌘− ⌘0 · ⌥⌘T | Text size · light/dark |
@@ -199,10 +208,11 @@ let more of the desktop through, so they look best over a calm wallpaper in the 
 |---|---|
 | App, windows, menus | `LeafApp.swift`, `Projects.swift`, `WindowHooks.swift`, `ContentView.swift`, `TitlebarHost.swift`, `WindowChrome.swift`, `SplitPane.swift`, `Observers.swift`, `Bench.swift` |
 | Look and colors | `EditorAppearance.swift`, `SettingsView.swift`, `ColorSchemes.swift`, `Contrast.swift` |
-| Editor | `EditorView.swift`, `Folds.swift`, `Delimiters.swift`, `SyntaxHighlighter.swift`, `Completion.swift`, `CompletionPopup.swift`, `Predictor.swift` and `InlineSuggestion.swift` (ghost text that finishes the line) |
-| Document structure | `TeXText.swift` (TeX characters, comments, lines), `TeXOutline.swift` (outline and labels), `Sidebar.swift`, `ProjectNames.swift` (names for completion and fixes) |
-| Typesetting, PDF | `Compiler.swift`, `TeXLog.swift`, `IssueMarks.swift`, `IssueViews.swift`, `IssueFix.swift`, `PDFPreview.swift`, `PDFWindow.swift`, `PDFPresentation.swift`, `Shell.swift` |
+| Editor | `EditorView.swift`, `Folds.swift`, `Delimiters.swift`, `TeXTextStorage.swift` (LaTeX-aware wrapping), `SyntaxHighlighter.swift`, `Completion.swift`, `CompletionPopup.swift`, `Predictor.swift` and `InlineSuggestion.swift` (ghost text that finishes the line) |
+| Document structure | `TeXText.swift` (TeX characters, comments, lines), `TeXAtoms.swift` (LaTeX as TeX reads it), `TeXStructure.swift` (delimiters, environments, headings), `TeXOutline.swift` (outline and labels), `Sidebar.swift`, `ProjectNames.swift` (names for completion and fixes) |
+| Typesetting, PDF | `Compiler.swift`, `TypesetCache.swift`, `TeXLog.swift`, `IssueMarks.swift`, `IssueViews.swift`, `IssueFix.swift`, `PDFPreview.swift`, `PDFWindow.swift`, `PDFPresentation.swift`, `Shell.swift` |
 | Source ⇄ PDF | `SyncTeX.swift`, `LayoutAlign.swift`, `LayoutPage.swift`, `PDFStreamOrder.swift` (benchmark: `scripts/syncbench`) |
+| To-dos, macros | `Todos.swift`, `TodoViews.swift`, `Promote.swift`, `PromoteCard.swift` |
 | Project state | `ProjectStore.swift`, `FileNode.swift` (file tree, folder watching, `.leaf/` files) |
 | Sync | `SyncEngine.swift`, `Conflicts.swift`, `SyncBackend.swift`, `OverleafWebBackend.swift`, `SyncViews.swift` |
 | Overleaf sign‑in | `OverleafLogin.swift`, `BrowserLogin.swift`, `OverleafProjectsView.swift`, `Keychain.swift` |
