@@ -57,6 +57,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             }
             .environmentObject(host.pointer)
             .environment(\.signals, context.environment.signals)    // a host of its own: pass the window's on
+            .environment(\.paperSignals, context.environment.paperSignals)
             .coordinateSpace(.named(TitlebarCells.space))
             .onPreferenceChange(TitlebarCells.self) { [weak host] cells in MainActor.assumeIsolated { host?.cells = cells } })
         v.place()
@@ -587,11 +588,28 @@ struct TitlebarGlass: ViewModifier {
 struct TitlebarTone: ViewModifier {
     @State private var overPages = false
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.signals) private var signals
+    @Environment(\.paperSignals) private var paperSignals
+    @Environment(\.windowTone) private var window
 
     func body(content: Content) -> some View {
         content
             .environment(\.colorScheme, overPages ? .light : scheme)
+            .environment(\.signals, overPages ? paperSignals : signals)       // amber that reads on light glass
+            .environment(\.windowTone, window ?? WindowTone(scheme: scheme, signals: signals))
             .background(Probe(overPages: $overPages))
+    }
+
+    /// The window's own tone again, not the pill's: for what a pill opens (`titlebarPopover`).
+    struct Undone: ViewModifier {
+        @Environment(\.colorScheme) private var scheme
+        @Environment(\.signals) private var signals
+        @Environment(\.windowTone) private var window
+        func body(content: Content) -> some View {
+            content
+                .environment(\.colorScheme, window?.scheme ?? scheme)
+                .environment(\.signals, window?.signals ?? signals)
+        }
     }
 
     /// Asks `TitlebarPaper` about its own frame whenever pages or pills move.
@@ -632,6 +650,39 @@ struct TitlebarTone: ViewModifier {
                 report(now)
             }
         }
+    }
+}
+
+extension View {
+    /// A popover from a title bar pill, in the window's own tone, panel and content alike, on a
+    /// solid panel. It hangs from a stand-in behind the pill that keeps the window's tone: a
+    /// popover takes its panel's appearance where it is attached, so one attached to a pill gone
+    /// light over a page drew a white panel in a dark window. Solid, because a see-through panel
+    /// turned grey over a white page, where no ink reads well.
+    func titlebarPopover<P: View>(isPresented: Binding<Bool>, @ViewBuilder content: @escaping () -> P) -> some View {
+        background {
+            Color.clear
+                .popover(isPresented: isPresented, arrowEdge: .bottom) { content().presentationBackground(.background) }
+                .modifier(TitlebarTone.Undone())
+        }
+    }
+}
+
+/// The window's own scheme and signal colours (the theme's), kept under a pill's tone.
+struct WindowTone: Equatable {
+    let scheme: ColorScheme
+    let signals: Signals
+}
+
+private struct WindowToneKey: EnvironmentKey {
+    static let defaultValue: WindowTone? = nil
+}
+
+extension EnvironmentValues {
+    /// See `TitlebarTone`.
+    var windowTone: WindowTone? {
+        get { self[WindowToneKey.self] }
+        set { self[WindowToneKey.self] = newValue }
     }
 }
 

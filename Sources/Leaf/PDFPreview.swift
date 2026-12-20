@@ -25,13 +25,13 @@ final class LeafPDFView: PDFView {
         onCommandClick(doc.index(for: page), Double(p.x - box.minX), Double(box.maxY - p.y))
     }
 
-    // Zooming is PDFKit's own: pinch, smart zoom (two-finger double tap) and the scroll view's
-    // elastic edges and centring all come from PDFView and its NSScrollView. The one thing we
-    // add: in fit-to-width mode (`autoScales`) PDFKit refits the page on its next layout, which
-    // snaps a pinch back. As in Preview, a zoom gesture over the PDF leaves fit mode. We watch
-    // the window's events without consuming them, so the switch happens before PDFKit sees the
-    // gesture, whatever view has focus and whenever PDFKit applies the new scale. (Reacting to
-    // the scale-change notification instead depended on that timing, and sometimes missed.)
+    // Zooming changes the scale a little every frame, whatever starts it: a pinch (`pinch`) or
+    // Zoom In and Zoom Out (`zoom(in:)`). PDFKit's own pinch stretched what it had drawn and
+    // left what came into view blank until the fingers lifted, and a zoom made at once left it
+    // blank for a frame; a little more every frame is drawn in time. Smart zoom (two-finger
+    // double tap) stays PDFKit's. Any zoom gesture over the PDF leaves fit-to-width, as in
+    // Preview (PDFKit would refit the page on its next layout). We watch the window's events,
+    // so this happens before PDFKit sees them, whatever view has focus.
     private var gestureWatcher: Any?
     /// The title bar can change height without this view resizing (a toolbar taken off or put back).
     private var layoutRect: NSKeyValueObservation?
@@ -41,6 +41,7 @@ final class LeafPDFView: PDFView {
     /// already counted out (`leaving`).
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         if let old = window, old !== newWindow {
+            stopZooming()
             leaving = true
             NotificationCenter.default.post(name: .titlebarPaperMoved, object: old)
         }
@@ -68,12 +69,34 @@ final class LeafPDFView: PDFView {
         }
         guard window != nil else { return }
         gestureWatcher = NSEvent.addLocalMonitorForEvents(matching: [.magnify, .smartMagnify]) { [weak self] e in
-            if let self, e.window === self.window, !self.isHiddenOrHasHiddenAncestor,
-               self.visibleRect.contains(self.convert(e.locationInWindow, from: nil)) {
+            guard let self, e.window === self.window, !self.isHiddenOrHasHiddenAncestor else { return e }
+            let over = self.visibleRect.contains(self.convert(e.locationInWindow, from: nil))
+            if e.type == .magnify, self.pinching || (over && e.phase == .began) {
+                self.pinch(e)
+                return nil
+            }
+            if over {
+                self.stopZooming()
                 self.leaveFitToWidth()
             }
-            return e                                   // PDFKit still handles the gesture itself
+            return e                                   // smart zoom stays PDFKit's
         }
+    }
+
+    /// A pinch begun over the pages, until the fingers lift: all of it is ours.
+    private var pinching = false
+
+    /// Zoom by a pinch's step, about the point under the fingers.
+    private func pinch(_ e: NSEvent) {
+        pinching = !e.phase.isDisjoint(with: [.began, .changed])
+        stopZooming()
+        leaveFitToWidth()
+        let at = convert(e.locationInWindow, from: nil)
+        guard e.magnification != 0, let page = page(for: at, nearest: true) else { return }
+        let p = convert(at, to: page)
+        scaleFactor = min(max(scaleFactor * (1 + e.magnification), minScaleFactor), maxScaleFactor)
+        layoutDocumentView()
+        place(p, on: page, at: at)
     }
 
     /// Keep the current scale, but no longer refit it to the width.
@@ -84,14 +107,52 @@ final class LeafPDFView: PDFView {
         scaleFactor = s
     }
 
-    /// Zoom In and Zoom Out: PDFKit's own steps, leaving fit-to-width as a pinch does.
+    // Zoom In and Zoom Out ease the scale over a few frames. A zoom made at
+    // once tore: PDFKit draws the part of a page a zoom out uncovers a frame late, so for a frame
+    // text was cut off along blank tiles. A little more every frame is drawn in time (as a pinch
+    // is, and the PDF that zooms beside a sliding divider).
+
+    /// Zoom In and Zoom Out: a step of 2^¼ (PDFKit's own), leaving fit-to-width as a pinch does.
+    /// Steps in quick succession add up, from where the last one was going.
     func zoom(in bigger: Bool) {
         leaveFitToWidth()
-        if bigger { zoomIn(nil) } else { zoomOut(nil) }
+        let goal = min(max((zooming?.to ?? scaleFactor) * (bigger ? Self.zoomStep : 1 / Self.zoomStep),
+                           minScaleFactor), maxScaleFactor)
+        guard window != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            stopZooming()
+            scaleFactor = goal
+            return
+        }
+        zooming = (from: scaleFactor, to: goal, start: CACurrentMediaTime())
+        guard zoomLink == nil else { return }
+        let link = displayLink(target: self, selector: #selector(zoomStep(_:)))
+        link.add(to: .main, forMode: .common)
+        zoomLink = link
+    }
+
+    private var zooming: (from: CGFloat, to: CGFloat, start: CFTimeInterval)?
+    private var zoomLink: CADisplayLink?
+    private static let zoomDuration: CFTimeInterval = 0.25
+    private static let zoomStep = pow(2, 0.25) as CGFloat
+
+    /// The scale for the moment this frame shows: eased (smoothstep), and even in ratio, since a
+    /// zoom is felt as a ratio.
+    @objc private func zoomStep(_ link: CADisplayLink) {
+        guard let z = zooming else { return stopZooming() }
+        let t = min(1, max(0, (link.targetTimestamp - z.start) / Self.zoomDuration))
+        let eased = CGFloat(t * t * (3 - 2 * t))
+        scaleFactor = z.from * pow(z.to / z.from, eased)
+        if t >= 1 { stopZooming() }
+    }
+
+    private func stopZooming() {
+        zoomLink?.invalidate()
+        zoomLink = nil
+        zooming = nil
     }
 
     /// Back to the page fitted to the width, as a new PDF opens.
-    func fitToWidth() { keepingPlace { autoScales = true } }
+    func fitToWidth() { stopZooming(); keepingPlace { autoScales = true } }
 
     deinit { if let gestureWatcher { NSEvent.removeMonitor(gestureWatcher) } }
 
@@ -215,16 +276,23 @@ final class LeafPDFView: PDFView {
     /// as the document's ends allow. Unlike `go(to:)`, this means the same thing however PDFKit
     /// treats the title-bar inset.
     func place(_ p: NSPoint, on page: PDFPage, fromTop: CGFloat) {
+        place(p, on: page, at: NSPoint(x: bounds.midX, y: isFlipped ? bounds.minY + fromTop : bounds.maxY - fromTop),
+              sideways: false)
+    }
+
+    /// Scroll so that point `p` on `page` sits at `target` (in this view), as far as the
+    /// document's ends allow; up and down only unless `sideways`.
+    func place(_ p: NSPoint, on page: PDFPage, at target: NSPoint, sideways: Bool = true) {
         guard let sv = scrollView else { return }
         let clip = sv.contentView
-        let target = NSPoint(x: bounds.midX, y: isFlipped ? bounds.minY + fromTop : bounds.maxY - fromTop)
-        let now = clip.convert(convert(p, from: page), from: self).y
-        let want = clip.convert(target, from: self).y
+        let now = clip.convert(convert(p, from: page), from: self)
+        let want = clip.convert(target, from: self)
         var b = clip.bounds
-        b.origin.y += now - want
+        b.origin.y += now.y - want.y
+        if sideways { b.origin.x += now.x - want.x }
         let o = clip.constrainBoundsRect(b).origin
-        guard abs(o.y - clip.bounds.origin.y) > 0.25 else { return }
-        clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: o.y))
+        guard abs(o.y - clip.bounds.origin.y) > 0.25 || abs(o.x - clip.bounds.origin.x) > 0.25 else { return }
+        clip.scroll(to: o)
         sv.reflectScrolledClipView(clip)
     }
 }

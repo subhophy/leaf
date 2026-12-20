@@ -77,7 +77,7 @@ struct IssuesButton: View {
             }
             .buttonStyle(TitlebarButtonStyle())
             .help("Issues from the last typeset, and to-dos")
-            .popover(isPresented: $listShown, arrowEdge: .bottom) {
+            .titlebarPopover(isPresented: $listShown) {
                 IssueList { listShown = false }.environmentObject(store)
             }
         }
