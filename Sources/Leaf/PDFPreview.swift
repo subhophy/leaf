@@ -119,10 +119,9 @@ final class LeafPDFView: PDFView {
             widest = (ObjectIdentifier(doc), width)
         }
         guard let width = widest?.width, width > 0 else { return }
-        // To a whole point: PDFKit lays pages out on whole points, so a page fitted to a pane
-        // a fraction of a point wide stopped short of its edge, a hairline of the pane showing.
-        let fit = min(max(bounds.width.rounded(.up) / width, minScaleFactor), maxScaleFactor)
+        let fit = min(max(bounds.width / width, minScaleFactor), maxScaleFactor)
         if abs(scaleFactor - fit) > 1e-4 { scaleFactor = fit }
+        holdSideways()
     }
 
     // Zoom In and Zoom Out ease the scale over a few frames. A zoom made at
@@ -220,18 +219,19 @@ final class LeafPDFView: PDFView {
         scrollView?.titlebarHaze?.limit(to: pages)
         if let w = window { NotificationCenter.default.post(name: .titlebarPaperMoved, object: w) }
         onPagesMoved?()
-        // Once more after PDFKit's own deferred layout: a jump to a page moves the pages again
-        // without a scroll, and the pills kept the tone of where they were.
-        guard !settling else { return }
-        settling = true
-        DispatchQueue.main.async { [weak self] in
+        // Once more when the pages have settled: PDFKit lays them out again later, without a
+        // scroll (a jump to a page just after opening), and the pills kept the tone of where
+        // they were.
+        settled?.cancel()
+        let again = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            self.settling = false
             self.scrollView?.titlebarHaze?.limit(to: self.pagesInWindow)
             if let w = self.window { NotificationCenter.default.post(name: .titlebarPaperMoved, object: w) }
         }
+        settled = again
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: again)
     }
-    private var settling = false
+    private var settled: DispatchWorkItem?
 
     /// The page at the top of what can be read: just below the title bar, not under it.
     var pageInView: PDFPage? {
@@ -249,7 +249,27 @@ final class LeafPDFView: PDFView {
         scrolling = clip
         scrollObservers.removeAll()
         clip.postsBoundsChangedNotifications = true
-        scrollObservers.observe(NSView.boundsDidChangeNotification, object: clip) { [weak self] _ in self?.pagesMoved() }
+        scrollObservers.observe(NSView.boundsDidChangeNotification, object: clip) { [weak self] _ in self?.scrolled() }
+        if let pages = scrollView?.documentView {
+            pages.postsFrameChangedNotifications = true
+            scrollObservers.observe(NSView.frameDidChangeNotification, object: pages) { [weak self] _ in self?.pagesMoved() }
+        }
+    }
+
+    /// Fitted to the width, the pages never slide sideways: PDFKit makes the document a fraction
+    /// of a point wider than the page, and a view that started a little scrolled showed a
+    /// hairline of the pane beside the page.
+    private func scrolled() {
+        if !holdSideways() { pagesMoved() }       // else the scroll back moves the pages
+    }
+
+    /// Scrolls back to the pages' left edge if fitted to the width and not there; true if it did.
+    @discardableResult private func holdSideways() -> Bool {
+        guard fitsWidth, let sv = scrollView, let pages = sv.documentView,
+              sv.contentView.bounds.minX != pages.frame.minX else { return false }
+        sv.contentView.scroll(to: NSPoint(x: pages.frame.minX, y: sv.contentView.bounds.minY))
+        sv.reflectScrolledClipView(sv.contentView)
+        return true
     }
 
     /// PDFKit makes its scroll view with the first document, and no layout pass need follow
