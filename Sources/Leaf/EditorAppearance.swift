@@ -154,6 +154,9 @@ struct Look: Equatable {
     let overridden: Bool
     /// How much of the theme colour covers the blurred desktop in the panes (1 = opaque).
     let paneOpacity: Double
+    /// The colour laid over the blurred desktop in the panes, at `paneOpacity`: the theme's
+    /// background, strengthened so its tint survives the transparency (see `Contrast.veil`).
+    let paneColor: NSColor
 
     var isClear: Bool { transparency != nil }
 
@@ -167,6 +170,7 @@ struct Look: Equatable {
         // Each colour placed for legibility on this background (see `Contrast`); with Increase
         // Contrast the faint colours are first pulled toward the text as well.
         paneOpacity = transparency.map { 1 - 0.75 * $0 } ?? 1
+        paneColor = Contrast.veil(base.background, alpha: paneOpacity, dark: base.isDark)
         palette = Contrast.tuned(base.emphasized(increaseContrast ? 0.6 : 0), paneOpacity: paneOpacity,
                                  desktops: shown.desktops(dark: base.isDark), raised: increaseContrast)
         colorScheme = theme == .system ? nil : (base.isDark ? .dark : .light)

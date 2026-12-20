@@ -31,7 +31,7 @@ enum Contrast {
         if let t = cache[key] { return t }
         if cache.count > 512 { cache.removeAll() }      // keep it bounded
         let dark = palette.isDark
-        let bg = srgb(palette.background)
+        let bg = srgb(veil(palette.background, alpha: alpha, dark: dark))
         let panes: [RGB] = alpha >= 1 || desktops.isEmpty ? [bg] : desktops.map { d -> RGB in
             (alpha * bg.r + (1 - alpha) * d.r, alpha * bg.g + (1 - alpha) * d.g, alpha * bg.b + (1 - alpha) * d.b)
         }
@@ -93,6 +93,20 @@ enum Contrast {
     private static var cache: [Key: EditorPalette] = [:]
     static var cacheCount: Int { lock.lock(); defer { lock.unlock() }; return cache.count }
     private static let lock = NSLock()
+
+    /// The colour a see-through pane lays over the blurred desktop, at `alpha`, so that over a
+    /// desktop in the theme's own tone (white behind a light theme, black behind a dark one) it
+    /// shows `paper` itself: the theme keeps its tint at every transparency, rather than fading
+    /// toward grey as the pane gets clearer. Where sRGB can't reach that, as close as it can, in
+    /// the same direction from the desktop.
+    static func veil(_ paper: NSColor, alpha: Double, dark: Bool) -> NSColor {
+        guard alpha < 1 else { return paper }
+        let p = srgb(paper), d: Double = dark ? 0 : 1
+        let gain = [p.r, p.g, p.b].reduce(1 / alpha) { s, c in
+            c > d ? min(s, (1 - d) / (c - d)) : c < d ? min(s, d / (d - c)) : s
+        }
+        return color((d + gain * (p.r - d), d + gain * (p.g - d), d + gain * (p.b - d)), alpha: paper.alphaComponent)
+    }
 
     // MARK: Measures
 
