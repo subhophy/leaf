@@ -554,14 +554,24 @@ struct TitlebarGlass: ViewModifier {
             .modifier(TitlebarTone())
     }
 
-    /// Glass of Leaf's own: the clearest material (a blur of what lies under it, faintly
-    /// tinted; the haze under the bar keeps the ink readable on it) and the lit rim. macOS's Liquid Glass drew pills made after the window opened (on a view
+    /// Glass of Leaf's own and the lit rim. Over the theme's ground, the clearest material (a
+    /// blur of what lies under it, faintly tinted). Over paper, a pale tint with no blur: the
+    /// page has no colour for a blur to carry, so a material read as flat frosted grey there
+    /// (7% of what lies under it showing, against 9 to 14% over the editor); the haze under the
+    /// bar keeps the ink readable on it. macOS's Liquid Glass drew pills made after the window opened (on a view
     /// switch) whiter and clearer than the ones made with it, whatever variant was asked for.
     private struct Glass: ViewModifier {
         var shown: Bool
+        @Environment(\.titlebarOnPaper) private var onPaper
+        /// How much of the page's own white the tint over paper adds.
+        private static let paperTint = 0.5
         func body(content: Content) -> some View {
             content
-                .background { if shown { Capsule().fill(.ultraThinMaterial) } }
+                .background {
+                    if shown {
+                        if onPaper { Capsule().fill(.white.opacity(Self.paperTint)) } else { Capsule().fill(.ultraThinMaterial) }
+                    }
+                }
                 .overlay { if shown { Rim() } }
         }
     }
@@ -596,6 +606,7 @@ struct TitlebarTone: ViewModifier {
         content
             .environment(\.colorScheme, overPages ? .light : scheme)
             .environment(\.signals, overPages ? paperSignals : signals)       // amber that reads on light glass
+            .environment(\.titlebarOnPaper, overPages)
             .environment(\.windowTone, window ?? WindowTone(scheme: scheme, signals: signals))
             .background(Probe(overPages: $overPages))
     }
@@ -665,6 +676,16 @@ extension View {
                 .popover(isPresented: isPresented, arrowEdge: .bottom) { content().presentationBackground(.background) }
                 .modifier(TitlebarTone.Undone())
         }
+    }
+}
+
+private struct TitlebarOnPaperKey: EnvironmentKey { static let defaultValue = false }
+
+extension EnvironmentValues {
+    /// Whether a pill lies over paper (`TitlebarTone`).
+    var titlebarOnPaper: Bool {
+        get { self[TitlebarOnPaperKey.self] }
+        set { self[TitlebarOnPaperKey.self] = newValue }
     }
 }
 
