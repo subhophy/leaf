@@ -372,7 +372,8 @@ struct WindowEdge: ViewModifier {
 
     @ViewBuilder private var outline: some View {
         if #available(macOS 26.0, *) {
-            ConcentricRectangle().strokeBorder(lineWidth: 1)      // the window's own corners
+            // The window's own corners; half the line lies outside the window, cut off by it.
+            ConcentricRectangle().stroke(lineWidth: 2)
         } else {
             RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(lineWidth: 1)
         }
