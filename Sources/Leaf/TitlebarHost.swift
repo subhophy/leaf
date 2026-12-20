@@ -922,10 +922,10 @@ extension EnvironmentValues {
 /// A symbol sized by its ink, at the optical area of `TitlebarHover.glyph` (each side times
 /// `scale`), and centred on its ink. How large a glyph reads goes with both the box its ink spans
 /// and how much ink fills it: a tall document reads larger than a square magnifier of the same box
-/// area, and a solid ▶ larger than an outline. So the optical area is the geometric mean of the
-/// two, box area A times √(coverage), and every icon gets the one of a line drawing of
-/// `TitlebarHover.glyph`'s box at `lineCoverage`: each side is √(glyph area / A) · (lineCoverage /
-/// coverage)^¼. The symbol is drawn once, large (`fine` times the text size), to measure its ink;
+/// area. So a sparse icon is drawn larger: each side is √(glyph area / A) · (lineCoverage /
+/// coverage)^¼, the optical area (box area A times √coverage) of a line drawing of
+/// `TitlebarHover.glyph`'s box at `lineCoverage`. A dense one (a solid ▶) keeps the box area,
+/// never smaller: on the bar, shrunk by its ink, it read smaller than the rest. The symbol is drawn once, large (`fine` times the text size), to measure its ink;
 /// each icon is that drawing, cropped to the ink and resampled to the display's pixels, so what is
 /// measured is what is shown, in the symbol's own proportions. (Drawing the symbol again at the
 /// small size let the system fit it to whole pixels, a little flatter or narrower each time.) The
@@ -934,7 +934,7 @@ extension EnvironmentValues {
 @MainActor enum SymbolInk {
     private static let fine: CGFloat = 8
     /// The share of its box a regular-weight line drawing inks (the bar's magnifiers, palette and
-    /// » measure 0.26 to 0.34); a symbol at this coverage keeps the plain equal-box-area size.
+    /// » measure 0.26 to 0.34); a symbol at this coverage or more keeps the plain box area.
     private static let lineCoverage: CGFloat = 0.3
     private static var drawn: [String: (symbol: NSImage, ink: CGRect, coverage: CGFloat)] = [:]
     private static var cache: [String: NSImage] = [:]
@@ -946,7 +946,7 @@ extension EnvironmentValues {
         // The ink's size in points, at one optical area for every symbol.
         let g = TitlebarHover.glyph
         let k = larger * (g.width * g.height / (ink.width * ink.height)).squareRoot()   // points per pixel of the large drawing
-            * pow(lineCoverage / coverage, 0.25)
+            * max(1, pow(lineCoverage / coverage, 0.25))
         let inked = CGSize(width: ink.width * k, height: ink.height * k)
         let margin: CGFloat = 1                          // room for the edges' anti-aliasing
         let size = NSSize(width: (inked.width + 2 * margin).rounded(.up), height: (inked.height + 2 * margin).rounded(.up))
