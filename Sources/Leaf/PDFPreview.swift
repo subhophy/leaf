@@ -205,16 +205,19 @@ final class LeafPDFView: PDFView {
         guard !leaving, let clip = scrollView?.contentView else { return [] }
         let shown = clip.convert(clip.bounds, to: nil)
         let across = shown.insetBy(dx: 0, dy: -1e6)
-        return visiblePages.map { convert(convert($0.bounds(for: displayBox), from: $0), to: nil).intersection(across) }
-            .filter { !$0.isNull && !$0.isEmpty }
+        return visiblePages.map { frame(of: $0).intersection(across) }.filter { !$0.isNull && !$0.isEmpty }
     }
 
     /// The pages in view for the haze under the title bar: whole, in window coordinates, each
     /// with its softened picture.
     private var sheets: [TitlebarHaze.Sheet] {
         guard !leaving else { return [] }
-        return visiblePages.map { TitlebarHaze.Sheet(frame: convert(convert($0.bounds(for: displayBox), from: $0), to: nil),
-                                                    look: softened($0)) }
+        return visiblePages.map { TitlebarHaze.Sheet(frame: frame(of: $0), look: softened($0)) }
+    }
+
+    /// A page's frame in window coordinates.
+    private func frame(of page: PDFPage) -> NSRect {
+        convert(convert(page.bounds(for: displayBox), from: page), to: nil)
     }
 
     /// Each page much reduced and softened (`TitlebarHaze`): the haze over a page takes its own
