@@ -31,7 +31,7 @@ enum Contrast {
         if let t = cache[key] { return t }
         if cache.count > 512 { cache.removeAll() }      // keep it bounded
         let dark = palette.isDark
-        let bg = srgb(veil(palette.background, alpha: alpha, dark: dark))
+        let bg = srgb(veil(palette.background, hue: palette.selection, alpha: alpha, dark: dark))
         let panes: [RGB] = alpha >= 1 || desktops.isEmpty ? [bg] : desktops.map { d -> RGB in
             (alpha * bg.r + (1 - alpha) * d.r, alpha * bg.g + (1 - alpha) * d.g, alpha * bg.b + (1 - alpha) * d.b)
         }
@@ -107,13 +107,15 @@ enum Contrast {
     /// paper, or darken black material to a deep ground) it keeps the paper's hue and chroma and
     /// comes as near its lightness as it can, giving up chroma only if no lightness will do.
     ///
-    /// A tinted paper's chroma is first raised to `minimumTint`: the palest papers, barely tinted
-    /// on solid paper, read as grey once the desktop shows through.
-    static func veil(_ paper: NSColor, alpha: Double, dark: Bool) -> NSColor {
+    /// No pane is grey: the paper's chroma is first raised to `minimumTint` (the palest papers,
+    /// barely tinted on solid paper, read as grey once the desktop shows through), and a neutral
+    /// paper (Classic) takes the hue of `tint`, the theme's selection colour.
+    static func veil(_ paper: NSColor, hue tint: NSColor, alpha: Double, dark: Bool) -> NSColor {
         guard alpha < 1 else { return paper }
-        let p = srgb(paper), d = material(dark: dark)
-        let (L0, C, h) = oklch(p.r, p.g, p.b)
-        let C0 = C > 0.005 ? max(C, minimumTint) : 0           // a tinted paper never turns grey
+        let p = srgb(paper), t = srgb(tint), d = material(dark: dark)
+        let (L0, C, paperHue) = oklch(p.r, p.g, p.b)
+        let h = C > 0.005 ? paperHue : oklch(t.r, t.g, t.b).2   // a neutral paper takes `tint`'s hue
+        let C0 = max(C, minimumTint)                            // no pane turns grey
         let lo = (1 - alpha) * d, hi = lo + alpha              // what the pane can show, per channel
         let toward: Double = oklch(d, d, d).0 > L0 ? 1 : -1     // the material's side of the paper
         for k in 0...20 {
