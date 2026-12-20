@@ -554,22 +554,22 @@ struct TitlebarGlass: ViewModifier {
             .modifier(TitlebarTone())
     }
 
-    /// Glass of Leaf's own and the lit rim. Over the theme's ground, the clearest material (a
-    /// blur of what lies under it, faintly tinted). Over paper, a pale tint with no blur: the
-    /// page has no colour for a blur to carry, so a material read as flat frosted grey there
-    /// (7% of what lies under it showing, against 9 to 14% over the editor); the haze under the
-    /// bar keeps the ink readable on it. macOS's Liquid Glass drew pills made after the window opened (on a view
+    /// Glass of Leaf's own: the clearest material (a blur of what lies under it, faintly
+    /// tinted) and the lit rim. Over paper the material lets a little of the page through as it
+    /// is (`paperClear`): on white, with no colour for a blur to carry, it read as flat frosted
+    /// grey (7% of what lies under it showing, against 9 to 14% over the editor). The haze
+    /// under the bar keeps the ink readable on it. macOS's Liquid Glass drew pills made after the window opened (on a view
     /// switch) whiter and clearer than the ones made with it, whatever variant was asked for.
     private struct Glass: ViewModifier {
         var shown: Bool
         @Environment(\.titlebarOnPaper) private var onPaper
-        /// How much of the page's own white the tint over paper adds.
-        private static let paperTint = 0.5
+        /// How much of the page shows through the material over paper, unblurred.
+        private static let paperClear = 0.07
         func body(content: Content) -> some View {
             content
                 .background {
                     if shown {
-                        if onPaper { Capsule().fill(.white.opacity(Self.paperTint)) } else { Capsule().fill(.ultraThinMaterial) }
+                        Capsule().fill(.ultraThinMaterial).opacity(onPaper ? 1 - Self.paperClear : 1)
                     }
                 }
                 .overlay { if shown { Rim() } }
