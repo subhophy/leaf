@@ -29,6 +29,8 @@ struct EditorPalette: Equatable {
     let name: String
     let isDark: Bool
     let background, text, command, environment, math, brace, comment, heading, selection, cursor: NSColor
+    /// Paper with a faint film grain (`FilmGrain`) behind the text.
+    var grain = false
 
     static func hex(_ v: UInt32, _ a: CGFloat = 1) -> NSColor {
         NSColor(srgbRed: CGFloat((v >> 16) & 0xFF) / 255, green: CGFloat((v >> 8) & 0xFF) / 255,
@@ -42,7 +44,7 @@ struct EditorPalette: Equatable {
         func mix(_ c: NSColor) -> NSColor { c.blended(withFraction: fraction, of: text) ?? c }
         return EditorPalette(name: "\(name)+\(fraction)", isDark: isDark, background: background, text: text,
                              command: command, environment: environment, math: math, brace: mix(brace),
-                             comment: mix(comment), heading: heading, selection: selection, cursor: cursor)
+                             comment: mix(comment), heading: heading, selection: selection, cursor: cursor, grain: grain)
     }
 }
 

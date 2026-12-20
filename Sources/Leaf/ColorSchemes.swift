@@ -1,13 +1,13 @@
 import AppKit
 
-/// The editor's colour schemes, each in a light and a dark variant: Classic, plain off-white or
+/// The editor's colour schemes, each in a light and a dark variant: Classic, grainy peach or
 /// charcoal paper with the familiar code-editor colours, and six tinted ones, each in its own
 /// part of the colour wheel (pink, apricot, butter, green, sky-blue and lilac papers), and
 /// with its own command colour, the one seen most.
 ///
 /// Every scheme follows one rule in OKLCH (Ottosson 2020). Light variants are pastel: papers
-/// are pale tints at L 0.97 (Classic's untinted, an off-white set apart from a PDF's white
-/// pages) with a soft tinted ink; the three code colours share one lightness
+/// are pale tints at L 0.97 (Classic's a deeper peach with film grain, set apart from the others
+/// and from a PDF's white pages) with a soft tinted ink; the three code colours share one lightness
 /// and chroma (0.105 at L ≈ 0.55), at least 55° apart.
 ///
 /// A dark variant is its light twin at night, on a deep jewel-toned ground like Ubuntu's
@@ -29,16 +29,8 @@ enum EditorColors: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 
     /// The hue (OKLCH, radians) a neutral paper takes where it must show a tint (see
-    /// `Contrast.veil`). Light papers are all pale, told apart by hue alone, so a light one takes
-    /// the middle of the widest gap between the tinted papers' hues. Dark grounds are told apart
-    /// by strength as well, and a free hue there falls in the muddy olive band, so a dark one
-    /// takes its own selection's hue.
-    static func spareHue(for palette: EditorPalette) -> Double {
-        palette.isDark ? Contrast.oklch(palette.selection).h : spareLight
-    }
-    private static let spareLight = Contrast.freeHue(
-        apartFrom: allCases.map { Contrast.oklch($0.palette(dark: false).background) }.filter { $0.C > Contrast.tinted }.map(\.h),
-        in: 0...359)
+    /// `Contrast.veil`): its own selection's.
+    static func spareHue(for palette: EditorPalette) -> Double { Contrast.oklch(palette.selection).h }
 
     var label: String {
         switch self {
@@ -73,15 +65,15 @@ enum EditorColors: String, CaseIterable, Identifiable {
 
     private static func hex(_ v: UInt32) -> NSColor { EditorPalette.hex(v) }
 
-    // Classic: no tint, off-white or charcoal paper, with the colours most code editors use by
-    // default, softened: blue commands, teal environments, rose (dark: apricot) maths, green
-    // comments.
+    // Classic: peach or charcoal paper. Light takes Tomorrow's colours (Chris Kempson,
+    // 2011), darkened to the floors: blue commands, aqua environments, orange maths, grey
+    // comments, on paper with a faint film grain. Dark: blue, teal, apricot, green.
     private static let classicLight = EditorPalette(
         name: "classic-light", isDark: false,
-        background: hex(0xF4F4F4), text: hex(0x424242), command: hex(0x4170AA),
-        environment: hex(0x007B7B), math: hex(0xA7584D), brace: hex(0x6E6E6E),
-        comment: hex(0x4E7850), heading: hex(0x303030),
-        selection: hex(0xE0EFFF), cursor: hex(0x346AAC))
+        background: hex(0xFFE8D4), text: hex(0x4D4D4C), command: hex(0x3B6AA6),
+        environment: hex(0x06747A), math: hex(0xA15400), brace: hex(0x686868),
+        comment: hex(0x686966), heading: hex(0x3A3A39),
+        selection: hex(0xE0EFFF), cursor: hex(0x346AAC), grain: true)
     private static let classicDark = EditorPalette(
         name: "classic-dark", isDark: true,
         background: hex(0x202020), text: hex(0xE8E8E8), command: hex(0x89BDFF),
