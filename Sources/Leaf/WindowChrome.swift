@@ -1,5 +1,4 @@
 import AppKit
-import CoreImage
 import Combine
 import SwiftUI
 
@@ -91,8 +90,11 @@ struct TitlebarBacking: NSViewRepresentable {
             watchTitle([field, documentIcon].compactMap { $0 })
             var ink: [NSRect] = []
             if let t = field {
-                var r = local(t)
-                r.size.width = min(t.attributedStringValue.size().width, r.width)
+                // The text sits inside the field by its alignment insets.
+                let i = t.alignmentRectInsets
+                let text = NSRect(x: i.left, y: 0, width: max(0, t.bounds.width - i.left - i.right), height: t.bounds.height)
+                var r = bar.convert(text, from: t)
+                r.size.width = min(t.attributedStringValue.size().width, local(t).maxX - r.minX)
                 ink.append(r)
             }
             if let d = documentIcon, !d.isHiddenOrHasHiddenAncestor, d.alphaValue > 0, d.bounds.width > 0 {
@@ -349,6 +351,33 @@ struct WindowClearBackground: NSViewRepresentable {
             // sidebar's glass, which shows the window behind it, is tinted like the editor
             // rather than the system's grey.
             w.backgroundColor = clear ? look.paneColor.withAlphaComponent(look.paneOpacity) : look.palette.background
+        }
+    }
+}
+
+/// The window's edge, one line all round, over pages and panes alike: macOS draws a faint rim
+/// 1 pt inside every window's edge, which shows on the theme's panes but not on white paper,
+/// so a page seemed to reach a point further than the editor. A 1 pt line of the panes' own
+/// colour round the window, following its rounded corners, gives the edge one look all round
+/// (over a pane it is the pane's own colour, so unseen).
+struct WindowEdge: ViewModifier {
+    var look: Look
+
+    func body(content: Content) -> some View {
+        content.overlay {
+            PaneBackground(look: look)
+                .mask { outline }
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+        }
+    }
+
+    @ViewBuilder private var outline: some View {
+        if #available(macOS 26.0, *) {
+            // The window's own corners; half the line lies outside the window, cut off by it.
+            ConcentricRectangle().stroke(lineWidth: 2)
+        } else {
+            RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(lineWidth: 1)
         }
     }
 }
