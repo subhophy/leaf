@@ -31,7 +31,7 @@ enum Contrast {
         if let t = cache[key] { return t }
         if cache.count > 512 { cache.removeAll() }      // keep it bounded
         let dark = palette.isDark
-        let bg = srgb(palette.background)
+        let bg = srgb(veil(palette.background, hue: palette.selection, alpha: alpha, dark: dark))
         let panes: [RGB] = alpha >= 1 || desktops.isEmpty ? [bg] : desktops.map { d -> RGB in
             (alpha * bg.r + (1 - alpha) * d.r, alpha * bg.g + (1 - alpha) * d.g, alpha * bg.b + (1 - alpha) * d.b)
         }
@@ -93,6 +93,44 @@ enum Contrast {
     private static var cache: [Key: EditorPalette] = [:]
     static var cacheCount: Int { lock.lock(); defer { lock.unlock() }; return cache.count }
     private static let lock = NSLock()
+
+    /// The tone of the system's blurred material behind a see-through pane, over a desktop in the
+    /// theme's own tone (measured: sRGB 226 over white, 39 over black).
+    static func material(dark: Bool) -> Double { dark ? 39 / 255 : 226 / 255 }
+    /// The least OKLCH chroma a see-through pane's tint keeps (see `veil`).
+    static let minimumTint = 0.025
+
+    /// The colour a see-through pane lays over the blurred material, at `alpha`, so the pane shows
+    /// the theme's tint at every transparency rather than fading toward grey as it gets clearer.
+    /// Over the material in the theme's tone (`material`), it shows `paper` itself where the pane
+    /// can; where it can't (a pane at a third strength can't lift white material to a pastel
+    /// paper, or darken black material to a deep ground) it keeps the paper's hue and chroma and
+    /// comes as near its lightness as it can, giving up chroma only if no lightness will do.
+    ///
+    /// No pane is grey: the paper's chroma is first raised to `minimumTint` (the palest papers,
+    /// barely tinted on solid paper, read as grey once the desktop shows through), and a neutral
+    /// paper (Classic) takes the hue of `tint`, the theme's selection colour.
+    static func veil(_ paper: NSColor, hue tint: NSColor, alpha: Double, dark: Bool) -> NSColor {
+        guard alpha < 1 else { return paper }
+        let p = srgb(paper), t = srgb(tint), d = material(dark: dark)
+        let (L0, C, paperHue) = oklch(p.r, p.g, p.b)
+        let h = C > 0.005 ? paperHue : oklch(t.r, t.g, t.b).2   // a neutral paper takes `tint`'s hue
+        let C0 = max(C, minimumTint)                            // no pane turns grey
+        let lo = (1 - alpha) * d, hi = lo + alpha              // what the pane can show, per channel
+        let toward: Double = oklch(d, d, d).0 > L0 ? 1 : -1     // the material's side of the paper
+        for k in 0...20 {
+            let chroma = C0 * Double(20 - k) / 20
+            for i in 0...500 {
+                let L = L0 + toward * Double(i) * 0.002
+                guard (0...1).contains(L) else { break }
+                let t = fromOKLCH(L, chroma, h)
+                if [t.r, t.g, t.b].allSatisfy({ $0 >= lo - 1e-9 && $0 <= hi + 1e-9 }) {
+                    return color(((t.r - lo) / alpha, (t.g - lo) / alpha, (t.b - lo) / alpha), alpha: paper.alphaComponent)
+                }
+            }
+        }
+        return paper
+    }
 
     // MARK: Measures
 

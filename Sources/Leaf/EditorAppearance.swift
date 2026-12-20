@@ -128,14 +128,15 @@ enum EditorBackground: String, CaseIterable, Identifiable {
     /// The blurred desktops (sRGB) the colours are tuned to stay legible over: none when opaque,
     /// any desktop (black and white) when frosted. Light and Clear let so much through that no
     /// colours hold over every desktop, so there they are tuned for a desktop in the theme's own
-    /// tone (dark behind a dark theme, light behind a light one) and keep their design; how well
+    /// tone (dark behind a dark theme, light behind a light one), as the blurred material shows
+    /// it (`Contrast.material`), and keep their design; how well
     /// they read then depends on what is behind the window, which is the user's to choose.
     func desktops(dark: Bool) -> [Contrast.RGB] {
         func grey(_ d: Double) -> Contrast.RGB { (d, d, d) }
         switch self {
         case .opaque: return []
         case .frosted: return [grey(0), grey(1)]
-        case .light, .clear: return [grey(dark ? 0 : 1)]
+        case .light, .clear: return [grey(Contrast.material(dark: dark))]
         }
     }
 }
@@ -155,6 +156,9 @@ struct Look: Equatable {
     let overridden: Bool
     /// How much of the theme colour covers the blurred desktop in the panes (1 = opaque).
     let paneOpacity: Double
+    /// The colour laid over the blurred desktop in the panes, at `paneOpacity`: the theme's
+    /// background, strengthened so its tint survives the transparency (see `Contrast.veil`).
+    let paneColor: NSColor
 
     var isClear: Bool { transparency != nil }
 
@@ -168,6 +172,7 @@ struct Look: Equatable {
         // Each colour placed for legibility on this background (see `Contrast`); with Increase
         // Contrast the faint colours are first pulled toward the text as well.
         paneOpacity = transparency.map { 1 - 0.75 * $0 } ?? 1
+        paneColor = Contrast.veil(base.background, hue: base.selection, alpha: paneOpacity, dark: base.isDark)
         palette = Contrast.tuned(base.emphasized(increaseContrast ? 0.6 : 0), paneOpacity: paneOpacity,
                                  desktops: shown.desktops(dark: base.isDark), raised: increaseContrast)
         colorScheme = theme == .system ? nil : (base.isDark ? .dark : .light)

@@ -350,15 +350,16 @@ struct WindowClearBackground: NSViewRepresentable {
         DispatchQueue.main.async {                       // the window is attached after creation
             guard let w = v.window else { return }
             w.isOpaque = !clear
-            // Opaque windows take the theme's paper, so the sidebar's glass, which shows the
-            // window behind it, is tinted like the editor rather than the system's grey.
-            w.backgroundColor = clear ? .clear : look.palette.background
+            // The window takes the panes' colour (see-through as they are when clear), so the
+            // sidebar's glass, which shows the window behind it, is tinted like the editor
+            // rather than the system's grey.
+            w.backgroundColor = clear ? look.paneColor.withAlphaComponent(look.paneOpacity) : look.palette.background
         }
     }
 }
 
 /// The one surface behind both panes: the theme's colour, part see-through over the blurred
-/// desktop when the look is clear.
+/// desktop when the look is clear (strengthened so the tint stays, see `Look.paneColor`).
 ///
 /// The blur is the system's own material at full strength, and the background setting only sets
 /// how much theme colour lies over it. (A window-server blur at a chosen radius was tried: when
@@ -368,14 +369,13 @@ struct PaneBackground: View {
     var look: Look
 
     var body: some View {
-        let colour = Color(nsColor: look.palette.background)
         if look.isClear {
             ZStack {
                 MaterialBackground(dark: look.palette.isDark)
-                colour.opacity(look.paneOpacity)
+                Color(nsColor: look.paneColor).opacity(look.paneOpacity)
             }
         } else {
-            colour
+            Color(nsColor: look.palette.background)
         }
     }
 }

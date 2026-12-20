@@ -311,14 +311,14 @@ final class Bench: NSObject {
                     let look = Look(theme: theme, colors: colors, background: bg, scheme: scheme,
                                     reduceTransparency: false, increaseContrast: false)
                     let p = look.palette
-                    let backs = [1.0, 0.5, 0.0].map { Contrast.backdropLuminance(p.background, alpha: look.paneOpacity, desktop: $0) }
+                    let backs = [1.0, 0.5, 0.0].map { Contrast.backdropLuminance(look.paneColor, alpha: look.paneOpacity, desktop: $0) }
                     func contrasts(_ c: NSColor) -> [Double] { backs.map { Contrast.ratio(Contrast.luminance(c), $0) } }
                     let others: [(String, NSColor)] = [("command", p.command), ("environment", p.environment),
                         ("math", p.math), ("brace", p.brace), ("comment", p.comment)]
                     let worst = others.min { contrasts($0.1)[1] < contrasts($1.1)[1] }!
                     let low = (0..<3).map { i in others.map { contrasts($0.1)[i] }.min()! }
                     // APCA Lc over a mid-grey desktop, and the tuned colours themselves.
-                    let s = Contrast.srgb(p.background), a = look.paneOpacity
+                    let s = Contrast.srgb(look.paneColor), a = look.paneOpacity
                     let grey = (r: a * s.r + (1 - a) * 0.5, g: a * s.g + (1 - a) * 0.5, b: a * s.b + (1 - a) * 0.5)
                     func lc(_ c: NSColor) -> Double { abs(Contrast.apca(text: Contrast.srgb(c), background: grey)) }
                     func hex(_ c: NSColor) -> String {
