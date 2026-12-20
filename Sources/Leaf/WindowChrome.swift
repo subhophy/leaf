@@ -429,11 +429,11 @@ extension View {
 
 /// How content under the title bar fades, as under iOS's bars: one even strip across the
 /// window, so content runs under every pill alike. Two fields, both strongest at the window's
-/// top edge, held down to the pills' middle and easing out (smoothstep) by `reach` title bar
+/// top edge, held down to the pills' middle and easing out (smootherstep) by `reach` title bar
 /// heights, so no line marks where the bar ends:
 /// - `f`, how much is faded into the background (`strength` at most), and
-/// - `g`, how much is softened (a blur of the content shown in place of it), which reaches
-///   full sooner, so content just under the pills is soft but still there.
+/// - `g`, how much is softened (a blur of the content shown in place of it), which rises
+///   sooner, so content just under the pills is soft but still there.
 /// What shows is f·background + (1 − f)·(g·soft + (1 − g)·sharp). Nothing is painted over, so
 /// nothing can glow. Text: a soft picture of the text under the strip (`soften`, remade as it
 /// scrolls) in place of the text, and all of it masked by 1 − f into the pane's own background,
@@ -453,7 +453,7 @@ final class TitlebarHaze: NSView {
     private let observers = Observers(), scrolling = Observers()
 
     /// How much is faded at most (as under iOS's bars: about a tenth still shows), how far
-    /// down, in title bar heights, it has cleared, and how much sooner it is fully softened.
+    /// down, in title bar heights, it has cleared, and how much sooner it is softened.
     nonisolated static let strength: CGFloat = 0.9, reach: CGFloat = 1.5, softer: CGFloat = 3
     /// The blur of the soft pictures, in points.
     nonisolated static let blur: CGFloat = 4
@@ -625,9 +625,11 @@ final class TitlebarHaze: NSView {
         init?(_ key: Key) {
             let h = Int(key.height)
             guard h > 0 else { return nil }
-            func ease(_ t: CGFloat) -> CGFloat { let t = min(max(t, 0), 1); return t * t * (3 - 2 * t) }
+            // Smootherstep: level, with no bend, at both ends, so the eye finds no edge.
+            func ease(_ t: CGFloat) -> CGFloat { let t = min(max(t, 0), 1); return t * t * t * (t * (6 * t - 15) + 10) }
             let shade = (0..<h).map { 1 - ease((CGFloat($0) + 0.5 - key.hold) / (key.height - key.hold)) }
-            let f = shade.map { TitlebarHaze.strength * $0 }, g = shade.map { min(1, TitlebarHaze.softer * $0) }
+            // g rises `softer` times as fast at first and levels off smoothly at 1.
+            let f = shade.map { TitlebarHaze.strength * $0 }, g = shade.map { 1 - pow(1 - $0, TitlebarHaze.softer) }
             func image(_ alpha: [CGFloat]) -> CGImage? {
                 var bytes = [UInt8](repeating: 0, count: h * 4)
                 for (y, a) in alpha.enumerated() { bytes[y * 4 + 3] = UInt8((a * 255).rounded()) }
