@@ -368,7 +368,7 @@ struct LayoutSwitcher: View {
                 .frame(width: Self.cell, height: TitlebarHover.size.height)
             icon.modifier(TitlebarInk.Fade()).overlay {
                 icon.modifier(Thumb.Ink())
-                    .mask(alignment: .leading) { Thumb().offset(x: thumb - Self.rest(layout)) }
+                    .mask(alignment: .leading) { Thumb(shape: true).offset(x: thumb - Self.rest(layout)) }
             }
         }
         .buttonStyle(TitlebarButtonStyle())
@@ -385,12 +385,14 @@ struct LayoutSwitcher: View {
     /// (`TitlebarInk.fade`), the icon over it in the window's ground: never faded itself, so the
     /// view chosen stays as clear as in a key window. One cell wide, inset in it.
     private struct Thumb: View {
+        /// Just its shape, opaque (to mask the icons over it by), whatever its colour.
+        var shape = false
         @Environment(\.signals) private var signals
         @Environment(\.controlActiveState) private var state
         @Environment(\.colorScheme) private var scheme
         var body: some View {
             Capsule()
-                .fill(state == .inactive ? Color.primary.opacity(TitlebarInk.fade(scheme)) : Color(nsColor: signals.accent))
+                .fill(shape ? .black : state == .inactive ? Color.primary.opacity(TitlebarInk.fade(scheme)) : Color(nsColor: signals.accent))
                 .padding(LayoutSwitcher.thumbInset)
                 .frame(width: LayoutSwitcher.cell, height: TitlebarHover.size.height)
         }
