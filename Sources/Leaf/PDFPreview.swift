@@ -240,14 +240,24 @@ final class LeafPDFView: PDFView {
         return nil
     }
 
-    /// The page at an eighth of its size, blurred by 16 points: its colours, no shapes. Upright.
+    /// The page's ground: its colours with the print taken out, edges kept. At half size, thin
+    /// marks (lines of text, dark on light or light on dark) are closed over, then opened out,
+    /// by `mark` points, so text goes but a figure or a dark slide keeps its sharp edge: the haze
+    /// never carries one side of an edge over to the other. Upright.
     nonisolated private static func ground(of page: PDFPage, box: PDFDisplayBox) -> CGImage? {
-        let scale: CGFloat = 1.0 / 8, radius: CGFloat = 16
+        let scale: CGFloat = 1.0 / 2, mark: CGFloat = 6
         let b = page.bounds(for: box)
         let size = page.rotation % 180 == 0 ? b.size : NSSize(width: b.height, height: b.width)
         let thumb = page.thumbnail(of: NSSize(width: (size.width * scale).rounded(.up), height: (size.height * scale).rounded(.up)), for: box)
         guard let cg = thumb.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
-        return TitlebarHaze.blurred(cg, by: radius * CGFloat(cg.width) / size.width)
+        let r = mark * CGFloat(cg.width) / size.width
+        let input = CIImage(cgImage: cg)
+        func morph(_ image: CIImage, _ name: String) -> CIImage {
+            image.clampedToExtent().applyingFilter(name, parameters: [kCIInputRadiusKey: r])
+        }
+        let ground = morph(morph(morph(morph(input, "CIMorphologyMaximum"), "CIMorphologyMinimum"),
+                                 "CIMorphologyMinimum"), "CIMorphologyMaximum")
+        return TitlebarHaze.render(ground.cropped(to: input.extent))
     }
 
     /// Called as pages move in view (a scroll, a zoom, a resize).

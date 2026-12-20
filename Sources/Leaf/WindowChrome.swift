@@ -482,7 +482,7 @@ final class TitlebarHaze: NSView {
     }
 
     /// A page under the bar: where it is (window coordinates, whole) and, once made, a picture
-    /// of its colours alone (much reduced and blurred), upright.
+    /// of its colours alone (its print taken out), upright.
     struct Sheet {
         var frame: NSRect, ground: CGImage?
     }
@@ -516,11 +516,9 @@ final class TitlebarHaze: NSView {
         CATransaction.commit()
     }
 
-    /// `image` blurred by `radius` pixels, its edges held (no dark rim).
-    nonisolated static func blurred(_ image: CGImage, by radius: CGFloat) -> CGImage? {
-        let input = CIImage(cgImage: image)
-        let output = input.clampedToExtent().applyingGaussianBlur(sigma: radius).cropped(to: input.extent)
-        return context.createCGImage(output, from: input.extent)
+    /// A Core Image picture drawn, for a layer.
+    nonisolated static func render(_ image: CIImage) -> CGImage? {
+        context.createCGImage(image, from: image.extent)
     }
     nonisolated(unsafe) private static let context = CIContext()     // thread-safe
 
