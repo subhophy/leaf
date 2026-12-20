@@ -250,7 +250,7 @@ extension NSScrollView {
 
     /// How much of the content still shows at the window's top edge: faded well back, as under
     /// iOS's bars, so the pills read on it with no blur.
-    static let fadeFloor = 0.3
+    static let fadeFloor = 0.15
     /// How far down the fade reaches, in title bar heights: a little past the bar, so it eases
     /// out over the content's first line at rest (smoothstep: barely touched there).
     static let fadeReach: CGFloat = 1.4
@@ -437,7 +437,7 @@ final class TitlebarHaze: NSView {
     private let blur = CALayer()
     private let observers = Observers()
 
-    static let pillStrength: CGFloat = 0.6, pillReach: CGFloat = 16, blurRadius: CGFloat = 4
+    static let pillStrength: CGFloat = 0.85, pillReach: CGFloat = 16, blurRadius: CGFloat = 5
 
     private struct Key: Equatable {
         var size: CGSize, reach: CGFloat, pills: [CGRect]
