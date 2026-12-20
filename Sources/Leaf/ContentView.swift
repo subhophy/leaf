@@ -102,12 +102,13 @@ struct ContentView: View {
             }
             .ignoresSafeArea(.container, edges: .top)
             .modifier(StatusNotice(store: store))
-            // The view switcher, centred over the panes it switches: it moves with the sidebar.
+            // The view switcher, over the panes it switches, centred over the first (the editor,
+            // in Editor and PDF) and never across the edge between them (`TitlebarHost`): it moves
+            // with the sidebar and the divider. Like the title, it floats over pages only.
             .overlay(alignment: .top) {
                 if !focus {
-                    // It floats while pages under it, or beside it, are scrolled.
                     TitlebarHost(.centre) { LayoutSwitcher(look: settings.prefs) }
-                        .titlebarFloats(over: layout.showsPDF ? [store.panePDF.scroll] : [])
+                        .titlebarFloats(over: firstPaneScroll)
                         .frame(height: max(bar, 28))
                         .ignoresSafeArea(.container, edges: .top)
                 }
@@ -129,7 +130,7 @@ struct ContentView: View {
                     SyncBadge(onOpenSettings: { showSyncSettings = true }).environmentObject(store)
                 }
                 .background(TitlebarBacking())
-                .titlebarFloats(over: titleScroll)
+                .titlebarFloats(over: firstPaneScroll)
                 .frame(height: max(bar, 28))
                 .ignoresSafeArea(.container, edges: .top)
             }
@@ -172,8 +173,9 @@ struct ContentView: View {
         .sheet(isPresented: $store.showConflicts) { ConflictSheet(sync: store.sync).environmentObject(store) }
     }
 
-    /// The pages under the title, in PDF Only (over the editor the title stays plain).
-    private var titleScroll: [TitlebarScroll] {
+    /// The pages under the first pane's controls (the title, the view switcher), in PDF Only
+    /// (over the editor they stay plain).
+    private var firstPaneScroll: [TitlebarScroll] {
         settings.prefs.layout == .pdf ? [store.panePDF.scroll] : []
     }
 

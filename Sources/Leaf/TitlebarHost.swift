@@ -266,7 +266,8 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         /// The room these controls have in the title bar (`full` is this view's rect there), and
         /// where they go in it from `x`, their own place: trailing controls take their pane's
         /// width from the title on; the centrepiece takes what is left between the title and the
-        /// trailing controls, as near its centred place as it can.
+        /// trailing controls, within one pane (`panes`): centred over the first pane it fits in,
+        /// as near its middle as it can, and never across the edge between two panes.
         private func fit(_ x: CGFloat, width: CGFloat, full: NSRect, in parent: NSView) -> (room: CGFloat?, x: CGFloat) {
             let gap = TitlebarStrip<EmptyView>.spacing
             let (lead, trail) = obstacles(in: parent)
@@ -276,9 +277,41 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             case .trailing:
                 return (full.maxX - max(full.minX, lead + gap), x)
             case .centre:
-                let from = lead + gap, to = (trail ?? parent.bounds.maxX) - gap
-                return (to - from, min(max(x, from), to - width))
+                return centre(width, among: panes(in: parent, full: full),
+                              from: lead + gap, to: (trail ?? parent.bounds.maxX) - gap)
             }
+        }
+
+        /// Where a centrepiece `width` wide goes over `panes`, between `from` and `to`: centred
+        /// over the first pane it fits in (a gap in from the pane's edges), as near its middle as
+        /// it can; and the most room any pane has for it.
+        private func centre(_ width: CGFloat, among panes: [NSRect], from: CGFloat, to: CGFloat) -> (room: CGFloat, x: CGFloat) {
+            let gap = TitlebarStrip<EmptyView>.spacing
+            let free = panes.map { (pane: $0, from: max($0.minX + gap, from), to: min($0.maxX - gap, to)) }
+                .filter { $0.to > $0.from }
+            guard let home = free.first(where: { $0.to - $0.from >= width }) ?? free.first else { return (0, from) }
+            return (free.map { $0.to - $0.from }.max() ?? 0, min(max(home.pane.midX - width / 2, home.from), home.to - width))
+        }
+
+        /// The panes under this view, left to right, in `parent`'s coordinates: the shown panes of
+        /// a side-by-side split view spanning it (one window's editor and PDF), else this view.
+        private func panes(in parent: NSView, full: NSRect) -> [NSRect] {
+            func spans(_ s: NSSplitView) -> Bool {
+                guard s.isVertical, s.window === window else { return false }
+                let r = parent.convert(s.bounds, from: s)
+                return abs(r.minX - full.minX) < 1 && abs(r.maxX - full.maxX) < 1
+            }
+            if split.map(spans) != true { split = window?.contentView.flatMap { Self.splitViews(in: $0) }?.first(where: spans) }
+            let shown = split?.arrangedSubviews.filter { !$0.isHidden && $0.bounds.width > 0 }
+                .map { parent.convert($0.bounds, from: $0) } ?? []
+            return shown.isEmpty ? [full] : shown
+        }
+
+        /// The split view whose panes `panes` reads (found once, again only when it no longer spans this view).
+        private weak var split: NSSplitView?
+
+        private static func splitViews(in view: NSView) -> [NSSplitView] {
+            [view as? NSSplitView].compactMap { $0 } + view.subviews.flatMap(splitViews)
         }
 
         /// Moves the controls into the title bar view (or here, when there is none) at their
@@ -295,7 +328,8 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             let size = host.fittingSize
             let x = switch placement {
             case .trailing: bounds.maxX - size.width
-            case .centre: bounds.midX - size.width / 2
+            // (In full screen, where the controls stay here, as in the title bar: within one pane.)
+            case .centre: centre(size.width, among: panes(in: self, full: bounds), from: bounds.minX, to: bounds.maxX).x
             case .afterTitle: bounds.minX
             }
             let mine = NSRect(x: x, y: bounds.midY - size.height / 2,
