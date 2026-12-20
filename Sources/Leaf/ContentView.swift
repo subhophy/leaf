@@ -626,9 +626,9 @@ private struct PageField: View {
     @FocusState private var editing: Bool
 
     var body: some View {
-        // Spaced as the icons are: an icon's room after the zoom icon, between the field and its
-        // label; a text's inset at the pill's end.
-        HStack(spacing: TitlebarHover.room) {
+        // One unit, "22 of 44": the label as far from the box as the number sits inside it. An
+        // icon's room after the zoom icon, a text's inset at the pill's end.
+        HStack(spacing: Self.pad) {
             TextField("Page", text: $text)
                 .labelsHidden()
                 .textFieldStyle(.plain)
@@ -636,7 +636,7 @@ private struct PageField: View {
                 .focused($editing)
                 .frame(width: CGFloat(max(2, String(pdf.pageCount).count)) * 9 + 4)
                 .padding(.vertical, 3)
-                .padding(.horizontal, 6)
+                .padding(.horizontal, Self.pad)
                 .background(.primary.opacity(editing ? 0.12 : 0.06), in: RoundedRectangle(cornerRadius: 6))
                 .onSubmit {
                     if let n = Int(text.trimmingCharacters(in: .whitespaces)) {
@@ -655,6 +655,9 @@ private struct PageField: View {
         .onChange(of: pdf.page) { _, p in if !editing { text = "\(p)" } }
         .onChange(of: editing) { _, on in if !on { text = "\(pdf.page)" } }
     }
+
+    /// The number's room inside its box, and the label's from the box.
+    private static let pad: CGFloat = 7
 }
 
 // MARK: - Log
