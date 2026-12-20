@@ -209,10 +209,13 @@ final class LeafPDFView: PDFView {
     }
 
     /// The pages in view for the haze under the title bar: whole, in window coordinates, each
-    /// with its softened picture.
+    /// with its pictures.
     private var sheets: [TitlebarHaze.Sheet] {
         guard !leaving else { return [] }
-        return visiblePages.map { TitlebarHaze.Sheet(frame: frame(of: $0), look: softened($0)) }
+        return visiblePages.map {
+            let look = softened($0)
+            return TitlebarHaze.Sheet(frame: frame(of: $0), soft: look?.soft, ground: look?.ground)
+        }
     }
 
     /// A page's frame in window coordinates.
@@ -220,11 +223,12 @@ final class LeafPDFView: PDFView {
         convert(convert(page.bounds(for: displayBox), from: page), to: nil)
     }
 
-    /// Each page much reduced and softened (`TitlebarHaze`): the haze over a page takes its own
-    /// colours, white over paper, dark over a dark slide. Made once a page, off the main thread.
-    private var softened: [ObjectIdentifier: CGImage] = [:], softening: Set<ObjectIdentifier> = []
+    /// Each page's pictures for the haze (`TitlebarHaze`): softened as text is, and reduced to
+    /// its colours alone, so the haze over a page takes them (white over paper, dark over a dark
+    /// slide). Made once a page, off the main thread.
+    private var softened: [ObjectIdentifier: (soft: CGImage, ground: CGImage)] = [:], softening: Set<ObjectIdentifier> = []
 
-    private func softened(_ page: PDFPage) -> CGImage? {
+    private func softened(_ page: PDFPage) -> (soft: CGImage, ground: CGImage)? {
         let id = ObjectIdentifier(page)
         if let look = softened[id] { return look }
         guard softening.insert(id).inserted else { return nil }
@@ -240,17 +244,18 @@ final class LeafPDFView: PDFView {
         return nil
     }
 
-    /// The page at an eighth of its size, blurred by about 16 points: its colours where it lies,
-    /// no shapes. Upright, the top row first.
-    nonisolated private static func soften(_ page: PDFPage, box: PDFDisplayBox) -> CGImage? {
-        let scale: CGFloat = 1.0 / 8, radius: CGFloat = 16
+    /// The page at half size blurred by `TitlebarHaze.blur`, and at an eighth blurred by 16
+    /// points (its colours where it lies, no shapes). Upright, the top row first.
+    nonisolated private static func soften(_ page: PDFPage, box: PDFDisplayBox) -> (soft: CGImage, ground: CGImage)? {
         let b = page.bounds(for: box)
         let size = page.rotation % 180 == 0 ? b.size : NSSize(width: b.height, height: b.width)
-        let thumb = page.thumbnail(of: NSSize(width: (size.width * scale).rounded(.up), height: (size.height * scale).rounded(.up)), for: box)
-        guard let cg = thumb.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
-        let image = CIImage(cgImage: cg), pixels = CGFloat(cg.width) / size.width
-        let soft = image.clampedToExtent().applyingGaussianBlur(sigma: radius * pixels).cropped(to: image.extent)
-        return CIContext().createCGImage(soft, from: image.extent)
+        func picture(_ scale: CGFloat, blur: CGFloat) -> CGImage? {
+            let thumb = page.thumbnail(of: NSSize(width: (size.width * scale).rounded(.up), height: (size.height * scale).rounded(.up)), for: box)
+            guard let cg = thumb.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+            return TitlebarHaze.blurred(cg, by: blur * CGFloat(cg.width) / size.width)
+        }
+        guard let soft = picture(0.5, blur: 4), let ground = picture(1.0 / 8, blur: 16) else { return nil }
+        return (soft, ground)
     }
 
     /// Called as pages move in view (a scroll, a zoom, a resize).

@@ -1,4 +1,5 @@
 import AppKit
+import CoreImage
 import Combine
 import SwiftUI
 
@@ -426,32 +427,38 @@ extension View {
     }
 }
 
-/// How content under the title bar fades, a haze with every shape kept (no blur), as under
-/// iOS's bars: one even strip across the window, faded by `strength` from the window's top edge
-/// down to the pills' middle, then easing out gently (smoothstep) to clear at `reach` title bar
-/// heights, so no line marks where the bar ends; the first line at rest is barely touched.
-/// Even, so content runs under every pill alike, wherever the pills are.
-/// The field `f` (how much is faded) is the same for both panes. Content fades into what lies
-/// behind it, never painted over, so nothing can glow: text is masked by 1 − f into the pane's
-/// own background, whatever it is (opaque or see-through); a page is washed at strength f by
-/// a much softened picture of itself (`Sheet.look`), so the haze takes the page's own colours
-/// where it lies (white over paper, dark over a dark slide), over the pages only (`limit`), so
-/// the gap beside a page is untouched.
+/// How content under the title bar fades, as under iOS's bars: one even strip across the
+/// window, so content runs under every pill alike. Two fields, both strongest at the window's
+/// top edge, held down to the pills' middle and easing out (smoothstep) by `reach` title bar
+/// heights, so no line marks where the bar ends:
+/// - `f`, how much is faded into the background (`strength` at most), and
+/// - `g`, how much is softened (a blur of the content shown in place of it), which reaches
+///   full sooner, so content just under the pills is soft but still there.
+/// What shows is f·background + (1 − f)·(g·soft + (1 − g)·sharp). Nothing is painted over, so
+/// nothing can glow. Text: a soft picture of the text under the strip (`soften`, remade as it
+/// scrolls) in place of the text, and all of it masked by 1 − f into the pane's own background,
+/// opaque or see-through. A page: its own soft picture (`Sheet.soft`), then its own colours
+/// where it lies (`Sheet.ground`, white over paper, dark over a dark slide), over the pages
+/// only (`limit`), so the gap beside a page is untouched.
 final class TitlebarHaze: NSView {
     private var covered: CGFloat = 0
     private var paper: NSColor?
     private var sheets: [Sheet] = []
-    /// What the field was last drawn for, and the drawing: f, and 1 − f.
-    private var drawn: (key: Key, haze: CGImage, clear: CGImage)?
-    /// The paper's colour over each page, at strength f.
-    private var washes: [CALayer] = []
-    private let observers = Observers()
+    /// What the fields were last drawn for, and the drawings.
+    private var drawn: (key: Key, field: Field)?
+    /// Over each page: its soft picture at g, then its ground at f.
+    private var washes: [(soft: CALayer, ground: CALayer)] = []
+    /// Over text: its soft picture at g.
+    private let soft = CALayer()
+    private let observers = Observers(), scrolling = Observers()
 
-    /// How much is faded beside the pills (as under iOS's bars: about a tenth still shows), and
-    /// how far down, in title bar heights, it has cleared.
-    static let strength: CGFloat = 0.88, reach: CGFloat = 1.5
+    /// How much is faded at most (as under iOS's bars: about a tenth still shows), how far
+    /// down, in title bar heights, it has cleared, and how much sooner it is fully softened.
+    nonisolated static let strength: CGFloat = 0.9, reach: CGFloat = 1.5, softer: CGFloat = 3
+    /// The blur of the soft pictures, in points.
+    nonisolated static let blur: CGFloat = 4
 
-    /// The field: faded fully down to `hold`, clear by `height`.
+    /// The fields: held down to `hold`, clear by `height`.
     private struct Key: Equatable {
         var hold: CGFloat, height: CGFloat
     }
@@ -460,6 +467,8 @@ final class TitlebarHaze: NSView {
         super.init(frame: frame)
         wantsLayer = true
         layer?.masksToBounds = true
+        soft.contentsGravity = .resize
+        layer?.addSublayer(soft)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -482,10 +491,10 @@ final class TitlebarHaze: NSView {
         update()
     }
 
-    /// A page under the bar: where it is (window coordinates, whole) and a softened picture of
-    /// it, upright, if made yet (else it is washed by `paper`).
+    /// A page under the bar: where it is (window coordinates, whole) and its pictures, upright,
+    /// once made: softened like text, and much more, to its colours alone.
     struct Sheet {
-        var frame: NSRect, look: CGImage?
+        var frame: NSRect, soft: CGImage?, ground: CGImage?
     }
 
     /// Haze the pages only.
@@ -500,24 +509,62 @@ final class TitlebarHaze: NSView {
         let top = sv.convert(sv.bounds, to: nil).maxY
         let hold = TitlebarPills.frames(in: w).map { top - $0.midY }.max() ?? covered / 2
         let key = Key(hold: hold.rounded(), height: min(sv.bounds.height, max(hold + 1, covered * Self.reach).rounded(.up)))
-        if drawn?.key != key, let images = Self.field(key) { drawn = (key, images.haze, images.clear) }
+        if drawn?.key != key, let field = Field(key) { drawn = (key, field) }
         frame = NSRect(x: 0, y: sv.isFlipped ? 0 : sv.bounds.height - key.height, width: sv.bounds.width, height: key.height)
-        guard let drawn else { return }
+        guard let field = drawn?.field else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if paper == nil {
-            wash([], with: drawn.haze)
-            mask(sv, with: drawn.clear)
+            wash([], with: field)
+            watchScrolling(sv)
+            soft.frame = bounds
+            soft.contents = soften(sv)
+            mask(soft, by: field.g, under: bounds)
+            mask(sv.layer, keeping: field.clearF, in: sv)
+            mask(sv.contentView.layer, keeping: field.clearG, in: sv.contentView)
         } else {
+            soft.contents = nil
+            scrolling.removeAll()
             sv.layer?.mask = nil
+            sv.contentView.layer?.mask = nil
             let shown = convert(sv.contentView.frame, from: sv).intersection(bounds)
-            wash(sheets.map { Sheet(frame: convert($0.frame, from: nil), look: $0.look) }.filter { $0.frame.intersects(shown) },
-                 with: drawn.haze)
+            wash(sheets.map { Sheet(frame: convert($0.frame, from: nil), soft: $0.soft, ground: $0.ground) }
+                    .filter { $0.frame.intersects(shown) }, with: field)
         }
         CATransaction.commit()
     }
 
-    /// Mask `layer`, which lies over `region`, by the field, which spans this view.
+    /// Text is softened afresh as it scrolls.
+    private func watchScrolling(_ sv: NSScrollView) {
+        guard scrolling.isEmpty else { return }
+        sv.contentView.postsBoundsChangedNotifications = true
+        // At once, so the picture moves with the text.
+        scrolling.observe(NSView.boundsDidChangeNotification, object: sv.contentView, queue: nil) { [weak self] _ in self?.update() }
+    }
+
+    /// The text under the strip at half size, blurred by `blur`, upright.
+    private func soften(_ sv: NSScrollView) -> CGImage? {
+        guard let text = sv.documentView, bounds.width > 0, bounds.height > 0 else { return nil }
+        let r = convert(bounds, to: text)
+        let scale: CGFloat = 0.5
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int((r.width * scale).rounded(.up)),
+                                         pixelsHigh: Int((r.height * scale).rounded(.up)), bitsPerSample: 8,
+                                         samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+        rep.size = r.size
+        text.cacheDisplay(in: r, to: rep)
+        return rep.cgImage.flatMap { Self.blurred($0, by: Self.blur * scale) }
+    }
+
+    /// `image` blurred by `radius` pixels, its edges held (no dark rim).
+    nonisolated static func blurred(_ image: CGImage, by radius: CGFloat) -> CGImage? {
+        let input = CIImage(cgImage: image)
+        let output = input.clampedToExtent().applyingGaussianBlur(sigma: radius).cropped(to: input.extent)
+        return context.createCGImage(output, from: input.extent)
+    }
+    nonisolated(unsafe) private static let context = CIContext()     // thread-safe
+
+    /// Mask `layer`, which lies over `region`, by a field, which spans this view.
     private func mask(_ layer: CALayer?, by image: CGImage, under region: NSRect) {
         guard let layer else { return }
         let mask = layer.mask ?? CALayer()
@@ -527,15 +574,16 @@ final class TitlebarHaze: NSView {
         if layer.mask !== mask { layer.mask = mask }
     }
 
-    /// Text: the scroll view's layer masked by 1 − f along its top, whole below.
-    private func mask(_ sv: NSScrollView, with image: CGImage) {
-        sv.wantsLayer = true
-        guard let host = sv.layer else { return }
+    /// `view`'s layer masked along its top (where this view lies) by a field, whole below.
+    private func mask(_ host: CALayer?, keeping image: CGImage, in view: NSView) {
+        view.wantsLayer = true
+        guard let host = host ?? view.layer else { return }
         let mask = host.mask ?? CALayer()
         let strip = mask.sublayers?.first ?? CALayer(), below = mask.sublayers?.dropFirst().first ?? CALayer()
         if strip.superlayer !== mask { mask.addSublayer(strip); mask.addSublayer(below) }
         mask.frame = host.bounds
-        let h = frame.height, flipped = host.isGeometryFlipped
+        let r = view.convert(bounds, from: self)
+        let h = r.height, flipped = host.isGeometryFlipped || view.isFlipped
         strip.frame = CGRect(x: 0, y: flipped ? 0 : host.bounds.height - h, width: host.bounds.width, height: h)
         strip.contents = image
         strip.contentsGravity = .resize
@@ -545,45 +593,54 @@ final class TitlebarHaze: NSView {
         if host.mask !== mask { host.mask = mask }
     }
 
-    /// Print: a wash of the paper's colour over each page, at strength f.
-    private func wash(_ pages: [Sheet], with image: CGImage) {
-        while washes.count > pages.count { washes.removeLast().removeFromSuperlayer() }
+    /// Pages: each page's soft picture at g, then its ground at f (white until made).
+    private func wash(_ pages: [Sheet], with field: Field) {
+        while washes.count > pages.count {
+            let gone = washes.removeLast()
+            gone.soft.removeFromSuperlayer(); gone.ground.removeFromSuperlayer()
+        }
         guard let layer, let paper else { return }
         while washes.count < pages.count {
-            let new = CALayer()
-            new.contentsGravity = .resize
-            layer.addSublayer(new)
-            washes.append(new)
+            let pair = (soft: CALayer(), ground: CALayer())
+            for l in [pair.soft, pair.ground] { l.contentsGravity = .resize; layer.addSublayer(l) }
+            washes.append(pair)
         }
         for (wash, page) in zip(washes, pages) {
-            wash.frame = backingAlignedRect(page.frame, options: .alignAllEdgesNearest)
-            wash.backgroundColor = paper.cgColor
-            wash.contents = page.look
-            mask(wash, by: image, under: wash.frame)
+            let r = backingAlignedRect(page.frame, options: .alignAllEdgesNearest)
+            wash.soft.frame = r
+            wash.soft.contents = page.soft
+            wash.soft.isHidden = page.soft == nil
+            mask(wash.soft, by: field.g, under: r)
+            wash.ground.frame = r
+            wash.ground.backgroundColor = paper.cgColor
+            wash.ground.contents = page.ground
+            mask(wash.ground, by: field.f, under: r)
         }
     }
 
-    /// The field as alpha, f and 1 − f: one column, a point a pixel, the top row first,
-    /// stretched across.
-    private static func field(_ key: Key) -> (haze: CGImage, clear: CGImage)? {
-        let w = 1, h = Int(key.height)
-        guard h > 0 else { return nil }
-        func ease(_ t: CGFloat) -> CGFloat { let t = min(max(t, 0), 1); return t * t * (3 - 2 * t) }
-        var haze = [UInt8](repeating: 0, count: h * 4), clear = haze
-        for y in 0..<h {
-            let f = strength * (1 - ease((CGFloat(y) + 0.5 - key.hold) / (key.height - key.hold)))
-            haze[y * 4 + 3] = UInt8((f * 255).rounded())
-            clear[y * 4 + 3] = UInt8(((1 - f) * 255).rounded())
+    /// The fields as alpha: one column, a point a pixel, the top row first, stretched across.
+    private struct Field {
+        let f: CGImage, g: CGImage, clearF: CGImage, clearG: CGImage
+
+        init?(_ key: Key) {
+            let h = Int(key.height)
+            guard h > 0 else { return nil }
+            func ease(_ t: CGFloat) -> CGFloat { let t = min(max(t, 0), 1); return t * t * (3 - 2 * t) }
+            let shade = (0..<h).map { 1 - ease((CGFloat($0) + 0.5 - key.hold) / (key.height - key.hold)) }
+            let f = shade.map { TitlebarHaze.strength * $0 }, g = shade.map { min(1, TitlebarHaze.softer * $0) }
+            func image(_ alpha: [CGFloat]) -> CGImage? {
+                var bytes = [UInt8](repeating: 0, count: h * 4)
+                for (y, a) in alpha.enumerated() { bytes[y * 4 + 3] = UInt8((a * 255).rounded()) }
+                guard let data = CGDataProvider(data: Data(bytes) as CFData) else { return nil }
+                return CGImage(width: 1, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 4,
+                               space: CGColorSpaceCreateDeviceRGB(),
+                               bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                               provider: data, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+            }
+            guard let f1 = image(f), let g1 = image(g), let f0 = image(f.map { 1 - $0 }), let g0 = image(g.map { 1 - $0 })
+            else { return nil }
+            (self.f, self.g, clearF, clearG) = (f1, g1, f0, g0)
         }
-        func image(_ alpha: [UInt8]) -> CGImage? {
-            guard let data = CGDataProvider(data: Data(alpha) as CFData) else { return nil }
-            return CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4,
-                           space: CGColorSpaceCreateDeviceRGB(),
-                           bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
-                           provider: data, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
-        }
-        guard let a = image(haze), let b = image(clear) else { return nil }
-        return (a, b)
     }
 }
 
