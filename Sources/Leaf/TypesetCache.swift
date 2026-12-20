@@ -70,6 +70,7 @@ actor PreambleFormat {
 
     private struct Record: Codable {
         var preamble: String
+        var hook: String
         var inputs: [String: FileStamp?]
         var usable: Bool
     }
@@ -81,7 +82,8 @@ actor PreambleFormat {
     /// The record of the format made from the project as it is now, usable or not.
     private static func record(main: URL, root: URL) -> Record? {
         guard let r = LeafFolder.load(Record.self, recordName(main), root: root),
-              r.preamble == preamble(of: main), FileStamp.unchanged(r.inputs, in: root) else { return nil }
+              r.preamble == preamble(of: main), r.hook == FigureCache.hook, FileStamp.unchanged(r.inputs, in: root)
+        else { return nil }
         return r
     }
 
@@ -127,7 +129,8 @@ actor PreambleFormat {
         let read = inputs.values.allSatisfy { ($0?.modified ?? 0) < started }
         let usable = run.ok && wroteOnlyFormat && read && !inputs.isEmpty
             && FileManager.default.fileExists(atPath: dir.appendingPathComponent(stem + ".fmt").path)
-        LeafFolder.save(Record(preamble: preamble, inputs: inputs, usable: usable), Self.recordName(main), root: root)
+        LeafFolder.save(Record(preamble: preamble, hook: FigureCache.hook, inputs: inputs, usable: usable),
+                        Self.recordName(main), root: root)
     }
 }
 
@@ -210,9 +213,15 @@ enum SinglePass {
 /// A typeset that draws a new or changed picture puts its page into the PDF and lists it in
 /// `<main>.mmz`. Leaf then copies each such page out with memoize's own TeX script and typesets once
 /// more, so the PDF it shows never has those pages.
+///
+/// Memoize keeps a picture's size plus a padding around it, an inch by default. A picture may draw
+/// far beyond its size, though: an overlay (a page grid, a background, a watermark) has no size at
+/// all. Whatever shows on the page lies within a page's width and height of the picture, so the
+/// padding is the larger of the two and a cached picture keeps all it draws on the page.
 enum FigureCache {
     static let hook = #"\AddToHook{begindocument/before}{\IfPackageLoadedTF{pgfcore}{\IfPackageLoadedTF{memoize}{}"#
-        + #"{\IfFileExists{memoize.sty}{\RequirePackage[extract=no]{memoize}\mmzset{mkdir=false,prefix=\#(folder)/}}{}}}{}}"#
+        + #"{\IfFileExists{memoize.sty}{\RequirePackage[extract=no]{memoize}\mmzset{mkdir=false,prefix=\#(folder)/,"#
+        + #"padding=\ifdim\paperwidth>\paperheight\paperwidth\else\paperheight\fi}}{}}}{}}"#
 
     /// The cache, in the build folder; Leaf makes it, as memoize may not run programs.
     static let folder = "figures"
