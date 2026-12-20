@@ -42,12 +42,21 @@ final class LeafSplitView: NSSplitView {
         // in the gap, a one-pixel line fell across two pixels at half strength on Retina).
         let pixel = 1 / (window?.backingScaleFactor ?? 2)
         let line = onPixels(NSRect(x: rect.midX - pixel / 2, y: rect.minY, width: pixel, height: rect.height))
+        let g = Self.grip
+        let grip = NSBezierPath(roundedRect: onPixels(NSRect(x: rect.midX - g.width / 2, y: rect.midY - g.height / 2,
+                                                             width: g.width, height: g.height)),
+                                xRadius: g.width / 2, yRadius: g.width / 2)
+        // The line stops at the grip rather than showing through it.
+        NSGraphicsContext.saveGraphicsState()
+        let outside = NSBezierPath(rect: rect)
+        outside.append(grip)
+        outside.windingRule = .evenOdd
+        outside.addClip()
         let faint = NSColor.separatorColor, clear = faint.withAlphaComponent(0)
         NSGradient(colorsAndLocations: (clear, 0), (faint, 0.25), (faint, 0.75), (clear, 1))?.draw(in: line, angle: 90)
-        let g = Self.grip
-        let grip = onPixels(NSRect(x: rect.midX - g.width / 2, y: rect.midY - g.height / 2, width: g.width, height: g.height))
+        NSGraphicsContext.restoreGraphicsState()
         gripColor.setFill()
-        NSBezierPath(roundedRect: grip, xRadius: grip.width / 2, yRadius: grip.width / 2).fill()
+        grip.fill()
     }
 
     /// `r` moved onto the nearest whole device pixels, its size rounded on its own, so a line
