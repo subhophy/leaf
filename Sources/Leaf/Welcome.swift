@@ -10,7 +10,8 @@ struct WelcomeView: View {
     @ObservedObject private var account = OverleafAccount.shared
     @Environment(\.colorScheme) private var scheme
 
-    static let size = CGSize(width: 860, height: 540)
+    /// The area under the title bar.
+    static let size = CGSize(width: 860, height: 520)
 
     /// Fern, the green scheme, lends the glass its tint and the accent its ink.
     private var fern: EditorPalette { EditorColors.fern.palette(dark: scheme == .dark) }
@@ -21,7 +22,6 @@ struct WelcomeView: View {
             recents
         }
         .frame(width: Self.size.width, height: Self.size.height)
-        .ignoresSafeArea()                              // the glass and the icon run under the title bar
         .background {
             ZStack {
                 MaterialBackground(dark: scheme == .dark)
@@ -40,7 +40,7 @@ struct WelcomeView: View {
                 .resizable()
                 .frame(width: 112, height: 112)
                 .shadow(color: .black.opacity(0.18), radius: 10, y: 6)
-                .padding(.top, 44)
+                .padding(.top, 14)
             Text("Leaf").font(.system(size: 34, weight: .light)).padding(.top, 10)
             Text("Works offline · syncs with Overleaf").foregroundStyle(.secondary)
             VStack(spacing: 8) {
@@ -62,10 +62,11 @@ struct WelcomeView: View {
     private func action(_ title: String, _ symbol: String, _ keys: String, prominent: Bool = false,
                         _ run: @escaping () -> Void) -> some View {
         Button(action: run) {
-            HStack {
-                Label(title, systemImage: symbol)
+            HStack(spacing: 8) {
+                Image(systemName: symbol).frame(width: 20, height: 16)    // one width and height for every symbol
+                Text(title)
                 Spacer()
-                Text(keys).foregroundStyle(prominent ? AnyShapeStyle(.white.opacity(0.75)) : AnyShapeStyle(.tertiary))
+                Text(keys).opacity(0.6)                                  // the title's own ink, fainter
             }
             .frame(maxWidth: .infinity)
         }
@@ -98,7 +99,7 @@ struct WelcomeView: View {
                 }
             }
         }
-        .padding(EdgeInsets(top: 44, leading: 8, bottom: 22, trailing: 22))
+        .padding(EdgeInsets(top: 14, leading: 8, bottom: 22, trailing: 22))
     }
 }
 
@@ -167,6 +168,7 @@ private struct RecentRow: View {
                 label(onOverleaf)
             }
             .menuStyle(.borderlessButton)
+            .controlSize(.small)
             .fixedSize()
             .help("Turning sync off never deletes anything on Overleaf.")
         } else {
