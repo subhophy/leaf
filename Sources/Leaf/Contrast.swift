@@ -16,11 +16,21 @@ import AppKit
 /// and as much chroma as sRGB allows. The three accents move together, and so do comments and
 /// braces, so the lightness steps between the kinds survive. Where no lightness reaches the
 /// floor, the colour goes as far as it can.
+///
+/// Colours are kept calm as well as legible: none stands out more than a ceiling (body text
+/// Lc 88, the rest Lc 65 in light themes and 72 in dark) on the pane it sits on, and code
+/// colours keep OKLCH chroma between 0.12 and 0.15, so every scheme reads evenly, with a little
+/// pop on each background and no glare.
 enum Contrast {
     typealias RGB = (r: Double, g: Double, b: Double)
 
     static let textTarget = 7.0, otherTarget = 4.5
     static let textLc = 75.0, otherLc = 60.0
+    /// The calm band: the most a colour stands out (APCA Lc), lower in light themes, where code at
+    /// Lc 72 sat as dark as the text and read as grey; and how vivid a code colour is (OKLCH
+    /// chroma), enough to have a little life, never glaring. Increase Contrast lifts the ceilings.
+    static let textCalm = 88.0, calmChroma = 0.15, popChroma = 0.12
+    static func otherCalm(_ dark: Bool) -> Double { dark ? 72 : 65 }
     /// No glow: on a dark theme nothing is lighter than OKLCH lightness 0.92.
     static let darkMaxLightness = 0.92
     /// `palette` tuned for a pane of opacity `alpha` (1 = opaque) over each of `desktops` (sRGB).
@@ -79,10 +89,35 @@ enum Contrast {
                 return color(rgb(i, L), alpha: c.alphaComponent)
             }
         }
-        let text = single(palette.text, wT, lT), heading = single(palette.heading, wT, lT)
+        /// Calm: no louder than `ceiling` on every pane, and between `popChroma` (code colours,
+        /// `pop`) and `calmChroma` in vividness. The colour moves back toward the paper in
+        /// lightness until it is that quiet or reaches its floor, whichever comes first; if more
+        /// chroma would cost the floor, it keeps its own.
+        func calm(_ c: NSColor, _ ceiling: Double, _ w: Double, _ l: Double, pop: Bool = false) -> NSColor {
+            guard !raised else { return c }
+            let own = ink(c)
+            let calmed = min(own.C, calmChroma)
+            for chroma in [pop ? max(calmed, min(popChroma, calmChroma)) : calmed, calmed] {
+                var i = own
+                i.C = chroma
+                func loud(_ L: Double) -> Bool { panes.allSatisfy { abs(apca(text: rgb(i, L), background: $0)) > ceiling } }
+                /// The point nearest the paper, from `i.L`, where `holds` still holds.
+                func edge(_ holds: (Double) -> Bool) -> Double {
+                    var a = i.L, b = dark ? 0.0 : 1.0
+                    for _ in 0..<26 { let m = (a + b) / 2; if holds(m) { a = m } else { b = m } }
+                    return a
+                }
+                guard ok(rgb(i, i.L), w, l) else { continue }
+                let quiet = loud(i.L) ? edge(loud) : i.L, floor = edge { ok(rgb(i, $0), w, l) }
+                let L = dark ? max(quiet, floor) : min(quiet, floor)
+                return color(rgb(i, L), alpha: c.alphaComponent)
+            }
+            return c
+        }
+        let text = calm(single(palette.text, wT, lT), textCalm, wT, lT), heading = single(palette.heading, wT, lT)
         let cursor = single(palette.cursor, wO, lO)
-        let accents = group([palette.command, palette.environment, palette.math], wO, lO)
-        let muted = group([palette.comment, palette.brace], wO, lO)
+        let accents = group([palette.command, palette.environment, palette.math], wO, lO).map { calm($0, otherCalm(dark), wO, lO, pop: true) }
+        let muted = group([palette.comment, palette.brace], wO, lO).map { calm($0, otherCalm(dark), wO, lO) }
         let p = EditorPalette(
             name: "\(palette.name)@\(alpha)", isDark: dark, background: palette.background, text: text,
             command: accents[0], environment: accents[1], math: accents[2], brace: muted[1], comment: muted[0],
@@ -99,35 +134,47 @@ enum Contrast {
     /// The tone of the system's blurred material behind a see-through pane, over a desktop in the
     /// theme's own tone (measured: sRGB 226 over white, 39 over black).
     static func material(dark: Bool) -> Double { dark ? 39 / 255 : 226 / 255 }
-    /// The least OKLCH chroma a see-through pane's tint keeps (see `veil`).
-    static let minimumTint = 0.025
+    /// The least OKLCH chroma a see-through pane's tint keeps (see `veil`): enough that the
+    /// schemes' hues stay apart (about 45° between neighbours gives an OKLab distance of 0.025).
+    static let minimumTint = 0.04
+    /// How far each background level moves a see-through pane's lightness toward the material
+    /// (OKLab L), so every level looks its own: a clear step in light themes; in dark ones the
+    /// pane also gains chroma against the material, so a smaller step looks as far.
+    static func levelStep(dark: Bool) -> Double { dark ? 0.025 : 0.04 }
+    /// How much more chroma each see-through level gives a light pane's tint (a share of its own),
+    /// so a light pane deepens in colour as it deepens in tone instead of turning dusty; dark
+    /// grounds are rich enough already.
+    static func tintGain(dark: Bool) -> Double { dark ? 0 : 0.15 }
 
     /// The colour a see-through pane lays over the blurred material, at `alpha`, so the pane shows
     /// the theme's tint at every transparency rather than fading toward grey as it gets clearer.
-    /// Over the material in the theme's tone (`material`), it shows `paper` itself where the pane
-    /// can; where it can't (a pane at a third strength can't lift white material to a pastel
-    /// paper, or darken black material to a deep ground) it keeps the paper's hue and chroma and
-    /// comes as near its lightness as it can, giving up chroma only if no lightness will do.
+    /// Over the material in the theme's tone (`material`), it shows the paper's hue and chroma at
+    /// the level's lightness where the pane can; where it can't (a pane at a third strength can't
+    /// lift white material to a pastel paper, or darken black material to a deep ground) it comes
+    /// as near that lightness as it can, giving up chroma only if no lightness will do.
     ///
-    /// No pane is grey: the paper's chroma is first raised to `minimumTint` (the palest papers,
-    /// barely tinted on solid paper, read as grey once the desktop shows through), and a neutral
-    /// paper (Classic, Paper) takes `spareHue` (radians), one no other scheme's paper uses.
-    static func veil(_ paper: NSColor, spareHue: Double, alpha: Double, dark: Bool) -> NSColor {
+    /// No tinted pane turns grey: the paper's chroma is first raised to `minimumTint` (the palest
+    /// papers, barely tinted on solid paper, read as grey once the desktop shows through); a
+    /// neutral paper (Paper) stays neutral, as it is when opaque. Each level
+    /// (`depth`, 1 for the least see-through) starts `levelStep` further toward the material, so
+    /// the levels of one scheme differ in depth while keeping its hue.
+    static func veil(_ paper: NSColor, alpha: Double, depth: Int, dark: Bool) -> NSColor {
         guard alpha < 1 else { return paper }
         let d = material(dark: dark)
-        let (L0, C, paperHue) = oklch(paper)
-        let h = C > tinted ? paperHue : spareHue                // a neutral paper takes the spare hue
-        let C0 = max(C, minimumTint)                            // no pane turns grey
+        let (L0, C, h) = oklch(paper)
+        let C0 = C > tinted                                     // no tinted pane turns grey
+            ? max(C, minimumTint) * (1 + tintGain(dark: dark) * Double(depth)) : 0
         let lo = (1 - alpha) * d, hi = lo + alpha              // what the pane can show, per channel
         let toward: Double = oklch(d, d, d).0 > L0 ? 1 : -1     // the material's side of the paper
+        let start = L0 + toward * levelStep(dark: dark) * Double(depth)
         for k in 0...20 {
             let chroma = C0 * Double(20 - k) / 20
             for i in 0...500 {
-                let L = L0 + toward * Double(i) * 0.002
-                guard (0...1).contains(L) else { break }
-                let t = fromOKLCH(L, chroma, h)
-                if [t.r, t.g, t.b].allSatisfy({ $0 >= lo - 1e-9 && $0 <= hi + 1e-9 }) {
-                    return color(((t.r - lo) / alpha, (t.g - lo) / alpha, (t.b - lo) / alpha), alpha: paper.alphaComponent)
+                for L in [start + toward * Double(i) * 0.002, start - toward * Double(i) * 0.002] where (0...1).contains(L) {
+                    let t = fromOKLCH(L, chroma, h)
+                    if [t.r, t.g, t.b].allSatisfy({ $0 >= lo - 1e-9 && $0 <= hi + 1e-9 }) {
+                        return color(((t.r - lo) / alpha, (t.g - lo) / alpha, (t.b - lo) / alpha), alpha: paper.alphaComponent)
+                    }
                 }
             }
         }
