@@ -68,7 +68,7 @@
   sections, theorems, labelled equations and figures, across `\input` files, kept current as you type.
   The part you are in stays highlighted; click any entry to go there.
 - **One window per project**, each with its own editor, PDF and sync. Leaf reopens them next time.
-- **Private.** No account, no telemetry. For Overleaf, only the session cookie is kept, in your Keychain.
+- **Private.** No account, no telemetry. For Overleaf, only the session cookie is kept, in a file on your Mac that only your account can read.
 
 ## Build and run
 
@@ -95,8 +95,8 @@ SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk SWIFT_BUILD_FLAG
 
 </details>
 
-Optional: run `./scripts/make-signing-identity.sh` once, so macOS remembers your Keychain "Always Allow"
-across rebuilds.
+Optional: run `./scripts/make-signing-identity.sh` once, so macOS sees every rebuild as the same app and
+remembers the folder permissions you gave it.
 
 <details>
 <summary>For AI agents</summary>
@@ -188,6 +188,7 @@ Typeset ▸ Engine.
 
 Every scheme is soft and pastel. Each dark theme is its light twin at night, on a deep jewel-toned background
 in the spirit of Ubuntu's aubergine terminal, and the code colors stay the same.
+**Classic** uses the plain colors most code editors start with, softened, with PDF pages on grey.
 **Paper** looks like a sheet of white or charcoal paper with a faint grain; its light version uses the code
 colors of the Tomorrow theme. The other six schemes each grow
 out of a small palette, in a light and a dark version:
@@ -217,7 +218,7 @@ let more of the desktop through, so they look best over a calm wallpaper in the 
 | To-dos, macros | `Todos.swift`, `TodoViews.swift`, `Promote.swift`, `PromoteCard.swift` |
 | Project state | `ProjectStore.swift`, `FileNode.swift` (file tree, folder watching, `.leaf/` files) |
 | Sync | `SyncEngine.swift`, `Conflicts.swift`, `SyncBackend.swift`, `OverleafWebBackend.swift`, `SyncViews.swift` |
-| Overleaf sign‑in | `OverleafLogin.swift`, `BrowserLogin.swift`, `OverleafProjectsView.swift`, `Keychain.swift` |
+| Overleaf sign‑in | `OverleafLogin.swift`, `BrowserLogin.swift`, `OverleafProjectsView.swift`, `OverleafSession.swift` |
 
 ## License
 

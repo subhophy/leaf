@@ -56,7 +56,10 @@ struct ContentView: View {
         let sidebar: NavigationSplitViewVisibility = pdfOnly ? .detailOnly : columns
         return NavigationSplitView(columnVisibility: $shownColumns) {
             Sidebar(outline: store.outline, palette: look.palette)
-                .background {      // a textured paper shows, lighter, under the sidebar's glass too
+                .background {      // a scheme's own sidebar colour, and a textured paper, lighter
+                    if let tint = look.palette.sidebar {
+                        Color(nsColor: tint).opacity(look.isClear ? look.paneOpacity : 1)
+                    }
                     if look.palette.grain { PaperSurface(palette: look.palette, opaque: false, strength: 0.5) }
                 }
                 .navigationSplitViewColumnWidth(min: 180, ideal: 240, max: 480)
@@ -110,7 +113,7 @@ struct ContentView: View {
                 .environmentObject(store)       // each pane is its own hosting view
             } right: {
                 PDFPane(store: store, controls: store.panePDF, colors: settings.prefs.colors,
-                        besideEditor: layout.showsEditor && layout.showsPDF,
+                        ground: look.palette.pdfGround, besideEditor: layout.showsEditor && layout.showsPDF,
                         onCommandClick: { store.inverseSearch(pageIndex: $0, x: $1, y: $2) }) {
                     if layout.showsPDF { windowControls(layout) }
                 }
@@ -422,6 +425,8 @@ struct PDFPane<Titlebar: View>: View {
     let controls: PDFControls
     /// Leaf's colours, for the to-do pins.
     let colors: EditorColors
+    /// What the pages lie on, when not the window's paper (`EditorPalette.pdfGround`).
+    var ground: NSColor?
     /// The PDF shares its window with the editor (see `LeafPDFView.holdsWidth`).
     var besideEditor = false
     var onCommandClick: (Int, Double, Double) -> Void
@@ -433,6 +438,7 @@ struct PDFPane<Titlebar: View>: View {
         PDFPreview(url: store.pdfURL, revision: store.pdfRevision, highlight: store.pdfHighlight,
                    controls: controls, underTitlebar: !focus, holdsWidth: besideEditor, onCommandClick: onCommandClick,
                    pins: showsPins ? store.todoPins : [], pinColor: colors.pin, onPin: { id in store.todos.item(id).map(store.reveal) })
+            .background { if let ground { Color(nsColor: ground) } }
             .overlay {
                 if store.pdfURL == nil { Text("Press ⌘B to typeset").foregroundStyle(.tertiary) }
             }
