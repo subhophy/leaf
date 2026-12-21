@@ -291,7 +291,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
 
         /// The room the centrepiece keeps clear on either side, from its neighbours and from the
         /// edges of its pane, so it never looks squeezed in.
-        private static let air: CGFloat = 24
+        private static var air: CGFloat { 24 }
 
         /// Where a centrepiece `width` wide goes over `panes`, between its neighbours at `from` and
         /// `to`: over the first pane with room for it and `air` on either side (else the roomiest),
