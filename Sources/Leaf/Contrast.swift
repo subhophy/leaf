@@ -16,11 +16,18 @@ import AppKit
 /// and as much chroma as sRGB allows. The three accents move together, and so do comments and
 /// braces, so the lightness steps between the kinds survive. Where no lightness reaches the
 /// floor, the colour goes as far as it can.
+///
+/// Colours are kept calm as well as legible: none stands out more than a ceiling (body text
+/// Lc 88, the rest Lc 72) on the pane it sits on, and no code colour is more vivid than chroma
+/// 0.15, so every scheme reads evenly, with a little pop on each background and no glare.
 enum Contrast {
     typealias RGB = (r: Double, g: Double, b: Double)
 
     static let textTarget = 7.0, otherTarget = 4.5
     static let textLc = 75.0, otherLc = 60.0
+    /// The calm ceilings: the most a colour stands out (APCA Lc) and the most vivid a code colour
+    /// gets (OKLCH chroma); Increase Contrast lifts them.
+    static let textCalm = 88.0, otherCalm = 72.0, calmChroma = 0.15
     /// No glow: on a dark theme nothing is lighter than OKLCH lightness 0.92.
     static let darkMaxLightness = 0.92
     /// `palette` tuned for a pane of opacity `alpha` (1 = opaque) over each of `desktops` (sRGB).
@@ -79,10 +86,25 @@ enum Contrast {
                 return color(rgb(i, L), alpha: c.alphaComponent)
             }
         }
-        let text = single(palette.text, wT, lT), heading = single(palette.heading, wT, lT)
+        /// No louder than `ceiling` on every pane, and no more vivid than `calmChroma`: the colour
+        /// moves back toward the paper in lightness, never past its floor.
+        func calm(_ c: NSColor, _ ceiling: Double, _ w: Double, _ l: Double) -> NSColor {
+            guard !raised else { return c }
+            var i = ink(c)
+            i.C = min(i.C, calmChroma)
+            func loud(_ L: Double) -> Bool { panes.allSatisfy { abs(apca(text: rgb(i, L), background: $0)) > ceiling } }
+            var L = i.L
+            if loud(L) {
+                var a = i.L, b = dark ? 0.0 : 1.0       // loud … quiet
+                for _ in 0..<26 { let m = (a + b) / 2; if loud(m) { a = m } else { b = m } }
+                if ok(rgb(i, b), w, l) { L = b }
+            }
+            return ok(rgb(i, L), w, l) ? color(rgb(i, L), alpha: c.alphaComponent) : c
+        }
+        let text = calm(single(palette.text, wT, lT), textCalm, wT, lT), heading = single(palette.heading, wT, lT)
         let cursor = single(palette.cursor, wO, lO)
-        let accents = group([palette.command, palette.environment, palette.math], wO, lO)
-        let muted = group([palette.comment, palette.brace], wO, lO)
+        let accents = group([palette.command, palette.environment, palette.math], wO, lO).map { calm($0, otherCalm, wO, lO) }
+        let muted = group([palette.comment, palette.brace], wO, lO).map { calm($0, otherCalm, wO, lO) }
         let p = EditorPalette(
             name: "\(palette.name)@\(alpha)", isDark: dark, background: palette.background, text: text,
             command: accents[0], environment: accents[1], math: accents[2], brace: muted[1], comment: muted[0],
