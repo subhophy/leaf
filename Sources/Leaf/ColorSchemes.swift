@@ -7,7 +7,7 @@ import AppKit
 /// with its own command colour, the one seen most.
 ///
 /// Every scheme follows one rule in OKLCH (Ottosson 2020). Light variants are pastel: papers
-/// are pale tints at L 0.97 (Classic's is a warm white; Paper's a textured white, set apart from a PDF's plain white
+/// are pale tints at L 0.96–0.97 with chroma at least 0.025, each as light as its hue allows (Classic's is a warm white; Paper's a textured white, set apart from a PDF's plain white
 /// pages) with a soft tinted ink; the three code colours share one lightness
 /// and chroma (0.105 at L ≈ 0.55), at least 55° apart.
 ///
@@ -104,7 +104,7 @@ enum EditorColors: String, CaseIterable, Identifiable {
     // maths; a deep ocean night.
     private static let seasideLight = EditorPalette(
         name: "seaside-light", isDark: false,
-        background: hex(0xE8F7FF), text: hex(0x32445A), command: hex(0x007A85),
+        background: hex(0xE1F4FF), text: hex(0x32445A), command: hex(0x007A85),
         environment: hex(0x516DAC), math: hex(0x9F5F2F), brace: hex(0x617083),
         comment: hex(0x746F5B), heading: hex(0x1A314E),
         selection: hex(0xACF2F1), cursor: hex(0x007781))
@@ -119,7 +119,7 @@ enum EditorColors: String, CaseIterable, Identifiable {
     // maths; a wine night.
     private static let coralLight = EditorPalette(
         name: "coral-light", isDark: false,
-        background: hex(0xFFF1EC), text: hex(0x583A32), command: hex(0xA65752),
+        background: hex(0xFFECE6), text: hex(0x583A32), command: hex(0xA65752),
         environment: hex(0x007C77), math: hex(0x507938), brace: hex(0x826862),
         comment: hex(0x7D6B5E), heading: hex(0x4A241B),
         selection: hex(0xFFE0DB), cursor: hex(0xA34945))
@@ -164,7 +164,7 @@ enum EditorColors: String, CaseIterable, Identifiable {
     // sage comments; an aubergine night.
     private static let blossomLight = EditorPalette(
         name: "blossom-light", isDark: false,
-        background: hex(0xFFF0F5), text: hex(0x563844), command: hex(0x9D5780),
+        background: hex(0xFFEBF1), text: hex(0x563844), command: hex(0x9D5780),
         environment: hex(0x6A66AA), math: hex(0x9B6126), brace: hex(0x806770),
         comment: hex(0x5E7369), heading: hex(0x482232),
         selection: hex(0xFFDBE8), cursor: hex(0x984979))
@@ -179,7 +179,7 @@ enum EditorColors: String, CaseIterable, Identifiable {
     // sand comments; a violet night.
     private static let lavenderLight = EditorPalette(
         name: "lavender-light", isDark: false,
-        background: hex(0xF6F2FF), text: hex(0x443E58), command: hex(0x7563A7),
+        background: hex(0xF3EEFF), text: hex(0x443E58), command: hex(0x7563A7),
         environment: hex(0x007892), math: hex(0x816D11), brace: hex(0x706B81),
         comment: hex(0x786D5B), heading: hex(0x332A4B),
         selection: hex(0xEAE0FF), cursor: hex(0x6F59A6))
