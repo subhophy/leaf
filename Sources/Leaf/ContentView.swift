@@ -56,7 +56,10 @@ struct ContentView: View {
         let sidebar: NavigationSplitViewVisibility = pdfOnly ? .detailOnly : columns
         return NavigationSplitView(columnVisibility: $shownColumns) {
             Sidebar(outline: store.outline, palette: look.palette)
-                .background {      // a textured paper shows, lighter, under the sidebar's glass too
+                .background {      // a scheme's own sidebar colour, and a textured paper, lighter
+                    if let tint = look.palette.sidebar {
+                        Color(nsColor: tint).opacity(look.isClear ? look.paneOpacity : 1)
+                    }
                     if look.palette.grain { PaperSurface(palette: look.palette, opaque: false, strength: 0.5) }
                 }
                 .navigationSplitViewColumnWidth(min: 180, ideal: 240, max: 480)

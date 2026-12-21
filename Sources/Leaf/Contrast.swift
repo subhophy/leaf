@@ -87,7 +87,7 @@ enum Contrast {
             name: "\(palette.name)@\(alpha)", isDark: dark, background: palette.background, text: text,
             command: accents[0], environment: accents[1], math: accents[2], brace: muted[1], comment: muted[0],
             heading: heading, selection: palette.selection, cursor: cursor, grain: palette.grain,
-            pdfGround: palette.pdfGround)
+            pdfGround: palette.pdfGround, sidebar: palette.sidebar)
         cache[key] = p
         return p
     }
