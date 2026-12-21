@@ -1,13 +1,23 @@
 import Foundation
 import Security
 
+/// Tells the app you use from other copies of Leaf, such as test builds, which have a bundle id of
+/// their own (or none, under `swift run`). What belongs to your Overleaf sign-in is named with
+/// `suffix`, so other copies have a sign-in of their own and never read, replace or remove yours.
+enum AppCopy {
+    static let suffix: String = {
+        let id = Bundle.main.bundleIdentifier ?? "no bundle"
+        return id == "local.leaf.editor" ? "" : " (\(id))"        // as in scripts/make-app.sh
+    }()
+}
+
 /// Minimal generic-password Keychain wrapper (holds the Overleaf session cookie).
 ///
 /// Each read can make macOS ask for your password (until you choose "Always Allow" for a build
 /// it recognises), so an item is read from the Keychain at most once per launch and then served
 /// from memory; `save` updates both.
 enum Keychain {
-    static let service = "Leaf.Overleaf"
+    static let service = "Leaf.Overleaf" + AppCopy.suffix
 
     private static let lock = NSLock()
     private static var cache: [String: String?] = [:]      // account → secret (nil: none or denied)
