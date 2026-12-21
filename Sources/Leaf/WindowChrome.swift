@@ -421,8 +421,17 @@ struct PaperSurface: NSViewRepresentable {
         v.set(palette: palette, opaque: opaque, strength: strength)
     }
 
+    /// Paper as layers: the base colour fills the view and copies of one texture tile cover it,
+    /// so Core Animation repeats the tile instead of the view painting every pixel.
     final class PaperView: NSView {
         private var key = "", base: NSColor?, texture: PaperGrain.Texture?
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+            layerContentsRedrawPolicy = .never
+        }
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
         func set(palette: EditorPalette, opaque: Bool, strength: Double) {
             let key = "\(palette.name)|\(opaque)|\(strength)"
@@ -430,20 +439,41 @@ struct PaperSurface: NSViewRepresentable {
             self.key = key
             base = opaque ? PaperGrain.base(ink: palette.text, paper: palette.background) : nil
             texture = PaperGrain.texture(ink: palette.text, paper: palette.background, strength: strength)
-            needsDisplay = true
+            layer?.sublayers = nil
+            needsLayout = true
         }
 
-        /// Paper is plain 8-bit colour: a layer in the window's 16-bit format paints the texture
-        /// several times slower, for nothing to see.
-        override func makeBackingLayer() -> CALayer {
-            let layer = super.makeBackingLayer()
-            layer.contentsFormat = .RGBA8Uint
-            return layer
+        override func viewDidChangeBackingProperties() {
+            super.viewDidChangeBackingProperties()
+            layer?.sublayers = nil
+            needsLayout = true
         }
 
-        override func draw(_ dirtyRect: NSRect) {
-            if let base { base.setFill(); dirtyRect.fill() }
-            texture?.draw(in: dirtyRect)
+        override func layout() {
+            super.layout()
+            guard let layer else { return }
+            layer.backgroundColor = base?.cgColor
+            layer.masksToBounds = true
+            let scale = max(1, Int((window?.backingScaleFactor ?? 2).rounded()))
+            guard let image = texture?.tile(scale: scale) else { layer.sublayers = nil; return }
+            let side = PaperGrain.tile
+            let columns = Int((bounds.width / side).rounded(.up)), rows = Int((bounds.height / side).rounded(.up))
+            var tiles = layer.sublayers ?? []
+            while tiles.count < columns * rows {
+                let tile = CALayer()
+                tile.contents = image
+                tile.contentsScale = CGFloat(scale)
+                tile.actions = ["position": NSNull(), "bounds": NSNull(), "hidden": NSNull()]
+                layer.addSublayer(tile)
+                tiles.append(tile)
+            }
+            for (i, tile) in tiles.enumerated() {
+                tile.isHidden = i >= columns * rows
+                if !tile.isHidden {
+                    tile.frame = CGRect(x: CGFloat(i % columns) * side, y: CGFloat(i / columns) * side,
+                                        width: side, height: side)
+                }
+            }
         }
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
