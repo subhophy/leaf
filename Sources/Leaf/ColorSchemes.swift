@@ -3,7 +3,7 @@ import AppKit
 /// The editor's colour schemes, each in a light and a dark variant: Classic, warm white or charcoal
 /// paper with an orange sidebar, the familiar code-editor colours and its PDFs on grey; Paper, textured white or
 /// charcoal paper with Tomorrow's colours; and six tinted ones, each in its own
-/// part of the colour wheel (pink, apricot, butter, green, sky-blue and lilac papers), and
+/// part of the colour wheel (pink, coral, butter, green, sky-blue and lilac papers), and
 /// with its own command colour, the one seen most.
 ///
 /// Every scheme follows one rule in OKLCH (Ottosson 2020). Light variants are pastel: papers
@@ -30,8 +30,15 @@ enum EditorColors: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 
     /// The hue (OKLCH, radians) a neutral paper takes where it must show a tint (see
-    /// `Contrast.veil`): its own selection's.
-    static func spareHue(for palette: EditorPalette) -> Double { Contrast.oklch(palette.selection).h }
+    /// `Contrast.veil`): the one farthest from every tinted paper of its tone, so it is told
+    /// apart from every scheme. Dark grounds keep out of 40–110°, where they turn muddy.
+    static func spareHue(dark: Bool) -> Double { dark ? spareDark : spareLight }
+    private static let spareLight = spare(dark: false), spareDark = spare(dark: true)
+    private static func spare(dark: Bool) -> Double {
+        let hues = allCases.map { Contrast.oklch($0.palette(dark: dark).background) }
+            .filter { $0.C > Contrast.tinted }.map(\.h)
+        return Contrast.freeHue(apartFrom: hues, in: dark ? 110...400 : 0...359)
+    }
 
     var label: String {
         switch self {
@@ -75,7 +82,7 @@ enum EditorColors: String, CaseIterable, Identifiable {
     // apart from the near-white paper.
     private static let classicLight = EditorPalette(
         name: "classic-light", isDark: false,
-        background: hex(0xFFF9F4), text: hex(0x424242), command: hex(0x4574AE),
+        background: hex(0xFFF9F3), text: hex(0x424242), command: hex(0x4574AE),
         environment: hex(0x007F7F), math: hex(0xAA5B4F), brace: hex(0x727272),
         comment: hex(0x527C53), heading: hex(0x303030),
         selection: hex(0xE0EFFF), cursor: hex(0x346AAC), pdfGround: hex(0xDADADA), sidebar: hex(0xFFE8D6))
@@ -119,11 +126,11 @@ enum EditorColors: String, CaseIterable, Identifiable {
         comment: hex(0xC0BAA5), heading: hex(0xE8F4FA),
         selection: hex(0x004747), cursor: hex(0x4DDAE9))
 
-    // Coral: apricot paper, rosewood ink: coral commands, teal environments, sage-green
+    // Coral: coral-pink paper, rosewood ink: coral commands, teal environments, sage-green
     // maths; a wine night.
     private static let coralLight = EditorPalette(
         name: "coral-light", isDark: false,
-        background: hex(0xFFF2E8), text: hex(0x583A32), command: hex(0xA65752),
+        background: hex(0xFFF1EC), text: hex(0x583A32), command: hex(0xA65752),
         environment: hex(0x007C77), math: hex(0x507938), brace: hex(0x826862),
         comment: hex(0x7D6B5E), heading: hex(0x4A241B),
         selection: hex(0xFFE0DB), cursor: hex(0xA34945))

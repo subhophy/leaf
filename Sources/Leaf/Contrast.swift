@@ -99,20 +99,26 @@ enum Contrast {
     /// The tone of the system's blurred material behind a see-through pane, over a desktop in the
     /// theme's own tone (measured: sRGB 226 over white, 39 over black).
     static func material(dark: Bool) -> Double { dark ? 39 / 255 : 226 / 255 }
-    /// The least OKLCH chroma a see-through pane's tint keeps (see `veil`).
-    static let minimumTint = 0.025
+    /// The least OKLCH chroma a see-through pane's tint keeps (see `veil`): enough that the
+    /// schemes' hues stay apart (about 45° between neighbours gives an OKLab distance of 0.025).
+    static let minimumTint = 0.04
+    /// How far each background level moves a see-through pane's lightness toward the material
+    /// (OKLab L): about one just-noticeable step, so every level looks its own.
+    static let levelStep = 0.025
 
     /// The colour a see-through pane lays over the blurred material, at `alpha`, so the pane shows
     /// the theme's tint at every transparency rather than fading toward grey as it gets clearer.
-    /// Over the material in the theme's tone (`material`), it shows `paper` itself where the pane
-    /// can; where it can't (a pane at a third strength can't lift white material to a pastel
-    /// paper, or darken black material to a deep ground) it keeps the paper's hue and chroma and
-    /// comes as near its lightness as it can, giving up chroma only if no lightness will do.
+    /// Over the material in the theme's tone (`material`), it shows the paper's hue and chroma at
+    /// the level's lightness where the pane can; where it can't (a pane at a third strength can't
+    /// lift white material to a pastel paper, or darken black material to a deep ground) it comes
+    /// as near that lightness as it can, giving up chroma only if no lightness will do.
     ///
     /// No pane is grey: the paper's chroma is first raised to `minimumTint` (the palest papers,
     /// barely tinted on solid paper, read as grey once the desktop shows through), and a neutral
-    /// paper (Classic, Paper) takes `spareHue` (radians), one no other scheme's paper uses.
-    static func veil(_ paper: NSColor, spareHue: Double, alpha: Double, dark: Bool) -> NSColor {
+    /// paper (Paper) takes `spareHue` (radians), one no other scheme's paper uses. Each level
+    /// (`depth`, 1 for the least see-through) starts `levelStep` further toward the material, so
+    /// the levels of one scheme differ in depth while keeping its hue.
+    static func veil(_ paper: NSColor, spareHue: Double, alpha: Double, depth: Int, dark: Bool) -> NSColor {
         guard alpha < 1 else { return paper }
         let d = material(dark: dark)
         let (L0, C, paperHue) = oklch(paper)
@@ -120,14 +126,15 @@ enum Contrast {
         let C0 = max(C, minimumTint)                            // no pane turns grey
         let lo = (1 - alpha) * d, hi = lo + alpha              // what the pane can show, per channel
         let toward: Double = oklch(d, d, d).0 > L0 ? 1 : -1     // the material's side of the paper
+        let start = L0 + toward * levelStep * Double(depth)
         for k in 0...20 {
             let chroma = C0 * Double(20 - k) / 20
             for i in 0...500 {
-                let L = L0 + toward * Double(i) * 0.002
-                guard (0...1).contains(L) else { break }
-                let t = fromOKLCH(L, chroma, h)
-                if [t.r, t.g, t.b].allSatisfy({ $0 >= lo - 1e-9 && $0 <= hi + 1e-9 }) {
-                    return color(((t.r - lo) / alpha, (t.g - lo) / alpha, (t.b - lo) / alpha), alpha: paper.alphaComponent)
+                for L in [start + toward * Double(i) * 0.002, start - toward * Double(i) * 0.002] where (0...1).contains(L) {
+                    let t = fromOKLCH(L, chroma, h)
+                    if [t.r, t.g, t.b].allSatisfy({ $0 >= lo - 1e-9 && $0 <= hi + 1e-9 }) {
+                        return color(((t.r - lo) / alpha, (t.g - lo) / alpha, (t.b - lo) / alpha), alpha: paper.alphaComponent)
+                    }
                 }
             }
         }
