@@ -86,7 +86,8 @@ enum PaperGrain {
             cg.restoreGState()
         }
 
-        private func tile(scale: Int) -> CGImage? {
+        /// The texture's tile at a screen scale, `PaperGrain.tile` points square.
+        func tile(scale: Int) -> CGImage? {
             lock.withLock {
                 if let made = tiles[scale] { return made }
                 let n = Int(PaperGrain.tile) * scale
