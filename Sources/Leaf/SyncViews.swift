@@ -124,7 +124,7 @@ struct SyncSettingsView: View {
                 }
                 Text("Unofficial: this talks to Overleaf the way its own web editor does. Overleaf does not "
                      + "support it, may change it, and its usage policy may not allow it. Only the session "
-                     + "cookie is kept, in your Keychain. Sync runs after saves, on reconnect, and on Sync Now; "
+                     + "cookie is kept, in a private file on this Mac. Sync runs after saves, on reconnect, and on Sync Now; "
                      + "never in the background.")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -143,8 +143,7 @@ struct SyncSettingsView: View {
                     store.config.mirrorFolder = mirror.isEmpty ? nil : mirror
                     store.config.rootFolderId = rootFolderId.isEmpty ? nil : rootFolderId
                     if !cookie.isEmpty {
-                        Keychain.save(cookie.trimmingCharacters(in: .whitespacesAndNewlines),
-                                      account: ProjectConfig.cookieAccount)
+                        OverleafSession.save(cookie.trimmingCharacters(in: .whitespacesAndNewlines))
                         account.refresh()
                     }
                     store.persistConfig()

@@ -481,14 +481,13 @@ final class SyncEngine: ObservableObject {
     private static func saveBase(_ m: Snapshot.Manifest, _ root: URL) { LeafFolder.save(m, baseFile, root: root) }
 }
 
-/// Per-project settings in `.leaf/config.json`. The Overleaf session cookie lives in the Keychain.
+/// Per-project settings in `.leaf/config.json`. The Overleaf session cookie is kept apart, in `OverleafSession`.
 struct ProjectConfig: Codable {
     enum Kind: String, Codable, CaseIterable { case none, overleaf, folder }
     var kind: Kind = .none
     var overleafProjectId: String?
     var rootFolderId: String?
     var mirrorFolder: String?
-    static let cookieAccount = "overleaf_session2"
     var engine: String = TeXEngine.pdflatex.rawValue
     var mainFile: String?
 
@@ -522,7 +521,7 @@ struct ProjectConfig: Codable {
             return FolderBackend(remoteRoot: url)
         case .overleaf:
             guard let id = overleafProjectId, !id.isEmpty,
-                  let cookie = Keychain.load(account: Self.cookieAccount), !cookie.isEmpty else { return nil }
+                  let cookie = OverleafSession.load() else { return nil }
             return OverleafWebBackend(projectId: id, sessionCookie: cookie, rootFolderId: rootFolderId)
         }
     }

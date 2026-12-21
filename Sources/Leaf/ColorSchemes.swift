@@ -1,12 +1,13 @@
 import AppKit
 
-/// The editor's colour schemes, each in a light and a dark variant: Classic, plain off-white or
-/// charcoal paper with the familiar code-editor colours, and six tinted ones, each in its own
+/// The editor's colour schemes, each in a light and a dark variant: Classic, warm white or charcoal
+/// paper with an orange sidebar, the familiar code-editor colours and its PDFs on grey; Paper, textured white or
+/// charcoal paper with Tomorrow's colours; and six tinted ones, each in its own
 /// part of the colour wheel (pink, apricot, butter, green, sky-blue and lilac papers), and
 /// with its own command colour, the one seen most.
 ///
 /// Every scheme follows one rule in OKLCH (Ottosson 2020). Light variants are pastel: papers
-/// are pale tints at L 0.97 (Classic's untinted, an off-white set apart from a PDF's white
+/// are pale tints at L 0.97 (Classic's is a warm white; Paper's a textured white, set apart from a PDF's plain white
 /// pages) with a soft tinted ink; the three code colours share one lightness
 /// and chroma (0.105 at L ≈ 0.55), at least 55° apart.
 ///
@@ -25,24 +26,17 @@ import AppKit
 /// rest 4.5:1 and APCA Lc 60). The colours below are the Opaque look; `Contrast` adapts them to
 /// each background.
 enum EditorColors: String, CaseIterable, Identifiable {
-    case classic, seaside, coral, picnic, fern, blossom, lavender
+    case classic, paper, seaside, coral, picnic, fern, blossom, lavender
     var id: String { rawValue }
 
     /// The hue (OKLCH, radians) a neutral paper takes where it must show a tint (see
-    /// `Contrast.veil`). Light papers are all pale, told apart by hue alone, so a light one takes
-    /// the middle of the widest gap between the tinted papers' hues. Dark grounds are told apart
-    /// by strength as well, and a free hue there falls in the muddy olive band, so a dark one
-    /// takes its own selection's hue.
-    static func spareHue(for palette: EditorPalette) -> Double {
-        palette.isDark ? Contrast.oklch(palette.selection).h : spareLight
-    }
-    private static let spareLight = Contrast.freeHue(
-        apartFrom: allCases.map { Contrast.oklch($0.palette(dark: false).background) }.filter { $0.C > Contrast.tinted }.map(\.h),
-        in: 0...359)
+    /// `Contrast.veil`): its own selection's.
+    static func spareHue(for palette: EditorPalette) -> Double { Contrast.oklch(palette.selection).h }
 
     var label: String {
         switch self {
         case .classic: return "Classic"
+        case .paper: return "Paper"
         case .seaside: return "Seaside"
         case .coral: return "Coral"
         case .picnic: return "Picnic"
@@ -56,6 +50,8 @@ enum EditorColors: String, CaseIterable, Identifiable {
         switch (self, dark) {
         case (.classic, false): return Self.classicLight
         case (.classic, true): return Self.classicDark
+        case (.paper, false): return Self.paperLight
+        case (.paper, true): return Self.paperDark
         case (.seaside, false): return Self.seasideLight
         case (.seaside, true): return Self.seasideDark
         case (.coral, false): return Self.coralLight
@@ -73,21 +69,40 @@ enum EditorColors: String, CaseIterable, Identifiable {
 
     private static func hex(_ v: UInt32) -> NSColor { EditorPalette.hex(v) }
 
-    // Classic: no tint, off-white or charcoal paper, with the colours most code editors use by
-    // default, softened: blue commands, teal environments, rose (dark: apricot) maths, green
-    // comments.
+    // Classic: white or charcoal paper with a breath of orange and an orange sidebar, with the
+    // colours most code editors use by default, softened: blue commands, teal environments, rose
+    // (dark: apricot) maths, green comments. Its PDF pages lie on grey, as in Preview, to stand
+    // apart from the near-white paper.
     private static let classicLight = EditorPalette(
         name: "classic-light", isDark: false,
-        background: hex(0xF4F4F4), text: hex(0x424242), command: hex(0x4170AA),
-        environment: hex(0x007B7B), math: hex(0xA7584D), brace: hex(0x6E6E6E),
-        comment: hex(0x4E7850), heading: hex(0x303030),
-        selection: hex(0xE0EFFF), cursor: hex(0x346AAC))
+        background: hex(0xFFF9F4), text: hex(0x424242), command: hex(0x4574AE),
+        environment: hex(0x007F7F), math: hex(0xAA5B4F), brace: hex(0x727272),
+        comment: hex(0x527C53), heading: hex(0x303030),
+        selection: hex(0xE0EFFF), cursor: hex(0x346AAC), pdfGround: hex(0xDADADA), sidebar: hex(0xFFE8D6))
     private static let classicDark = EditorPalette(
         name: "classic-dark", isDark: true,
+        background: hex(0x26201C), text: hex(0xE8E8E8), command: hex(0x89BDFF),
+        environment: hex(0x00D7D7), math: hex(0xFFAA9B), brace: hex(0xBABABA),
+        comment: hex(0x9CC59C), heading: hex(0xFBEEF1),
+        selection: hex(0x1A3F63), cursor: hex(0x9CC7FF), pdfGround: hex(0x3A3A3A), sidebar: hex(0x43291B))
+
+    // Paper: white or charcoal paper with a faint paper texture. Light's F4F4F4 is the paper's
+    // average, at the other papers' L 0.97 so a PDF's white pages stand apart from it (texture
+    // over a lighter base, see `PaperGrain.base`). Light takes Tomorrow's colours (Chris Kempson,
+    // 2011), darkened to the floors: blue commands, aqua environments, orange maths, grey
+    // comments. Dark: blue, teal, apricot, green.
+    private static let paperLight = EditorPalette(
+        name: "paper-light", isDark: false,
+        background: hex(0xF4F4F4), text: hex(0x4D4D4C), command: hex(0x4170AD),
+        environment: hex(0x157A80), math: hex(0xAA5800), brace: hex(0x6E6E6E),
+        comment: hex(0x6D6F6B), heading: hex(0x3A3A39),
+        selection: hex(0xE0EFFF), cursor: hex(0x346AAC), grain: true)
+    private static let paperDark = EditorPalette(
+        name: "paper-dark", isDark: true,
         background: hex(0x202020), text: hex(0xE8E8E8), command: hex(0x89BDFF),
         environment: hex(0x00D7D7), math: hex(0xFFAA9B), brace: hex(0xBABABA),
         comment: hex(0x9CC59C), heading: hex(0xFBEEF1),
-        selection: hex(0x1A3F63), cursor: hex(0x9CC7FF))
+        selection: hex(0x1A3F63), cursor: hex(0x9CC7FF), grain: true)
 
     // Seaside: sky-blue paper, navy ink: aqua commands, periwinkle environments, orange
     // maths; a deep ocean night.

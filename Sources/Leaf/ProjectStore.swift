@@ -205,7 +205,7 @@ final class ProjectStore: ObservableObject {
             Projects.open(existing, from: self)
             return
         }
-        guard let cookie = Keychain.load(account: ProjectConfig.cookieAccount) else { throw SyncError.authExpired }
+        guard let cookie = OverleafSession.load() else { throw SyncError.authExpired }
         let safe = project.name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
         var dest = parent.appendingPathComponent(safe)
         var n = 2
@@ -313,7 +313,7 @@ final class ProjectStore: ObservableObject {
     /// and build debris stay here.
     func putOnOverleaf() {
         guard let root, canPutOnOverleaf else { return }
-        guard let cookie = Keychain.load(account: ProjectConfig.cookieAccount), !cookie.isEmpty else {
+        guard let cookie = OverleafSession.load() else {
             return alert("Sign in to Overleaf first.", "Open Sync Settings…, choose Overleaf and sign in; then try again.")
         }
         saveNow()

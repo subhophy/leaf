@@ -77,6 +77,8 @@ final class LeafTextView: NSTextView {
     /// Light text on a dark or see-through pane is drawn without macOS's font smoothing (which
     /// thickens strokes), so it doesn't bloom into a soft glow; dark text on light keeps it.
     var smoothsFonts = true { didSet { if smoothsFonts != oldValue { needsDisplay = true } } }
+    /// Paper texture (`PaperGrain`), fixed to the text so it scrolls with it.
+    var grain: PaperGrain.Texture? { didSet { needsDisplay = true } }
     override func draw(_ dirtyRect: NSRect) {
         if !smoothsFonts { NSGraphicsContext.current?.cgContext.setShouldSmoothFonts(false) }
         super.draw(dirtyRect)
@@ -505,9 +507,12 @@ final class LeafTextView: NSTextView {
         }
     }
 
-    /// Behind the text: a placeholder after each fold's first line, and the rules above sections.
+    /// Behind the text: the paper's grain, a placeholder after each fold's first line, and the
+    /// rules above sections.
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
+        // See-through, the pane behind carries the paper's texture; opaque, the text view does.
+        if let grain, drawsBackground { grain.draw(in: rect) }
         drawMatch(in: rect)
         drawMarkUnderlines(in: rect)
         for f in folds.ranges {
@@ -1265,12 +1270,15 @@ struct EditorView: NSViewRepresentable {
             tv.appearance = NSAppearance(named: p.isDark ? .darkAqua : .aqua)
             scroll.appearance = tv.appearance             // overlay scroller contrasts with the background
             tv.drawsBackground = !parent.translucent
-            tv.backgroundColor = p.background
+            // A textured paper lies over its base colour; the two average the palette's paper.
+            let ground = p.grain ? PaperGrain.base(ink: p.text, paper: p.background) : p.background
+            tv.backgroundColor = ground
             scroll.drawsBackground = !parent.translucent
-            scroll.backgroundColor = p.background
+            scroll.backgroundColor = ground
             scroll.scrollerKnobStyle = p.isDark ? .light : .dark
             tv.insertionPointColor = p.cursor
             tv.smoothsFonts = !p.isDark
+            tv.grain = p.grain ? PaperGrain.texture(ink: p.text, paper: p.background) : nil
             tv.selectedTextAttributes = [.backgroundColor: p.selection]
             tv.font = highlighter.theme.font
             tv.fitInsets()            // the numbers' width follows the font
