@@ -140,18 +140,18 @@ struct LeafCommands: Commands {
             .keyboardShortcut("t", modifiers: [.command, .option])
             Divider()
             // The PDF's zoom; ⌘+ and ⌘− size the editor's text.
-            Button("Zoom In PDF", systemImage: "plus.magnifyingglass") { store?.shownPDF.zoom(in: true) }
+            Button("Zoom In PDF", systemImage: "plus.magnifyingglass") { store?.zoomedPDF.zoom(in: true) }
                 .keyboardShortcut("+", modifiers: [.command, .option])
-                .disabled(store?.pdfURL == nil)
-            Button("Zoom Out PDF", systemImage: "minus.magnifyingglass") { store?.shownPDF.zoom(in: false) }
+                .disabled(store?.pdfURL == nil && store?.shownFile == nil)
+            Button("Zoom Out PDF", systemImage: "minus.magnifyingglass") { store?.zoomedPDF.zoom(in: false) }
                 .keyboardShortcut("-", modifiers: [.command, .option])
-                .disabled(store?.pdfURL == nil)
-            Button("Fit PDF to Width", systemImage: PDFActions.fitSymbol) { store?.shownPDF.fitToWidth() }
+                .disabled(store?.pdfURL == nil && store?.shownFile == nil)
+            Button("Zoom PDF to Fit", systemImage: PDFActions.fitSymbol) { store?.zoomedPDF.zoomToFit() }
                 .keyboardShortcut("0", modifiers: [.command, .option])
-                .disabled(store?.pdfURL == nil)
-            Button("Go to Page…") { store?.shownPDF.askForPage() }
+                .disabled(store?.pdfURL == nil && store?.shownFile == nil)
+            Button("Go to Page…") { store?.zoomedPDF.askForPage() }
                 .keyboardShortcut("g", modifiers: [.command, .option])
-                .disabled(store?.pdfURL == nil)
+                .disabled(store?.pdfURL == nil && store?.shownFile == nil)
             Button("Present PDF", systemImage: PDFActions.presentSymbol) { store?.presentPDF() }
                 .keyboardShortcut("p", modifiers: [.command, .option])
                 .disabled(store?.pdfURL == nil)

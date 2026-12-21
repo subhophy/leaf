@@ -29,7 +29,7 @@ final class LeafPDFView: PDFView {
     // Zoom In and Zoom Out (`zoom(in:)`). PDFKit's own pinch stretched what it had drawn and
     // left what came into view blank until the fingers lifted, and a zoom made at once left it
     // blank for a frame; a little more every frame is drawn in time. Smart zoom (two-finger
-    // double tap) stays PDFKit's. Any zoom gesture over the PDF leaves fit-to-width, as in
+    // double tap) stays PDFKit's. Any zoom gesture over the PDF leaves the fit, as in
     // Preview (PDFKit would refit the page on its next layout). We watch the window's events,
     // so this happens before PDFKit sees them, whatever view has focus.
     private var gestureWatcher: Any?
@@ -77,7 +77,7 @@ final class LeafPDFView: PDFView {
             }
             if over {
                 self.stopZooming()
-                self.leaveFitToWidth()
+                self.leaveFit()
             }
             return e                                   // smart zoom stays PDFKit's
         }
@@ -88,15 +88,15 @@ final class LeafPDFView: PDFView {
     /// The scale the fingers ask for, before the floor's resistance (`resisted`).
     private var pinchScale: CGFloat = 1
 
-    /// Zoom by a pinch's step, about the point under the fingers. Where the pages hold the width
-    /// (`holdsWidth`) they never come loose from the pane's sides: below it the pinch meets an
+    /// Zoom by a pinch's step, about the point under the fingers. Where the pages hold their fit
+    /// (`holdsFit`) they never come loose from the pane: below it the pinch meets an
     /// elastic resistance, and as the fingers lift a scale below or near it settles back onto
     /// it, as photos do on iOS.
     private func pinch(_ e: NSEvent) {
         if !pinching { pinchScale = scaleFactor }
         pinching = !e.phase.isDisjoint(with: [.began, .changed])
         stopZooming()
-        leaveFitToWidth()
+        leaveFit()
         let at = convert(e.locationInWindow, from: nil)
         guard let page = page(for: at, nearest: true) else { return }
         let p = convert(at, to: page)
@@ -114,27 +114,27 @@ final class LeafPDFView: PDFView {
         return floor * pow(scale / floor, 1 / 3)
     }
 
-    /// A pinch let go below the floor, or within `snap` of it, eases onto it and fits the width
-    /// again (so a page let go about full width is full width, and stays so as the pane resizes).
+    /// A pinch let go below the floor, or within `snap` of it, eases onto it and fits again (so
+    /// a page let go about its fit is fitted, and stays so as the pane resizes).
     private func settle(about anchor: Anchor) {
         guard let floor = floorScale, scaleFactor < floor * Self.snap else { return }
         zoom(to: floor, about: anchor)
     }
     private static let snap: CGFloat = 1.05
 
-    /// Keep the current scale, but no longer refit it to the width.
-    private func leaveFitToWidth() { fitsWidth = false }
+    /// Keep the current scale, but no longer refit it to the view.
+    private func leaveFit() { fitted = false }
 
-    /// The widest page spans the view exactly, refitted as the view resizes, until a zoom.
+    /// The pages fit the view (`fitScale`), refitted as it resizes, until a zoom.
     /// (PDFKit's own fit, `autoScales`, left a strip of background beside the page.)
-    private(set) var fitsWidth = true
+    private(set) var fitted = true
 
     /// The pages scale with the view's width, whatever the zoom (a dragged divider, a resized
     /// window, another view): the part of the page in view stays in view, only larger or smaller.
-    /// Fitted to the width this is `fitWidth`, exact; zoomed, the scale goes with the width's
-    /// ratio, and so does a zoom under way.
+    /// Fitted this is `fit`, exact; zoomed, the scale goes with the width's ratio, and so does a
+    /// zoom under way.
     private func scaleWithWidth(from old: CGFloat) {
-        guard !fitsWidth else { return fitWidth() }
+        guard !fitted else { return fit() }
         guard old > 0, bounds.width > 0, bounds.width != old else { return }
         let ratio = bounds.width / old
         if var z = zooming { z.from = clamped(z.from * ratio); z.to = clamped(z.to * ratio); zooming = z }
@@ -143,39 +143,51 @@ final class LeafPDFView: PDFView {
 
     private func clamped(_ scale: CGFloat) -> CGFloat { min(max(scale, minScaleFactor), maxScaleFactor) }
 
-    /// The widest page's width at scale 1, per document.
-    private var widest: (of: ObjectIdentifier, width: CGFloat)?
+    /// The largest page's size at scale 1 (each side on its own), per document.
+    private var largest: (of: ObjectIdentifier, size: CGSize)?
 
-    /// Beside the editor the pages hold the pane's width: zooms go no further out than
-    /// `widthScale`, so the pages always fill the pane from side to side. With the window to
-    /// itself the PDF zooms freely, out to several pages at once.
-    var holdsWidth = true {
+    /// Sharing the window (the PDF beside the editor, a file beside the PDF) the pages hold their
+    /// fit: zooms go no further out than `fitScale`, so the pages always fill their pane. With
+    /// the window to itself a PDF zooms freely, out to several pages at once.
+    var holdsFit = true {
         didSet {
-            guard holdsWidth, !oldValue, !fitsWidth, let floor = floorScale, scaleFactor < floor else { return }
+            guard holdsFit, !oldValue, !fitted, let floor = floorScale, scaleFactor < floor else { return }
             zoom(to: floor)
         }
     }
 
-    /// The least a zoom goes to, if any (`holdsWidth`).
-    private var floorScale: CGFloat? { holdsWidth ? widthScale : nil }
+    /// The least a zoom goes to, if any (`holdsFit`).
+    private var floorScale: CGFloat? { holdsFit ? fitScale : nil }
 
-    /// The scale at which the widest page spans the view.
-    private var widthScale: CGFloat? {
+    /// The scale that shows the document best in this view, whatever its width: a document of
+    /// pages to read on (an article) spans the width, its widest page side to side; a single page
+    /// (a figure, a picture, a one-page PDF) is seen whole, as large as the view allows, below
+    /// the title bar. A picture never goes past its actual size, as in Preview: past that it
+    /// only blurs.
+    private var fitScale: CGFloat? {
         guard let doc = document, bounds.width > 0 else { return nil }
-        if widest?.of != ObjectIdentifier(doc) {
-            let width = (0..<doc.pageCount).compactMap { doc.page(at: $0) }.map { page in
+        if largest?.of != ObjectIdentifier(doc) {
+            let sizes = (0..<doc.pageCount).compactMap { doc.page(at: $0) }.map { page in
                 let box = page.bounds(for: displayBox)
-                return page.rotation % 180 == 0 ? box.width : box.height
-            }.max() ?? 0
-            widest = (ObjectIdentifier(doc), width)
+                return page.rotation % 180 == 0 ? box.size : CGSize(width: box.height, height: box.width)
+            }
+            largest = (ObjectIdentifier(doc), CGSize(width: sizes.map(\.width).max() ?? 0,
+                                                     height: sizes.map(\.height).max() ?? 0))
         }
-        guard let width = widest?.width, width > 0 else { return nil }
-        return clamped(bounds.width / width)
+        guard let size = largest?.size, size.width > 0 else { return nil }
+        var scale = bounds.width / size.width
+        if doc.pageCount == 1, size.height > 0 {
+            // No gap after the last page (`restOnBottom`): the page alone meets the height.
+            let height = bounds.height - (scrollView?.contentInsets.top ?? 0)
+            scale = min(scale, height / size.height)
+        }
+        if doc is ImageDocument { scale = min(scale, 1) }
+        return clamped(scale)
     }
 
-    func fitWidth() {
-        guard fitsWidth, let fit = widthScale else { return }
-        if abs(scaleFactor - fit) > 1e-4 { scaleFactor = fit }
+    func fit() {
+        guard fitted, let scale = fitScale else { return }
+        if abs(scaleFactor - scale) > 1e-4 { scaleFactor = scale }
         holdSideways()
     }
 
@@ -187,7 +199,7 @@ final class LeafPDFView: PDFView {
     /// A point on a page held at a point in this view through a zoom.
     typealias Anchor = (page: PDFPage, point: NSPoint, at: NSPoint)
 
-    /// Zoom In and Zoom Out: a step of 2^¼ (PDFKit's own), leaving fit-to-width as a pinch does,
+    /// Zoom In and Zoom Out: a step of 2^¼ (PDFKit's own), leaving the fit as a pinch does,
     /// and no further out than the floor. Steps in quick succession add up, from where the last
     /// one was going.
     func zoom(in bigger: Bool) {
@@ -195,10 +207,10 @@ final class LeafPDFView: PDFView {
         zoom(to: floorScale.map { max(goal, $0) } ?? goal)
     }
 
-    /// Ease to `goal`, about `anchor` if given (else PDFKit's own centre). Reaching the width
-    /// fits it again.
+    /// Ease to `goal`, about `anchor` if given (else PDFKit's own centre). Reaching the fit
+    /// fits again.
     private func zoom(to goal: CGFloat, about anchor: Anchor? = nil) {
-        leaveFitToWidth()
+        leaveFit()
         zooming = (from: scaleFactor, to: goal, start: CACurrentMediaTime(), anchor: anchor)
         guard window != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
             return zoomFrame(1)
@@ -231,7 +243,7 @@ final class LeafPDFView: PDFView {
         }
         guard t >= 1 else { return }
         stopZooming()
-        if let fit = widthScale, abs(z.to - fit) < 1e-4 { fitsWidth = true; fitWidth() }
+        if let scale = fitScale, abs(z.to - scale) < 1e-4 { fitted = true; fit() }
     }
 
     private func stopZooming() {
@@ -240,8 +252,8 @@ final class LeafPDFView: PDFView {
         zooming = nil
     }
 
-    /// Back to the page fitted to the width, as a new PDF opens.
-    func fitToWidth() { stopZooming(); keepingPlace { fitsWidth = true; fitWidth() } }
+    /// View ▸ Zoom to Fit: back to the pages fitted to the view (`fitScale`), as a new PDF opens.
+    func zoomToFit() { stopZooming(); keepingPlace { fitted = true; fit() } }
 
     deinit { if let gestureWatcher { NSEvent.removeMonitor(gestureWatcher) } }
 
@@ -255,7 +267,7 @@ final class LeafPDFView: PDFView {
 
     override func layout() {
         super.layout()
-        fitWidth()
+        fit()
         fitUnderTitlebar()
         held?()
     }
@@ -407,16 +419,18 @@ final class LeafPDFView: PDFView {
         }
     }
 
-    /// Fitted to the width, the pages never slide sideways: PDFKit makes the document a fraction
+    /// Fitted, the pages never slide sideways: PDFKit makes the document a fraction
     /// of a point wider than the page, and a view that started a little scrolled showed a
     /// hairline of the pane beside the page.
     private func scrolled() {
         if !holdSideways() { pagesMoved() }       // else the scroll back moves the pages
     }
 
-    /// Scrolls back to the pages' left edge if fitted to the width and not there; true if it did.
+    /// Scrolls back to the pages' left edge if fitted, as wide as the view and not there; true if
+    /// it did. (A page seen whole may be narrower: PDFKit centres it.)
     @discardableResult private func holdSideways() -> Bool {
-        guard fitsWidth, let sv = scrollView, let pages = sv.documentView,
+        guard fitted, let sv = scrollView, let pages = sv.documentView,
+              pages.frame.width >= sv.contentView.bounds.width - 1,
               sv.contentView.bounds.minX != pages.frame.minX else { return false }
         sv.contentView.scroll(to: NSPoint(x: pages.frame.minX, y: sv.contentView.bounds.minY))
         sv.reflectScrolledClipView(sv.contentView)
@@ -430,10 +444,51 @@ final class LeafPDFView: PDFView {
     }
     func scrollToTop() { scrollView?.scrollToTop() }
 
+    /// Where the reader is in a document, to show it, or another version of it, there again: the
+    /// zoom (or the fit), and the page point at the view's top-left corner, taken from the page
+    /// actually under that corner (`currentPage` and `currentDestination` can name different
+    /// pages). A reader at the top stays at the top.
+    struct Spot {
+        var fitted: Bool, scale: CGFloat, atTop: Bool, page: Int, point: NSPoint?
+        /// A document seen for the first time: fitted, at its top.
+        static let start = Spot(fitted: true, scale: 1, atTop: true, page: 0, point: nil)
+    }
+
+    var spot: Spot {
+        let corner = NSPoint(x: bounds.minX + 1, y: isFlipped ? bounds.minY + 1 : bounds.maxY - 1)
+        let page = document == nil ? nil : page(for: corner, nearest: true)
+        return Spot(fitted: fitted, scale: scaleFactor, atTop: scrollView?.isAtTop ?? true,
+                     page: page.flatMap { document?.index(for: $0) } ?? 0, point: page.map { convert(corner, to: $0) })
+    }
+
+    /// Show `doc` at `spot`: laid out at its zoom first, then scrolled there, and once more on
+    /// the next turn of the run loop, after PDFKit's own deferred layout.
+    func show(_ doc: PDFDocument, at spot: Spot) {
+        stopZooming()
+        fitted = spot.fitted
+        document = doc
+        if fitted { fit() } else { scaleFactor = clamped(spot.scale) }
+        layoutDocumentView()
+        guard !spot.atTop, doc.pageCount > 0, let page = doc.page(at: min(spot.page, doc.pageCount - 1)) else {
+            scrollToTop()
+            return keepingPlace {}                     // and hold it there through PDFKit's layout
+        }
+        let destination = spot.point.map { PDFDestination(page: page, at: $0) }
+        func restore() {
+            guard page.document === document else { return }
+            if let destination { go(to: destination) } else { go(to: page) }
+            // go(to:) puts the point at the top of the area it thinks is visible; put it back at
+            // the very spot it was (the view's top edge).
+            if let point = spot.point { place(point, on: page, fromTop: 1) }
+        }
+        restore()
+        DispatchQueue.main.async(execute: restore)
+    }
+
     // MARK: Reading position
 
     // When the pages are laid out again (the view resized, which rescales them with its width,
-    // or fitted to the width again), the point of the page at the top of the visible area stays there, as
+    // or fitted again), the point of the page at the top of the visible area stays there, as
     // in Preview. (PDFKit's own anchoring doesn't count the title-bar inset, so a page drifted a
     // little with each rescale.) A reader at the top stays at the top: the point there lies in
     // the margin above the first page, which scales with the zoom. Either way the place is held
@@ -519,8 +574,8 @@ struct PDFPreview: NSViewRepresentable {
     let controls: PDFControls
     /// See `LeafPDFView.underTitlebar`.
     var underTitlebar = true
-    /// See `LeafPDFView.holdsWidth`.
-    var holdsWidth = true
+    /// See `LeafPDFView.holdsFit`.
+    var holdsFit = true
     var onCommandClick: ((Int, Double, Double) -> Void)?
     /// To-dos the PDF doesn't typeset, pinned at their lines, and what a click on one does.
     var pins: [TodoPin] = []
@@ -534,8 +589,8 @@ struct PDFPreview: NSViewRepresentable {
         let v = LeafPDFView()
         v.displayMode = .singlePageContinuous
         v.displaysPageBreaks = true
-        // Fit to width, a page meets the pane's edges, with no strip of background beside it
-        // (a dark line in dark themes), the first page meets the window's top and the last its
+        // Fitted to the width, a page meets the pane's edges, with no strip of background beside
+        // it (a dark line in dark themes), the first page meets the window's top and the last its
         // bottom (`restOnBottom`); pages keep PDFKit's own gap between them, all of it below each
         // page. No shadows, which
         // darken the page's rim.
@@ -556,7 +611,7 @@ struct PDFPreview: NSViewRepresentable {
         v.onCommandClick = onCommandClick
         v.onPin = onPin
         v.underTitlebar = underTitlebar
-        v.holdsWidth = holdsWidth
+        v.holdsFit = holdsFit
         reloadIfNeeded(v, context.coordinator)
         pin(in: v, context.coordinator)
         // PDFKit's own scroll view paints a grey backdrop even with a clear backgroundColor;
@@ -573,6 +628,9 @@ struct PDFPreview: NSViewRepresentable {
 
     private func reloadIfNeeded(_ v: LeafPDFView, _ c: Coordinator) {
         guard c.loadedRevision != revision || c.loadedURL != url else { return }
+        let another = c.loadedURL != url
+        // A file left for another keeps its place, to come back to.
+        if another, let old = c.loadedURL, v.document != nil { c.spots[old] = v.spot }
         c.loadedRevision = revision
         c.loadedURL = url
 
@@ -583,36 +641,9 @@ struct PDFPreview: NSViewRepresentable {
             controls.refresh()
         }
         guard let url, let doc = PDFDocument.open(url) else { v.document = nil; return }
-
-        // Remember where the reader was: the page point at the view's top-left corner, taken from
-        // the page actually under that corner (`currentPage` and `currentDestination` can name
-        // different pages), and the zoom. Restore it after the new document is laid out, and once
-        // more on the next turn of the run loop, after PDFKit's own deferred layout. A reader at
-        // the top (and a first PDF) stays at the top.
-        let corner = NSPoint(x: v.bounds.minX + 1, y: v.isFlipped ? v.bounds.minY + 1 : v.bounds.maxY - 1)
-        let oldPage = v.document == nil ? nil : v.page(for: corner, nearest: true)
-        let pageIndex = oldPage.flatMap { v.document?.index(for: $0) }
-        let pointOnPage = oldPage.map { v.convert(corner, to: $0) }
-        let scale = v.scaleFactor
-
-        func load() {
-            v.document = doc
-            if v.fitsWidth { v.fitWidth() } else { v.scaleFactor = scale }
-            v.layoutDocumentView()
-        }
-        guard !(v.scrollView?.isAtTop ?? true), let pageIndex, let page = doc.page(at: min(pageIndex, max(doc.pageCount - 1, 0))) else {
-            return v.keepingPlace(load)
-        }
-        let destination = pointOnPage.map { PDFDestination(page: page, at: $0) }
-        func restore() {
-            if let destination { v.go(to: destination) } else { v.go(to: page) }
-            // go(to:) puts the point at the top of the area it thinks is visible; put it back at
-            // the very spot it was (the view's top edge).
-            if let pointOnPage { v.place(pointOnPage, on: page, fromTop: 1) }
-        }
-        load()
-        restore()
-        DispatchQueue.main.async(execute: restore)
+        // The same file again (rewritten) stays where the reader is; a file come back to returns
+        // where it was left; a file seen for the first time starts fitted, at its top.
+        v.show(doc, at: another ? c.spots[url] ?? .start : v.spot)
     }
 
     /// Put the pins on their pages: again for a new document, which has none. The view draws
@@ -661,6 +692,8 @@ struct PDFPreview: NSViewRepresentable {
     final class Coordinator {
         var loadedRevision = -1
         var loadedURL: URL?
+        /// Where each file left for another was (`LeafPDFView.Spot`).
+        var spots: [URL: LeafPDFView.Spot] = [:]
         var shownHighlight: UUID?
         var marks: [PDFAnnotation] = []
         var pins: [TodoPin] = []
@@ -745,11 +778,15 @@ extension PDFDocument {
             return doc
         }
         guard let image = NSImage(contentsOf: url), let page = PDFPage(image: image) else { return nil }
-        let doc = PDFDocument()
+        let doc = ImageDocument()
         doc.insert(page, at: 0)
         return doc
     }
 }
+
+/// A picture shown as a one-page PDF (`PDFDocument.open`): it has an actual size, past which it
+/// only blurs (`LeafPDFView.fitScale`).
+final class ImageDocument: PDFDocument {}
 
 /// What the title bar and the View menu show and do for one PDF view: the page in view and the
 /// page count, and the zoom.
@@ -773,7 +810,12 @@ final class PDFControls: ObservableObject {
     }
 
     func zoom(in bigger: Bool) { view?.zoom(in: bigger) }
-    func fitToWidth() { view?.fitToWidth() }
+    func zoomToFit() { view?.zoomToFit() }
+    /// The view has the keys (it, or a view in it, is its window's first responder).
+    var hasKeys: Bool {
+        guard let view, let responder = view.window?.firstResponder as? NSView else { return false }
+        return responder.isDescendant(of: view)
+    }
     func show(pageIndex: Int) { if let p = view?.document?.page(at: pageIndex) { view?.go(to: p) } }
 
     /// View ▸ Go to Page…: asks for a page in a sheet on the PDF's window, as Preview does.

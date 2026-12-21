@@ -100,7 +100,12 @@ struct ContentView: View {
                            root: store.root,
                            mainFile: store.mainFile)
                 .opacity(store.shownFile == nil ? 1 : 0)
-                .overlay { if let file = store.shownFile { FileView(url: file, revision: store.shownFileRevision, controls: store.filePDF) } }
+                .overlay {
+                    if let file = store.shownFile {
+                        FileView(url: file, revision: store.shownFileRevision, controls: store.filePDF,
+                                 ground: look.palette.pdfGround, besidePDF: layout.showsEditor && layout.showsPDF)
+                    }
+                }
                 // Run under the title bar, as macOS 26 windows do: the text scrolls beneath it,
                 // sharp (the scroll view makes room for it at the top, so nothing starts hidden),
                 // and the bar's controls float over it on glass, as over pages.
@@ -122,7 +127,9 @@ struct ContentView: View {
             .ignoresSafeArea(.container, edges: .top)
             .modifier(StatusNotice(store: store))
             .modifier(WindowEdge(look: look))
-            // The view switcher, centred over the panes it switches: it moves with the sidebar.
+            // The view switcher, over the panes it switches: centred over the first (the editor, in
+            // Editor and PDF), never across the edge between them (`TitlebarHost`), so it moves
+            // with the sidebar and the divider.
             .overlay(alignment: .top) {
                 if !focus {
                     TitlebarHost(.centre) { LayoutSwitcher(look: settings.prefs) }
@@ -427,7 +434,7 @@ struct PDFPane<Titlebar: View>: View {
     let colors: EditorColors
     /// What the pages lie on, when not the window's paper (`EditorPalette.pdfGround`).
     var ground: NSColor?
-    /// The PDF shares its window with the editor (see `LeafPDFView.holdsWidth`).
+    /// The PDF shares its window with the editor (see `LeafPDFView.holdsFit`).
     var besideEditor = false
     var onCommandClick: (Int, Double, Double) -> Void
     @ViewBuilder var titlebar: Titlebar
@@ -436,7 +443,7 @@ struct PDFPane<Titlebar: View>: View {
 
     var body: some View {
         PDFPreview(url: store.pdfURL, revision: store.pdfRevision, highlight: store.pdfHighlight,
-                   controls: controls, underTitlebar: !focus, holdsWidth: besideEditor, onCommandClick: onCommandClick,
+                   controls: controls, underTitlebar: !focus, holdsFit: besideEditor, onCommandClick: onCommandClick,
                    pins: showsPins ? store.todoPins : [], pinColor: colors.pin, onPin: { id in store.todos.item(id).map(store.reveal) })
             .background { if let ground { Color(nsColor: ground) } }
             .overlay {
@@ -474,9 +481,14 @@ struct FileView: View {
     let url: URL
     let revision: Int
     @ObservedObject var controls: PDFControls
+    /// What the pages lie on, as the PDF's do (`PDFPane.ground`).
+    var ground: NSColor?
+    /// The file shares the window with the PDF, and holds its fit as the PDF does there.
+    var besidePDF = false
 
     var body: some View {
-        PDFPreview(url: url, revision: revision, controls: controls)
+        PDFPreview(url: url, revision: revision, controls: controls, holdsFit: besidePDF)
+            .background { if let ground { Color(nsColor: ground) } }
             .overlay { if controls.pageCount == 0 { Text("No preview").foregroundStyle(.tertiary) } }
     }
 }
@@ -584,7 +596,7 @@ struct PDFTitlebarControls: View {
     }
 }
 
-/// Zoom out, fit to width and zoom in, then the page in view (a field to go to another).
+/// Zoom out, zoom to fit and zoom in, then the page in view (a field to go to another).
 struct PDFNavigation: View {
     @EnvironmentObject var store: ProjectStore
     @ObservedObject var pdf: PDFControls
@@ -593,7 +605,7 @@ struct PDFNavigation: View {
         TitlebarGroup {
             Group {
                 PDFActions.button("minus.magnifyingglass", "Zoom Out (⌥⌘−)") { pdf.zoom(in: false) }
-                PDFActions.button(PDFActions.fitSymbol, "Fit to Width (⌥⌘0)") { pdf.fitToWidth() }
+                PDFActions.button(PDFActions.fitSymbol, "Zoom to Fit (⌥⌘0)") { pdf.zoomToFit() }
                 PDFActions.button("plus.magnifyingglass", "Zoom In (⌥⌘+)") { pdf.zoom(in: true) }
             }
             .disabled(store.pdfURL == nil)
@@ -606,7 +618,7 @@ struct PDFNavigation: View {
         Group {
             Button("Zoom In", systemImage: "plus.magnifyingglass") { pdf.zoom(in: true) }
             Button("Zoom Out", systemImage: "minus.magnifyingglass") { pdf.zoom(in: false) }
-            Button("Fit to Width", systemImage: PDFActions.fitSymbol) { pdf.fitToWidth() }
+            Button("Zoom to Fit", systemImage: PDFActions.fitSymbol) { pdf.zoomToFit() }
             Button("Go to Page…") { pdf.askForPage() }
         }
         .disabled(pdf.pageCount == 0)
