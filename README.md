@@ -167,7 +167,7 @@ downloaded, deleted or held as a conflict, so the local copy always wins.
 | ⌘O / ⇧⌘O | Open a folder / open from Overleaf |
 | ⌘B · ⇧⌘L | Typeset · show the LaTeX log |
 | ⌘' · ⇧⌘' | Next · previous error or warning |
-| ⇧⌘E · ⌥⌘+ ⌥⌘− ⌥⌘0 | Export the PDF · zoom the PDF in, out, to the width |
+| ⇧⌘E · ⌥⌘+ ⌥⌘− ⌥⌘0 | Export the PDF · zoom the PDF in, out, to fit |
 | ⌥⌘G | Go to a page of the PDF |
 | ⌃⌘S · ⇧⌘F | Show or hide the sidebar · Focus Mode |
 | ⌥⌘P | Present the PDF full screen: ← → turn pages, Esc ends |
@@ -180,8 +180,9 @@ downloaded, deleted or held as a conflict, so the local copy always wins.
 | ⌥⌘1 – ⌥⌘4 | Editor and PDF · editor · PDF · separate windows |
 | ⌘, | Settings: the look, and the view a project first opens in |
 
-Right‑click a `.tex` file in the sidebar to make it the main file, or the title bar's file name for *Show in
-Finder* and *Copy Path*. Each project keeps the view you last chose in its window; the engine is under
+A picture or a PDF in the sidebar (the built PDF too) opens in the editor's place, fitted to the room
+it has. Right‑click a `.tex` file in the sidebar to make it the main file, or the title bar's file name
+for *Show in Finder* and *Copy Path*. Each project keeps the view you last chose in its window; the engine is under
 Typeset ▸ Engine.
 
 ## Colors

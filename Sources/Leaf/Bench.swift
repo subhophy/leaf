@@ -66,6 +66,7 @@ final class Bench: NSObject {
         results["arrows"] = await phase("arrows") { await self.arrows(tv, in: window) }
         results["typing"] = await phase("typing") { await self.type(into: tv, keystrokes: 300) }
         results["interactions"] = await phase("interactions") { await self.interactions(tv, in: window) }
+        results["find"] = await phase("find") { await self.find(tv, in: window) }
         results["stability"] = await phase("stability") { await self.stability(tv) }
         results["idle_after"] = await phase("idle_after") { await self.idle(seconds: 5) }
         results["memory_mb_end"] = Self.footprintMB()
@@ -725,6 +726,84 @@ final class Bench: NSObject {
         return ["timing": timing, "editor_width": tv.frame.width, "backwards": backwards, "scrolls": moves.count,
                 "jump_max": moves.max() ?? 0, "line_height": line,
                 "jumps_over_2_lines": moves.filter { $0 > 2 * line * 1.25 }.count]
+    }
+
+    /// Find, as you use it: ⌘F, a word typed into the find bar's field, then Return and ⌘G through
+    /// its matches, from the file's top and from further down. Per step: the matches that stand
+    /// clear of the bars above them and the window's bottom (never none once a word is typed),
+    /// and where everything is (window points down from the window's top; at the top of the
+    /// file `line_1` is never above `readable_top`). The step's name goes to `<out>.state` while
+    /// it shows, for a screen capture. `-LeafFind <word>` is the word (default "the").
+    private func find(_ tv: NSTextView, in window: NSWindow) async -> [[String: Any]] {
+        guard let sv = tv.enclosingScrollView else { return [["error": "no scroll view"]] }
+        let word = UserDefaults.standard.string(forKey: "LeafFind") ?? "the", ns = tv.string as NSString
+        let findBoard = NSPasteboard(name: .find), yourFind = findBoard.string(forType: .string)
+        defer { findBoard.clearContents(); if let yourFind { findBoard.setString(yourFind, forType: .string) } }
+        findBoard.clearContents()
+        var steps: [[String: Any]] = []
+
+        func span(_ v: NSView, _ r: NSRect) -> [Double] {
+            let f = v.convert(r, to: nil), top = window.frame.height
+            return [top - f.maxY, top - f.minY].map { (Double($0) * 10).rounded() / 10 }
+        }
+        func note(_ name: String) async {
+            try? await Task.sleep(for: .milliseconds(900))
+            let bar = sv.isFindBarVisible ? sv.findBarView.map { span($0, $0.bounds) } : nil
+            let clip = span(sv.contentView, sv.contentView.bounds)
+            let top = max(window.frame.height - window.contentLayoutRect.maxY, clip[0], bar?[1] ?? 0)
+            var shown: [[Double]] = [], at = 0
+            while true {
+                let r = ns.range(of: word, options: .caseInsensitive, range: NSRange(location: at, length: ns.length - at))
+                guard r.location != NSNotFound else { break }
+                at = NSMaxRange(r)
+                let row = span(tv, (tv as? LeafTextView)?.rowRects(r).first?.rect ?? .zero)
+                if row[0] >= top - 0.5, row[1] <= clip[1] + 0.5 { shown.append([Double(r.location)] + row) }
+            }
+            let sel = tv.selectedRange()
+            steps.append(["step": name, "selection": [sel.location, sel.length], "readable_top": top,
+                          "line_1": span(tv, (tv as? LeafTextView)?.row(of: 0) ?? .zero)[0],
+                          "matches_in_view": shown.count, "first_in_view": shown.first ?? [],
+                          "find_bar": bar ?? [], "clip": clip, "inset_top": sv.contentView.contentInsets.top,
+                          "scroll_y": sv.contentView.bounds.minY, "focus": "\(window.firstResponder.map { Swift.type(of: $0) } as Any)"])
+            try? name.write(to: out.appendingPathExtension("state"), atomically: true, encoding: .utf8)
+            try? await Task.sleep(for: .milliseconds(1500))
+        }
+        func act(_ a: NSTextFinder.Action) { tv.performTextFinderAction(TextFinderSender(tag: a.rawValue)) }
+        func type(_ word: String) async {
+            guard let field = window.firstResponder as? NSTextView, field !== tv else { return }
+            field.selectAll(nil)
+            for c in word {
+                field.insertText(String(c), replacementRange: field.selectedRange())
+                try? await Task.sleep(for: .milliseconds(120))
+            }
+        }
+        for (label, y) in [("top", 0), ("middle", tv.frame.height / 2)] as [(String, CGFloat)] {
+            window.makeFirstResponder(tv)
+            tv.setSelectedRange(NSRange(location: 0, length: 0))
+            sv.contentView.scroll(to: NSPoint(x: 0, y: y - sv.contentInsets.top))
+            sv.reflectScrolledClipView(sv.contentView)
+            await note("\(label) before")
+            for a in [NSTextFinder.Action.showFindInterface, .showReplaceInterface] {
+                act(a)
+                await note("\(label) \(a == .showFindInterface ? "find" : "replace") bar")
+                act(.hideFindInterface)
+                await note("\(label) bar closed")
+            }
+            act(.showFindInterface)
+            try? await Task.sleep(for: .milliseconds(500))
+            await type(word)
+            await note("\(label) typed")
+            for k in 1...3 {
+                window.firstResponder?.tryToPerform(#selector(NSResponder.insertNewline(_:)), with: nil)
+                await note("\(label) return \(k)")
+            }
+            for k in 1...3 { act(.nextMatch); await note("\(label) next \(k)") }
+            act(.previousMatch)
+            await note("\(label) previous")
+            act(.hideFindInterface)
+            await note("\(label) closed")
+        }
+        return steps
     }
 
     /// How quickly the window answers what you do, beyond typing and scrolling: each action is
