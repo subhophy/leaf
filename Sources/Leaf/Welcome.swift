@@ -180,29 +180,19 @@ private struct RecentRow: View {
 
 /// Whether Leaf is signed in to Overleaf: one account for the whole app, kept apart from any
 /// project. Signing out leaves every project's link in place; they sync again after signing in.
-/// The answer is kept in the settings too, so showing it never reads the Keychain (which can ask
-/// for your password); the Keychain is asked only once, when nothing is kept yet.
 @MainActor
 final class OverleafAccount: ObservableObject {
     static let shared = OverleafAccount()
-    private static let key = "overleafConnected"
-    @Published private(set) var connected: Bool { didSet { UserDefaults.standard.set(connected, forKey: Self.key) } }
-
-    private init() {
-        connected = UserDefaults.standard.object(forKey: Self.key) as? Bool ?? Self.hasSession
-        UserDefaults.standard.set(connected, forKey: Self.key)
-    }
-
-    private static var hasSession: Bool { !(Keychain.load(account: ProjectConfig.cookieAccount) ?? "").isEmpty }
+    @Published private(set) var connected = OverleafSession.load() != nil
 
     /// After a sign-in, or a session pasted in Sync Settings.
     func refresh() {
-        connected = Self.hasSession
+        connected = OverleafSession.load() != nil
         sessionChanged()
     }
 
     func disconnect() {
-        Keychain.delete(account: ProjectConfig.cookieAccount)
+        OverleafSession.delete()
         BrowserLogin.forget()
         connected = false
         sessionChanged()
@@ -235,7 +225,7 @@ struct OverleafAccountButton: View {
                 .popover(isPresented: $signingIn) {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("Connect to Overleaf").font(.headline)
-                        Text("Leaf keeps only Overleaf's session cookie, in your Keychain. This is unofficial: "
+                        Text("Leaf keeps only Overleaf's session cookie, in a private file on this Mac. This is unofficial: "
                              + "Overleaf does not support it and may change it.")
                             .font(.callout).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)

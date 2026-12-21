@@ -25,8 +25,7 @@ enum BrowserLogin {
     }
 
     /// The browser profile only Leaf's sign-in uses.
-    private static let profile = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("Leaf/Sign-in Browser", isDirectory: true)
+    private static let profile = AppCopy.folder.appendingPathComponent("Sign-in Browser", isDirectory: true)
 
     /// Signs Google out of Leaf's sign-in window by deleting its profile.
     static func forget() { try? FileManager.default.removeItem(at: profile) }

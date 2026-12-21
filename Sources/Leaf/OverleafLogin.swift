@@ -6,7 +6,7 @@ import WebKit
 /// checks, such as its captcha), ORCID and institutional sign-in all work here. Google refuses
 /// embedded web views, so its pages alone are shown in a real browser over this window
 /// (`BrowserLogin`); Google's answer comes back here and Overleaf finishes the sign-in in this
-/// window. Leaf keeps only the `overleaf_session2` cookie, in the Keychain, and never sees a
+/// window. Leaf keeps only the `overleaf_session2` cookie, in a private file (`OverleafSession`), and never sees a
 /// password. The web view uses a throw-away data store.
 ///
 /// While Leaf itself drives the sign-in (following a provider's button, waiting for the browser,
@@ -140,9 +140,9 @@ final class OverleafLogin: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// After a successful sign-in Overleaf lands on /project; that's when the session is real.
     private func takeSession() {
         web.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self] cookies in
-            guard let c = cookies.first(where: { $0.name == ProjectConfig.cookieAccount
+            guard let c = cookies.first(where: { $0.name == OverleafSession.cookieName
                                                  && $0.domain.hasSuffix("overleaf.com") }) else { return }
-            Keychain.save(c.value, account: ProjectConfig.cookieAccount)
+            OverleafSession.save(c.value)
             Task { @MainActor in self?.finish(true) }
         }
     }

@@ -41,7 +41,7 @@ struct OverleafWebBackend: SyncBackend {
     private func request(_ path: String, method: String = "GET", extraCookies: [String: String] = [:]) -> URLRequest {
         var r = URLRequest(url: URL(string: path, relativeTo: host)!)
         r.httpMethod = method
-        let cookies = ["overleaf_session2=\(sessionCookie)"] + extraCookies.map { "\($0.key)=\($0.value)" }
+        let cookies = ["\(OverleafSession.cookieName)=\(sessionCookie)"] + extraCookies.map { "\($0.key)=\($0.value)" }
         r.setValue(cookies.joined(separator: "; "), forHTTPHeaderField: "Cookie")
         return r
     }
@@ -265,7 +265,7 @@ struct OverleafWebBackend: SyncBackend {
                 if let k = kv.key as? String, let v = kv.value as? String { d[k] = v }
             }
             for c in HTTPCookie.cookies(withResponseHeaderFields: fields, for: http.url ?? host)
-            where c.name != "overleaf_session2" { affinity[c.name] = c.value }
+            where c.name != OverleafSession.cookieName { affinity[c.name] = c.value }
             return String(decoding: data, as: UTF8.self)
         }
         func stamp() -> Int { Int(Date().timeIntervalSince1970 * 1000) }
