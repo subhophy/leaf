@@ -1219,20 +1219,3 @@ final class Bench: NSObject {
         return Date().timeIntervalSince1970 - started
     }
 }
-
-/// A display link on a view (macOS 14), calling back once per frame on the main thread.
-@MainActor
-private final class Ticker: NSObject {
-    var onFrame: ((CADisplayLink) -> Void)?
-    private var link: CADisplayLink?
-
-    func start(on view: NSView) {
-        let l = view.displayLink(target: self, selector: #selector(tick(_:)))
-        l.add(to: .main, forMode: .common)
-        link = l
-    }
-
-    func stop() { link?.invalidate(); link = nil; onFrame = nil }
-
-    @objc private func tick(_ link: CADisplayLink) { onFrame?(link) }
-}
