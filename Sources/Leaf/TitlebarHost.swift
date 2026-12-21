@@ -339,7 +339,9 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
                 let r = parent.convert(s.bounds, from: s)
                 return abs(r.minX - full.minX) < 1 && abs(r.maxX - full.maxX) < 1
             }
-            if split.map(spans) != true { split = window?.contentView.flatMap { Self.splitViews(in: $0) }?.first(where: spans) }
+            // The innermost that spans it: the window's sidebar split can span the same width when its
+            // sidebar is hidden, with all the panes as one.
+            if split.map(spans) != true { split = window?.contentView.flatMap { Self.splitViews(in: $0) }?.last(where: spans) }
             let panes = split.map { shown($0, in: parent) } ?? []
             return panes.isEmpty ? [full] : panes
         }
@@ -351,6 +353,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             split.arrangedSubviews.filter { !$0.isHidden && $0.bounds.width > 0 }.map { parent.convert($0.bounds, from: $0) }
         }
 
+        /// The split views in `view`, each before those inside it.
         private static func splitViews(in view: NSView) -> [NSSplitView] {
             [view as? NSSplitView].compactMap { $0 } + view.subviews.flatMap(splitViews)
         }
