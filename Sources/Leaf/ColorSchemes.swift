@@ -1,16 +1,44 @@
 import AppKit
 
-/// The editor's colour schemes, each in a light and a dark variant: Classic, plain white or
-/// charcoal paper with the familiar code-editor colours, and six built from palettes of four
-/// colours each (the backgrounds, text, selections and the hues of the code colours come from
-/// them). The colours below are the Opaque look; `Contrast` adapts them to each background.
-/// Code colours are vivid (near the most colourful sRGB allows at their lightness), apart
-/// from each other (at least 50° in hue) and from the paper's own hue, and of equal visual
-/// weight: the three share one perceived lightness, OKLab lightness corrected for the
-/// Helmholtz–Kohlrausch effect (Fairchild & Pirrotta 1991), so none shouts or fades.
+/// The editor's colour schemes, each in a light and a dark variant: Classic, plain off-white or
+/// charcoal paper with the familiar code-editor colours, and six tinted ones, each in its own
+/// part of the colour wheel (pink, apricot, butter, green, sky-blue and lilac papers), and
+/// with its own command colour, the one seen most.
+///
+/// Every scheme follows one rule in OKLCH (Ottosson 2020). Light variants are pastel: papers
+/// are pale tints at L 0.97 (Classic's untinted, an off-white set apart from a PDF's white
+/// pages) with a soft tinted ink; the three code colours share one lightness
+/// and chroma (0.105 at L ≈ 0.55), at least 55° apart.
+///
+/// A dark variant is its light twin at night, on a deep jewel-toned ground like Ubuntu's
+/// aubergine terminal (L 0.22, C 0.07): each scheme its own cool or red-violet hue (navy,
+/// wine, indigo, pine, aubergine, violet; never the 40–110° band, which turns muddy brown).
+/// Text is plain white-grey, as there. Code colours keep their exact hue, vivid (C 0.16, at
+/// least 0.13), in the natural lightness order of hues (yellow lightest, blue darkest), and in warm–cool balance with the ground: a colour opposite the ground's hue gets
+/// up to 15% more chroma, one near it up to 15% less.
+///
+/// Selections share their hue across the twins: in light, as deep a tint as keeps every code
+/// colour at 4:1 on it; in dark, L 0.36, or the ground's hue where the light one would turn
+/// brown.
+///
+/// Each colour moves toward contrast only as far as the legibility floor needs (text 7:1, the
+/// rest 4.5:1 and APCA Lc 60). The colours below are the Opaque look; `Contrast` adapts them to
+/// each background.
 enum EditorColors: String, CaseIterable, Identifiable {
-    case classic, seaside, coral, picnic, fern, blossom, sage
+    case classic, seaside, coral, picnic, fern, blossom, lavender
     var id: String { rawValue }
+
+    /// The hue (OKLCH, radians) a neutral paper takes where it must show a tint (see
+    /// `Contrast.veil`). Light papers are all pale, told apart by hue alone, so a light one takes
+    /// the middle of the widest gap between the tinted papers' hues. Dark grounds are told apart
+    /// by strength as well, and a free hue there falls in the muddy olive band, so a dark one
+    /// takes its own selection's hue.
+    static func spareHue(for palette: EditorPalette) -> Double {
+        palette.isDark ? Contrast.oklch(palette.selection).h : spareLight
+    }
+    private static let spareLight = Contrast.freeHue(
+        apartFrom: allCases.map { Contrast.oklch($0.palette(dark: false).background) }.filter { $0.C > Contrast.tinted }.map(\.h),
+        in: 0...359)
 
     var label: String {
         switch self {
@@ -20,7 +48,7 @@ enum EditorColors: String, CaseIterable, Identifiable {
         case .picnic: return "Picnic"
         case .fern: return "Fern"
         case .blossom: return "Blossom"
-        case .sage: return "Sage"
+        case .lavender: return "Lavender"
         }
     }
 
@@ -38,121 +66,116 @@ enum EditorColors: String, CaseIterable, Identifiable {
         case (.fern, true): return Self.fernDark
         case (.blossom, false): return Self.blossomLight
         case (.blossom, true): return Self.blossomDark
-        case (.sage, false): return Self.sageLight
-        case (.sage, true): return Self.sageDark
+        case (.lavender, false): return Self.lavenderLight
+        case (.lavender, true): return Self.lavenderDark
         }
     }
 
     private static func hex(_ v: UInt32) -> NSColor { EditorPalette.hex(v) }
 
-    // Classic: no tint, white or charcoal paper, with the colours most code editors use by
-    // default: blue commands, teal environments, red (dark: salmon) maths, green comments.
+    // Classic: no tint, off-white or charcoal paper, with the colours most code editors use by
+    // default, softened: blue commands, teal environments, rose (dark: apricot) maths, green
+    // comments.
     private static let classicLight = EditorPalette(
         name: "classic-light", isDark: false,
-        background: hex(0xFFFFFF), text: hex(0x1F1F1F), command: hex(0x0A2BD9),
-        environment: hex(0x267F99), math: hex(0xA31515), brace: hex(0x6E6E6E),
-        comment: hex(0x008000), heading: hex(0x000000),
-        selection: hex(0xADD6FF), cursor: hex(0x000000))
+        background: hex(0xF4F4F4), text: hex(0x424242), command: hex(0x4170AA),
+        environment: hex(0x007B7B), math: hex(0xA7584D), brace: hex(0x6E6E6E),
+        comment: hex(0x4E7850), heading: hex(0x303030),
+        selection: hex(0xE0EFFF), cursor: hex(0x346AAC))
     private static let classicDark = EditorPalette(
         name: "classic-dark", isDark: true,
-        background: hex(0x1E1E1E), text: hex(0xE2E2E2), command: hex(0x6BB2ED),
-        environment: hex(0x55CFB6), math: hex(0xD89A81), brace: hex(0xA4A4A4),
-        comment: hex(0x7EAE69), heading: hex(0xE4E4E4),
-        selection: hex(0x264F78), cursor: hex(0xAEAFAD))
+        background: hex(0x202020), text: hex(0xE8E8E8), command: hex(0x89BDFF),
+        environment: hex(0x00D7D7), math: hex(0xFFAA9B), brace: hex(0xBABABA),
+        comment: hex(0x9CC59C), heading: hex(0xFBEEF1),
+        selection: hex(0x1A3F63), cursor: hex(0x9CC7FF))
 
-    // Seaside: cream, sage mint, dusty blue and orange: blue commands, sea-green
-    // environments, burnt-orange maths; the dark variant sets periwinkle, teal and apricot on deep harbour
-    // blue (periwinkle, not blue, so the commands don't sink into the blue background).
+    // Seaside: sky-blue paper, navy ink: aqua commands, periwinkle environments, orange
+    // maths; a deep ocean night.
     private static let seasideLight = EditorPalette(
         name: "seaside-light", isDark: false,
-        background: hex(0xFDF5D3), text: hex(0x1D2F44), command: hex(0x0D64BB),
-        environment: hex(0x16734D), math: hex(0xB6410D), brace: hex(0x607187),
-        comment: hex(0x5E756E), heading: hex(0x08203B),
-        selection: hex(0xC1DFD5), cursor: hex(0x8F3800))
+        background: hex(0xE8F7FF), text: hex(0x32445A), command: hex(0x007A85),
+        environment: hex(0x516DAC), math: hex(0x9F5F2F), brace: hex(0x617083),
+        comment: hex(0x746F5B), heading: hex(0x1A314E),
+        selection: hex(0xACF2F1), cursor: hex(0x007781))
     private static let seasideDark = EditorPalette(
         name: "seaside-dark", isDark: true,
-        background: hex(0x172433), text: hex(0xEDE5C4), command: hex(0xB5B8FC),
-        environment: hex(0x33D6C6), math: hex(0xFDB278), brace: hex(0xBEB5A1),
-        comment: hex(0xBBB5A8), heading: hex(0xF2E5B0),
-        selection: hex(0x32445A), cursor: hex(0xFFC2A2))
+        background: hex(0x001E29), text: hex(0xE8E8E8), command: hex(0x00D2E2),
+        environment: hex(0x98B9FF), math: hex(0xFFB785), brace: hex(0xA2BECA),
+        comment: hex(0xC0BAA5), heading: hex(0xE8F4FA),
+        selection: hex(0x004747), cursor: hex(0x4DDAE9))
 
-    // Coral: dark teal, coral, peach and sage teal: teal commands, green environments,
-    // coral-red maths on blush paper; the dark variant sets aqua, sea green and coral on deep
-    // teal.
+    // Coral: apricot paper, rosewood ink: coral commands, teal environments, sage-green
+    // maths; a wine night.
     private static let coralLight = EditorPalette(
         name: "coral-light", isDark: false,
-        background: hex(0xFFF1ED), text: hex(0x1D3947), command: hex(0x0F6EAC),
-        environment: hex(0x197D3C), math: hex(0xC0252C), brace: hex(0x577482),
-        comment: hex(0x5C7571), heading: hex(0x042B3A),
-        selection: hex(0xF4CDC6), cursor: hex(0x9A2929))
+        background: hex(0xFFF2E8), text: hex(0x583A32), command: hex(0xA65752),
+        environment: hex(0x007C77), math: hex(0x507938), brace: hex(0x826862),
+        comment: hex(0x7D6B5E), heading: hex(0x4A241B),
+        selection: hex(0xFFE0DB), cursor: hex(0xA34945))
     private static let coralDark = EditorPalette(
         name: "coral-dark", isDark: true,
-        background: hex(0x0F2934), text: hex(0xF7DFD5), command: hex(0x25D1E1),
-        environment: hex(0x65D492), math: hex(0xFDA58F), brace: hex(0xA9B9CA),
-        comment: hex(0xADB8C3), heading: hex(0xFFDCD1),
-        selection: hex(0x2E5263), cursor: hex(0xFFC1BB))
+        background: hex(0x340812), text: hex(0xE8E8E8), command: hex(0xFFA79F),
+        environment: hex(0x00D9D1), math: hex(0x98E369), brace: hex(0xD0B2B4),
+        comment: hex(0xC9B6A7), heading: hex(0xFAF0E8),
+        selection: hex(0x5E2C26), cursor: hex(0xFFABA3))
 
-    // Picnic: tomato red, peach, cream and lime: red commands, leaf-green environments,
-    // amber maths on cream; the dark variant sets rose, lime and gold with cream text on dark cocoa.
+    // Picnic: butter paper, espresso ink, peach selection: mustard commands, leaf-green
+    // environments, tomato-red maths; an indigo night.
     private static let picnicLight = EditorPalette(
         name: "picnic-light", isDark: false,
-        background: hex(0xFEF2D9), text: hex(0x402218), command: hex(0xB01C2C),
-        environment: hex(0x116F35), math: hex(0x875A14), brace: hex(0x637181),
-        comment: hex(0x67717B), heading: hex(0x3A0F09),
-        selection: hex(0xF9CDB4), cursor: hex(0xA80A00))
+        background: hex(0xFAF6D7), text: hex(0x533D28), command: hex(0x8B6912),
+        environment: hex(0x417B44), math: hex(0xA75759), brace: hex(0x7E6B5A),
+        comment: hex(0x627080), heading: hex(0x45290A),
+        selection: hex(0xFFDFCA), cursor: hex(0x856300))
     private static let picnicDark = EditorPalette(
         name: "picnic-dark", isDark: true,
-        background: hex(0x251814), text: hex(0xEFE3CB), command: hex(0xFDB3BD),
-        environment: hex(0x88D478), math: hex(0xF2BC32), brace: hex(0xA6B6C7),
-        comment: hex(0xAAB5C0), heading: hex(0xFFDDC9),
-        selection: hex(0x5A3930), cursor: hex(0xFFBEB2))
+        background: hex(0x07183A), text: hex(0xE8E8E8), command: hex(0xFFC322),
+        environment: hex(0x7AE680), math: hex(0xFFA4A3), brace: hex(0xADBAD0),
+        comment: hex(0xABBBCC), heading: hex(0xF4F2E7),
+        selection: hex(0x273C64), cursor: hex(0xE8BE62))
 
-    // Fern: navy, slate and two pale greens: indigo commands, teal environments (a step off
-    // the green paper), ochre maths on pale green; the dark variant sets lilac, green and gold
-    // on navy (lilac, not a periwinkle, which sat too close to the navy's own hue).
+    // Fern: pale green paper, pine ink: green commands, indigo environments, ochre maths; a
+    // pine night.
     private static let fernLight = EditorPalette(
         name: "fern-light", isDark: false,
-        background: hex(0xF2FBE5), text: hex(0x212733), command: hex(0x263DB5),
-        environment: hex(0x128075), math: hex(0xAC5B13), brace: hex(0x7A715F),
-        comment: hex(0x787265), heading: hex(0x1A233A),
-        selection: hex(0xD3E6BB), cursor: hex(0x425D00))
+        background: hex(0xE7FCE2), text: hex(0x2C4A3A), command: hex(0x397D4B),
+        environment: hex(0x6C68AD), math: hex(0x9B6325), brace: hex(0x5E7568),
+        comment: hex(0x796E5C), heading: hex(0x0D3926),
+        selection: hex(0xCDF1C5), cursor: hex(0x287C42))
     private static let fernDark = EditorPalette(
         name: "fern-dark", isDark: true,
-        background: hex(0x212733), text: hex(0xDDEBC7), command: hex(0xE0BCFE),
-        environment: hex(0x85DD7D), math: hex(0xEFC83C), brace: hex(0xC0B6A2),
-        comment: hex(0xBDB6A9), heading: hex(0xD6EFB6),
-        selection: hex(0x36415A), cursor: hex(0xB8DC85))
+        background: hex(0x002118), text: hex(0xE8E8E8), command: hex(0x81E198),
+        environment: hex(0xB4B2FF), math: hex(0xFFBB77), brace: hex(0xA2C0B5),
+        comment: hex(0xC4B8A4), heading: hex(0xEDF4EB),
+        selection: hex(0x26461F), cursor: hex(0x89DA9B))
 
-    // Blossom: pinks, cream and apricot: rose commands, violet environments, apricot maths
-    // on cream; the dark variant sets rose pink, lavender and gold on deep plum, with sage-grey
-    // braces and comments (a vivid pink a lightness step from a paler lavender keeps the two
-    // apart, also under colour-vision deficiencies).
+    // Blossom: blush paper, plum ink: pink commands, violet environments, apricot maths,
+    // sage comments; an aubergine night.
     private static let blossomLight = EditorPalette(
         name: "blossom-light", isDark: false,
-        background: hex(0xFCF4DF), text: hex(0x45252D), command: hex(0xC62768),
-        environment: hex(0x6F31B5), math: hex(0xAC5B0F), brace: hex(0x637281),
-        comment: hex(0x68717C), heading: hex(0x3E121F),
-        selection: hex(0xF8D0D8), cursor: hex(0xA0194D))
+        background: hex(0xFFF0F5), text: hex(0x563844), command: hex(0x9D5780),
+        environment: hex(0x6A66AA), math: hex(0x9B6126), brace: hex(0x806770),
+        comment: hex(0x5E7369), heading: hex(0x482232),
+        selection: hex(0xFFDBE8), cursor: hex(0x984979))
     private static let blossomDark = EditorPalette(
         name: "blossom-dark", isDark: true,
-        background: hex(0x2F1D21), text: hex(0xEFE4C7), command: hex(0xFD9DD2),
-        environment: hex(0xC9B5FF), math: hex(0xF7B83E), brace: hex(0xA0BDAC),
-        comment: hex(0xA7BAAF), heading: hex(0xFFDAD9),
-        selection: hex(0x57383F), cursor: hex(0xFD9DD2))
+        background: hex(0x2F0A23), text: hex(0xE8E8E8), command: hex(0xFC99D2),
+        environment: hex(0xB4B1FF), math: hex(0xFFBA7C), brace: hex(0xCCB2C0),
+        comment: hex(0xA8BFB4), heading: hex(0xFBEEF2),
+        selection: hex(0x5B2B3F), cursor: hex(0xFCA4D6))
 
-    // Sage: greys of sage and a mint white: blue commands, teal-green environments (a step
-    // off the mint paper), terracotta maths on mint; the dark variant sets sky blue, mint and
-    // terracotta on deep moss (mint, a step off the moss's green).
-    private static let sageLight = EditorPalette(
-        name: "sage-light", isDark: false,
-        background: hex(0xEBF8EA), text: hex(0x253221), command: hex(0x0C63BE),
-        environment: hex(0x0D6B59), math: hex(0xC02719), brace: hex(0x64755E),
-        comment: hex(0x677362), heading: hex(0x16270E),
-        selection: hex(0xC8DFC7), cursor: hex(0x345D21))
-    private static let sageDark = EditorPalette(
-        name: "sage-dark", isDark: true,
-        background: hex(0x1E251B), text: hex(0xD6ECD5), command: hex(0x67CFFD),
-        environment: hex(0x42D99B), math: hex(0xFDAA70), brace: hex(0xAABCA3),
-        comment: hex(0xADBBA8), heading: hex(0xD2EFC7),
-        selection: hex(0x3A4734), cursor: hex(0xB6DAA5))
+    // Lavender: lilac paper, violet ink: violet commands, sky-blue environments, gold maths,
+    // sand comments; a violet night.
+    private static let lavenderLight = EditorPalette(
+        name: "lavender-light", isDark: false,
+        background: hex(0xF6F2FF), text: hex(0x443E58), command: hex(0x7563A7),
+        environment: hex(0x007892), math: hex(0x816D11), brace: hex(0x706B81),
+        comment: hex(0x786D5B), heading: hex(0x332A4B),
+        selection: hex(0xEAE0FF), cursor: hex(0x6F59A6))
+    private static let lavenderDark = EditorPalette(
+        name: "lavender-dark", isDark: true,
+        background: hex(0x201136), text: hex(0xE8E8E8), command: hex(0xC2ADFF),
+        environment: hex(0x00CAF4), math: hex(0xF2CB00), brace: hex(0xBDB5CE),
+        comment: hex(0xC4B8A4), heading: hex(0xF3F0FB),
+        selection: hex(0x43335E), cursor: hex(0xC8B7FF))
 }

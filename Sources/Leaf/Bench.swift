@@ -62,6 +62,7 @@ final class Bench: NSObject {
         results["wheel_editor"] = await phase("wheel_editor") { await self.wheel(tv, in: window, seconds: 6) }
         results["wheel_pdf"] = await phase("wheel_pdf") { await self.wheel(pdf, in: window, seconds: 6) }
         results["divider"] = await phase("divider") { await self.dragDivider(tv, in: window) }
+        results["views"] = await phase("views") { await self.views(tv, in: window) }
         results["arrows"] = await phase("arrows") { await self.arrows(tv, in: window) }
         results["typing"] = await phase("typing") { await self.type(into: tv, keystrokes: 300) }
         results["interactions"] = await phase("interactions") { await self.interactions(tv, in: window) }
@@ -310,14 +311,14 @@ final class Bench: NSObject {
                     let look = Look(theme: theme, colors: colors, background: bg, scheme: scheme,
                                     reduceTransparency: false, increaseContrast: false)
                     let p = look.palette
-                    let backs = [1.0, 0.5, 0.0].map { Contrast.backdropLuminance(p.background, alpha: look.paneOpacity, desktop: $0) }
+                    let backs = [1.0, 0.5, 0.0].map { Contrast.backdropLuminance(look.paneColor, alpha: look.paneOpacity, desktop: $0) }
                     func contrasts(_ c: NSColor) -> [Double] { backs.map { Contrast.ratio(Contrast.luminance(c), $0) } }
                     let others: [(String, NSColor)] = [("command", p.command), ("environment", p.environment),
                         ("math", p.math), ("brace", p.brace), ("comment", p.comment)]
                     let worst = others.min { contrasts($0.1)[1] < contrasts($1.1)[1] }!
                     let low = (0..<3).map { i in others.map { contrasts($0.1)[i] }.min()! }
                     // APCA Lc over a mid-grey desktop, and the tuned colours themselves.
-                    let s = Contrast.srgb(p.background), a = look.paneOpacity
+                    let s = Contrast.srgb(look.paneColor), a = look.paneOpacity
                     let grey = (r: a * s.r + (1 - a) * 0.5, g: a * s.g + (1 - a) * 0.5, b: a * s.b + (1 - a) * 0.5)
                     func lc(_ c: NSColor) -> Double { abs(Contrast.apca(text: Contrast.srgb(c), background: grey)) }
                     func hex(_ c: NSColor) -> String {
@@ -594,6 +595,103 @@ final class Bench: NSObject {
             window.setFrame(f, display: true)
             return true
         }
+        store.look.layout = original
+        return r
+    }
+
+    /// Every change of view, from each view to each other one, with the sidebar shown and then
+    /// hidden, starting from the middle of the file with the caret in view, then once more with
+    /// the caret out of view. Each frame for 1.2 s it notes where the line the editor keeps (the
+    /// caret's, else the top one) now sits in the window (from the layout as it
+    /// stands, without laying out more). Text that keeps its place stays put: `moved_max` is the
+    /// largest distance from where it began, `end` where it ends, `late` how far it still moved
+    /// after the panes stopped. Changes to PDF Only are skipped (no editor shows).
+    private func views(_ tv: NSTextView, in window: NSWindow) async -> [String: Any] {
+        guard let store = ProjectStore.current, let leaf = tv as? LeafTextView, let sv = tv.enclosingScrollView,
+              let lm = tv.layoutManager else { return ["error": "no editor"] }
+        let ns = tv.string as NSString
+        let original = store.look.layout
+        // Somewhere in the middle, part way into a line.
+        let mid = ns.lineRange(for: NSRange(location: ns.length / 2, length: 0)).location
+        tv.scrollRangeToVisible(NSRange(location: mid, length: 0))
+        try? await Task.sleep(for: .milliseconds(300))
+        sv.contentView.scroll(to: NSPoint(x: 0, y: sv.contentView.bounds.minY + 9))
+        sv.reflectScrolledClipView(sv.contentView)
+        try? await Task.sleep(for: .milliseconds(300))
+
+        /// The top of the line holding character `i`, in the window (points from the window's bottom).
+        func windowY(_ i: Int) -> Double {
+            let g = lm.glyphIndexForCharacter(at: min(i, ns.length - 1))
+            let line = lm.lineFragmentRect(forGlyphAt: g, effectiveRange: nil, withoutAdditionalLayout: true)
+            return tv.convert(NSPoint(x: 0, y: line.minY + tv.textContainerOrigin.y), to: nil).y
+        }
+        var r: [String: Any] = [:]
+        /// Where the text was when the editor last showed (for a change back from PDF Only).
+        var shownAt: (anchor: Int, y: Double)?
+        func change(to layout: PaneLayout, label: String) async {
+            let from = store.look.layout
+            guard from != layout else { return }
+            try? await Task.sleep(for: .milliseconds(500))                    // from a still window
+            if from != .pdf || shownAt == nil {
+                let anchor = leaf.place()?.index ?? 0
+                shownAt = (anchor, windowY(anchor))
+            }
+            let (anchor, y0) = shownAt!
+            // For a screen recording: when, and where the editor's readable area is on screen
+            // (points, from the top left of the main screen).
+            let started = Date().timeIntervalSince1970
+            let area = window.convertToScreen(sv.convert(sv.contentView.frame, to: nil))
+            let screenTop = NSScreen.screens.first?.frame.maxY ?? 0
+            let rect = [area.minX, screenTop - area.maxY + sv.contentInsets.top, area.width, area.height - sv.contentInsets.top]
+            var log: [[Double]] = []
+            let t0 = CACurrentMediaTime()
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                let ticker = Ticker()
+                ticker.onFrame = { _ in
+                    let t = CACurrentMediaTime() - t0
+                    log.append([t * 1000, windowY(anchor) - y0, tv.frame.width])
+                    if t > 1.2 { ticker.stop(); done.resume() }
+                }
+                store.look.layout = layout
+                ticker.start(on: window.contentView!)
+            }
+            window.makeKeyAndOrderFront(nil)
+            guard layout != .pdf else { return }
+            // The panes stop once the editor's width stops changing.
+            let still = (log.lastIndex { abs($0[2] - (log.last?[2] ?? 0)) > 0.5 } ?? -1) + 1
+            func round(_ x: Double) -> Double { (x * 10).rounded() / 10 }
+            let moves = log.map { $0[1] }
+            r["\(label)\(from.rawValue)->\(layout.rawValue)"] = [
+                "moved_max": round(moves.map(abs).max() ?? 0),
+                "end": round(moves.last ?? 0),
+                "late": round(moves[min(still, moves.count - 1)...].map { abs($0 - (moves.last ?? 0)) }.max() ?? 0),
+                "frames": log.count, "unix_s": started, "editor_on_screen": rect,
+                "track": log.filter { abs($0[1]) > 0.5 }.prefix(8).map { $0.map(round) }
+            ] as [String: Any]
+        }
+        func setSidebar(_ shown: Bool) async {
+            let title = shown ? "Show Sidebar" : "Hide Sidebar"
+            if let item = Self.menuItem(title, in: NSApp.mainMenu) { item.menu?.performActionForItem(at: item.menu!.index(of: item)) }
+            try? await Task.sleep(for: .milliseconds(800))
+        }
+        // Each of the twelve changes once (an Euler circuit through the four views).
+        let circuit: [PaneLayout] = [.split, .editor, .split, .pdf, .split, .windows, .editor, .pdf, .editor, .windows,
+                                     .pdf, .windows, .split]
+        /// The caret in the middle of the visible area (its line is kept), or at the file's start,
+        /// out of view (the top line is kept).
+        func placeCaret(inView: Bool) {
+            let b = sv.contentView.bounds, o = tv.textContainerOrigin
+            let g = lm.glyphIndex(for: NSPoint(x: 0, y: b.midY - o.y), in: tv.textContainer!)
+            tv.setSelectedRange(NSRange(location: inView ? lm.characterIndexForGlyph(at: g) : 0, length: 0))
+        }
+        for (label, sidebar, caretInView) in [("", true, true), ("nosidebar ", false, true), ("caret away ", true, false)] {
+            await setSidebar(sidebar)
+            await change(to: .split, label: label)
+            placeCaret(inView: caretInView)
+            shownAt = nil
+            for l in circuit { await change(to: l, label: label) }
+        }
+        await setSidebar(true)
         store.look.layout = original
         return r
     }

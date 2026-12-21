@@ -93,7 +93,7 @@ enum Projects {
     }
 
     /// The first window to appear opens the projects that were open when Leaf last quit, taking
-    /// the first itself if it has none.
+    /// the first itself if it has none (with none to open, it stays the welcome window).
     static func windowAppeared(_ store: ProjectStore, url: URL?) {
         if let url { show(url, in: store) }
         guard !launched else { return }
@@ -115,9 +115,8 @@ enum Projects {
             }
             return [url]
         }
-        let saved = savedWindows().map { URL(fileURLWithPath: $0) }.filter { $0.isFolderOnDisk == true }
-        if !saved.isEmpty { return saved }
-        return RecentProjects.shared.urls.first.map { [$0] } ?? []
+        // The windows open when Leaf last quit; with none, the welcome window shows.
+        return savedWindows().map { URL(fileURLWithPath: $0) }.filter { $0.isFolderOnDisk == true }
     }
 
     // MARK: Bookkeeping
@@ -154,6 +153,7 @@ final class RecentProjects: ObservableObject {
     }
 
     func add(_ url: URL) { save(Array(([url] + urls.filter { Projects.key($0) != Projects.key(url) }).prefix(10))) }
+    func remove(_ url: URL) { save(urls.filter { Projects.key($0) != Projects.key(url) }) }
     func clear() { save([]) }
 
     private func save(_ new: [URL]) {

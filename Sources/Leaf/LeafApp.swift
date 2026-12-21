@@ -39,6 +39,7 @@ struct LeafApp: App {
             ProjectWindow(url: $url)
         }
         .defaultSize(width: 1280, height: 800)
+        .windowResizability(.contentSize)              // the welcome has one size; projects any
         .windowToolbarStyle(.unified)
         .commands { LeafCommands() }
 
@@ -81,7 +82,9 @@ struct LeafCommands: Commands {
     @Environment(\.openWindow) private var openWindow
     @ObservedObject private var recent = RecentProjects.shared
     @AppStorage(FocusMode.key) private var focus = false
-    /// The front window's look; the defaults when no project window is in front.
+    @AppStorage(TodoPins.key) private var todoPins = true
+    /// The front window's look (its own view; the rest is Leaf's, see `LookPrefs`); the defaults
+    /// when no project window is in front.
     private var look: LookPrefs { store?.look ?? .defaults }
 
     var body: some Commands {
@@ -92,7 +95,7 @@ struct LeafCommands: Commands {
         CommandGroup(replacing: .newItem) {
             Button("New Project…") { ProjectStore.newProject(from: store) }.keyboardShortcut("n")
             Button("New File…") { store?.newFile() }.keyboardShortcut("n", modifiers: [.command, .option])
-                .disabled(store?.root == nil)
+                .disabled(store == nil)
             Divider()
             Button("Open Project…") { ProjectStore.chooseFolder(from: store) }.keyboardShortcut("o")
             Menu("Open Recent") {
@@ -124,8 +127,7 @@ struct LeafCommands: Commands {
         CommandGroup(after: .toolbar) {
             Button("Bigger Text") { look.fontSize += 1 }.keyboardShortcut("+")
             Button("Smaller Text") { look.fontSize -= 1 }.keyboardShortcut("-")
-            // A window's text back to the size in Settings; Settings' own back to Leaf's.
-            Button("Actual Size") { look.fontSize = look === LookPrefs.defaults ? LookPrefs.standardFontSize : LookPrefs.defaults.fontSize }
+            Button("Actual Size") { look.fontSize = LookPrefs.standardFontSize }
                 .keyboardShortcut("0")
             Divider()
             AidToggles(prefs: look)
@@ -181,6 +183,10 @@ struct LeafCommands: Commands {
                 NSApp.sendAction(#selector(LeafTextView.promoteToMacro(_:)), to: nil, from: nil)
             }
             .keyboardShortcut("m", modifiers: [.command, .control])
+            Button("Insert To-Do") { NSApp.sendAction(#selector(LeafTextView.insertTodo(_:)), to: nil, from: nil) }
+                .keyboardShortcut("t", modifiers: [.command, .control])
+            Button("Insert Missing Figure") { NSApp.sendAction(#selector(LeafTextView.insertMissingFigure(_:)), to: nil, from: nil) }
+                .disabled(store?.todos.setup.loads(.todonotes) != true)
             Divider()
             Button("Fold") { NSApp.sendAction(#selector(LeafTextView.fold(_:)), to: nil, from: nil) }
                 .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
@@ -194,9 +200,14 @@ struct LeafCommands: Commands {
             Button("Show Log") { store?.showLog = true }.keyboardShortcut("l", modifiers: [.command, .shift])
                 .disabled(store?.root == nil)
             Button("Next Issue") { store?.revealIssue(step: 1) }.keyboardShortcut("'")
-                .disabled(store?.issues.isEmpty != false)
+                .disabled(store?.hasIssuesOrTodos != true)
             Button("Previous Issue") { store?.revealIssue(step: -1) }.keyboardShortcut("'", modifiers: [.command, .shift])
-                .disabled(store?.issues.isEmpty != false)
+                .disabled(store?.hasIssuesOrTodos != true)
+            Divider()
+            Toggle("Show To-Dos in PDF", isOn: Binding(get: { store?.todos.setup.showsAny ?? false },
+                                                       set: { store?.setTodosShown($0) }))
+                .disabled(store?.todos.setup.canSwitch != true)
+            Toggle("Pins for To-Dos Not in PDF", isOn: $todoPins)
             Divider()
             Picker("Engine", selection: Binding(get: { store?.engine ?? .pdflatex }, set: { store?.engine = $0 })) {
                 ForEach(TeXEngine.allCases) { Text($0.rawValue).tag($0) }

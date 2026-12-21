@@ -46,6 +46,86 @@ struct EditorPalette: Equatable {
     }
 }
 
+/// The colours that signal, in the theme's own key: red for errors and orange for warnings at the
+/// lightness of its code colours but louder, and kept apart from their hues (see `signals`), the
+/// comment colour for notes and advice; and the theme's own command colour for what is chosen
+/// (`accent`).
+struct Signals: Equatable {
+    let error, warning, note, accent: NSColor
+    /// The system's, where no theme applies.
+    static let system = Signals(error: .systemRed, warning: .systemOrange, note: .secondaryLabelColor,
+                                accent: .controlAccentColor)
+}
+
+extension EditorPalette {
+    /// The most chroma (OKLCH) a signal colour takes: vivid, short of neon.
+    static let signalChroma = 0.18
+
+    var signals: Signals {
+        let (L, C, h) = Contrast.oklch(command)
+        func color(_ L: Double, _ C: Double, _ h: Double) -> NSColor {
+            let v = Contrast.fromOKLCH(L, C, h)
+            return NSColor(srgbRed: v.r, green: v.g, blue: v.b, alpha: 1)
+        }
+        // Signals must pop from the code: each takes the hue in its band farthest from the code
+        // colours' and is as vivid as that hue gets (up to `signalChroma`) while it keeps the
+        // contrast floor on the paper, nearest the code's lightness among equals. Warnings range
+        // from orange to gold in dark, but stop at orange in light, where amber at the depth a
+        // light paper needs turns brown.
+        let code = [command, environment, math].map { Contrast.oklch($0).h }
+        let paper = Contrast.luminance(background)
+        func signal(_ band: ClosedRange<Int>) -> NSColor {
+            let hue = Contrast.freeHue(apartFrom: code, in: band)
+            let fits = stride(from: 0.30, through: 0.94, by: 0.01).map { l in (l, color(l, Self.signalChroma, hue)) }
+                .filter { Contrast.ratio(Contrast.luminance($0.1), paper) >= Contrast.otherTarget }
+            let best = fits.max { a, b in
+                let (ca, cb) = ((Contrast.oklch(a.1).C * 1000).rounded(), (Contrast.oklch(b.1).C * 1000).rounded())
+                return ca != cb ? ca < cb : abs(a.0 - L) > abs(b.0 - L)
+            }
+            return best?.1 ?? color(L, C, hue)
+        }
+        // The accent at the strength of the system's (iOS's tab bar blue: L .60, C .22), as vivid
+        // as the hue allows; in dark a little lighter, as far as white ink on it keeps 3:1.
+        let accent = isDark ? color(0.62, 0.20, h) : color(0.60, 0.22, h)
+        return Signals(error: signal(15...35), warning: signal(isDark ? 45...90 : 45...52), note: comment, accent: accent)
+    }
+}
+
+extension EnvironmentValues {
+    /// The window's signal colours, for issue and to-do symbols.
+    var signals: Signals {
+        get { self[SignalsKey.self] }
+        set { self[SignalsKey.self] = newValue }
+    }
+}
+
+private struct SignalsKey: EnvironmentKey { static let defaultValue = Signals.system }
+
+extension EnvironmentValues {
+    /// The signal colours on white paper (`Look.paperSignals`), for symbols over a page.
+    var paperSignals: Signals {
+        get { self[PaperSignalsKey.self] }
+        set { self[PaperSignalsKey.self] = newValue }
+    }
+}
+
+private struct PaperSignalsKey: EnvironmentKey { static let defaultValue = Signals.system }
+
+extension View {
+    /// The look's colours for everything in a window: its signal colours, on its own ground and
+    /// on paper.
+    func windowColors(of look: Look) -> some View {
+        environment(\.signals, look.palette.signals).environment(\.paperSignals, look.paperSignals)
+    }
+}
+
+extension EditorColors {
+    /// The signal colours on white paper: the light theme's, in either look.
+    var paperSignals: Signals { palette(dark: false).signals }
+    /// The to-do pins' colour: they sit on white paper.
+    var pin: NSColor { paperSignals.warning }
+}
+
 // MARK: - Background and the resolved look
 
 /// How much of the desktop shows through the editor and PDF panes.
@@ -66,14 +146,15 @@ enum EditorBackground: String, CaseIterable, Identifiable {
     /// The blurred desktops (sRGB) the colours are tuned to stay legible over: none when opaque,
     /// any desktop (black and white) when frosted. Light and Clear let so much through that no
     /// colours hold over every desktop, so there they are tuned for a desktop in the theme's own
-    /// tone (dark behind a dark theme, light behind a light one) and keep their design; how well
+    /// tone (dark behind a dark theme, light behind a light one), as the blurred material shows
+    /// it (`Contrast.material`), and keep their design; how well
     /// they read then depends on what is behind the window, which is the user's to choose.
     func desktops(dark: Bool) -> [Contrast.RGB] {
         func grey(_ d: Double) -> Contrast.RGB { (d, d, d) }
         switch self {
         case .opaque: return []
         case .frosted: return [grey(0), grey(1)]
-        case .light, .clear: return [grey(dark ? 0 : 1)]
+        case .light, .clear: return [grey(Contrast.material(dark: dark))]
         }
     }
 }
@@ -83,6 +164,8 @@ enum EditorBackground: String, CaseIterable, Identifiable {
 /// PDF side, title bar band, window) draws from this, so no combination can disagree.
 struct Look: Equatable {
     let palette: EditorPalette
+    /// The signal colours on white paper (`EditorColors.paperSignals`).
+    let paperSignals: Signals
     /// How see-through the panes are, 0 … 1; nil when they are opaque.
     let transparency: Double?
     /// What the window asks of the system's appearance; nil follows macOS.
@@ -91,36 +174,43 @@ struct Look: Equatable {
     let overridden: Bool
     /// How much of the theme colour covers the blurred desktop in the panes (1 = opaque).
     let paneOpacity: Double
+    /// The colour laid over the blurred desktop in the panes, at `paneOpacity`: the theme's
+    /// background, strengthened so its tint survives the transparency (see `Contrast.veil`).
+    let paneColor: NSColor
 
     var isClear: Bool { transparency != nil }
 
     init(theme: EditorThemeChoice, colors: EditorColors = .seaside, background: EditorBackground, scheme: ColorScheme,
          reduceTransparency: Bool, increaseContrast: Bool) {
         let base = colors.palette(dark: theme.isDark(for: scheme))
+        paperSignals = colors.paperSignals
         overridden = background != .opaque && (reduceTransparency || increaseContrast)
         let shown: EditorBackground = overridden ? .opaque : background
         transparency = shown.transparency
         // Each colour placed for legibility on this background (see `Contrast`); with Increase
         // Contrast the faint colours are first pulled toward the text as well.
         paneOpacity = transparency.map { 1 - 0.75 * $0 } ?? 1
-        palette = Contrast.tuned(base.emphasized(increaseContrast ? 0.6 : 0), paneOpacity: paneOpacity,
+        paneColor = Contrast.veil(base.background, spareHue: EditorColors.spareHue(for: base),
+                                  alpha: paneOpacity, dark: base.isDark)
+        palette = Contrast.tuned(base.emphasized(increaseContrast ? 0.6 : 0), pane: paneColor, paneOpacity: paneOpacity,
                                  desktops: shown.desktops(dark: base.isDark), raised: increaseContrast)
         colorScheme = theme == .system ? nil : (base.isDark ? .dark : .light)
     }
 }
 
-/// One window's look: theme, colors, background, font and size, and which panes it shows
-/// (`layout`). Each project window has its own, so two projects can look different side by side;
-/// a setting never changed in a window follows the defaults, which Settings (⌘,) edits through
-/// `LookPrefs.defaults`. A window's own choices are kept with its project for next time (except
-/// in scripted runs, which keep them in memory).
+/// The look settings: theme, colors, background, font and size, margins and editor aids, one set
+/// for the whole app, which Settings (⌘,), the View menu and every window's palette menu all
+/// change, so every window and menu always shows the same look. Only which panes a window shows
+/// (`layout`) is each project's own, kept with its project for next time (except in scripted
+/// runs, which keep it in memory); a project that never chose one opens in the view picked in
+/// Settings, which edits `LookPrefs.defaults`.
 final class LookPrefs: ObservableObject {
     static let defaults = LookPrefs()
 
-    /// The project (`Projects.key`) whose own look this is; nil for the defaults.
+    /// The project (`Projects.key`) whose view this is; nil for the defaults.
     var project: String? { didSet { if project != oldValue { publish() } } }
 
-    /// Every project's own choices, by project, in one saved dictionary.
+    /// Every project's own choices (its `perProject` settings), by project, in one saved dictionary.
     private static let saved = "projectLooks"
     private var unsaved: [String: [String: Any]] = [:]
     private let observers = Observers()
@@ -129,7 +219,7 @@ final class LookPrefs: ObservableObject {
     init(project: String? = nil) {
         self.project = project
         shown = snapshot()
-        // The defaults may change in Settings, in another window's menus or by a launch argument.
+        // The look may change in Settings, in another window's menus or by a launch argument.
         observers.observe(UserDefaults.didChangeNotification) { [weak self] _ in
             guard let self, self.snapshot() != self.shown else { return }
             self.publish()
@@ -196,11 +286,11 @@ final class LookPrefs: ObservableObject {
         return (v as? NSNumber)?.boolValue ?? (v as? String).map { ["yes", "true", "1"].contains($0.lowercased()) }
     }
 
-    /// Settings a window has no control of, so every window follows Settings for them.
-    private static let shared: Set<String> = [EditorDefaults.margin]
+    /// The settings each project keeps for itself; every other one is the app's, shared by all windows.
+    private static let perProject: Set<String> = [EditorDefaults.layout]
 
     private func value(_ key: String) -> Any? {
-        if let p = project, !Self.shared.contains(key), let v = own(p)[key] { return v }
+        if let p = project, Self.perProject.contains(key), let v = own(p)[key] { return v }
         return UserDefaults.standard.object(forKey: key)
     }
 
@@ -210,10 +300,12 @@ final class LookPrefs: ObservableObject {
     }
 
     private func set(_ v: Any, _ key: String) {
-        guard let p = project, !Self.shared.contains(key) else { UserDefaults.standard.set(v, forKey: key); return }
+        guard let p = project, Self.perProject.contains(key) else { UserDefaults.standard.set(v, forKey: key); return }
         if Projects.remembersLast {
             var all = UserDefaults.standard.dictionary(forKey: Self.saved) ?? [:]
-            var mine = all[p] as? [String: Any] ?? [:]
+            // Only what is still the project's own is kept: looks saved per window before the
+            // look became one for the app are dropped.
+            var mine = (all[p] as? [String: Any] ?? [:]).filter { Self.perProject.contains($0.key) }
             mine[key] = v
             all[p] = mine
             UserDefaults.standard.set(all, forKey: Self.saved)       // publishes, via the observer
@@ -234,7 +326,7 @@ final class LookPrefs: ObservableObject {
 }
 
 /// The look settings and the system state they combine with, for any view that needs them: a
-/// window's own (`LookPrefs` of its project), or the defaults in Settings.
+/// window's (`LookPrefs` of its project), or the defaults in Settings.
 struct LookSettings: DynamicProperty {
     @ObservedObject var prefs: LookPrefs
     @Environment(\.colorScheme) private var scheme
@@ -256,10 +348,10 @@ struct LookSettings: DynamicProperty {
 
 // MARK: - Fonts
 
-/// Coding fonts offered in Settings. Plex, JetBrains Mono, Fira Code and Source Code Pro ship
-/// inside Leaf.app (SIL Open Font License); SF Mono and Menlo come with macOS.
+/// Coding fonts offered in Settings. Plex, JetBrains Mono, Fira Code, Source Code Pro and Paper Mono
+/// ship inside Leaf.app (SIL Open Font License); SF Mono and Menlo come with macOS.
 enum EditorFontChoice: String, CaseIterable, Identifiable {
-    case sfMono, ibmPlexMono, jetBrainsMono, firaCode, sourceCodePro, menlo
+    case sfMono, ibmPlexMono, jetBrainsMono, firaCode, sourceCodePro, paperMono, menlo
     var id: String { rawValue }
 
     var family: String {
@@ -269,6 +361,7 @@ enum EditorFontChoice: String, CaseIterable, Identifiable {
         case .jetBrainsMono: return "JetBrains Mono"
         case .firaCode: return "Fira Code"
         case .sourceCodePro: return "Source Code Pro"
+        case .paperMono: return "Paper Mono"
         case .menlo: return "Menlo"
         }
     }
@@ -363,7 +456,7 @@ struct EditorAids: OptionSet, Hashable {
 
 enum EditorDefaults {
     static let theme = "editorTheme"
-    /// An `EditorColors` scheme: seaside, coral, picnic, fern, blossom or sage.
+    /// An `EditorColors` scheme: classic, seaside, coral, picnic, fern, blossom or lavender.
     static let colors = "editorColors"
     static let font = "editorFont"
     static let fontSize = "editorFontSize"

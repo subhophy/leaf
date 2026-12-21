@@ -13,7 +13,7 @@ struct ContentView: View {
     /// The title bar's height, toolbar included.
     @State private var bar: CGFloat = 0
     @AppStorage(FocusMode.key) private var focus = false
-    /// This window's own look (its project's), see `LookPrefs`.
+    /// This window's look (Leaf's, with its project's view), see `LookPrefs`.
     private var settings: LookSettings
 
     init(look: LookPrefs) {
@@ -26,9 +26,9 @@ struct ContentView: View {
 
     var body: some View {
         Group {
-            if store.root == nil { EmptyStateView() } else { workspace }
+            if store.root == nil { WelcomeView() } else { workspace.frame(minWidth: 900, minHeight: 560) }
         }
-        .frame(minWidth: 900, minHeight: 560)
+        .windowColors(of: settings.look)
         .background(WindowClearBackground(look: settings.look))
         // In PDF Only no file is named in the title bar (no icon or path menu), as on the PDF's window.
         .background(WindowHooks(store: store, document: settings.prefs.layout == .pdf ? nil : store.shownFile ?? store.selection ?? store.root))
@@ -48,13 +48,14 @@ struct ContentView: View {
         // sidebar is only kept out meanwhile: leaving PDF Only shows it again if it was shown.
         let pdfOnly = layout == .pdf
         // The window's controls end its title bar, over the last pane that has one: the PDF,
-        // unless Focus Mode takes its title bar off (see `PDFPane`), else the editor. A window
-        // with no pane that has a title bar shows no title either.
+        // unless Focus Mode takes its title bar off (see `PDFPane`), else the editor. Focus Mode
+        // keeps only the sidebar button and the editor's own controls (Typeset): no title or
+        // sync status.
         let controlsOverPDF = layout.showsPDF && !focus
-        let titled = layout.showsEditor || !focus
+        let titled = !focus
         let sidebar: NavigationSplitViewVisibility = pdfOnly ? .detailOnly : columns
         return NavigationSplitView(columnVisibility: $shownColumns) {
-            Sidebar(outline: store.outline)
+            Sidebar(outline: store.outline, palette: look.palette)
                 .navigationSplitViewColumnWidth(min: 180, ideal: 240, max: 480)
         } detail: {
             // Both panes always exist; the layout only hides one (see `SplitPane`), so switching
@@ -76,16 +77,27 @@ struct ContentView: View {
                            issues: store.issues(in: store.selection),
                            shownIssue: $store.shownIssue,
                            issueCard: { issue, line, close in
-                               AnyView(IssueCard(issue: issue, line: line, find: store.fixes, close: close))
+                               AnyView(IssueCard(issue: issue, line: line, find: store.fixes, close: close)
+                                           .environment(\.signals, look.palette.signals))
                            },
+                           todos: store.todos(in: store.selection),
+                           todoSetup: store.todos.setup,
+                           shownTodo: $store.shownTodo,
+                           todoCard: { todo, close in
+                               AnyView(TodoCard(todo: todo, list: store.todos,
+                                                setShown: { close(); store.setShown(todo, $0) },
+                                                resolve: { close(); store.resolve(todo) })
+                                           .environment(\.signals, look.palette.signals))
+                           },
+                           edits: $store.todoEdits,
                            names: store.names,
                            root: store.root,
                            mainFile: store.mainFile)
                 .opacity(store.shownFile == nil ? 1 : 0)
                 .overlay { if let file = store.shownFile { FileView(url: file, revision: store.shownFileRevision, controls: store.filePDF) } }
-                // Run under the title bar, as macOS 26 windows do: the text scrolls beneath it (the
-                // scroll view makes room for it at the top, so nothing starts hidden) and fades
-                // out there, so the bar's controls stay plain over it (only pages get pills).
+                // Run under the title bar, as macOS 26 windows do: the text scrolls beneath it,
+                // sharp (the scroll view makes room for it at the top, so nothing starts hidden),
+                // and the bar's controls float over it on glass, as over pages.
                 .ignoresSafeArea(.container, edges: .top)
                 .overlay(alignment: .top) {
                     if layout.showsEditor && !controlsOverPDF {
@@ -94,7 +106,7 @@ struct ContentView: View {
                 }
                 .environmentObject(store)       // each pane is its own hosting view
             } right: {
-                PDFPane(store: store, controls: store.panePDF,
+                PDFPane(store: store, controls: store.panePDF, colors: settings.prefs.colors,
                         onCommandClick: { store.inverseSearch(pageIndex: $0, x: $1, y: $2) }) {
                     if layout.showsPDF { windowControls(layout) }
                 }
@@ -102,14 +114,14 @@ struct ContentView: View {
             }
             .ignoresSafeArea(.container, edges: .top)
             .modifier(StatusNotice(store: store))
-            // The view switcher, over the panes it switches, centred over the first (the editor,
-            // in Editor and PDF) and never across the edge between them (`TitlebarHost`): it moves
-            // with the sidebar and the divider. Like the title, it floats over pages only.
+            .modifier(WindowEdge(look: look))
+            // The view switcher, over the panes it switches: centred over the first (the editor, in
+            // Editor and PDF), never across the edge between them (`TitlebarHost`), so it moves
+            // with the sidebar and the divider.
             .overlay(alignment: .top) {
                 if !focus {
                     TitlebarHost(.centre) { LayoutSwitcher(look: settings.prefs) }
-                        .titlebarFloats(over: firstPaneScroll)
-                        .frame(height: max(bar, 28))
+                        .frame(height: TitlebarHover.band(bar))
                         .ignoresSafeArea(.container, edges: .top)
                 }
             }
@@ -122,23 +134,19 @@ struct ContentView: View {
         // over the panes (above), and the actions at the end (in the panes).
         .overlay(alignment: .top) { TitlebarDragBand(height: bar) }
         .overlay(alignment: .top) {
-            if titled {
-                // The title and the status are over the first pane: they float on glass while it
-                // is scrolled (`TitlebarBacking`); so do the window buttons over pages (the text
-                // fades out under them).
-                TitlebarHost(.afterTitle) {
-                    SyncBadge(onOpenSettings: { showSyncSettings = true }).environmentObject(store)
-                }
-                .background(TitlebarBacking())
-                .titlebarFloats(over: firstPaneScroll)
-                .frame(height: max(bar, 28))
-                .ignoresSafeArea(.container, edges: .top)
+            // The title and the status are over the first pane, on one pill, and the sidebar
+            // button on its own (`TitlebarBacking`).
+            TitlebarHost(.afterTitle) {
+                if titled { SyncBadge(onOpenSettings: { showSyncSettings = true }).environmentObject(store) }
             }
+            .background(TitlebarBacking())
+            .frame(height: TitlebarHover.band(bar))
+            .ignoresSafeArea(.container, edges: .top)
         }
         .transparentToolbar()
-        // The sidebar button: Leaf's own, plain like the other title bar controls (the system's
-        // has Liquid Glass, and is taken off in `Sidebar`), and none in PDF Only or Focus Mode.
-        .toolbar { TitlebarToolbar(columns: pdfOnly || focus ? nil : $columns) }
+        // The sidebar button: Leaf's own, on a pill like the other title bar controls (the system's
+        // has Liquid Glass, and is taken off in `Sidebar`), and none in PDF Only.
+        .toolbar { TitlebarToolbar(columns: pdfOnly ? nil : $columns) }
         .background(TitlebarClear())
         .background(TitlebarHeight(height: $bar))
         .navigationTitle(pdfOnly ? (store.pdfURL?.lastPathComponent ?? store.root?.lastPathComponent ?? "PDF")
@@ -173,12 +181,6 @@ struct ContentView: View {
         .sheet(isPresented: $store.showConflicts) { ConflictSheet(sync: store.sync).environmentObject(store) }
     }
 
-    /// The pages under the first pane's controls (the title, the view switcher), in PDF Only
-    /// (over the editor they stay plain).
-    private var firstPaneScroll: [TitlebarScroll] {
-        settings.prefs.layout == .pdf ? [store.panePDF.scroll] : []
-    }
-
     /// The window's title bar actions, at the end of the pane that ends the title bar.
     private func windowControls(_ layout: PaneLayout) -> some View {
         TitlebarStrip(height: bar) {
@@ -191,7 +193,7 @@ struct ContentView: View {
 /// (`columns`), else an invisible placeholder. The toolbar gives every title bar the same
 /// (unified) height, and keeping its one item through every change of view means SwiftUI never
 /// takes its toolbar off or puts it back; nothing but SwiftUI may set a window's toolbar.
-/// The button is Leaf's own, plain like the other title bar controls (the system's has Liquid
+/// The button is Leaf's own, on a pill like the other title bar controls (the system's has Liquid
 /// Glass, and is taken off in `Sidebar`).
 struct TitlebarToolbar: ToolbarContent {
     var columns: Binding<NavigationSplitViewVisibility>?
@@ -206,10 +208,7 @@ struct TitlebarToolbar: ToolbarContent {
             // change that brings it (PDF Only to another view, with the sidebar sliding in).
             Group {
                 if let columns {
-                    Button { withAnimation(PaneSlide.animation) { columns.wrappedValue = columns.wrappedValue == .detailOnly ? .all : .detailOnly } } label: {
-                        TitlebarSymbol(name: "sidebar.left", scale: TitlebarHover.outlineScale)
-                    }
-                    .titlebarHelp(columns.wrappedValue == .detailOnly ? "Show Sidebar" : "Hide Sidebar")
+                    SidebarButton(columns: columns)
                 } else {
                     Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
                 }
@@ -219,9 +218,29 @@ struct TitlebarToolbar: ToolbarContent {
     }
 }
 
+/// The sidebar button, on its own pill, with room after it so the title's pill never touches
+/// it (`TitlebarBacking.Room`).
+private struct SidebarButton: View {
+    let columns: Binding<NavigationSplitViewVisibility>
+    @StateObject private var room = TitlebarBacking.Room()
+
+    var body: some View {
+        TitlebarGroup(pill: false) {                  // on `TitlebarBacking`'s
+            Button { withAnimation(PaneSlide.animation) { columns.wrappedValue = columns.wrappedValue == .detailOnly ? .all : .detailOnly } } label: {
+                TitlebarSymbol(name: "sidebar.left")
+            }
+            .titlebarHelp(columns.wrappedValue == .detailOnly ? "Show Sidebar" : "Hide Sidebar")
+        }
+        .background(TitlebarBacking.Mark(room: room))
+        .padding(.trailing, room.after)
+    }
+}
+
 /// What a project window shows. Split is the default.
+/// In order from the editor alone to the PDF on its own, then apart: the title bar's slider
+/// (`LayoutSwitcher`), the View menu and their shortcuts all follow it.
 enum PaneLayout: String, CaseIterable, Identifiable {
-    case split, editor, pdf, windows
+    case editor, split, pdf, windows
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -237,6 +256,15 @@ enum PaneLayout: String, CaseIterable, Identifiable {
     /// Its place in the menu, from 1: its shortcut is ⌥⌘ and that number.
     var number: Int { Self.allCases.firstIndex(of: self)! + 1 }
     var shortcut: KeyboardShortcut { KeyboardShortcut(KeyEquivalent(Character(String(number))), modifiers: [.command, .option]) }
+    /// Its icon on the title bar's slider (`LayoutSwitcher`).
+    var symbol: String {
+        switch self {
+        case .editor: return "doc.plaintext"
+        case .split: return "rectangle.split.2x1"
+        case .pdf: return "doc.richtext"
+        case .windows: return "rectangle.on.rectangle"
+        }
+    }
 }
 
 /// The views to choose from, with their shortcuts: the same items in the View menu and in the
@@ -258,8 +286,8 @@ struct LayoutItems: View {
     }
 }
 
-/// View ▸ Appearance: the title bar's palette menu (Theme, Colors, Background, Font) for the
-/// front window, so that it is there in Focus Mode too.
+/// View ▸ Appearance: the title bar's palette menu (Theme, Colors, Background, Font), so that it
+/// is there in Focus Mode too.
 struct AppearanceItems: View {
     @ObservedObject var look: LookPrefs
 
@@ -274,168 +302,108 @@ struct AppearanceItems: View {
     }
 }
 
-/// The switcher in the middle of the title bar: one book, the editor its left page and the PDF
-/// its right, with the pages the window shows filled (`TitlebarInk`'s colour). Each page is a
-/// toggle: a click shows or hides it, and the window shows the pages that are on (the last one
-/// on stays on). The spine between them, a solid bar, tears the book apart, Separate Windows
-/// (the PDF in a window of its own), and joins it again, Editor and PDF; torn, the editor's page
-/// stays on, as its window holds the title bar. Each part takes the clicks over what it draws
-/// (`BookGlyph.Metrics.zones`). Short of room, the book leaves the bar (`TitlebarFit`); the
-/// View menu has every view.
+/// The switcher in the middle of the title bar: a slider of the four views (Editor Only,
+/// Editor and PDF, PDF Only, Separate Windows), the window's view lit by a thumb that slides to
+/// the one chosen, or dragged along it. Short of room, the slider leaves the bar (`TitlebarFit`); the View menu has every view.
 struct LayoutSwitcher: View {
     @ObservedObject var look: LookPrefs
-    @Environment(\.displayScale) private var scale
+    /// Where a drag holds the thumb (its leading edge), while the thumb is dragged.
+    @State private var dragged: CGFloat?
 
-    private var torn: Bool { look.layout == .windows }
-    private var editor: Bool { look.layout.showsEditor }
-    private var pdf: Bool { look.layout != .editor }
+    private static let cell = TitlebarHover.size.width
+    private static let views = PaneLayout.allCases
+
+    /// Where the thumb rests on `layout`.
+    private static func rest(_ layout: PaneLayout) -> CGFloat { CGFloat(layout.number - 1) * cell }
+
+    /// Where the thumb is (its leading edge).
+    private var thumb: CGFloat { dragged ?? Self.rest(look.layout) }
+
+    /// The view nearest the thumb.
+    private var nearest: PaneLayout {
+        Self.views[min(max(Int((thumb / Self.cell).rounded()), 0), Self.views.count - 1)]
+    }
 
     var body: some View {
-        let zones = BookGlyph.Metrics(scale: scale).zones
         TitlebarFit(steps: 1) { step in
             if step == 0 {
                 HStack(spacing: 0) {
-                    zone(page(.editor), width: zones.page, help: page(.editor).map { help(.editor, $0) } ?? "Editor")
-                    zone(torn ? .split : .windows, width: zones.spine,
-                         help: torn ? "Join: \(PaneLayout.split.label) (⌥⌘\(PaneLayout.split.number))"
-                                    : "Tear Apart: \(PaneLayout.windows.label) (⌥⌘\(PaneLayout.windows.number))")
-                    zone(page(.pdf), width: zones.page, help: page(.pdf).map { help(.pdf, $0) } ?? "PDF")
+                    ForEach(PaneLayout.allCases) { segment($0) }
                 }
-                .overlay { BookGlyph(left: editor, right: pdf, torn: torn).allowsHitTesting(false) }
-                .modifier(TitlebarHover())
-                .modifier(TitlebarGlass())
-                .animation(.snappy(duration: 0.2), value: look.layout)
+                // One thumb, always under the icons, moved (not swapped) to the view chosen, or
+                // following the pointer while dragged.
+                .background(alignment: .leading) {
+                    Thumb().padding(.leading, thumb)
+                }
+                // Dragged, the thumb follows the pointer (from where it was, if the drag began on
+                // it; else centred under it) and the view changes where it is let go, as a
+                // switch's does. A click still goes to the icon under it.
+                .simultaneousGesture(DragGesture(minimumDistance: 4)
+                    .onChanged { drag in
+                        let rest = Self.rest(look.layout)
+                        let x = (rest...rest + Self.cell).contains(drag.startLocation.x)
+                            ? rest + drag.translation.width : drag.location.x - Self.cell / 2
+                        dragged = min(max(x, 0), Self.rest(.windows))
+                    }
+                    .onEnded { _ in
+                        let chosen = nearest
+                        withAnimation(Self.slide) {
+                            dragged = nil
+                            look.layout = chosen
+                        }
+                    })
+                .modifier(TitlebarGlass(fadesInk: false))      // the icons fade one by one, off the thumb
+                .animation(Self.slide, value: look.layout)
             }
         }
     }
 
-    /// The view a click on `page` shows: the window with that page turned over, unless no page
-    /// would be left on, or it is the editor's page of a torn book.
-    private func page(_ page: PaneLayout) -> PaneLayout? {
-        let editor = self.editor != (page == .editor), pdf = self.pdf != (page == .pdf)
-        if torn { return editor ? .editor : nil }
-        return editor && pdf ? .split : editor ? .editor : pdf ? .pdf : nil
-    }
+    private static let slide = Animation.snappy(duration: 0.25)
 
-    /// One part of the control (a page, or the spine), showing `target` on a click.
-    private func zone(_ target: PaneLayout?, width: CGFloat, help: String) -> some View {
-        Button { if let target { look.layout = target } } label: {
-            Color.clear
-                .frame(width: width, height: TitlebarHover.size.height)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .titlebarHelp(help)
-    }
-
-    /// What a click on `page` does, with the shortcut for the view it leads to.
-    private func help(_ page: PaneLayout, _ target: PaneLayout) -> String {
-        let shown = page == .editor ? editor : pdf
-        return "\(shown ? "Hide" : "Show") \(page == .editor ? "Editor" : "PDF") (⌥⌘\(target.number))"
-    }
-}
-
-/// The view switcher's book, lying open: two pages whose top edges dip to the spine and whose
-/// bottom edges hang down to it, each filled when shown, outlined when not, and between them the
-/// spine, a bar, filled while the book is whole (one window), empty when `torn` (Separate
-/// Windows). One page is a title
-/// bar icon's size, outlined (`TitlebarHover.outlineScale`).
-struct BookGlyph: View {
-    var left: Bool
-    var right: Bool
-    var torn = false
-    @Environment(\.displayScale) private var scale
-
-    /// The book's measures, on the display's pixels: its edges, the spine and the fills' insets
-    /// fall on whole pixels, so at 1x both pages come out alike.
-    struct Metrics {
-        let page: CGFloat, height: CGFloat, stroke: CGFloat, inset: CGFloat
-        /// The spine: its width, the gap either side, and where it starts (level with the top
-        /// of the pages' spine edges).
-        let spine: CGFloat, gap: CGFloat, spineTop: CGFloat
-        var width: CGFloat { 2 * page + 2 * gap + spine }
-
-        /// The control's clicks, split where the gaps are halved: each page and the spine take
-        /// what they draw, the pages also the control's margin (`TitlebarHover.size`).
-        var zones: (page: CGFloat, spine: CGFloat) {
-            let margin = (max(TitlebarHover.size.width, width + 10) - width) / 2
-            return (margin + page + gap / 2, spine + gap)
-        }
-
-        init(scale: CGFloat) {
-            func snap(_ v: CGFloat) -> CGFloat { max((v * scale).rounded(), 1) / scale }
-            let h = TitlebarHover.glyph.height * TitlebarHover.outlineScale
-            height = snap(h)
-            stroke = snap(1.3 * h / 15)
-            page = snap(0.8 * h + stroke / 2)
-            inset = snap(stroke + 1)
-            spine = snap(5 * h / 15)
-            gap = snap(1.5 * h / 15)
-            spineTop = snap(OpenPage.dip * (height - stroke))
-        }
-    }
-
-    /// The shapes are a mask for one fill, so all parts come out in one ink.
-    var body: some View {
-        let m = Metrics(scale: scale)
-        Rectangle()
-            .mask {
-                HStack(spacing: m.gap) {
-                    page(left, m).scaleEffect(x: -1)
-                    spine(m)
-                    page(right, m)
-                }
+    private func segment(_ layout: PaneLayout) -> some View {
+        Button { look.layout = layout } label: {
+            // All four are outlined sheets (`TitlebarHover.outlineScale`), in the bar's ink (faded
+            // in an inactive window); in the thumb's ink just where the thumb lies under it,
+            // wherever the thumb is.
+            let icon = TitlebarSymbol(name: layout.symbol)
+                .frame(width: Self.cell, height: TitlebarHover.size.height)
+            icon.modifier(TitlebarInk.Fade()).overlay {
+                icon.modifier(Thumb.Ink())
+                    .mask(alignment: .leading) { Thumb(shape: true).offset(x: thumb - Self.rest(layout)) }
             }
-            .frame(width: m.width, height: m.height)
-            .accessibilityHidden(true)
+        }
+        .buttonStyle(TitlebarButtonStyle())
+        .titlebarHelp("\(layout.label) (⌥⌘\(layout.number))")
+        .accessibilityLabel(layout.label)
+        .accessibilityAddTraits(look.layout == layout ? .isSelected : [])
     }
 
-    /// A right-hand page (the left one is its mirror image): its outline, and its fill.
-    private func page(_ shown: Bool, _ m: Metrics) -> some View {
-        // Insetting the shape itself, not padding the view: layout rounds a half-pixel padding,
-        // which would set a 1 px outline across two pixels at 1x.
-        OpenPage()
-            .strokeBorder(style: StrokeStyle(lineWidth: m.stroke, lineJoin: .round))
-            .background { OpenPage().inset(by: m.inset).opacity(shown ? 1 : 0) }
-            .frame(width: m.page, height: m.height)
-    }
+    /// The thumb's inset in the slider's pill.
+    private static let thumbInset: CGFloat = 3
 
-    /// The spine: a bar from the top of the pages' spine edges to the bottom, outlined, and
-    /// filled while the book is whole. Too narrow for a page's inset fill, it fills solid.
-    private func spine(_ m: Metrics) -> some View {
-        let bar = RoundedRectangle(cornerRadius: m.stroke)
-        return bar.strokeBorder(lineWidth: m.stroke)
-            .background { bar.opacity(torn ? 0 : 1) }
-            .frame(width: m.spine, height: m.height - m.spineTop)
-            .frame(height: m.height, alignment: .bottom)
-    }
-}
+    /// The thumb: the theme's accent (over a page, its light twin's, `TitlebarTone`), the icons
+    /// white over it. In an inactive window, as macOS drops the accent there, the bar's faded ink
+    /// (`TitlebarInk.fade`), the icon over it in the window's ground: never faded itself, so the
+    /// view chosen stays as clear as in a key window. One cell wide, inset in it.
+    private struct Thumb: View {
+        /// Just its shape, opaque (to mask the icons over it by), whatever its colour.
+        var shape = false
+        @Environment(\.signals) private var signals
+        @Environment(\.controlActiveState) private var state
+        @Environment(\.colorScheme) private var scheme
+        var body: some View {
+            Capsule()
+                .fill(shape ? .black : state == .inactive ? Color.primary.opacity(TitlebarInk.fade(scheme)) : Color(nsColor: signals.accent))
+                .padding(LayoutSwitcher.thumbInset)
+                .frame(width: LayoutSwitcher.cell, height: TitlebarHover.size.height)
+        }
 
-/// A right-hand page of an open book, its spine at the leading edge: the top edge rises from the
-/// spine (`dip` of the height below the top) to the outer corner, the bottom edge from the outer
-/// corner (`hang` above the bottom) down to the spine, both as a quarter sine, steep at the spine
-/// and level at the outer edge.
-private struct OpenPage: InsettableShape {
-    static let dip: CGFloat = 0.2
-    static let hang: CGFloat = 0.16
-    var inset: CGFloat = 0
-
-    func inset(by amount: CGFloat) -> OpenPage { OpenPage(inset: inset + amount) }
-
-    func path(in rect: CGRect) -> Path {
-        let r = rect.insetBy(dx: inset, dy: inset), w = r.width, d = Self.dip * r.height, h = Self.hang * r.height
-        // A quarter sine from 0 to 1 as one cubic: slope π/2 at the start, level at the end.
-        let k: CGFloat = .pi / 6
-        return Path { p in
-            p.move(to: CGPoint(x: r.minX, y: r.minY + d))
-            p.addCurve(to: CGPoint(x: r.maxX, y: r.minY),
-                       control1: CGPoint(x: r.minX + w / 3, y: r.minY + d * (1 - k)),
-                       control2: CGPoint(x: r.minX + 2 * w / 3, y: r.minY))
-            p.addLine(to: CGPoint(x: r.maxX, y: r.maxY - h))
-            p.addCurve(to: CGPoint(x: r.minX, y: r.maxY),
-                       control1: CGPoint(x: r.minX + 2 * w / 3, y: r.maxY - h),
-                       control2: CGPoint(x: r.minX + w / 3, y: r.maxY - h * k))
-            p.closeSubpath()
+        /// The ink of an icon over the thumb.
+        struct Ink: ViewModifier {
+            @Environment(\.controlActiveState) private var state
+            func body(content: Content) -> some View {
+                content.foregroundStyle(state == .inactive ? Color(nsColor: .windowBackgroundColor) : .white)
+            }
         }
     }
 }
@@ -450,23 +418,23 @@ struct PDFPane<Titlebar: View>: View {
     @ObservedObject var store: ProjectStore
     /// This view's zoom and page, for its title bar controls.
     let controls: PDFControls
+    /// Leaf's colours, for the to-do pins.
+    let colors: EditorColors
     var onCommandClick: (Int, Double, Double) -> Void
     @ViewBuilder var titlebar: Titlebar
     @AppStorage(FocusMode.key) private var focus = false
+    @AppStorage(TodoPins.key) private var showsPins = true
 
     var body: some View {
         PDFPreview(url: store.pdfURL, revision: store.pdfRevision, highlight: store.pdfHighlight,
-                   controls: controls, underTitlebar: !focus, onCommandClick: onCommandClick)
-            // Keep pages off the window's bottom edge: there the system draws a light rim
-            // that shows on the frosted surface but not on white paper, which made the edge
-            // look notched where a page met it. Pages now end on the same glass as the rest.
-            .padding(.bottom, 6)
+                   controls: controls, underTitlebar: !focus, onCommandClick: onCommandClick,
+                   pins: showsPins ? store.todoPins : [], pinColor: colors.pin, onPin: { id in store.todos.item(id).map(store.reveal) })
             .overlay {
                 if store.pdfURL == nil { Text("Press ⌘B to typeset").foregroundStyle(.tertiary) }
             }
             .ignoresSafeArea(.container, edges: .top)
             .overlay(alignment: .top) {
-                if !focus { titlebar.titlebarFloats(over: [controls.scroll]) }
+                if !focus { titlebar }
             }
     }
 }
@@ -512,10 +480,10 @@ enum FocusMode {
 }
 
 /// The project window's title bar actions, at its end: the PDF's zoom, page, Export and Present
-/// (when the window shows the PDF), the window's appearance, then Typeset (only Typeset in
-/// `FocusMode`). The appearance menu changes this window's look only (see `LookPrefs`); the rest
-/// is in the menu bar and Settings. Short of room, the appearance, then Export and Present, then
-/// zoom and page go into the » menu (`TitlebarFit`); Typeset stays.
+/// (when the window shows the PDF), the appearance, then Typeset (only Typeset in `FocusMode`).
+/// The appearance menu changes Leaf's look, as Settings and the View menu do (see `LookPrefs`);
+/// the rest is in the menu bar and Settings. Short of room, the appearance, then Export and
+/// Present, then zoom and page go into the » menu (`TitlebarFit`); Typeset stays.
 struct WindowTitlebarControls: View {
     @EnvironmentObject var store: ProjectStore
     var settings: LookSettings
@@ -536,7 +504,7 @@ struct WindowTitlebarControls: View {
                     // in its window (and the File and View menus), not repeated here.
                     if layout.showsPDF { PDFActions() }
                     if appearance {
-                        TitlebarMenu(help: "Appearance of this window") { appearanceItems } label: {
+                        TitlebarMenu(help: "Appearance") { appearanceItems } label: {
                             TitlebarSymbol(name: "paintpalette")
                         }
                     }
@@ -547,7 +515,7 @@ struct WindowTitlebarControls: View {
                 TitlebarOverflow {
                     if !navigation && layout.showsPDF { PDFNavigation.items(pdf: store.panePDF); Divider() }
                     if !actions && layout.showsPDF { PDFActions.items(store: store); Divider() }
-                    Menu("Appearance of This Window") { appearanceItems }
+                    Menu("Appearance") { appearanceItems }
                 }
                 TitlebarDivider()
             }
@@ -675,7 +643,9 @@ private struct PageField: View {
     @FocusState private var editing: Bool
 
     var body: some View {
-        HStack(spacing: 5) {
+        // One unit, "22 of 44": "of" close to the box, and as far from the total as the number
+        // sits inside its box. An icon's room after the zoom icon, a text's inset at the pill's end.
+        HStack(spacing: Self.gap) {
             TextField("Page", text: $text)
                 .labelsHidden()
                 .textFieldStyle(.plain)
@@ -683,7 +653,7 @@ private struct PageField: View {
                 .focused($editing)
                 .frame(width: CGFloat(max(2, String(pdf.pageCount).count)) * 9 + 4)
                 .padding(.vertical, 3)
-                .padding(.horizontal, 6)
+                .padding(.horizontal, Self.pad)
                 .background(.primary.opacity(editing ? 0.12 : 0.06), in: RoundedRectangle(cornerRadius: 6))
                 .onSubmit {
                     if let n = Int(text.trimmingCharacters(in: .whitespaces)) {
@@ -693,14 +663,27 @@ private struct PageField: View {
                 }
                 .onExitCommand { editing = false }
                 .help("Go to page")
-            Text("of \(pdf.pageCount)")
+            HStack(spacing: Self.pad) {
+                Text("of")
+                Text("\(pdf.pageCount)")
+            }
         }
         .font(.body.monospacedDigit())
-        .padding(.horizontal, 8)
+        .padding(.leading, TitlebarHover.room)
+        .padding(.trailing, TitlebarHover.textInset)
         .onAppear { text = "\(pdf.page)" }
         .onChange(of: pdf.page) { _, p in if !editing { text = "\(p)" } }
-        .onChange(of: editing) { _, on in if !on { text = "\(pdf.page)" } }
+        .onChange(of: editing) { _, on in
+            // Clicked into, the number is selected, so typing replaces it (as in Preview).
+            if on { DispatchQueue.main.async { NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: nil) } }
+            else { text = "\(pdf.page)" }
+        }
     }
+
+    /// The number's room inside its box, and the total's from "of".
+    private static let pad: CGFloat = 7
+    /// The label's from the box.
+    private static let gap: CGFloat = 5
 }
 
 // MARK: - Log
@@ -724,30 +707,3 @@ struct LogView: View {
         .frame(width: 720, height: 480)
     }
 }
-
-// MARK: - Empty state
-
-struct EmptyStateView: View {
-    @EnvironmentObject var store: ProjectStore
-
-    var body: some View {
-        VStack(spacing: 14) {
-            Image(systemName: "leaf")
-                .font(.system(size: 44, weight: .thin))
-                .foregroundStyle(.secondary)
-            Text("Leaf").font(.system(size: 28, weight: .light))
-            Text("Open a folder with your LaTeX project.\nEverything works offline.")
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
-            HStack(spacing: 12) {
-                Button("Open Project…") { store.chooseFolder() }
-                    .keyboardShortcut("o")
-                Button("Open from Overleaf…") { store.showOverleafPicker = true }
-            }
-            .controlSize(.large)
-            .padding(.top, 6)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-}
-

@@ -27,7 +27,7 @@ final class ProjectStore: ObservableObject {
 
     @Published var config = ProjectConfig()
     /// The file Typeset runs on. The PDF beside it is Leaf's build output from the moment it is
-    /// chosen, so sync leaves that path alone even before the first typeset.
+    /// chosen, so sync never pulls Overleaf's copy there, even before the first typeset.
     @Published private(set) var mainFile: URL? {
         didSet {
             if let root, let copy = pdfCopy, let rel = relativePath(copy) { BuildOutputs.claim(rel, root: root) }
@@ -40,8 +40,19 @@ final class ProjectStore: ObservableObject {
     @Published private(set) var issues: [CompileIssue] = []
     /// An issue for the editor to go to, with its card (see `reveal`).
     @Published var shownIssue: CompileIssue?
-    /// The last issue revealed, where Next Issue goes on from.
+    /// The last issue or to-do revealed, where Next Issue goes on from.
     private var revealedIssue: String?
+    /// The document's to-dos, as the outline reads them.
+    @Published private(set) var todos = TodoList() { didSet { placePins() } }
+    /// Where the PDF shows the to-dos it doesn't typeset (see `TodoPin`).
+    @Published private(set) var todoPins: [TodoPin] = []
+    private var pinning: Task<Void, Never>?
+    /// A to-do for the editor to go to, with its card.
+    @Published var shownTodo: Todo.ID?
+    /// Edits for the editor to make in the open file (see `make`); once made, a typeset if asked.
+    @Published var todoEdits: TodoEdits? {
+        didSet { if todoEdits == nil, oldValue?.retypeset == true { retypesetIfShown() } }
+    }
     /// The names the project knows (for completion and for issue cards' fixes), kept current.
     let names = NameIndex()
     @Published private(set) var log = ""
@@ -60,7 +71,7 @@ final class ProjectStore: ObservableObject {
     let filePDF = PDFControls()
     /// The PDF this window's layout shows, for the View menu's zoom.
     var shownPDF: PDFControls { look.layout == .windows ? windowPDF : panePDF }
-    /// This window's look (theme, colors, background, font), kept with the project.
+    /// This window's look: Leaf's, with the view kept with the project (see `LookPrefs`).
     let look = LookPrefs()
 
     /// The open file's contents as last read from or written to disk.
@@ -92,6 +103,7 @@ final class ProjectStore: ObservableObject {
         sync.onRemoteChange = { [weak self] in self?.applyRemoteChange() }
         sync.willSync = { [weak self] in self?.saveNow() }
         sync.onConflict = { [weak self] in self?.showConflicts = true }
+        outline.todosRead = { [weak self] in self?.todos = $0 }
     }
 
     func focus() {
@@ -264,23 +276,25 @@ final class ProjectStore: ObservableObject {
         """
 
     /// File ▸ New File…: an empty file anywhere inside the project (the panel can make folders).
+    /// With no project open, a document anywhere: its folder opens as the project.
     func newFile(in folder: URL? = nil) {
-        guard let root else { return }
         let panel = NSSavePanel()
         panel.title = "New File"
         panel.prompt = "Create"
         panel.directoryURL = folder ?? root
-        panel.nameFieldStringValue = "untitled.tex"
+        panel.nameFieldStringValue = root == nil ? "main.tex" : "untitled.tex"
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        guard relativePath(url) != nil else {
+        if let root, relativePath(url) == nil {
             return alert("Choose a place inside the project folder.", "“\(root.lastPathComponent)” holds the project's files.")
         }
         if !FileManager.default.fileExists(atPath: url.path) {      // an existing file is opened, never emptied
-            guard FileManager.default.createFile(atPath: url.path, contents: Data()) else {
+            let contents = root == nil && url.pathExtension == "tex" ? Data(Self.mainTemplate.utf8) : Data()
+            guard FileManager.default.createFile(atPath: url.path, contents: contents) else {
                 return alert("Couldn't create “\(url.lastPathComponent)”.", "Check that the folder is writable.")
             }
         }
+        guard root != nil else { return Projects.open(url.deletingLastPathComponent(), from: self) { $0.select(url) } }
         refreshTree()
         select(url)
         sync.noteSaved()
@@ -566,9 +580,9 @@ final class ProjectStore: ObservableObject {
             issues = out.issues
             names.typesetDone(main: main.lastPathComponent)
             log = out.log
-            if let pdf = out.pdf { pdfURL = pdf; pdfRevision += 1 }
+            if let pdf = out.pdf { pdfURL = pdf; pdfRevision += 1; placePins() }
             if out.pdf == nil && out.issues.isEmpty { showLog = true }   // e.g. latexmk missing
-            if let pdf = out.pdf { keepCopy(of: pdf) }
+            if let pdf = out.pdf, !out.issues.contains(where: { $0.severity == .error }) { keepCopy(of: pdf) }
             // Once you pause, make sure no cached picture is out of date, and show any that was.
             figureCheck = Task {
                 try? await Task.sleep(for: .seconds(3))
@@ -648,10 +662,11 @@ final class ProjectStore: ObservableObject {
     /// Where the project keeps a copy of the typeset PDF: beside the main .tex.
     private var pdfCopy: URL? { mainFile?.deletingPathExtension().appendingPathExtension("pdf") }
 
-    /// Keep the copy beside the main .tex the PDF of the last typeset, errors or not, as the preview is.
+    /// Keep the copy beside the main .tex the PDF of the last typeset without errors, and let sync
+    /// send it to Overleaf. The preview shows every typeset's PDF, errors or not.
     private func keepCopy(of pdf: URL) {
         guard let root, let copy = pdfCopy, let rel = relativePath(copy) else { return }
-        BuildOutputs.place(pdf, at: rel, root: root)
+        if BuildOutputs.place(pdf, at: rel, root: root) { sync.noteSaved() }
     }
 
     /// View ▸ Present PDF: full screen from the page in view; afterwards the PDF here shows the
@@ -665,7 +680,7 @@ final class ProjectStore: ObservableObject {
     }
 
     /// File ▸ Export Project…: a .zip of the project's source files, the files sync covers, like
-    /// Overleaf's Download Source. Leaf's `.leaf/`, hidden files and build output stay out.
+    /// Overleaf's Download Source. Leaf's `.leaf/`, hidden files and build debris stay out.
     func exportProject() {
         guard let root else { return }
         saveNow()
@@ -681,11 +696,23 @@ final class ProjectStore: ObservableObject {
     }
 
     /// File ▸ Export PDF…: save a copy of the typeset PDF wherever you choose.
+    /// Export the PDF; first a word if it shows to-dos, which are rarely meant to leave.
     func exportPDF() {
         guard let pdf = typesetPDF else { return }
-        export("Export PDF", name: pdf.lastPathComponent, type: .pdf) { url in
-            try Data(contentsOf: pdf).write(to: url, options: .atomic)
+        let go = { [self] in
+            export("Export PDF", name: pdf.lastPathComponent, type: .pdf) { url in
+                try Data(contentsOf: pdf).write(to: url, options: .atomic)
+            }
         }
+        let shown = todos.items.filter { $0.isInPDF(todos.setup) }.count
+        guard shown > 0 else { return go() }
+        let alert = NSAlert()
+        alert.messageText = shown == 1 ? "The PDF shows a to-do." : "The PDF shows \(shown) to-dos."
+        alert.informativeText = "To leave them out, turn off Typeset ▸ Show To-Dos in PDF and typeset again."
+        alert.addButton(withTitle: "Export Anyway")
+        alert.addButton(withTitle: "Cancel")
+        let answered = { (r: NSApplication.ModalResponse) in if r == .alertFirstButtonReturn { go() } }
+        if let window { alert.beginSheetModal(for: window, completionHandler: answered) } else { answered(alert.runModal()) }
     }
 
     /// Asks where to export (a sheet on the window), then `write`s there; a failure is shown.
@@ -865,11 +892,114 @@ final class ProjectStore: ObservableObject {
     }
 
     /// Typeset ▸ Next Issue (`step` 1) and Previous Issue (-1): the issues that have a place in
-    /// the project, in the list's order, round and round.
+    /// the project, then the to-dos, in the list's order, round and round.
     func revealIssue(step: Int) {
-        let placed = issues.filter { $0.isInProject && $0.line > 0 }
+        let placed: [(id: String, reveal: () -> Void)] = issues.filter { $0.isInProject && $0.line > 0 }.map { i in (i.id, { self.reveal(i) }) }
+            + todos.items.map { t in (t.id, { self.reveal(t) }) }
         guard !placed.isEmpty else { return NSSound.beep() }
         let i = placed.firstIndex { $0.id == revealedIssue }
-        reveal(placed[i.map { ($0 + step + placed.count) % placed.count } ?? (step > 0 ? 0 : placed.count - 1)])
+        placed[i.map { ($0 + step + placed.count) % placed.count } ?? (step > 0 ? 0 : placed.count - 1)].reveal()
+    }
+
+    /// Whether Next Issue has anywhere to go.
+    var hasIssuesOrTodos: Bool { !issues.isEmpty || !todos.isEmpty }
+
+    // MARK: To-dos
+
+    /// The to-dos in `file`.
+    func todos(in file: URL?) -> [Todo] { todos.items(in: file.flatMap(relativePath)) }
+
+    /// Open the to-do's file at its place, with its card.
+    func reveal(_ todo: Todo) {
+        guard let root else { return }
+        select(root.appendingPathComponent(todo.file))
+        revealedIssue = todo.id
+        shownTodo = todo.id
+    }
+
+    /// Resolve a to-do in its file, opened, so that Undo can bring it back.
+    func resolve(_ todo: Todo) {
+        guard let root else { return }
+        select(root.appendingPathComponent(todo.file))
+        guard let edit = todo.resolving(in: text as NSString) else { return NSSound.beep() }
+        make([edit], name: "Resolve To-Do", retypeset: false)
+    }
+
+    /// Show a to-do in the PDF or hide it, by its own option, and typeset again if the PDF is up.
+    func setShown(_ todo: Todo, _ shown: Bool) {
+        guard let text = contents(of: todo.file), todo.isIn(text),
+              let edit = todo.switching(toShown: shown, keys: todo.options.map { TodoCommand.keys(text.substring(with: $0)) } ?? [])
+        else { return NSSound.beep() }
+        make([edit], name: shown ? "Show To-Do in PDF" : "Hide To-Do in PDF", retypeset: true)
+    }
+
+    /// Typeset ▸ Show To-Dos in PDF: every to-do package's own option, in its `\usepackage`.
+    func setTodosShown(_ shown: Bool) {
+        make(todos.setup.edits(showing: shown), name: shown ? "Show To-Dos in PDF" : "Hide To-Dos in PDF", retypeset: true)
+    }
+
+    /// Place a pin in the PDF for each to-do it doesn't typeset (hidden, or a comment), beside
+    /// the text of its line, as SyncTeX finds it: after a typeset, and when the to-dos change.
+    private func placePins() {
+        pinning?.cancel()
+        guard let root, let pdf = pdfURL else { return todoPins = [] }
+        var texts: [String: NSString] = [:]
+        let wanted = todos.items.filter { !$0.isInPDF(todos.setup) }.prefix(200).map { todo -> (Todo, Int) in
+            if texts[todo.file] == nil { texts[todo.file] = contents(of: todo.file) ?? "" }
+            return (todo, todo.pinLine(in: texts[todo.file] ?? ""))
+        }
+        pinning = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            let heights = PDFPageHeights(url: pdf)
+            var pins: [TodoPin] = []
+            for (todo, at) in wanted {
+                guard !Task.isCancelled else { return }
+                // A line SyncTeX still doesn't know (inside a command's argument): a near one.
+                for line in [0, -1, -2, 1, 2, 3].map({ at + $0 }) where line > 0 {
+                    guard let t = await SyncTeX.forward(file: root.appendingPathComponent(todo.file), line: line, pdf: pdf,
+                                                        root: root, pageHeight: heights.height(of:)),
+                          let r = t.rects.first else { continue }
+                    pins.append(TodoPin(todo: todo.id, text: todo.text, pageIndex: t.pageIndex, y: r.midY))
+                    break
+                }
+            }
+            guard !Task.isCancelled, let self else { return }
+            pins = TodoPin.spaced(pins)
+            if pins != todoPins { todoPins = pins }
+        }
+    }
+
+    /// A project file's text as Leaf has it: the editor's for the open file.
+    private func contents(of file: String) -> NSString? {
+        if let selection, relativePath(selection) == file { return text as NSString }
+        return root.flatMap { String(textFile: $0.appendingPathComponent(file)) } as NSString?
+    }
+
+    /// Make `edits`: the open file's in the editor (one change to undo), any other file's on disk
+    /// (where its text still reads as when read). Nothing changes in a file that changed under them.
+    private func make(_ edits: [TodoEdit], name: String, retypeset: Bool) {
+        guard let root, !edits.isEmpty else { return }
+        let open = selection.flatMap(relativePath)
+        var wroteOthers = false
+        for (file, list) in Dictionary(grouping: edits, by: \.file) {
+            guard let current = contents(of: file) else { continue }
+            // Each edit as the text reads now, which it is checked against when it is made.
+            let filled = list.map { e in
+                TodoEdit(file: e.file, range: e.range, old: e.old ?? (NSMaxRange(e.range) <= current.length ? current.substring(with: e.range) : ""), new: e.new)
+            }
+            if file == open {
+                todoEdits = TodoEdits(file: file, edits: filled, name: name, retypeset: retypeset)
+                continue
+            }
+            let changed = NSMutableString(string: current as String)
+            guard filled.allSatisfy({ NSMaxRange($0.range) <= changed.length && changed.substring(with: $0.range) == $0.old }) else { continue }
+            for e in filled.sorted(by: { $0.range.location > $1.range.location }) { changed.replaceCharacters(in: e.range, with: e.new) }
+            if (try? (changed as String).write(to: root.appendingPathComponent(file), atomically: true, encoding: .utf8)) != nil { wroteOthers = true }
+        }
+        if wroteOthers {
+            sync.noteSaved()
+            refreshTree()
+            if retypeset, todoEdits == nil { retypesetIfShown() }
+        }
     }
 }

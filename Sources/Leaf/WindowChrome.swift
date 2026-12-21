@@ -17,130 +17,93 @@ struct TitlebarClear: NSViewRepresentable {
     }
 }
 
-/// Whether a scroll view's content is scrolled up under the title bar's controls (`scrolled`),
-/// published only when that changes. While it is, the title bar gives way: its controls float
-/// on glass over the content (`titlebarFloating`); at rest the bar is plain, all one colour.
-/// The controls are centred in the bar (the scroll view's top inset), so content scrolled by less
-/// than the room below them, or pulled down past the top by the elastic edge, is clear of them.
-@MainActor
-final class TitlebarScroll: ObservableObject {
-    @Published private(set) var scrolled = false
-    /// The content runs under a title bar (none in Focus Mode's PDF).
-    var titled = true { didSet { if titled != oldValue { update() } } }
-    private weak var clip: NSClipView?
-    private let observers = Observers()
-
-    /// Watches `scrollView` (every scroll, zoom or resize moves its clip view's bounds).
-    func watch(_ scrollView: NSScrollView?) {
-        let now = scrollView?.contentView
-        if now !== clip {
-            clip = now
-            observers.removeAll()
-            if let now {
-                now.postsBoundsChangedNotifications = true
-                observers.observe(NSView.boundsDidChangeNotification, object: now) { [weak self] _ in self?.update() }
-            }
-        }
-        update()
-    }
-
-    private func update() {
-        let now = titled && clip?.enclosingScrollView.map {
-            $0.scrolledFromTop >= max(1, ($0.contentInsets.top - TitlebarHover.size.height) / 2)
-        } == true
-        if scrolled != now { scrolled = now }
-    }
-}
-
-extension View {
-    /// The title bar controls in this view float while content is scrolled under them in any of
-    /// `scrolls`.
-    func titlebarFloats(over scrolls: [TitlebarScroll]) -> some View {
-        modifier(TitlebarFloats(scrolls: scrolls))
-    }
-}
-
-private struct TitlebarFloats: ViewModifier {
-    let scrolls: [TitlebarScroll]
-    @State private var floating = false
-
-    func body(content: Content) -> some View {
-        content
-            .environment(\.titlebarFloating, floating)
-            .onAppear(perform: update)
-            // After the change: `@Published` announces a change before making it.
-            .onReceive(Publishers.MergeMany(scrolls.map(\.$scrolled)).receive(on: DispatchQueue.main)) { _ in update() }
-    }
-
-    private func update() {
-        let now = scrolls.contains { $0.scrolled }
-        if floating != now { withAnimation(TitlebarGlass.animation) { floating = now } }
-    }
-}
-
-/// The pill under what leads the title bar while its controls float over pages
-/// (`titlebarFloats`): the title, which the system draws, and the controls after it
-/// (`TitlebarPlacement.afterTitle`), on one pill, as a group of controls is. It is the same pill
-/// as theirs (`TitlebarGlass`), lying under everything on the bar. (The window buttons need none:
-/// the content fades out under them, see `NSScrollView.fadeUnderTitlebar`.)
+/// The pill under what leads the title bar: the title, which the system draws, and the controls
+/// after it (`TitlebarPlacement.afterTitle`), on one pill, as a group of controls is. It is the
+/// same pill as theirs (`TitlebarGlass`), in the same tone, lying under everything on the bar.
+/// (The window buttons need none: the content fades out under them, see
+/// `TitlebarHaze`.)
 struct TitlebarBacking: NSViewRepresentable {
     func makeNSView(context: Context) -> Anchor { Anchor() }
     func updateNSView(_ v: Anchor, context: Context) {
-        v.float(context.environment.titlebarFloating)
+        v.place()
     }
 
     final class Anchor: NSView {
-        private let floating = TitlebarFloat(), keyState = TitlebarWindow()
-        private lazy var pill: NSHostingView<Pill> = {
-            let v = NSHostingView(rootView: Pill(state: floating, window: keyState))
-            v.sizingOptions = []                  // sized to what it backs, not to its content
-            return v
-        }()
+        private let keyState = TitlebarWindow()
+        /// The title's pill, and the one under the control before it (`Mark`). Made with this view,
+        /// as `TitlebarHost` makes its controls: the system gives glass first hosted later, or in
+        /// the toolbar, a bright layer on top, so those pills would be less clear than the others.
+        private let pill: NSHostingView<Pill>, leading: NSHostingView<Pill>
+
+        init() {
+            func make(_ window: TitlebarWindow) -> NSHostingView<Pill> {
+                let v = NSHostingView(rootView: Pill(window: window))
+                v.sizingOptions = []              // sized to what it backs, not to its content
+                return v
+            }
+            pill = make(keyState)
+            leading = make(keyState)
+            super.init(frame: .zero)
+            pill.rootView = Pill(window: keyState) { [weak self] in self?.onPaper = $0 }
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
         private let observers = Observers()
+        /// The system's title views, which change size by themselves (the document icon shows
+        /// beside the name when you point at it or click it).
+        private var titleViews: [NSView] = [], titleChanges: [NSKeyValueObservation] = []
+        /// Whether the title's pill lies over pages, as its glass says (`Pill`).
+        private var onPaper = false { didSet { if onPaper != oldValue { inkTitle() } } }
+
+        /// The title's ink in its pill's tone (the system makes a new field with each title).
+        private func inkTitle() {
+            guard let w = window, let field = TitleMenu.titleField(in: w), (field.appearance != nil) != onPaper else { return }
+            field.appearance = onPaper ? NSAppearance(named: .aqua) : nil
+            field.needsDisplay = true
+        }
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             observers.removeAll()
-            guard let w = window else { pill.removeFromSuperview(); return }
+            guard let w = window else { [pill, leading].forEach { $0.removeFromSuperview() }; titleViews = []; titleChanges = []; return }
             keyState.watch(w)                     // in the title bar SwiftUI takes it as inactive
             // What it backs moves with the sidebar and the toolbar; the hosts announce each move.
             for name in [NSWindow.didResizeNotification, NSWindow.didEnterFullScreenNotification,
-                         NSWindow.didExitFullScreenNotification, .titlebarControlsMoved] {
+                         NSWindow.didExitFullScreenNotification, .titlebarControlsMoved, .titlebarPaperMoved] {
                 observers.observe(name, object: w) { [weak self] _ in self?.place() }
             }
             place()
         }
 
-        /// As a host's controls do (`TitlebarHost.Host.float`): light glass over pages, and the
-        /// title in dark ink on it.
-        func float(_ on: Bool) {
-            place()
-            guard floating.on != on else { return }
-            let appearance = on ? NSAppearance(named: .aqua) : nil
-            pill.appearance = appearance
-            if let w = window { TitleMenu.titleField(in: w)?.appearance = appearance }
-            DispatchQueue.main.async { [floating] in
-                withAnimation(TitlebarGlass.animation) { floating.on = on }
-            }
-        }
 
         /// A control's height, centred in the bar, from the ink of the first thing it backs to
-        /// the ink of the last, with the room an icon has in its control on either side.
-        private func place() {
+        /// the ink of the last, with the room an icon has in its control on either side. What it
+        /// backs is whatever shows of the title (its name, and the document icon while that is
+        /// shown) and the controls after it.
+        func place() {
             guard let w = window, let bar = w.standardWindowButton(.closeButton)?.superview else { return }
             func local(_ v: NSView) -> NSRect { bar.convert(v.bounds, from: v) }
-            let icon = (TitlebarHover.size.width - TitlebarHover.glyph.width) / 2
+            let icon = TitlebarBacking.pad
+            let field = TitleMenu.titleField(in: w), documentIcon = w.standardWindowButton(.documentIconButton)
+            watchTitle([field, documentIcon].compactMap { $0 })
             var ink: [NSRect] = []
-            if let t = TitleMenu.titleField(in: w) {
-                var r = local(t)
-                r.size.width = min(t.attributedStringValue.size().width, r.width)
+            if let t = field {
+                // The text sits inside the field by its alignment insets.
+                let i = t.alignmentRectInsets
+                let text = NSRect(x: i.left, y: 0, width: max(0, t.bounds.width - i.left - i.right), height: t.bounds.height)
+                var r = bar.convert(text, from: t)
+                r.size.width = min(t.attributedStringValue.size().width, local(t).maxX - r.minX)
                 ink.append(r)
+            }
+            if let d = documentIcon, !d.isHiddenOrHasHiddenAncestor, d.alphaValue > 0, d.bounds.width > 0 {
+                ink.append(local(d))
             }
             ink += bar.subviews.compactMap { $0 as? any TitlebarLayer }
                 .filter { $0.placement == .afterTitle && $0.frame.width > 0 }
                 .map { $0.frame.insetBy(dx: TitlebarHover.textInset, dy: 0) }
+            backLeading(in: bar, of: w)
             guard let minX = ink.map(\.minX).min().map({ $0 - icon }),
                   let maxX = ink.map(\.maxX).max().map({ $0 + icon }) else {
                 pill.isHidden = true; return
@@ -150,93 +113,162 @@ struct TitlebarBacking: NSViewRepresentable {
             pill.frame = bar.backingAlignedRect(NSRect(x: minX, y: bar.bounds.midY - h / 2, width: maxX - minX, height: h),
                                                 options: .alignAllEdgesNearest)
             pill.isHidden = false
+            keepClear(of: bar, in: w)
+            inkTitle()
+        }
+
+        /// The pill under the control before the title, as high as the others, on its centre.
+        private func backLeading(in bar: NSView, of w: NSWindow) {
+            guard let mark = Mark.views.allObjects.first(where: { $0.window === w && !$0.isHiddenOrHasHiddenAncestor }) else {
+                leading.isHidden = true; return
+            }
+            if leading.superview !== bar { bar.addSubview(leading, positioned: .below, relativeTo: nil) }
+            let r = bar.convert(mark.bounds, from: mark), size = TitlebarHover.size
+            leading.frame = bar.backingAlignedRect(NSRect(x: r.midX - size.width / 2, y: bar.bounds.midY - size.height / 2,
+                                                          width: size.width, height: size.height), options: .alignAllEdgesNearest)
+            leading.isHidden = false
+        }
+
+        /// Gives each control before the title the room after it that keeps one gap between its
+        /// pill and the title's (the shift moves the title, and the pill with it, one for one).
+        private func keepClear(of bar: NSView, in w: NSWindow) {
+            let gap = TitlebarStrip<EmptyView>.spacing
+            for mark in Mark.views.allObjects where mark.window === w && !mark.isHiddenOrHasHiddenAncestor {
+                guard let room = mark.room else { continue }
+                let end = bar.convert(mark.bounds, from: mark).maxX
+                guard end <= pill.frame.midX else { continue }            // only what comes before it
+                let short = end + gap - pill.frame.minX
+                if abs(short) > 0.5 {
+                    let after = max(0, room.after + short)
+                    DispatchQueue.main.async { if room.after != after { room.after = after } }
+                }
+            }
+        }
+
+        /// Places the pill again whenever one of the title's views moves, resizes, shows or hides.
+        private func watchTitle(_ views: [NSView]) {
+            guard views.map(ObjectIdentifier.init) != titleViews.map(ObjectIdentifier.init) else { return }
+            titleViews = views
+            // After the change, never inside the system's own layout of the title.
+            let replace = { [weak self] in DispatchQueue.main.async { self?.place() } }
+            titleChanges = views.flatMap { v in [
+                v.observe(\.frame) { _, _ in replace() },
+                v.observe(\.isHidden) { _, _ in replace() },
+                v.observe(\.alphaValue) { _, _ in replace() },
+            ] }
         }
     }
 
-    /// The pill itself: nothing but the controls' own glass.
+    /// How far the pill reaches past the ink it backs: the room an icon has in its control.
+    static let pad = (TitlebarHover.size.width - TitlebarHover.glyph.width) / 2
+
+    /// The room a control before the title (the sidebar button, in the toolbar) keeps after its
+    /// pill, so that the title's pill starts one gap (`TitlebarStrip.spacing`) after it: the
+    /// system lays the title out after the toolbar's items, so the room moves the title. It
+    /// follows the title's pill as it grows (the document icon shows beside the name when you
+    /// point at it or click it) and shrinks.
+    @MainActor final class Room: ObservableObject {
+        @Published var after: CGFloat = 0
+    }
+
+    /// Marks the control a `Room` is for, to measure its pill.
+    struct Mark: NSViewRepresentable {
+        let room: Room
+        func makeNSView(context: Context) -> MarkView { MarkView() }
+        func updateNSView(_ v: MarkView, context: Context) { v.room = room }
+        @MainActor fileprivate static let views = NSHashTable<MarkView>.weakObjects()
+    }
+
+    final class MarkView: NSView {
+        weak var room: Room?
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); Mark.views.add(self); moved() }
+        override func setFrameOrigin(_ p: NSPoint) { super.setFrameOrigin(p); moved() }
+        override func setFrameSize(_ s: NSSize) { super.setFrameSize(s); moved() }
+        private func moved() {
+            if let w = window { NotificationCenter.default.post(name: .titlebarControlsMoved, object: w) }
+        }
+    }
+
+    /// The pill itself: nothing but the controls' own glass. It says which tone it took
+    /// (`TitlebarTone`), over pages or not, for the title's ink to follow.
     struct Pill: View {
-        @ObservedObject var state: TitlebarFloat
         let window: TitlebarWindow
+        var tone: (Bool) -> Void = { _ in }
         var body: some View {
-            Color.clear.modifier(TitlebarGlass()).environment(\.titlebarFloating, state.on)
-                .modifier(TitlebarActive(window: window))
+            Color.clear.modifier(Tone(report: tone)).modifier(TitlebarGlass()).modifier(TitlebarActive(window: window))
+        }
+
+        private struct Tone: ViewModifier {
+            let report: (Bool) -> Void
+            @Environment(\.titlebarOnPaper) private var onPaper
+            func body(content: Content) -> some View {
+                content.onChange(of: onPaper, initial: true) { report(onPaper) }
+            }
         }
     }
 }
 
 
 extension NSScrollView {
+    /// Thin overlay scrollers, over the content, even where System Settings says "Show scroll
+    /// bars: Always" or a mouse is connected: a legacy scroller's track is an opaque strip that
+    /// keeps the content off the window's edge.
+    func keepOverlayScrollers() {
+        scrollerStyle = .overlay
+        OverlayScrollers.add(self)
+    }
+
     /// Make room for the window's title bar: content still scrolls up under the bar, but at rest
     /// the top of the document sits just below it instead of snapping back under it. The top
     /// inset is exactly the part of `area` (the view this scroll view fills) that the bar covers,
     /// so it holds for any window size, full screen, page size or zoom; call it on every layout.
     /// A view resting at the top stays at the top. (AppKit's automatic insets don't apply here:
     /// the panes run under a see-through title bar.) Without a title bar of its own (`titled`
-    /// false), the content rests at the area's top edge. Under the bar, content `blurs`
-    /// (`blurUnderTitlebar`) and, if it `fades`, goes softly out to the pane's background
-    /// (`fadeUnderTitlebar`): the editor's text does both. Pages do neither: faded, a white page
-    /// turns the theme's colour under the bar (a tinted band), and blurred, its corners smear
-    /// into the gap beside it; they run to the top under their controls' glass.
-    func fitUnderTitlebar(_ area: NSView, titled: Bool = true, blurs: Bool = false, fades: Bool = false) {
+    /// false), the content rests at the area's top edge. With a `softEdge`, content under the
+    /// bar fades softly, a haze with every shape kept (no blur), into what lies behind it, under
+    /// the bar's controls on their glass pills (`TitlebarGlass`), one even strip across the
+    /// window (`TitlebarHaze`): text into the pane's background; print on `paper` into the paper
+    /// itself, since seen through, a page turned grey over a dark pane. Pages need no room made for the
+    /// bar: a page's own top margin lies under it, so on `paper` the content rests at the
+    /// window's top edge, the controls floating over the margin.
+    func fitUnderTitlebar(_ area: NSView, titled: Bool = true, softEdge: Bool = true, paper: NSColor? = nil) {
         guard let w = area.window else { return }
-        let covered = titled ? max(0, area.convert(area.bounds, to: nil).maxY - w.contentLayoutRect.maxY) : 0
-        blurUnderTitlebar(blurs ? covered : 0)
-        fadeUnderTitlebar(fades ? covered : 0)
-        guard automaticallyAdjustsContentInsets || abs(contentInsets.top - covered) > 0.5 else { return }
+        // What the bar covers, or in full screen, where it covers nothing, the controls' band.
+        let covered = titled ? TitlebarHover.band(max(0, area.convert(area.bounds, to: nil).maxY - w.contentLayoutRect.maxY)) : 0
+        hazeUnderTitlebar(softEdge ? covered : 0, paper: paper)
+        let room = paper == nil ? covered : 0
+        guard automaticallyAdjustsContentInsets || abs(contentInsets.top - room) > 0.5 else { return }
         let wasAtTop = isAtTop
         automaticallyAdjustsContentInsets = false
         var insets = contentInsets
-        insets.top = covered
+        insets.top = room
         contentInsets = insets
         if wasAtTop { scrollToTop() }
     }
 
-    /// A soft scroll edge, as macOS 26 and iPadOS draw under their bars: content scrolled up
-    /// under the title bar (`bar` high) fades towards the window's top edge, to the pane's
-    /// own background, whatever it is (opaque or see-through), so no band is drawn over it and
-    /// no edge shows. The fade eases in and out (smoothstep) over the bar, down to `fadeFloor`
-    /// at the top, so the blurred content stays in view.
-    /// It masks the scroll view's own layer, whose bounds stay put as the content scrolls.
-    func fadeUnderTitlebar(_ bar: CGFloat) {
-        wantsLayer = true
-        guard let layer else { return }
-        guard bar > 0, bounds.height > bar else { layer.mask = nil; return }
-        let mask = layer.mask as? CAGradientLayer ?? CAGradientLayer()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        mask.frame = layer.bounds
-        mask.startPoint = CGPoint(x: 0.5, y: layer.isGeometryFlipped ? 0 : 1)     // the top
-        mask.endPoint = CGPoint(x: 0.5, y: layer.isGeometryFlipped ? 1 : 0)
-        let floor = Self.fadeFloor, steps = 24, f = Double(bar / bounds.height)
-        let ts = (0...steps).map { Double($0) / Double(steps) }        // from the top
-        mask.locations = (ts.map { $0 * f } + [1]).map { NSNumber(value: $0) }
-        mask.colors = (ts.map { t -> CGFloat in floor + (1 - floor) * t * t * (3 - 2 * t) } + [1])
-            .map { CGColor(gray: 0, alpha: $0) }
-        if layer.mask !== mask { layer.mask = mask }
-        CATransaction.commit()
-    }
-
-    /// The soft edge's blur (`SoftEdgeBlur`), over the content under the bar (so content at
-    /// rest below it is never touched), under the scrollers and under the scroll view's fade
-    /// (it is inside the scroll view).
-    private func blurUnderTitlebar(_ bar: CGFloat) {
-        let blur = subviews.lazy.compactMap { $0 as? SoftEdgeBlur }.first
-        guard bar > 0 else { blur?.removeFromSuperview(); return }
-        let view = blur ?? SoftEdgeBlur()
-        if blur == nil {
+    /// The haze under a title bar `covered` points high (`TitlebarHaze`); none with no bar.
+    private func hazeUnderTitlebar(_ covered: CGFloat, paper: NSColor?) {
+        let haze = titlebarHaze
+        guard covered > 0 else {
+            haze?.removeFromSuperview()
+            layer?.mask = nil
+            return
+        }
+        let view = haze ?? TitlebarHaze()
+        if haze == nil {
             if let scroller = verticalScroller, scroller.superview === self {
                 addSubview(view, positioned: .below, relativeTo: scroller)
             } else {
                 addSubview(view, positioned: .above, relativeTo: contentView)
             }
         }
-        let h = min(bounds.height, bar.rounded())
-        view.frame = NSRect(x: 0, y: isFlipped ? 0 : bounds.height - h, width: bounds.width, height: h)
+        view.set(covered: covered, paper: paper)
     }
 
-    /// How much of the content still shows at the window's top edge: it stays in view, blurred,
-    /// as under the system's own glass bars.
-    static let fadeFloor = 0.7
+    /// The haze under a title bar, while content runs under one.
+    var titlebarHaze: TitlebarHaze? { subviews.lazy.compactMap { $0 as? TitlebarHaze }.first }
+
 
     /// Resting at the top, to within a point on screen (the clip view's units are the document's,
     /// scaled by any zoom).
@@ -306,7 +338,7 @@ struct TitlebarHeight: NSViewRepresentable {
 }
 
 /// Makes the hosting window non-opaque while the look is see-through, so the panes' material
-/// shows the desktop behind the window.
+/// shows the desktop behind the window; an opaque window takes the theme's paper.
 struct WindowClearBackground: NSViewRepresentable {
     var look: Look
     func makeNSView(context: Context) -> NSView { NSView() }
@@ -315,13 +347,43 @@ struct WindowClearBackground: NSViewRepresentable {
         DispatchQueue.main.async {                       // the window is attached after creation
             guard let w = v.window else { return }
             w.isOpaque = !clear
-            w.backgroundColor = clear ? .clear : .windowBackgroundColor
+            // The window takes the panes' colour (see-through as they are when clear), so the
+            // sidebar's glass, which shows the window behind it, is tinted like the editor
+            // rather than the system's grey.
+            w.backgroundColor = clear ? look.paneColor.withAlphaComponent(look.paneOpacity) : look.palette.background
+        }
+    }
+}
+
+/// The window's edge, one line all round, over pages and panes alike: macOS draws a faint rim
+/// 1 pt inside every window's edge, which shows on the theme's panes but not on white paper,
+/// so a page seemed to reach a point further than the editor. A 1 pt line of the panes' own
+/// colour round the window, following its rounded corners, gives the edge one look all round
+/// (over a pane it is the pane's own colour, so unseen).
+struct WindowEdge: ViewModifier {
+    var look: Look
+
+    func body(content: Content) -> some View {
+        content.overlay {
+            PaneBackground(look: look)
+                .mask { outline }
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+        }
+    }
+
+    @ViewBuilder private var outline: some View {
+        if #available(macOS 26.0, *) {
+            // The window's own corners; half the line lies outside the window, cut off by it.
+            ConcentricRectangle().stroke(lineWidth: 2)
+        } else {
+            RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(lineWidth: 1)
         }
     }
 }
 
 /// The one surface behind both panes: the theme's colour, part see-through over the blurred
-/// desktop when the look is clear.
+/// desktop when the look is clear (strengthened so the tint stays, see `Look.paneColor`).
 ///
 /// The blur is the system's own material at full strength, and the background setting only sets
 /// how much theme colour lies over it. (A window-server blur at a chosen radius was tried: when
@@ -331,14 +393,13 @@ struct PaneBackground: View {
     var look: Look
 
     var body: some View {
-        let colour = Color(nsColor: look.palette.background)
         if look.isClear {
             ZStack {
                 MaterialBackground(dark: look.palette.isDark)
-                colour.opacity(look.paneOpacity)
+                Color(nsColor: look.paneColor).opacity(look.paneOpacity)
             }
         } else {
-            colour
+            Color(nsColor: look.palette.background)
         }
     }
 }
@@ -396,68 +457,180 @@ extension View {
     }
 }
 
-/// The soft scroll edge's blur (`NSScrollView.fadeUnderTitlebar`), as Apple's own bars draw
-/// it: what scrolls under it blurs more and more towards the window's top edge, with no edge
-/// where it starts. It lies inside the scroll view, over the content and under the scroll
-/// view's fade, so the content is blurred first and then faded: a page never bleeds up into
-/// the bar. AppKit has no public variable blur, so this is Core Animation's backdrop layer with
-/// its `variableBlur` filter (private); where they are missing it draws nothing and the fade
-/// alone remains.
-final class SoftEdgeBlur: NSView {
-    /// The blur's radius at the window's top edge, in points.
-    static let radius: CGFloat = 6
+/// How content under the title bar fades, as in ChatGPT's or Safari's Mac windows: it dissolves
+/// into what lies behind it, every letter crisp, no blur. One even strip across the window, so
+/// content runs under every pill alike: `f`, how much is faded, `strength` from the window's
+/// top edge down to the pills' middle, then easing out (smootherstep, level with no bend at
+/// both ends) by `reach` title bar heights, so the eye finds no line where it ends. Nothing is
+/// painted over, so nothing can glow. Text is masked by 1 − f into the pane's own background,
+/// opaque or see-through. A page is washed at f by its own ground (`Sheet.ground`, its most
+/// common colour: white for paper, dark for a dark slide), flat, so no shape of the page is
+/// carried across an edge; over the pages only (`limit`), so the gap beside a page is untouched.
+final class TitlebarHaze: NSView {
+    private var covered: CGFloat = 0
+    private var paper: NSColor?
+    private var sheets: [Sheet] = []
+    /// What the fields were last drawn for, and the drawings.
+    private var drawn: (key: Key, field: Field)?
+    /// Over each page, its ground at f.
+    private var washes: [CALayer] = []
+    private let observers = Observers()
 
-    private let backdrop = SoftEdgeBlur.makeBackdrop()
+    /// How much is faded at most (beside the pills content has all but gone), and how far down,
+    /// in title bar heights, it has cleared.
+    nonisolated static let strength: CGFloat = 0.95, reach: CGFloat = 1.4
+
+    /// The fields: held down to `hold`, clear by `height`.
+    private struct Key: Equatable {
+        var hold: CGFloat, height: CGFloat
+    }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        if let backdrop { layer?.addSublayer(backdrop) }
+        layer?.masksToBounds = true
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    override func layout() {
-        super.layout()
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        observers.removeAll()
+        guard let w = window else { return }
+        // Pills move with the sidebar and the views; pages move under them.
+        for name in [Notification.Name.titlebarControlsMoved, .titlebarPaperMoved] {
+            observers.observe(name, object: w) { [weak self] _ in self?.update() }
+        }
+    }
+
+    func set(covered: CGFloat, paper: NSColor?) {
+        self.covered = covered
+        self.paper = paper
+        update()
+    }
+
+    /// A page under the bar: where it is (window coordinates, whole) and, once found, its
+    /// ground colour.
+    struct Sheet {
+        var frame: NSRect, ground: CGColor?
+    }
+
+    /// Haze the pages only.
+    func limit(to sheets: [Sheet]) {
+        self.sheets = sheets
+        update()
+    }
+
+    private func update() {
+        guard let sv = superview as? NSScrollView, let w = window, covered > 0 else { return }
+        // Down to the pills' middle (the same for both panes), or the bar's while none is shown.
+        let top = sv.convert(sv.bounds, to: nil).maxY
+        let hold = TitlebarPills.frames(in: w).map { top - $0.midY }.max() ?? covered / 2
+        let key = Key(hold: hold.rounded(), height: min(sv.bounds.height, max(hold + 1, covered * Self.reach).rounded(.up)))
+        if drawn?.key != key, let field = Field(key) { drawn = (key, field) }
+        frame = NSRect(x: 0, y: sv.isFlipped ? 0 : sv.bounds.height - key.height, width: sv.bounds.width, height: key.height)
+        guard let field = drawn?.field else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        backdrop?.frame = bounds
+        if paper == nil {
+            wash([], with: field)
+            mask(sv, keeping: field.clear)
+        } else {
+            sv.layer?.mask = nil
+            let shown = convert(sv.contentView.frame, from: sv).intersection(bounds)
+            wash(sheets.map { Sheet(frame: convert($0.frame, from: nil), ground: $0.ground) }
+                    .filter { $0.frame.intersects(shown) }, with: field)
+        }
         CATransaction.commit()
     }
 
-    /// A backdrop layer (it filters what lies under it in the window) with a variable blur.
-    private static func makeBackdrop() -> CALayer? {
-        guard let Backdrop = NSClassFromString("CABackdropLayer") as? CALayer.Type,
-              let Filter = NSClassFromString("CAFilter") as? NSObject.Type else { return nil }
-        let make = NSSelectorFromString("filterWithType:")
-        guard Filter.responds(to: make),
-              let filter = Filter.perform(make, with: "variableBlur")?.takeUnretainedValue() as? NSObject,
-              let mask = strength() else { return nil }
-        filter.setValue(radius, forKey: "inputRadius")
-        filter.setValue(mask, forKey: "inputMaskImage")
-        filter.setValue(true, forKey: "inputNormalizeEdges")
-        let layer = Backdrop.init()
-        layer.filters = [filter]
-        return layer
+    /// Mask `layer`, which lies over `region`, by a field, which spans this view.
+    private func mask(_ layer: CALayer?, by image: CGImage, under region: NSRect) {
+        guard let layer else { return }
+        let mask = layer.mask ?? CALayer()
+        mask.frame = CGRect(x: bounds.minX - region.minX, y: bounds.minY - region.minY, width: bounds.width, height: bounds.height)
+        mask.contents = image
+        mask.contentsGravity = .resize
+        if layer.mask !== mask { layer.mask = mask }
     }
 
-    /// The blur's strength from the top (row 0) to the bottom, in an image's alpha: whole at
-    /// the top, easing out to nothing (smoothstep). (Core Graphics makes no alpha-only image in
-    /// a grey colour space, so this is RGBA.)
-    private static func strength() -> CGImage? {
-        let h = 64
-        var px = [UInt8](repeating: 0, count: 4 * h)
-        for y in 0..<h {
-            let t = 1 - Double(y) / Double(h - 1)
-            let a = UInt8((255 * t * t * (3 - 2 * t)).rounded())
-            for c in 0..<4 { px[4 * y + c] = a }                 // premultiplied: grey = alpha
+    /// Text: the scroll view's layer masked along its top by a field, whole below.
+    private func mask(_ sv: NSScrollView, keeping image: CGImage) {
+        sv.wantsLayer = true
+        guard let host = sv.layer else { return }
+        let mask = host.mask ?? CALayer()
+        let strip = mask.sublayers?.first ?? CALayer(), below = mask.sublayers?.dropFirst().first ?? CALayer()
+        if strip.superlayer !== mask { mask.addSublayer(strip); mask.addSublayer(below) }
+        mask.frame = host.bounds
+        let h = frame.height, flipped = host.isGeometryFlipped
+        strip.frame = CGRect(x: 0, y: flipped ? 0 : host.bounds.height - h, width: host.bounds.width, height: h)
+        strip.contents = image
+        strip.contentsGravity = .resize
+        strip.contentsScale = 1
+        below.frame = CGRect(x: 0, y: flipped ? h : 0, width: host.bounds.width, height: host.bounds.height - h)
+        below.backgroundColor = .black
+        if host.mask !== mask { host.mask = mask }
+    }
+
+    /// Pages: each page's ground at f (`paper` until made).
+    private func wash(_ pages: [Sheet], with field: Field) {
+        while washes.count > pages.count { washes.removeLast().removeFromSuperlayer() }
+        guard let layer, let paper else { return }
+        while washes.count < pages.count {
+            let new = CALayer()
+            layer.addSublayer(new)
+            washes.append(new)
         }
-        guard let provider = CGDataProvider(data: Data(px) as CFData) else { return nil }
-        return CGImage(width: 1, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 4,
-                       space: CGColorSpaceCreateDeviceRGB(),
-                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
-                       provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+        for (wash, page) in zip(washes, pages) {
+            let r = backingAlignedRect(page.frame, options: .alignAllEdgesNearest)
+            wash.frame = r
+            wash.backgroundColor = page.ground ?? paper.cgColor
+            mask(wash, by: field.f, under: r)
+        }
+    }
+
+    /// The field as alpha, f and 1 − f: one column, a point a pixel, the top row first,
+    /// stretched across.
+    private struct Field {
+        let f: CGImage, clear: CGImage
+
+        init?(_ key: Key) {
+            let h = Int(key.height)
+            guard h > 0 else { return nil }
+            // Smootherstep: level, with no bend, at both ends, so the eye finds no edge.
+            func ease(_ t: CGFloat) -> CGFloat { let t = min(max(t, 0), 1); return t * t * t * (t * (6 * t - 15) + 10) }
+            let shade = (0..<h).map { 1 - ease((CGFloat($0) + 0.5 - key.hold) / (key.height - key.hold)) }
+            let f = shade.map { TitlebarHaze.strength * $0 }
+            func image(_ alpha: [CGFloat]) -> CGImage? {
+                var bytes = [UInt8](repeating: 0, count: h * 4)
+                for (y, a) in alpha.enumerated() { bytes[y * 4 + 3] = UInt8((a * 255).rounded()) }
+                guard let data = CGDataProvider(data: Data(bytes) as CFData) else { return nil }
+                return CGImage(width: 1, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 4,
+                               space: CGColorSpaceCreateDeviceRGB(),
+                               bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                               provider: data, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+            }
+            guard let shown = image(f), let clear = image(f.map { 1 - $0 }) else { return nil }
+            (self.f, self.clear) = (shown, clear)
+        }
     }
 }
+
+/// The scroll views that keep overlay scrollers (`NSScrollView.keepOverlayScrollers`): macOS
+/// sets every scroll view back to the system's style when the user plugs in a mouse or changes
+/// the setting.
+@MainActor private enum OverlayScrollers {
+    static func add(_ view: NSScrollView) {
+        _ = watching
+        views.add(view)
+    }
+
+    private static let views = NSHashTable<NSScrollView>.weakObjects()
+    private static let watching = NotificationCenter.default.addObserver(
+        forName: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil, queue: .main) { _ in
+        MainActor.assumeIsolated { views.allObjects.forEach { $0.scrollerStyle = .overlay } }
+    }
+}
+

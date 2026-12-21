@@ -8,11 +8,11 @@ extension CompileIssue.Severity {
         case .layout: return "arrow.left.and.right.square"
         }
     }
-    var color: NSColor {
+    func color(_ s: Signals) -> NSColor {
         switch self {
-        case .error: return .systemRed
-        case .warning: return .systemOrange
-        case .layout: return .secondaryLabelColor
+        case .error: return s.error
+        case .warning: return s.warning
+        case .layout: return s.note
         }
     }
     var title: String {
@@ -38,15 +38,17 @@ private struct IssueHeadline: View {
 
 private struct SeverityIcon: View {
     let severity: CompileIssue.Severity
-    var body: some View { Image(systemName: severity.symbol).foregroundStyle(Color(nsColor: severity.color)) }
+    @Environment(\.signals) private var signals
+    var body: some View { Image(systemName: severity.symbol).foregroundStyle(Color(nsColor: severity.color(signals))) }
 }
 
 // MARK: - Title bar
 
-/// Beside Typeset, after a typeset with issues: how many errors and warnings (or, with neither,
-/// layout issues) there are, which opens the list of all of them.
+/// Beside Typeset: how many errors and warnings the last typeset had (or, with neither, layout
+/// issues), and how many to-dos the source has, which opens the list of all of them.
 struct IssuesButton: View {
     @EnvironmentObject var store: ProjectStore
+    @Environment(\.signals) private var signals
     @State private var listShown = false
 
     private var counts: [(CompileIssue.Severity, Int)] {
@@ -57,26 +59,32 @@ struct IssuesButton: View {
     }
 
     var body: some View {
-        if !store.issues.isEmpty {
+        if !store.issues.isEmpty || !store.todos.isEmpty {
             Button { listShown.toggle() } label: {
                 HStack(spacing: 8) {
                     ForEach(counts, id: \.0) { s, n in
                         HStack(spacing: 3) { SeverityIcon(severity: s); Text("\(n)").monospacedDigit() }
+                    }
+                    if !store.todos.isEmpty {
+                        HStack(spacing: 3) {
+                            Image(systemName: "circle").foregroundStyle(Color(nsColor: signals.warning))
+                            Text("\(store.todos.items.count)").monospacedDigit()
+                        }
                     }
                 }
                 .font(.body)
                 .padding(.horizontal, TitlebarHover.textInset - 6)
             }
             .buttonStyle(TitlebarButtonStyle())
-            .help("Issues from the last typeset")
-            .popover(isPresented: $listShown, arrowEdge: .bottom) {
+            .help("Issues from the last typeset, and to-dos")
+            .titlebarPopover(isPresented: $listShown) {
                 IssueList { listShown = false }.environmentObject(store)
             }
         }
     }
 }
 
-/// Every issue of the last typeset, by kind; a click opens its place, with its card.
+/// Every issue of the last typeset, by kind, then the to-dos; a click opens its place, with its card.
 struct IssueList: View {
     @EnvironmentObject var store: ProjectStore
     let dismiss: () -> Void
@@ -90,8 +98,14 @@ struct IssueList: View {
             .frame(maxHeight: 380)
             Divider()
             HStack {
+                let setup = store.todos.setup
+                if setup.canSwitch {
+                    Toggle("Show To-Dos in PDF", isOn: Binding(get: { setup.showsAny }, set: { store.setTodosShown($0) }))
+                        .toggleStyle(.checkbox)
+                        .help("Writes each to-do package's own option in your source, so every LaTeX typesets the same")
+                }
                 Spacer()
-                Button("Show Full Log") { dismiss(); store.showLog = true }
+                if !store.log.isEmpty { Button("Show Full Log") { dismiss(); store.showLog = true } }
             }
             .padding(10)
         }
@@ -111,6 +125,7 @@ struct IssueList: View {
                     }
                 }
             }
+            TodoRows(dismiss: dismiss)
         }
         .padding(6)
     }

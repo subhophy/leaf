@@ -199,12 +199,17 @@ extension LeafTextView {
         shownMatch = mark
     }
 
-    /// Behind the text: a soft box around both delimiters of the pair shown.
+    /// Behind the text: a soft box around both delimiters of the pair shown, in the selection's
+    /// colour with a hairline in the caret's, so it reads as a match rather than a selection.
     func drawMatch(in rect: NSRect) {
         guard let color = matchColor, let m = shownMatch else { return }
         color.setFill()
+        insertionPointColor.withAlphaComponent(0.6).setStroke()
         for box in matchBoxes(m.range, in: rect) + matchBoxes(m.partner, in: rect) where box.intersects(rect) {
-            NSBezierPath(roundedRect: box, xRadius: 2.5, yRadius: 2.5).fill()
+            let path = NSBezierPath(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), xRadius: 2.5, yRadius: 2.5)
+            path.lineWidth = 1
+            path.fill()
+            path.stroke()
         }
     }
 

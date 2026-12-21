@@ -154,14 +154,14 @@ enum Compiler {
 /// Files Leaf itself writes into the project folder: the typeset PDF beside the main .tex, as
 /// other TeX editors keep it. Their paths are listed in `.leaf/outputs.json`.
 ///
-/// They are build output, not the project's files: sync never uploads, downloads or deletes them,
-/// here or on Overleaf, whatever either side holds at that path.
+/// Sync sends them one way: the copy here is uploaded and always wins; Overleaf's copy is never
+/// downloaded, and neither side's is ever deleted by sync (see `SyncEngine`).
 enum BuildOutputs {
     private static let file = "outputs.json"
 
     static func paths(_ root: URL) -> Set<String> { Set(LeafFolder.load([String].self, file, root: root) ?? []) }
 
-    /// Keep `rel` out of sync from now on.
+    /// Treat `rel` as build output from now on.
     static func claim(_ rel: String, root: URL) {
         var claimed = paths(root)
         if claimed.insert(rel).inserted { LeafFolder.save(claimed.sorted(), file, root: root) }
@@ -170,17 +170,20 @@ enum BuildOutputs {
     /// Copy `source` to `rel` in `root`, a claimed path, over the last copy, and remove the copies
     /// left at the other claimed paths by typesets of another main file, so the folder holds one PDF:
     /// the latest. A file there that isn't such a copy is left alone. The paths stay claimed, so sync
-    /// doesn't bring back a PDF that Overleaf may hold there.
-    static func place(_ source: URL, at rel: String, root: URL) {
+    /// doesn't bring back a PDF that Overleaf may hold there. Returns whether the copy changed.
+    @discardableResult
+    static func place(_ source: URL, at rel: String, root: URL) -> Bool {
         claim(rel, root: root)
-        guard let data = try? Data(contentsOf: source) else { return }
+        guard let data = try? Data(contentsOf: source) else { return false }
         let dest = root.appendingPathComponent(rel)
-        if (try? Data(contentsOf: dest)) != data { try? data.write(to: dest, options: .atomic) }
+        let changed = (try? Data(contentsOf: dest)) != data
+        if changed { try? data.write(to: dest, options: .atomic) }
         for old in paths(root) where old != rel {
             let copy = root.appendingPathComponent(old)
             guard let kept = try? Data(contentsOf: copy),
                   kept == (try? Data(contentsOf: Compiler.pdf(for: copy, in: root))) else { continue }
             try? FileManager.default.removeItem(at: copy)
         }
+        return changed
     }
 }

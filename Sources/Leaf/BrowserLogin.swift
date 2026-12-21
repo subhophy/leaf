@@ -1,15 +1,35 @@
-import Foundation
+import AppKit
 
-/// Sign in to Overleaf with Google (or anything else) in a real Chromium browser, which Google
-/// permits, then read just the `overleaf_session2` cookie through the browser's DevTools protocol.
+/// The one step of a sign-in that has to happen in a real browser.
 ///
-/// Leaf starts the browser with a brand-new, temporary profile (`--user-data-dir` in a temp folder)
-/// and a local DevTools port, so your normal browser profile, its cookies and history are never
-/// touched. When Overleaf shows your project list, Leaf reads the one cookie, closes that window
-/// and deletes the temporary profile.
+/// Some identity providers refuse embedded web views (Google has, since 2021: "403
+/// disallowed_useragent"). Leaf does not disguise its web view to get round that. Instead the
+/// sign-in stays in Leaf's own window, and only the provider's pages are shown in a small,
+/// chromeless window of an installed Chromium browser, with a profile of its own that only Leaf
+/// uses.
+/// When the provider sends the browser back to the site, Leaf stops that request before it
+/// leaves the browser (DevTools `Fetch` domain), closes the window and hands the URL back, so
+/// the site finishes the sign-in in Leaf's window. The browser never holds the site's session.
+/// Its profile is kept so that Google can remember this Mac and passkey permissions stick, until
+/// `forget()` (Disconnect) deletes it. Your own browser profile is never touched.
 @MainActor
 enum BrowserLogin {
     struct Browser { let name: String; let executable: URL }
+
+    /// Hosts that refuse embedded web views; their pages are shown in the browser instead.
+    static let browserOnlyHosts = ["accounts.google.com"]
+
+    static func needsBrowser(_ url: URL) -> Bool {
+        guard let host = url.host else { return false }
+        return browserOnlyHosts.contains { host == $0 || host.hasSuffix("." + $0) }
+    }
+
+    /// The browser profile only Leaf's sign-in uses.
+    private static let profile = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("Leaf/Sign-in Browser", isDirectory: true)
+
+    /// Signs Google out of Leaf's sign-in window by deleting its profile.
+    static func forget() { try? FileManager.default.removeItem(at: profile) }
 
     static var availableBrowser: Browser? {
         let candidates: [(String, String)] = [
@@ -28,16 +48,15 @@ enum BrowserLogin {
         return nil
     }
 
-    static func start(completion: @escaping (Bool) -> Void) {
-        Task { completion(await run()) }
-    }
-
-    /// Returns true once the session cookie is in the Keychain.
-    static func run(timeout: TimeInterval = 600) async -> Bool {
-        guard let browser = availableBrowser else { return false }
-        let fm = FileManager.default
-        let profile = fm.temporaryDirectory.appendingPathComponent("leaf-login-\(UUID().uuidString)")
+    /// Shows `url` in the browser, in a window placed over `frame`, until a page asks for a URL
+    /// that `isReturn` accepts. Returns that URL, not loaded; nil if the window was closed, the
+    /// task was cancelled or `timeout` passed.
+    static func roundTrip(to url: URL, over frame: NSRect, timeout: TimeInterval = 600,
+                          until isReturn: @escaping (URL) -> Bool) async -> URL? {
+        guard let browser = availableBrowser else { return nil }
         let port = Int.random(in: 41000...48999)
+        // Chromium places windows in top-left screen coordinates.
+        let top = (NSScreen.screens.first?.frame.maxY ?? frame.maxY) - frame.maxY
 
         let p = Process()
         p.executableURL = browser.executable
@@ -45,76 +64,107 @@ enum BrowserLogin {
             "--user-data-dir=\(profile.path)",
             "--remote-debugging-port=\(port)",
             "--remote-allow-origins=http://127.0.0.1:\(port)",
-            "--no-first-run", "--no-default-browser-check", "--disable-sync",
-            "--new-window", OverleafLogin.loginURL.absoluteString,
+            "--no-first-run", "--no-default-browser-check", "--disable-sync", "--hide-crash-restore-bubble",
+            "--window-position=\(Int(frame.minX)),\(Int(top))",
+            "--window-size=\(Int(frame.width)),\(Int(frame.height))",
+            "--app=\(url.absoluteString)",
         ]
-        do { try p.run() } catch { return false }
+        do { try p.run() } catch { return nil }
+        let timer = Task { try await Task.sleep(for: .seconds(timeout)); p.terminate() }
         defer {
+            timer.cancel()
             if p.isRunning { p.terminate() }
-            DispatchQueue.global().asyncAfter(deadline: .now() + 2) { try? FileManager.default.removeItem(at: profile) }
         }
+        return await withTaskCancellationHandler {
+            guard let devTools = await DevTools.connect(port: port) else { return nil }
+            return try? await devTools.catchNavigation(until: isReturn)
+        } onCancel: { p.terminate() }       // closing the browser ends the DevTools socket, and so the wait
+    }
+}
 
-        // 1. Wait for the DevTools endpoint.
+/// Just enough of Chromium's DevTools protocol for `BrowserLogin`.
+@MainActor
+private final class DevTools {
+    private let socket: URLSessionWebSocketTask
+    private var lastId = 0
+    private var events: [[String: Any]] = []        // arrived while waiting for a reply
+
+    private init(socket: URLSessionWebSocketTask) { self.socket = socket }
+
+    static func connect(port: Int) async -> DevTools? {
         let session = URLSession(configuration: .ephemeral)
-        var socketURL: URL?
         for _ in 0..<40 {
             if let (data, _) = try? await session.data(from: URL(string: "http://127.0.0.1:\(port)/json/version")!),
                let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let ws = json["webSocketDebuggerUrl"] as? String {
-                socketURL = URL(string: ws); break
+               let ws = (json["webSocketDebuggerUrl"] as? String).flatMap(URL.init(string:)) {
+                let socket = session.webSocketTask(with: ws)
+                socket.resume()
+                return DevTools(socket: socket)
             }
-            try? await Task.sleep(for: .milliseconds(500))
-        }
-        guard let socketURL else { return false }
-        let socket = session.webSocketTask(with: socketURL)
-        socket.resume()
-        defer { socket.cancel(with: .goingAway, reason: nil) }
-
-        // 2. Poll: once a tab shows overleaf.com/project the login is complete; then take the cookie.
-        var id = 0
-        let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline, p.isRunning {
-            id += 1
-            let targets = try? await call(socket, id: id, method: "Target.getTargets")
-            let infos = (targets?["targetInfos"] as? [[String: Any]]) ?? []
-            let loggedIn = infos.contains {
-                guard let s = $0["url"] as? String, let u = URL(string: s) else { return false }
-                return u.host?.hasSuffix("overleaf.com") == true && u.path.hasPrefix("/project")
-            }
-            if loggedIn {
-                id += 1
-                let result = try? await call(socket, id: id, method: "Storage.getCookies")
-                let cookies = (result?["cookies"] as? [[String: Any]]) ?? []
-                if let c = cookies.first(where: { ($0["name"] as? String) == ProjectConfig.cookieAccount
-                                                  && (($0["domain"] as? String) ?? "").hasSuffix("overleaf.com") }),
-                   let value = c["value"] as? String, !value.isEmpty {
-                    Keychain.save(value, account: ProjectConfig.cookieAccount)
-                    id += 1
-                    _ = try? await call(socket, id: id, method: "Browser.close")
-                    return true
-                }
-            }
-            try? await Task.sleep(for: .seconds(1))
-        }
-        return false
-    }
-
-    /// Send one DevTools command and wait for its reply (events are ignored).
-    private static func call(_ socket: URLSessionWebSocketTask, id: Int, method: String) async throws -> [String: Any]? {
-        let msg = #"{"id":\#(id),"method":"\#(method)"}"#
-        try await socket.send(.string(msg))
-        for _ in 0..<50 {
-            let reply = try await socket.receive()
-            let data: Data
-            switch reply {
-            case .string(let s): data = Data(s.utf8)
-            case .data(let d): data = d
-            @unknown default: continue
-            }
-            guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  json["id"] as? Int == id else { continue }
-            return json["result"] as? [String: Any]
+            try? await Task.sleep(for: .milliseconds(250))
         }
         return nil
+    }
+
+    /// Pauses every page navigation; the first whose URL `isReturn` accepts is cancelled and
+    /// returned, and the browser is closed. Other navigations go on as normal.
+    func catchNavigation(until isReturn: (URL) -> Bool) async throws -> URL? {
+        defer { socket.cancel(with: .goingAway, reason: nil) }
+        let targets = try await call("Target.getTargets")
+        guard let page = (targets["targetInfos"] as? [[String: Any]])?.first(where: { $0["type"] as? String == "page" }),
+              let targetId = page["targetId"] as? String else { return nil }
+        let attached = try await call("Target.attachToTarget", ["targetId": targetId, "flatten": true])
+        guard let session = attached["sessionId"] as? String else { return nil }
+        _ = try await call("Fetch.enable", ["patterns": [["urlPattern": "*", "resourceType": "Document"]]], session: session)
+
+        while true {
+            let event = try await nextEvent()
+            // Closing the window leaves Chromium running on macOS; the page's session ending says so.
+            if event["method"] as? String == "Target.detachedFromTarget",
+               (event["params"] as? [String: Any])?["sessionId"] as? String == session { return nil }
+            guard event["method"] as? String == "Fetch.requestPaused",
+                  let params = event["params"] as? [String: Any],
+                  let requestId = params["requestId"] as? String,
+                  let url = ((params["request"] as? [String: Any])?["url"] as? String).flatMap(URL.init(string:))
+            else { continue }
+            if isReturn(url) {
+                _ = try await call("Fetch.failRequest", ["requestId": requestId, "errorReason": "Aborted"], session: session)
+                _ = try? await call("Browser.close")
+                return url
+            }
+            _ = try await call("Fetch.continueRequest", ["requestId": requestId], session: session)
+        }
+    }
+
+    /// Sends one command and waits for its reply; events that arrive meanwhile are kept.
+    private func call(_ method: String, _ params: [String: Any] = [:], session: String? = nil) async throws -> [String: Any] {
+        lastId += 1
+        var message: [String: Any] = ["id": lastId, "method": method, "params": params]
+        message["sessionId"] = session
+        let data = try JSONSerialization.data(withJSONObject: message)
+        try await socket.send(.string(String(decoding: data, as: UTF8.self)))
+        while true {
+            let json = try await receive()
+            if json["id"] as? Int == lastId { return json["result"] as? [String: Any] ?? [:] }
+            if json["method"] != nil { events.append(json) }
+        }
+    }
+
+    private func nextEvent() async throws -> [String: Any] {
+        if !events.isEmpty { return events.removeFirst() }
+        while true {
+            let json = try await receive()
+            if json["method"] != nil { return json }
+        }
+    }
+
+    private func receive() async throws -> [String: Any] {
+        let data: Data
+        switch try await socket.receive() {
+        case .string(let s): data = Data(s.utf8)
+        case .data(let d): data = d
+        @unknown default: data = Data()
+        }
+        return (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
     }
 }

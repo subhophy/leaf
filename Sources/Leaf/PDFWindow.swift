@@ -35,25 +35,25 @@ private struct PDFWindowContent: View {
 
     var body: some View {
         let look = settings.look
-        PDFPane(store: store, controls: store.windowPDF,
+        PDFPane(store: store, controls: store.windowPDF, colors: settings.prefs.colors,
                 onCommandClick: { store.inverseSearch(pageIndex: $0, x: $1, y: $2); store.focus() }) {
             // The same title bar controls as the PDF beside the editor.
             TitlebarStrip(height: bar) { PDFTitlebarControls(pdf: store.windowPDF).environmentObject(store) }
         }
             .modifier(StatusNotice(store: store))
+            .modifier(WindowEdge(look: look))
             .overlay(alignment: .top) { TitlebarDragBand(height: bar) }
             // The view switcher too, the one control in both windows: either window can join
-            // the book again.
+            // the panes again.
             .overlay(alignment: .top) {
                 if !focus {
                     TitlebarHost(.centre) { LayoutSwitcher(look: settings.prefs) }
-                        .titlebarFloats(over: [store.windowPDF.scroll])
-                        .frame(height: max(bar, 28))
+                        .frame(height: TitlebarHover.band(bar))
                         .ignoresSafeArea(.container, edges: .top)
                 }
             }
-            // The window buttons and the title are over the pages: on glass while they are scrolled.
-            .background(TitlebarBacking().titlebarFloats(over: [store.windowPDF.scroll]))
+            // The title over the pages, on its pill.
+            .background(TitlebarBacking())
             .background { PaneBackground(look: look).ignoresSafeArea() }
             .frame(minWidth: 360, minHeight: 400)
             .background(WindowClearBackground(look: look))
@@ -64,6 +64,7 @@ private struct PDFWindowContent: View {
             .background(TitlebarClear())
             .background(TitlebarHeight(height: $bar))
             .preferredColorScheme(look.colorScheme)
+            .windowColors(of: look)
             .navigationTitle(store.pdfURL?.lastPathComponent ?? store.root?.lastPathComponent ?? "PDF")
             .windowTitle(shown: !focus)                     // no title bar on the PDF (see `PDFPane`)
             .focusedSceneObject(store)                      // ⌘B and the other menus act on the project

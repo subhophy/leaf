@@ -99,7 +99,7 @@ struct SyncSettingsView: View {
     @State private var mirror = ""
     @State private var cookie = ""
     @State private var rootFolderId = ""
-    @State private var signedIn = Keychain.load(account: ProjectConfig.cookieAccount) != nil
+    @ObservedObject private var account = OverleafAccount.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -115,8 +115,8 @@ struct SyncSettingsView: View {
             case .overleaf:
                 TextField("Overleaf project URL or id", text: $projectRef)
                 HStack {
-                    SignInButtons { ok in if ok { signedIn = true } }
-                    if signedIn { Label("Signed in", systemImage: "checkmark").foregroundStyle(.secondary) }
+                    SignInButtons { _ in }
+                    if account.connected { Label("Signed in", systemImage: "checkmark").foregroundStyle(.secondary) }
                 }
                 DisclosureGroup("Advanced") {
                     SecureField("Paste overleaf_session2 cookie instead", text: $cookie)
@@ -145,6 +145,7 @@ struct SyncSettingsView: View {
                     if !cookie.isEmpty {
                         Keychain.save(cookie.trimmingCharacters(in: .whitespacesAndNewlines),
                                       account: ProjectConfig.cookieAccount)
+                        account.refresh()
                     }
                     store.persistConfig()
                     dismiss()

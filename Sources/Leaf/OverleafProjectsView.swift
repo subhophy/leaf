@@ -111,26 +111,21 @@ struct OverleafProjectsView: View {
     }
 }
 
-/// The two ways to sign in: Google through a real browser (when one is installed), or Overleaf's
-/// login page inside Leaf for email/password and other providers.
+/// The two ways to sign in, both in Leaf's sign-in window (`OverleafLogin`): Google, whose own
+/// pages show in a small browser window over it, or Overleaf's email and password.
 struct SignInButtons: View {
     var onDone: (Bool) -> Void
-    @State private var waitingForBrowser = false
+    /// Every sign-in also updates the app's Overleaf account state.
+    private func done(_ ok: Bool) {
+        OverleafAccount.shared.refresh()
+        onDone(ok)
+    }
 
     var body: some View {
         HStack {
-            if let browser = BrowserLogin.availableBrowser {
-                Button {
-                    waitingForBrowser = true
-                    BrowserLogin.start { ok in waitingForBrowser = false; onDone(ok) }
-                } label: {
-                    if waitingForBrowser { ProgressView().controlSize(.small) }
-                    Text(waitingForBrowser ? "Finish signing in in \(browser.name)…" : "Sign In with Google…")
-                }
-                .disabled(waitingForBrowser)
-                .help("Opens a private \(browser.name) window; Leaf keeps only Overleaf's session cookie")
-            }
-            Button("Sign In with Email…") { OverleafLogin.present(completion: onDone) }
+            Button("Sign In with Google…") { OverleafLogin.present(provider: "google", completion: done) }
+                .help("Google's page opens in a small browser window of Leaf's own; Leaf keeps only Overleaf's session cookie")
+            Button("Sign In with Email…") { OverleafLogin.present(completion: done) }
         }
     }
 }

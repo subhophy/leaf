@@ -6,8 +6,14 @@ final class LeafPDFView: PDFView {
     /// (page index, x, y) with x, y in SyncTeX convention:
     /// points from the page's TOP-left corner.
     var onCommandClick: ((Int, Double, Double) -> Void)?
+    /// A click on a to-do's pin.
+    var onPin: ((Todo.ID) -> Void)?
 
     override func mouseDown(with event: NSEvent) {
+        let at = convert(event.locationInWindow, from: nil)
+        if let page = page(for: at, nearest: false) as? LeafPDFPage, let pin = page.pin(at: convert(at, to: page)) {
+            return onPin?(pin.todo) ?? ()
+        }
         let wantsSync = event.modifierFlags.contains(.command) || event.clickCount == 2
         guard wantsSync, let onCommandClick, let doc = document else {
             super.mouseDown(with: event); return
@@ -19,19 +25,43 @@ final class LeafPDFView: PDFView {
         onCommandClick(doc.index(for: page), Double(p.x - box.minX), Double(box.maxY - p.y))
     }
 
-    // Zooming is PDFKit's own: pinch, smart zoom (two-finger double tap) and the scroll view's
-    // elastic edges and centring all come from PDFView and its NSScrollView. The one thing we
-    // add: in fit-to-width mode (`autoScales`) PDFKit refits the page on its next layout, which
-    // snaps a pinch back. As in Preview, a zoom gesture over the PDF leaves fit mode. We watch
-    // the window's events without consuming them, so the switch happens before PDFKit sees the
-    // gesture, whatever view has focus and whenever PDFKit applies the new scale. (Reacting to
-    // the scale-change notification instead depended on that timing, and sometimes missed.)
+    // Zooming changes the scale a little every frame, whatever starts it: a pinch (`pinch`) or
+    // Zoom In and Zoom Out (`zoom(in:)`). PDFKit's own pinch stretched what it had drawn and
+    // left what came into view blank until the fingers lifted, and a zoom made at once left it
+    // blank for a frame; a little more every frame is drawn in time. Smart zoom (two-finger
+    // double tap) stays PDFKit's. Any zoom gesture over the PDF leaves fit-to-width, as in
+    // Preview (PDFKit would refit the page on its next layout). We watch the window's events,
+    // so this happens before PDFKit sees them, whatever view has focus.
     private var gestureWatcher: Any?
     /// The title bar can change height without this view resizing (a toolbar taken off or put back).
     private var layoutRect: NSKeyValueObservation?
 
+    /// Pages that leave a window, or are hidden or shown, leave or come under its title bar too.
+    /// Said at once, while the window is still there (it may be closing), with these pages
+    /// already counted out (`leaving`).
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if let old = window, old !== newWindow {
+            stopZooming()
+            leaving = true
+            NotificationCenter.default.post(name: .titlebarPaperMoved, object: old)
+        }
+        super.viewWillMove(toWindow: newWindow)
+    }
+    private var leaving = false
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        pagesMoved()
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        pagesMoved()
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        leaving = false
         needsLayout = true                              // measure the title bar in the new window
         if let w = gestureWatcher { NSEvent.removeMonitor(w); gestureWatcher = nil }
         layoutRect = window?.observe(\.contentLayoutRect) { [weak self] _, _ in
@@ -39,30 +69,107 @@ final class LeafPDFView: PDFView {
         }
         guard window != nil else { return }
         gestureWatcher = NSEvent.addLocalMonitorForEvents(matching: [.magnify, .smartMagnify]) { [weak self] e in
-            if let self, e.window === self.window, !self.isHiddenOrHasHiddenAncestor,
-               self.visibleRect.contains(self.convert(e.locationInWindow, from: nil)) {
+            guard let self, e.window === self.window, !self.isHiddenOrHasHiddenAncestor else { return e }
+            let over = self.visibleRect.contains(self.convert(e.locationInWindow, from: nil))
+            if e.type == .magnify, self.pinching || (over && e.phase == .began) {
+                self.pinch(e)
+                return nil
+            }
+            if over {
+                self.stopZooming()
                 self.leaveFitToWidth()
             }
-            return e                                   // PDFKit still handles the gesture itself
+            return e                                   // smart zoom stays PDFKit's
         }
     }
 
-    /// Keep the current scale, but no longer refit it to the width.
-    private func leaveFitToWidth() {
-        guard autoScales else { return }
-        let s = scaleFactor
-        autoScales = false
-        scaleFactor = s
+    /// A pinch begun over the pages, until the fingers lift: all of it is ours.
+    private var pinching = false
+
+    /// Zoom by a pinch's step, about the point under the fingers.
+    private func pinch(_ e: NSEvent) {
+        pinching = !e.phase.isDisjoint(with: [.began, .changed])
+        stopZooming()
+        leaveFitToWidth()
+        let at = convert(e.locationInWindow, from: nil)
+        guard e.magnification != 0, let page = page(for: at, nearest: true) else { return }
+        let p = convert(at, to: page)
+        scaleFactor = min(max(scaleFactor * (1 + e.magnification), minScaleFactor), maxScaleFactor)
+        layoutDocumentView()
+        place(p, on: page, at: at)
     }
 
-    /// Zoom In and Zoom Out: PDFKit's own steps, leaving fit-to-width as a pinch does.
+    /// Keep the current scale, but no longer refit it to the width.
+    private func leaveFitToWidth() { fitsWidth = false }
+
+    /// The widest page spans the view exactly, refitted as the view resizes, until a zoom.
+    /// (PDFKit's own fit, `autoScales`, left a strip of background beside the page.)
+    private(set) var fitsWidth = true
+
+    /// The widest page's width at scale 1, per document.
+    private var widest: (of: ObjectIdentifier, width: CGFloat)?
+
+    func fitWidth() {
+        guard fitsWidth, let doc = document, bounds.width > 0 else { return }
+        if widest?.of != ObjectIdentifier(doc) {
+            let width = (0..<doc.pageCount).compactMap { doc.page(at: $0) }.map { page in
+                let box = page.bounds(for: displayBox)
+                return page.rotation % 180 == 0 ? box.width : box.height
+            }.max() ?? 0
+            widest = (ObjectIdentifier(doc), width)
+        }
+        guard let width = widest?.width, width > 0 else { return }
+        let fit = min(max(bounds.width / width, minScaleFactor), maxScaleFactor)
+        if abs(scaleFactor - fit) > 1e-4 { scaleFactor = fit }
+        holdSideways()
+    }
+
+    // Zoom In and Zoom Out ease the scale over a few frames. A zoom made at
+    // once tore: PDFKit draws the part of a page a zoom out uncovers a frame late, so for a frame
+    // text was cut off along blank tiles. A little more every frame is drawn in time (as a pinch
+    // is, and the PDF that zooms beside a sliding divider).
+
+    /// Zoom In and Zoom Out: a step of 2^¼ (PDFKit's own), leaving fit-to-width as a pinch does.
+    /// Steps in quick succession add up, from where the last one was going.
     func zoom(in bigger: Bool) {
         leaveFitToWidth()
-        if bigger { zoomIn(nil) } else { zoomOut(nil) }
+        let goal = min(max((zooming?.to ?? scaleFactor) * (bigger ? Self.zoomRatio : 1 / Self.zoomRatio),
+                           minScaleFactor), maxScaleFactor)
+        guard window != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            stopZooming()
+            scaleFactor = goal
+            return
+        }
+        zooming = (from: scaleFactor, to: goal, start: CACurrentMediaTime())
+        guard zoomLink == nil else { return }
+        let link = displayLink(target: self, selector: #selector(zoomStep(_:)))
+        link.add(to: .main, forMode: .common)
+        zoomLink = link
+    }
+
+    private var zooming: (from: CGFloat, to: CGFloat, start: CFTimeInterval)?
+    private var zoomLink: CADisplayLink?
+    private static let zoomDuration: CFTimeInterval = 0.25
+    private static let zoomRatio = pow(2, 0.25) as CGFloat
+
+    /// The scale for the moment this frame shows: eased (smoothstep), and even in ratio, since a
+    /// zoom is felt as a ratio.
+    @objc private func zoomStep(_ link: CADisplayLink) {
+        guard let z = zooming else { return stopZooming() }
+        let t = min(1, max(0, (link.targetTimestamp - z.start) / Self.zoomDuration))
+        let eased = CGFloat(t * t * (3 - 2 * t))
+        scaleFactor = z.from * pow(z.to / z.from, eased)
+        if t >= 1 { stopZooming() }
+    }
+
+    private func stopZooming() {
+        zoomLink?.invalidate()
+        zoomLink = nil
+        zooming = nil
     }
 
     /// Back to the page fitted to the width, as a new PDF opens.
-    func fitToWidth() { keepingPlace { autoScales = true } }
+    func fitToWidth() { stopZooming(); keepingPlace { fitsWidth = true; fitWidth() } }
 
     deinit { if let gestureWatcher { NSEvent.removeMonitor(gestureWatcher) } }
 
@@ -76,6 +183,7 @@ final class LeafPDFView: PDFView {
 
     override func layout() {
         super.layout()
+        fitWidth()
         fitUnderTitlebar()
         held?()
     }
@@ -83,11 +191,144 @@ final class LeafPDFView: PDFView {
     /// The pages run under a title bar of the PDF's own (none in Focus Mode, see `PDFPane`).
     var underTitlebar = true { didSet { if underTitlebar != oldValue { needsLayout = true } } }
 
-    func fitUnderTitlebar() { scrollView?.fitUnderTitlebar(self, titled: underTitlebar) }
+    func fitUnderTitlebar() {
+        scrollView?.fitUnderTitlebar(self, titled: underTitlebar, paper: .white)     // PDFKit's page colour
+        if scrollView?.scrollerStyle != .overlay { scrollView?.keepOverlayScrollers() }  // pages to the edge
+        watchScrolling()
+        pagesMoved()
+    }
+
+    /// Each page in view, in window coordinates, cut sideways to the clip view. Not cut at the
+    /// top or bottom: the window's top is no page edge (`TitlebarHaze`).
+    var pagesInWindow: [NSRect] {
+        guard !leaving, let clip = scrollView?.contentView else { return [] }
+        let shown = clip.convert(clip.bounds, to: nil)
+        let across = shown.insetBy(dx: 0, dy: -1e6)
+        return visiblePages.map { frame(of: $0).intersection(across) }.filter { !$0.isNull && !$0.isEmpty }
+    }
+
+    /// The pages in view for the haze under the title bar: whole, in window coordinates, each
+    /// with its colours.
+    private var sheets: [TitlebarHaze.Sheet] {
+        guard !leaving else { return [] }
+        return visiblePages.map { TitlebarHaze.Sheet(frame: frame(of: $0), ground: ground($0)) }
+    }
+
+    /// A page's frame in window coordinates.
+    private func frame(of page: PDFPage) -> NSRect {
+        convert(convert(page.bounds(for: displayBox), from: page), to: nil)
+    }
+
+    /// Each page's ground colour (`TitlebarHaze`): the haze over a page fades into it, white for
+    /// paper, dark for a dark slide. Found once a page, off the main thread.
+    private var grounds: [ObjectIdentifier: CGColor] = [:], grounding: Set<ObjectIdentifier> = []
+
+    private func ground(_ page: PDFPage) -> CGColor? {
+        let id = ObjectIdentifier(page)
+        if let look = grounds[id] { return look }
+        guard grounding.insert(id).inserted else { return nil }
+        let box = displayBox, doc = document
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let look = Self.ground(of: page, box: box)
+            DispatchQueue.main.async {
+                guard let self, self.document === doc else { return }
+                self.grounds[id] = look
+                if look != nil { self.pagesMoved() }
+            }
+        }
+        return nil
+    }
+
+    /// A page's most common colour, from a small picture of it, colours alike to within 1/16
+    /// counted together.
+    nonisolated private static func ground(of page: PDFPage, box: PDFDisplayBox) -> CGColor? {
+        let thumb = page.thumbnail(of: NSSize(width: 96, height: 96), for: box)
+        guard let cg = thumb.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let bitmap = CGContext(data: nil, width: cg.width, height: cg.height, bitsPerComponent: 8, bytesPerRow: cg.width * 4,
+                                     space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        bitmap.draw(cg, in: CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
+        guard let data = bitmap.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+        var counts: [Int: (n: Int, r: Int, g: Int, b: Int)] = [:]
+        for i in 0..<(cg.width * cg.height) {
+            let r = Int(data[i * 4]), g = Int(data[i * 4 + 1]), b = Int(data[i * 4 + 2])
+            let bin = (r >> 4) << 8 | (g >> 4) << 4 | b >> 4
+            let c = counts[bin] ?? (0, 0, 0, 0)
+            counts[bin] = (c.n + 1, c.r + r, c.g + g, c.b + b)
+        }
+        guard let top = counts.values.max(by: { $0.n < $1.n }) else { return nil }
+        let n = CGFloat(top.n) * 255
+        return CGColor(srgbRed: CGFloat(top.r) / n, green: CGFloat(top.g) / n, blue: CGFloat(top.b) / n, alpha: 1)
+    }
+
+    /// Called as pages move in view (a scroll, a zoom, a resize).
+    var onPagesMoved: (() -> Void)?
+
+    /// Pages moved: the haze under the title bar lies over them only (`TitlebarHaze`), the pills
+    /// take the tone of what now lies under them (`TitlebarPaper`), and the page in view is
+    /// counted again.
+    private func pagesMoved() {
+        scrollView?.titlebarHaze?.limit(to: sheets)
+        if let w = window { NotificationCenter.default.post(name: .titlebarPaperMoved, object: w) }
+        onPagesMoved?()
+        // Once more when the pages have settled: PDFKit lays them out again later, without a
+        // scroll (a jump to a page just after opening), and the pills kept the tone of where
+        // they were.
+        settled?.cancel()
+        let again = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.scrollView?.titlebarHaze?.limit(to: self.sheets)
+            if let w = self.window { NotificationCenter.default.post(name: .titlebarPaperMoved, object: w) }
+        }
+        settled = again
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: again)
+    }
+    private var settled: DispatchWorkItem?
+
+    /// The page at the top of what can be read: just below the title bar, not under it.
+    var pageInView: PDFPage? {
+        guard let sv = scrollView else { return currentPage }
+        let below = sv.contentInsets.top + 1
+        let top = convert(NSPoint(x: sv.bounds.midX, y: sv.isFlipped ? sv.bounds.minY + below : sv.bounds.maxY - below), from: sv)
+        return page(for: top, nearest: true) ?? currentPage
+    }
+
+    /// Pages move under the bar with every scroll and zoom (the clip view's bounds).
+    private var scrolling: NSClipView?
+    private let scrollObservers = Observers()
+    private func watchScrolling() {
+        guard let clip = scrollView?.contentView, clip !== scrolling else { return }
+        scrolling = clip
+        scrollObservers.removeAll()
+        clip.postsBoundsChangedNotifications = true
+        scrollObservers.observe(NSView.boundsDidChangeNotification, object: clip) { [weak self] _ in self?.scrolled() }
+        if let pages = scrollView?.documentView {
+            pages.postsFrameChangedNotifications = true
+            scrollObservers.observe(NSView.frameDidChangeNotification, object: pages) { [weak self] _ in self?.pagesMoved() }
+        }
+    }
+
+    /// Fitted to the width, the pages never slide sideways: PDFKit makes the document a fraction
+    /// of a point wider than the page, and a view that started a little scrolled showed a
+    /// hairline of the pane beside the page.
+    private func scrolled() {
+        if !holdSideways() { pagesMoved() }       // else the scroll back moves the pages
+    }
+
+    /// Scrolls back to the pages' left edge if fitted to the width and not there; true if it did.
+    @discardableResult private func holdSideways() -> Bool {
+        guard fitsWidth, let sv = scrollView, let pages = sv.documentView,
+              sv.contentView.bounds.minX != pages.frame.minX else { return false }
+        sv.contentView.scroll(to: NSPoint(x: pages.frame.minX, y: sv.contentView.bounds.minY))
+        sv.reflectScrolledClipView(sv.contentView)
+        return true
+    }
 
     /// PDFKit makes its scroll view with the first document, and no layout pass need follow
     /// (beside the editor none did, so the first page rested under the title bar): fit it now.
-    override var document: PDFDocument? { didSet { fitUnderTitlebar(); needsLayout = true } }
+    override var document: PDFDocument? {
+        didSet { grounds = [:]; grounding = []; fitUnderTitlebar(); needsLayout = true }
+    }
     func scrollToTop() { scrollView?.scrollToTop() }
 
     // MARK: Reading position
@@ -132,23 +373,30 @@ final class LeafPDFView: PDFView {
 
     override func setFrameSize(_ newSize: NSSize) {
         guard newSize != frame.size else { return super.setFrameSize(newSize) }
-        keepingPlace { super.setFrameSize(newSize) }
+        keepingPlace { super.setFrameSize(newSize); fitWidth() }
     }
 
     /// Scroll so that point `p` on `page` sits `fromTop` points below this view's top edge, as far
     /// as the document's ends allow. Unlike `go(to:)`, this means the same thing however PDFKit
     /// treats the title-bar inset.
     func place(_ p: NSPoint, on page: PDFPage, fromTop: CGFloat) {
+        place(p, on: page, at: NSPoint(x: bounds.midX, y: isFlipped ? bounds.minY + fromTop : bounds.maxY - fromTop),
+              sideways: false)
+    }
+
+    /// Scroll so that point `p` on `page` sits at `target` (in this view), as far as the
+    /// document's ends allow; up and down only unless `sideways`.
+    func place(_ p: NSPoint, on page: PDFPage, at target: NSPoint, sideways: Bool = true) {
         guard let sv = scrollView else { return }
         let clip = sv.contentView
-        let target = NSPoint(x: bounds.midX, y: isFlipped ? bounds.minY + fromTop : bounds.maxY - fromTop)
-        let now = clip.convert(convert(p, from: page), from: self).y
-        let want = clip.convert(target, from: self).y
+        let now = clip.convert(convert(p, from: page), from: self)
+        let want = clip.convert(target, from: self)
         var b = clip.bounds
-        b.origin.y += now - want
+        b.origin.y += now.y - want.y
+        if sideways { b.origin.x += now.x - want.x }
         let o = clip.constrainBoundsRect(b).origin
-        guard abs(o.y - clip.bounds.origin.y) > 0.25 else { return }
-        clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: o.y))
+        guard abs(o.y - clip.bounds.origin.y) > 0.25 || abs(o.x - clip.bounds.origin.x) > 0.25 else { return }
+        clip.scroll(to: o)
         sv.reflectScrolledClipView(clip)
     }
 }
@@ -164,23 +412,41 @@ struct PDFPreview: NSViewRepresentable {
     /// See `LeafPDFView.underTitlebar`.
     var underTitlebar = true
     var onCommandClick: ((Int, Double, Double) -> Void)?
+    /// To-dos the PDF doesn't typeset, pinned at their lines, and what a click on one does.
+    var pins: [TodoPin] = []
+    /// The pins' ring colour (one for every page: the look is app-wide).
+    var pinColor: NSColor = .systemOrange
+    var onPin: ((Todo.ID) -> Void)?
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> LeafPDFView {
         let v = LeafPDFView()
-        v.autoScales = true
         v.displayMode = .singlePageContinuous
         v.displaysPageBreaks = true
+        // Fit to width, a page meets the pane's edges, with no strip of background beside it
+        // (a dark line in dark themes), and the first page meets the window's top; pages keep
+        // PDFKit's own gap between them, all of it below each page. No shadows, which
+        // darken the page's rim.
+        v.pageShadowsEnabled = false
+        var margins = v.pageBreakMargins
+        margins.bottom += margins.top
+        margins.top = 0
+        margins.left = 0
+        margins.right = 0
+        v.pageBreakMargins = margins
         v.backgroundColor = .clear          // the window's pane background shows around the pages
         controls.view = v
+        TitlebarPaper.add(v)
         return v
     }
 
     func updateNSView(_ v: LeafPDFView, context: Context) {
         v.onCommandClick = onCommandClick
+        v.onPin = onPin
         v.underTitlebar = underTitlebar
         reloadIfNeeded(v, context.coordinator)
+        pin(in: v, context.coordinator)
         // PDFKit's own scroll view paints a grey backdrop even with a clear backgroundColor;
         // turn it off so the window's pane background shows around the pages.
         if let sv = v.documentView?.enclosingScrollView, sv.drawsBackground {
@@ -215,12 +481,11 @@ struct PDFPreview: NSViewRepresentable {
         let oldPage = v.document == nil ? nil : v.page(for: corner, nearest: true)
         let pageIndex = oldPage.flatMap { v.document?.index(for: $0) }
         let pointOnPage = oldPage.map { v.convert(corner, to: $0) }
-        let wasAutoScaling = v.autoScales
         let scale = v.scaleFactor
 
         func load() {
             v.document = doc
-            if !wasAutoScaling { v.scaleFactor = scale }
+            if v.fitsWidth { v.fitWidth() } else { v.scaleFactor = scale }
             v.layoutDocumentView()
         }
         guard !(v.scrollView?.isAtTop ?? true), let pageIndex, let page = doc.page(at: min(pageIndex, max(doc.pageCount - 1, 0))) else {
@@ -236,6 +501,24 @@ struct PDFPreview: NSViewRepresentable {
         load()
         restore()
         DispatchQueue.main.async(execute: restore)
+    }
+
+    /// Put the pins on their pages: again for a new document, which has none. The view draws
+    /// again when any page's pins changed (PDFKit's `annotationsChanged(on:)` redraws nothing for
+    /// a page's own drawing).
+    private func pin(in v: LeafPDFView, _ c: Coordinator) {
+        if LeafPDFPage.ink != pinColor.cgColor { LeafPDFPage.ink = pinColor.cgColor; v.needsDisplay = true }
+        guard let doc = v.document, c.pins != pins || c.pinned !== doc else { return }
+        let byPage = Dictionary(grouping: pins, by: \.pageIndex)
+        var changed = false
+        for i in 0..<doc.pageCount {
+            guard let page = doc.page(at: i) as? LeafPDFPage, page.pins != byPage[i] ?? [] else { continue }
+            page.pins = byPage[i] ?? []
+            changed = true
+        }
+        if changed { v.needsDisplay = true }
+        c.pins = pins
+        c.pinned = doc
     }
 
     private func flash(_ target: SyncTeXTarget, in v: LeafPDFView, coordinator: Coordinator) {
@@ -268,13 +551,73 @@ struct PDFPreview: NSViewRepresentable {
         var loadedURL: URL?
         var shownHighlight: UUID?
         var marks: [PDFAnnotation] = []
+        var pins: [TodoPin] = []
+        weak var pinned: PDFDocument?
     }
+}
+
+/// A page that draws its to-dos' pins in its right margin, level with their lines: small dashed
+/// rings, as the editor marks a to-do that isn't in the PDF. Drawn with the page (PDFKit's own way
+/// to add to a page: `PDFDocumentDelegate.classForPage`), so they are as sharp as its text at any
+/// zoom, and never saved into the file.
+final class LeafPDFPage: PDFPage {
+    /// Set on the main thread, read where PDFKit draws (any thread). PDFKit makes these pages
+    /// through a private Objective-C initialiser that skips Swift's, so a stored property starts
+    /// as zeroed memory: only an optional is safe there (zero reads as nil), and the lock is shared.
+    var pins: [TodoPin] {
+        get { Self.lock.withLock { stored ?? [] } }
+        set { Self.lock.withLock { stored = newValue } }
+    }
+    private var stored: [TodoPin]?
+    private static let lock = NSLock()
+    /// The pins' colour, on every page (see `PDFPreview.pinColor`).
+    static var ink: CGColor {
+        get { lock.withLock { storedInk } }
+        set { lock.withLock { storedInk = newValue } }
+    }
+    private static var storedInk = NSColor.systemOrange.cgColor
+
+    /// Where `pin` sits, in page space.
+    private func ring(_ pin: TodoPin) -> CGRect {
+        let d = TodoPin.size
+        return CGRect(x: bounds(for: .mediaBox).maxX - 3 * d - CGFloat(pin.column) * (d + 3), y: pin.y - d / 2, width: d, height: d)
+    }
+
+    func pin(at point: CGPoint) -> TodoPin? {
+        pins.first { ring($0).insetBy(dx: -3, dy: -3).contains(point) }
+    }
+
+    override func draw(with box: PDFDisplayBox, to context: CGContext) {
+        super.draw(with: box, to: context)
+        let pins = self.pins
+        guard !pins.isEmpty else { return }
+        context.saveGState()
+        context.setLineWidth(1.2)
+        context.setLineDash(phase: 0, lengths: [1.6, 1.4])
+        context.setFillColor(NSColor.white.withAlphaComponent(0.9).cgColor)
+        context.setStrokeColor(Self.ink)
+        for pin in pins {
+            let r = ring(pin).insetBy(dx: 0.6, dy: 0.6)
+            context.fillEllipse(in: r)
+            context.strokeEllipse(in: r)
+        }
+        context.restoreGState()
+    }
+}
+
+/// Makes the pages of the PDFs Leaf shows `LeafPDFPage`s.
+private final class LeafPages: NSObject, PDFDocumentDelegate {
+    static let shared = LeafPages()
+    func classForPage() -> AnyClass { LeafPDFPage.self }
 }
 
 extension PDFDocument {
     /// A PDF, or an image as a one-page document, so that one view shows both.
     static func open(_ url: URL) -> PDFDocument? {
-        if let doc = PDFDocument(url: url) { return doc }
+        if let doc = PDFDocument(url: url) {
+            doc.delegate = LeafPages.shared
+            return doc
+        }
         guard let image = NSImage(contentsOf: url), let page = PDFPage(image: image) else { return nil }
         let doc = PDFDocument()
         doc.insert(page, at: 0)
@@ -288,20 +631,18 @@ extension PDFDocument {
 final class PDFControls: ObservableObject {
     @Published private(set) var page = 0
     @Published private(set) var pageCount = 0
-    /// Whether pages are scrolled up under the title bar's controls.
-    let scroll = TitlebarScroll()
     private let observers = Observers()
 
     weak var view: LeafPDFView? {
         didSet {
             observers.removeAll()
             guard let view else { return }
+            view.onPagesMoved = { [weak self] in self?.refresh() }
             for name in [Notification.Name.PDFViewPageChanged, .PDFViewDocumentChanged] {
                 observers.observe(name, object: view) { [weak self] _ in
                     self?.refresh()
                 }
             }
-            watchScrolling()
         }
     }
 
@@ -334,15 +675,8 @@ final class PDFControls: ObservableObject {
     func refresh() {
         let doc = view?.document
         let count = doc?.pageCount ?? 0
-        let now = view?.currentPage.flatMap { doc?.index(for: $0) }.map { $0 + 1 } ?? 0
+        let now = view?.pageInView.flatMap { doc?.index(for: $0) }.map { $0 + 1 } ?? 0
         if pageCount != count { pageCount = count }
         if page != now { page = now }
-        watchScrolling()
-    }
-
-    /// PDFKit makes its scroll view with the first document; in Focus Mode there is no title bar.
-    private func watchScrolling() {
-        scroll.titled = view?.underTitlebar ?? false
-        scroll.watch(view?.scrollView)
     }
 }
