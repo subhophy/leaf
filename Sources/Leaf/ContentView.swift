@@ -127,7 +127,9 @@ struct ContentView: View {
             .ignoresSafeArea(.container, edges: .top)
             .modifier(StatusNotice(store: store))
             .modifier(WindowEdge(look: look))
-            // The view switcher, centred over the panes it switches: it moves with the sidebar.
+            // The view switcher, over the panes it switches: centred over the first (the editor, in
+            // Editor and PDF), never across the edge between them (`TitlebarHost`), so it moves
+            // with the sidebar and the divider.
             .overlay(alignment: .top) {
                 if !focus {
                     TitlebarHost(.centre) { LayoutSwitcher(look: settings.prefs) }
