@@ -387,6 +387,22 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
 
         /// Where the controls' place was last.
         private var target: CGFloat?
+        /// How far from their place the controls are shown, while they glide.
+        private var offset: CGFloat = 0
+
+        /// Shows the controls `dx` from their place. They glide by their layer alone, their frame
+        /// already at their place: a frame that moves each frame in the title bar has AppKit
+        /// lay its title out again each time, and the title stepped back and forth by 11 pt.
+        /// (Clicks meanwhile go to where they are headed.)
+        private func shown(_ dx: CGFloat) {
+            guard dx != offset else { return }
+            offset = dx
+            host.wantsLayer = true
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            host.layer?.setAffineTransform(CGAffineTransform(translationX: dx, y: 0))
+            CATransaction.commit()
+        }
         /// Where the controls are while they glide, how fast they move, and when.
         private var glider: (x: CGFloat, speed: CGFloat, time: CFTimeInterval)?
         private var ticker: Ticker?
@@ -404,7 +420,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             let now = CACurrentMediaTime()
             if glider == nil, let last = target, abs(x - last) > Self.jump, host.superview === parent,
                host.frame.width > 0, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-                glider = (host.frame.minX, 0, now)
+                glider = (host.frame.minX + offset, 0, now)
                 let t = Ticker()
                 t.onFrame = { [weak self] _ in self?.place() }
                 t.start(on: self)
@@ -490,9 +506,12 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
                 if placement == .trailing { r.origin.x = row(r.width, full: full, in: parent) }
                 if placement == .centre { r.origin.x = fit(r.minX, width: r.width, full: full, in: parent).x }
             }
-            if placement != .afterTitle { r.origin.x = follow(r.minX, in: parent) }
             // On whole device pixels, as the system's own buttons are (a half point on Retina).
             let rounded = parent.backingAlignedRect(r, options: .alignAllEdgesNearest)
+            if placement != .afterTitle {
+                let scale = window?.backingScaleFactor ?? 2
+                shown(((follow(rounded.minX, in: parent) - rounded.minX) * scale).rounded() / scale)
+            }
             guard host.frame != rounded else { return }
             host.frame = rounded
             if let w = window { NotificationCenter.default.post(name: .titlebarPaperMoved, object: w) }
