@@ -26,12 +26,12 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 # Sign with the stable local identity if you made one (scripts/make-signing-identity.sh), so
-# Keychain "Always Allow" survives rebuilds; otherwise ad hoc, which macOS sees as a new app each time.
+# the folder permissions you gave Leaf survive rebuilds; otherwise ad hoc, which macOS sees as a new app each time.
 IDENTITY="Leaf Local Signing"
 if security find-certificate -c "$IDENTITY" >/dev/null 2>&1 \
    && codesign --force --sign "$IDENTITY" "$APP"; then
     echo "Built $APP (signed with \"$IDENTITY\")"
 else
     codesign --force --sign - "$APP" >/dev/null 2>&1 || true
-    echo "Built $APP (ad hoc; run scripts/make-signing-identity.sh once to stop Keychain prompts after rebuilds)"
+    echo "Built $APP (ad hoc; run scripts/make-signing-identity.sh once to keep its folder permissions across rebuilds)"
 fi

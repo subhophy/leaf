@@ -68,7 +68,7 @@
   sections, theorems, labelled equations and figures, across `\input` files, kept current as you type.
   The part you are in stays highlighted; click any entry to go there.
 - **One window per project**, each with its own editor, PDF and sync. Leaf reopens them next time.
-- **Private.** No account, no telemetry. For Overleaf, only the session cookie is kept, in your Keychain.
+- **Private.** No account, no telemetry. For Overleaf, only the session cookie is kept, in a file on your Mac that only your account can read.
 
 ## Build and run
 
@@ -95,8 +95,8 @@ SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk SWIFT_BUILD_FLAG
 
 </details>
 
-Optional: run `./scripts/make-signing-identity.sh` once, so macOS remembers your Keychain "Always Allow"
-across rebuilds.
+Optional: run `./scripts/make-signing-identity.sh` once, so macOS sees every rebuild as the same app and
+remembers the folder permissions you gave it.
 
 <details>
 <summary>For AI agents</summary>
@@ -218,7 +218,7 @@ let more of the desktop through, so they look best over a calm wallpaper in the 
 | To-dos, macros | `Todos.swift`, `TodoViews.swift`, `Promote.swift`, `PromoteCard.swift` |
 | Project state | `ProjectStore.swift`, `FileNode.swift` (file tree, folder watching, `.leaf/` files) |
 | Sync | `SyncEngine.swift`, `Conflicts.swift`, `SyncBackend.swift`, `OverleafWebBackend.swift`, `SyncViews.swift` |
-| Overleaf sign‑in | `OverleafLogin.swift`, `BrowserLogin.swift`, `OverleafProjectsView.swift`, `Keychain.swift` |
+| Overleaf sign‑in | `OverleafLogin.swift`, `BrowserLogin.swift`, `OverleafProjectsView.swift`, `OverleafSession.swift` |
 
 ## License
 
