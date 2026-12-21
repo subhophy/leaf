@@ -395,7 +395,7 @@ final class PaneView: NSView {
     private var link: CADisplayLink?
     static let duration: CFTimeInterval = 0.45
     /// The spring's rate: (1 + ωT) e^-ωT = 0.001 at T = `duration`.
-    private static let omega = 9.23 / duration
+    static let omega = 9.23 / duration
 
     /// Which panes show when it ends, left and right.
     let goal: [Bool]
@@ -492,6 +492,18 @@ final class PaneView: NSView {
         let swap = showing == nil && hiding == nil
         l.pinned = live[0] && !comes[0] ? nil : (ends.left, comes[0] || swap)
         r.pinned = live[1] && !comes[1] ? nil : (ends.right, !comes[1])
+    }
+
+    /// The panes that show when it ends, by their index, and where, in `split`'s coordinates as
+    /// they are now: its right edge stays put while the sidebar comes or goes at its left.
+    func ending(in split: LeafSplitView) -> [(index: Int, rect: CGRect)] {
+        let h = split.bounds.height, x0 = split.bounds.width - end, gap = split.dividerThickness
+        guard goal == [true, true] else {
+            return goal.indices.filter { goal[$0] }.map { ($0, CGRect(x: x0, y: 0, width: end, height: h)) }
+        }
+        let left = shared(end)
+        return [(0, CGRect(x: x0, y: 0, width: left, height: h)),
+                (1, CGRect(x: x0 + left + gap, y: 0, width: end - left - gap, height: h))]
     }
 
     /// Where the divider is now: along the spring, or as far along as the sidebar is in this
