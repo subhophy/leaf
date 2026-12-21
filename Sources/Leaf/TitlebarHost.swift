@@ -50,13 +50,12 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         host.placement = placement
         // Offered their room (see `Host.room`), at the size they take in it: the host is sized to
         // fit them. When they change size (a page field appears, the sync status changes, a row
-        // steps down), place them again.
+        // steps down), place them again: at once, so that they and their pill are drawn at the
+        // new size together. (A turn later, a frame could show them centred in their old place.)
         v.host.content = AnyView(content
             .modifier(TitlebarInk())
             .modifier(TitlebarActive(window: host.keyState))
-            .onGeometryChange(for: CGSize.self, of: \.size) { [weak v] _ in
-                DispatchQueue.main.async { v?.place() }
-            }
+            .onGeometryChange(for: CGSize.self, of: \.size) { [weak v] size in v?.place(taking: size) }
             .environmentObject(host.pointer)
             .environment(\.signals, context.environment.signals)    // a host of its own: pass the window's on
             .environment(\.paperSignals, context.environment.paperSignals)
@@ -402,6 +401,16 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             ticker = nil
         }
 
+        /// Places the controls at once at `size`, their new one, told from inside their host's own
+        /// layout, where the host can't be asked its size (it answers zero); and again a turn
+        /// later, from the host itself.
+        func place(taking size: CGSize) {
+            host.incoming = size
+            place()
+            host.incoming = nil
+            DispatchQueue.main.async { [weak self] in self?.place() }
+        }
+
         /// Moves the controls into the title bar view (or here, when there is none) at their
         /// placement.
         func place() {
@@ -415,7 +424,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             let full = parent === self ? bounds : parent.convert(convert(bounds, to: nil), from: nil)
             // The room first (it can change their size), where it is limited: in the title bar.
             if parent !== self { host.room = fit(0, width: 0, full: full, in: parent).room } else { host.room = nil }
-            let size = host.fittingSize
+            let size = host.incoming ?? host.fittingSize
             // (In full screen, where the controls stay here, as in the title bar: by their panes.)
             var x = bounds.minX, spot = 0
             switch placement {
@@ -436,12 +445,13 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
                 if let text {
                     let title = text.field, t = text.rect
                     r.origin.x = t.maxX + TitlebarStrip<EmptyView>.spacing / 2
-                    r.origin.y = t.midY - size.height / 2
-                    // Centred on the title's text, not its field (which is taller than the text):
+                    // On the line of the title's text, not its field (which is taller than the text):
                     // the middles of the two texts' lowercase letters (half their x-heights above
-                    // their baselines) on one line, as the status is set smaller than the title.
+                    // their baselines) level, as the status is set smaller than the title. Over a
+                    // subtitle the title moves up, and the controls stay in the middle of the bar,
+                    // beside the two lines.
                     let own = host.firstBaselineOffsetFromTop
-                    if own > 0 {
+                    if own > 0, window?.subtitle.isEmpty != false {
                         let fb = title.firstBaselineOffsetFromTop
                         let b = parent.convert(NSPoint(x: 0, y: title.isFlipped ? fb : title.bounds.height - fb), from: title).y
                         let up = ((title.font?.xHeight ?? 0) - TitlebarHover.statusFont.xHeight) / 2
@@ -466,6 +476,8 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
 
     final class Host: NSHostingView<AnyView>, TitlebarLayer {
         var placement = TitlebarPlacement.trailing
+        /// The controls' new size while this is still laying them out (`Anchor.place(taking:)`).
+        var incoming: CGSize?
         /// The controls, shown in `room`.
         var content = AnyView(EmptyView()) { didSet { show() } }
         /// The width the controls may take, offered to them (see `TitlebarFit`); nil for any.
