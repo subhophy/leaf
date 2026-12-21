@@ -23,17 +23,18 @@ final class OverlayScrollView: NSScrollView {
         fitUnderTitlebar(self, softEdge: softEdge)
     }
 
-    /// The find bar lies over the content, just below the title bar, and AppKit makes no room for
-    /// it there (measured: its 32 pt covered line 1, and every match a search went up to). The
-    /// clip view's inset takes it in, as it does the title bar; the scroll view's own can't,
-    /// since AppKit places the bar by it.
+    /// The room last made at the top of the clip view for the bars over it.
+    private var topInset: CGFloat = 0
+
+    /// The find bar lies over the content, below the title bar. AppKit takes it into the clip
+    /// view's inset (not the scroll view's own) but leaves the content where it was: resting at
+    /// the top, line 1 went behind the bar. A view at the top stays at the top.
     override func tile() {
         super.tile()
-        let top = contentInsets.top + (isFindBarVisible ? findBarView?.frame.height ?? 0 : 0)
-        guard abs(contentView.contentInsets.top - top) > 0.5 else { return }
-        let wasAtTop = isAtTop
-        contentView.automaticallyAdjustsContentInsets = false
-        contentView.contentInsets.top = top
+        let inset = contentView.contentInsets.top
+        guard abs(inset - topInset) > 0.5 else { return }
+        let wasAtTop = abs(contentView.bounds.minY + topInset) < 1
+        topInset = inset
         if wasAtTop { scrollToTop() }
     }
 

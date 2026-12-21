@@ -729,9 +729,10 @@ final class Bench: NSObject {
     }
 
     /// Find, as you use it: ⌘F, a word typed into the find bar's field, then Return and ⌘G through
-    /// its matches, from the file's top and from further down. Per step: `match`, whether the
-    /// match stands clear of the bars above it and the window's bottom, and where everything is
-    /// (window points down from the window's top). The step's name goes to `<out>.state` while
+    /// its matches, from the file's top and from further down. Per step: the matches that stand
+    /// clear of the bars above them and the window's bottom (never none once a word is typed),
+    /// and where everything is (window points down from the window's top; at the top of the
+    /// file `line_1` is never above `readable_top`). The step's name goes to `<out>.state` while
     /// it shows, for a screen capture. `-LeafFind <word>` is the word (default "the").
     private func find(_ tv: NSTextView, in window: NSWindow) async -> [[String: Any]] {
         guard let sv = tv.enclosingScrollView else { return [["error": "no scroll view"]] }
@@ -760,7 +761,7 @@ final class Bench: NSObject {
             }
             let sel = tv.selectedRange()
             steps.append(["step": name, "selection": [sel.location, sel.length], "readable_top": top,
-                          "match": shown.contains { Int($0[0]) == sel.location && sel.length > 0 },
+                          "line_1": span(tv, (tv as? LeafTextView)?.row(of: 0) ?? .zero)[0],
                           "matches_in_view": shown.count, "first_in_view": shown.first ?? [],
                           "find_bar": bar ?? [], "clip": clip, "inset_top": sv.contentView.contentInsets.top,
                           "scroll_y": sv.contentView.bounds.minY, "focus": "\(window.firstResponder.map { Swift.type(of: $0) } as Any)"])
@@ -782,8 +783,14 @@ final class Bench: NSObject {
             sv.contentView.scroll(to: NSPoint(x: 0, y: y - sv.contentInsets.top))
             sv.reflectScrolledClipView(sv.contentView)
             await note("\(label) before")
+            for a in [NSTextFinder.Action.showFindInterface, .showReplaceInterface] {
+                act(a)
+                await note("\(label) \(a == .showFindInterface ? "find" : "replace") bar")
+                act(.hideFindInterface)
+                await note("\(label) bar closed")
+            }
             act(.showFindInterface)
-            await note("\(label) bar")
+            try? await Task.sleep(for: .milliseconds(500))
             await type(word)
             await note("\(label) typed")
             for k in 1...3 {
