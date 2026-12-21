@@ -188,6 +188,7 @@ Typeset ▸ Engine.
 
 Every scheme is soft and pastel. Each dark theme is its light twin at night, on a deep jewel-toned background
 in the spirit of Ubuntu's aubergine terminal, and the code colors stay the same.
+**Classic** uses the plain colors most code editors start with, softened, with PDF pages on grey.
 **Paper** looks like a sheet of white or charcoal paper with a faint grain; its light version uses the code
 colors of the Tomorrow theme. The other six schemes each grow
 out of a small palette, in a light and a dark version:
