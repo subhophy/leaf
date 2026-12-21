@@ -508,10 +508,10 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             }
             // On whole device pixels, as the system's own buttons are (a half point on Retina).
             let rounded = parent.backingAlignedRect(r, options: .alignAllEdgesNearest)
-            if placement != .afterTitle {
-                let scale = window?.backingScaleFactor ?? 2
-                shown(((follow(rounded.minX, in: parent) - rounded.minX) * scale).rounded() / scale)
-            }
+            let scale = window?.backingScaleFactor ?? 2
+            let dx = placement == .afterTitle ? 0 : ((follow(rounded.minX, in: parent) - rounded.minX) * scale).rounded() / scale
+            // The frame first, then the offset from it, so the two are never seen apart.
+            defer { shown(dx) }
             guard host.frame != rounded else { return }
             host.frame = rounded
             if let w = window { NotificationCenter.default.post(name: .titlebarPaperMoved, object: w) }
