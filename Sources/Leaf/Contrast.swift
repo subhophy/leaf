@@ -110,7 +110,7 @@ enum Contrast {
     ///
     /// No pane is grey: the paper's chroma is first raised to `minimumTint` (the palest papers,
     /// barely tinted on solid paper, read as grey once the desktop shows through), and a neutral
-    /// paper (Classic) takes `spareHue` (radians), one no other scheme's paper uses.
+    /// paper (Paper's) takes `spareHue` (radians), one no other scheme's paper uses.
     static func veil(_ paper: NSColor, spareHue: Double, alpha: Double, dark: Bool) -> NSColor {
         guard alpha < 1 else { return paper }
         let d = material(dark: dark)

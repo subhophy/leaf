@@ -458,7 +458,7 @@ struct EditorAids: OptionSet, Hashable {
 
 enum EditorDefaults {
     static let theme = "editorTheme"
-    /// An `EditorColors` scheme: classic, seaside, coral, picnic, fern, blossom or lavender.
+    /// An `EditorColors` scheme: classic (Paper), seaside, coral, picnic, fern, blossom or lavender.
     static let colors = "editorColors"
     static let font = "editorFont"
     static let fontSize = "editorFontSize"
