@@ -113,17 +113,16 @@ enum Contrast {
     /// lift white material to a pastel paper, or darken black material to a deep ground) it comes
     /// as near that lightness as it can, giving up chroma only if no lightness will do.
     ///
-    /// No pane is grey: the paper's chroma is first raised to `minimumTint` (the palest papers,
-    /// barely tinted on solid paper, read as grey once the desktop shows through), and a neutral
-    /// paper (Paper) takes `spareHue` (radians), one no other scheme's paper uses. Each level
+    /// No tinted pane turns grey: the paper's chroma is first raised to `minimumTint` (the palest
+    /// papers, barely tinted on solid paper, read as grey once the desktop shows through); a
+    /// neutral paper (Paper) stays neutral, as it is when opaque. Each level
     /// (`depth`, 1 for the least see-through) starts `levelStep` further toward the material, so
     /// the levels of one scheme differ in depth while keeping its hue.
-    static func veil(_ paper: NSColor, spareHue: Double, alpha: Double, depth: Int, dark: Bool) -> NSColor {
+    static func veil(_ paper: NSColor, alpha: Double, depth: Int, dark: Bool) -> NSColor {
         guard alpha < 1 else { return paper }
         let d = material(dark: dark)
-        let (L0, C, paperHue) = oklch(paper)
-        let h = C > tinted ? paperHue : spareHue                // a neutral paper takes the spare hue
-        let C0 = max(C, minimumTint)                            // no pane turns grey
+        let (L0, C, h) = oklch(paper)
+        let C0 = C > tinted ? max(C, minimumTint) : 0           // no tinted pane turns grey
         let lo = (1 - alpha) * d, hi = lo + alpha              // what the pane can show, per channel
         let toward: Double = oklch(d, d, d).0 > L0 ? 1 : -1     // the material's side of the paper
         let start = L0 + toward * levelStep * Double(depth)
