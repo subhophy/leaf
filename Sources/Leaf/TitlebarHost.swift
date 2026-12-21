@@ -406,10 +406,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
                host.frame.width > 0, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
                 glider = (host.frame.minX, 0, now)
                 let t = Ticker()
-                // Placed in the window's layout, with everything else, as the panes are
-                // (`PaneSlide`): placed between layouts, the moves laid the title bar out again
-                // mid-way through the sidebar's animation, and AppKit's title wobbled.
-                t.onFrame = { [weak self] _ in self?.needsLayout = true }
+                t.onFrame = { [weak self] _ in self?.place() }
                 t.start(on: self)
                 ticker = t
             }
