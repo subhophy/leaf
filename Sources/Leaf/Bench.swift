@@ -743,7 +743,7 @@ final class Bench: NSObject {
 
         func span(_ v: NSView, _ r: NSRect) -> [Double] {
             let f = v.convert(r, to: nil), top = window.frame.height
-            return [top - f.maxY, top - f.minY].map { ($0 * 10).rounded() / 10 }
+            return [top - f.maxY, top - f.minY].map { (Double($0) * 10).rounded() / 10 }
         }
         func note(_ name: String) async {
             try? await Task.sleep(for: .milliseconds(900))
@@ -762,8 +762,8 @@ final class Bench: NSObject {
             steps.append(["step": name, "selection": [sel.location, sel.length], "readable_top": top,
                           "match": shown.contains { Int($0[0]) == sel.location && sel.length > 0 },
                           "matches_in_view": shown.count, "first_in_view": shown.first ?? [],
-                          "find_bar": bar ?? [], "clip": clip, "inset_top": sv.contentInsets.top,
-                          "scroll_y": sv.contentView.bounds.minY, "focus": "\(window.firstResponder.map { type(of: $0) } as Any)"])
+                          "find_bar": bar ?? [], "clip": clip, "inset_top": sv.contentView.contentInsets.top,
+                          "scroll_y": sv.contentView.bounds.minY, "focus": "\(window.firstResponder.map { Swift.type(of: $0) } as Any)"])
             try? name.write(to: out.appendingPathExtension("state"), atomically: true, encoding: .utf8)
             try? await Task.sleep(for: .milliseconds(1500))
         }

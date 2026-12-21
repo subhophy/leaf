@@ -23,6 +23,20 @@ final class OverlayScrollView: NSScrollView {
         fitUnderTitlebar(self, softEdge: softEdge)
     }
 
+    /// The find bar lies over the content, just below the title bar, and AppKit makes no room for
+    /// it there (measured: its 32 pt covered line 1, and every match a search went up to). The
+    /// clip view's inset takes it in, as it does the title bar; the scroll view's own can't,
+    /// since AppKit places the bar by it.
+    override func tile() {
+        super.tile()
+        let top = contentInsets.top + (isFindBarVisible ? findBarView?.frame.height ?? 0 : 0)
+        guard abs(contentView.contentInsets.top - top) > 0.5 else { return }
+        let wasAtTop = isAtTop
+        contentView.automaticallyAdjustsContentInsets = false
+        contentView.contentInsets.top = top
+        if wasAtTop { scrollToTop() }
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         needsLayout = true
@@ -41,6 +55,15 @@ final class OverlayScrollView: NSScrollView {
         super.mouseMoved(with: event)
         let p = convert(event.locationInWindow, from: nil)
         if p.x > bounds.maxX - 28 { flashScrollers() }       // pointer near the scroller: show it
+    }
+}
+
+extension NSScrollView {
+    /// The part of the document you can read: what shows, clear of the bars over it (the title
+    /// bar and the find bar).
+    var readable: NSRect {
+        let b = contentView.bounds, i = contentView.contentInsets
+        return NSRect(x: b.minX, y: b.minY + i.top, width: b.width, height: b.height - i.top - i.bottom)
     }
 }
 
@@ -177,7 +200,7 @@ final class LeafTextView: NSTextView {
     /// when a last width or AppKit's own anchoring arrived after it. During a live resize AppKit
     /// may move the view itself, so the place is kept whatever the scroll position.
     private var kept: (place: Place, y: CGFloat)?
-    private var scrollY: CGFloat? { enclosingScrollView?.contentView.bounds.minY }
+    private var scrollY: CGFloat? { enclosingScrollView?.readable.minY }
 
     /// Whether the view is still where the last reflow left it. Within a point, not exactly:
     /// AppKit rounds the clip's position when the width changes by a fraction (1675.0000000000005
@@ -220,7 +243,7 @@ final class LeafTextView: NSTextView {
         guard let scroll = enclosingScrollView, let lm = layoutManager, let tc = textContainer,
               !string.isEmpty else { return nil }
         let origin = textContainerOrigin
-        var top: CGFloat { scroll.contentView.bounds.minY + scroll.contentInsets.top }
+        var top: CGFloat { scroll.readable.minY }
         // Looking the glyph up can lay out text above it, and AppKit then scrolls to hold the
         // text where it is: look again from where that left the view, until it stays.
         var at = top, glyph = 0, line = NSRect.zero
@@ -239,7 +262,7 @@ final class LeafTextView: NSTextView {
     private func caretRow(from top: CGFloat) -> (index: Int, row: NSRect)? {
         guard let scroll = enclosingScrollView, let lm = layoutManager, let tc = textContainer else { return nil }
         let origin = textContainerOrigin
-        let bottom = scroll.contentView.bounds.maxY - scroll.contentInsets.bottom
+        let bottom = scroll.readable.maxY
         let shown = lm.glyphRange(forBoundingRectWithoutAdditionalLayout:
                                     NSRect(x: 0, y: top - origin.y, width: tc.size.width, height: bottom - top), in: tc)
         let index = min(selectedRange().location, nsString.length - 1)
@@ -253,7 +276,7 @@ final class LeafTextView: NSTextView {
     func restore(_ p: Place) {
         guard let scroll = enclosingScrollView, let y = scrollY(for: p) else { return }
         scrollClip(to: y)
-        kept = (p, scroll.contentView.bounds.minY)
+        kept = (p, scroll.readable.minY)
     }
 
     /// The scroll offset that shows `p` at the top of the visible area (below the title bar).
@@ -263,9 +286,9 @@ final class LeafTextView: NSTextView {
         lm.ensureLayout(forCharacterRange: NSRange(location: i, length: 1))
         let line = lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: i), effectiveRange: nil)
         let clip = scroll.contentView
-        let minY = -scroll.contentInsets.top
-        let maxY = max(minY, frame.height - clip.bounds.height + scroll.contentInsets.bottom)
-        let y = line.minY + textContainerOrigin.y + min(p.offset, line.height) - scroll.contentInsets.top
+        let minY = -clip.contentInsets.top
+        let maxY = max(minY, frame.height - clip.bounds.height + clip.contentInsets.bottom)
+        let y = line.minY + textContainerOrigin.y + min(p.offset, line.height) - clip.contentInsets.top
         return min(max(y, minY), maxY)
     }
 
@@ -282,7 +305,7 @@ final class LeafTextView: NSTextView {
     private var lineHeight: CGFloat { 2 * (enclosingScrollView?.verticalLineScroll ?? 0) }
     private var pageHeight: CGFloat {
         guard let sv = enclosingScrollView else { return 0 }
-        let readable = sv.contentView.bounds.height - sv.contentInsets.top - sv.contentInsets.bottom
+        let readable = sv.readable.height
         return max(readable - 2 * sv.verticalPageScroll, readable / 2)
     }
 
@@ -930,34 +953,38 @@ final class LeafTextView: NSTextView {
         return true
     }
 
-    /// Follows the caret (or a found match) at once, by the least scroll that puts its line fully
-    /// in view, clear of the title bar. AppKit animates this scroll, and a held arrow key restarted
-    /// the animation on every repeat: the view lagged behind the caret, then sprang after it.
+    /// Shows `range` at once, clear of the title bar and the find bar. The caret, moving a row at
+    /// a time, is followed by the least scroll that puts its line fully in view. AppKit animates
+    /// this scroll, and a held arrow key restarted the animation on every repeat: the view lagged
+    /// behind the caret, then sprang after it. What lies wholly out of view (a search match, an
+    /// undone edit) is a jump, and lands in the middle, not on the edge it came in by.
     override func scrollRangeToVisible(_ range: NSRange) {
-        guard rect(for: range) != nil, enclosingScrollView != nil else { return super.scrollRangeToVisible(range) }
-        settle(range) { r, top, bottom in r.maxY > bottom ? min(r.maxY - bottom, r.minY - top) : min(r.minY - top, 0) }
+        guard let r = rect(for: range), let sv = enclosingScrollView else { return super.scrollRangeToVisible(range) }
+        // The row after one in view starts at the bottom edge at the latest, to within rounding.
+        if r.minY > sv.readable.maxY + 1 || r.maxY < sv.readable.minY - 1 { return centre(range) }
+        settle(range) { r, seen in r.maxY > seen.maxY ? min(r.maxY - seen.maxY, r.minY - seen.minY) : min(r.minY - seen.minY, 0) }
     }
 
-    /// Scroll so that `range` sits in the middle of the visible text (below the title bar), as
-    /// far as the document's ends allow: where a jump from the PDF or to an error lands, so the
-    /// lines around it are in view too.
+    /// Scroll so that `range` sits in the middle of the readable text, as far as the document's
+    /// ends allow (one taller than that shows from its start): where a jump from the PDF, to an
+    /// error or to a match lands, so the lines around it are in view too.
     func centre(_ range: NSRange) {
-        guard rect(for: range) != nil, enclosingScrollView != nil else { return scrollRangeToVisible(range) }
-        settle(range) { r, top, bottom in r.midY - (top + bottom) / 2 }
+        guard rect(for: range) != nil, enclosingScrollView != nil else { return super.scrollRangeToVisible(range) }
+        settle(range) { r, seen in min(r.midY - seen.midY, r.minY - seen.minY) }
     }
 
-    /// Scroll by `distance` (from `range`'s rect and the visible text's top and bottom, below the
-    /// title bar) until it is zero. Far from what is laid out, the rect is placed by estimated
-    /// line heights; scrolling there lays the text out, which moves it (by screens, in a long
-    /// file), so each step looks again. A few steps settle it; one that can't move stops.
-    private func settle(_ range: NSRange, distance: (NSRect, CGFloat, CGFloat) -> CGFloat) {
+    /// Scroll by `distance` (from `range`'s rect and the readable part of the text) until it is
+    /// zero. Far from what is laid out, the rect is placed by estimated line heights; scrolling
+    /// there lays the text out, which moves it (by screens, in a long file), so each step looks
+    /// again. A few steps settle it; one that can't move stops.
+    private func settle(_ range: NSRange, distance: (NSRect, NSRect) -> CGFloat) {
         for _ in 0..<5 {
             guard let r = rect(for: range), let sv = enclosingScrollView else { return }
-            let b = sv.contentView.bounds
-            let d = distance(r, b.minY + sv.contentInsets.top, b.maxY - sv.contentInsets.bottom)
+            let y = sv.contentView.bounds.minY
+            let d = distance(r, sv.readable)
             guard abs(d) > 0.5 else { return }
             scrollClip(by: d)
-            if sv.contentView.bounds.minY == b.minY { return }
+            if sv.contentView.bounds.minY == y { return }
         }
     }
 
