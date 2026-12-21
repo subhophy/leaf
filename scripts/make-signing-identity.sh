@@ -2,8 +2,8 @@
 # Create a self-signed code-signing identity, "Leaf Local Signing", in your login keychain.
 # Run once. make-app.sh then signs every build with it instead of ad hoc.
 #
-# Why: macOS remembers "Always Allow" for a Keychain item by the app's code signature. An ad-hoc
-# signature is a hash of the binary, so each rebuild looks like a new app and asks again. A
+# Why: macOS remembers the permissions you give an app, such as access to Documents, by its
+# signature. An ad-hoc signature is a hash of the binary, so each rebuild looks like a new app and asks again. A
 # certificate signature is identified by bundle id + certificate, which survives rebuilds.
 # The certificate stays on this Mac and is only good for signing your own builds.
 set -e

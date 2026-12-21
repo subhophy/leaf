@@ -86,7 +86,8 @@ enum Contrast {
         let p = EditorPalette(
             name: "\(palette.name)@\(alpha)", isDark: dark, background: palette.background, text: text,
             command: accents[0], environment: accents[1], math: accents[2], brace: muted[1], comment: muted[0],
-            heading: heading, selection: palette.selection, cursor: cursor, grain: palette.grain)
+            heading: heading, selection: palette.selection, cursor: cursor, grain: palette.grain,
+            pdfGround: palette.pdfGround, sidebar: palette.sidebar)
         cache[key] = p
         return p
     }
@@ -110,7 +111,7 @@ enum Contrast {
     ///
     /// No pane is grey: the paper's chroma is first raised to `minimumTint` (the palest papers,
     /// barely tinted on solid paper, read as grey once the desktop shows through), and a neutral
-    /// paper (Paper's) takes `spareHue` (radians), one no other scheme's paper uses.
+    /// paper (Classic, Paper) takes `spareHue` (radians), one no other scheme's paper uses.
     static func veil(_ paper: NSColor, spareHue: Double, alpha: Double, dark: Bool) -> NSColor {
         guard alpha < 1 else { return paper }
         let d = material(dark: dark)

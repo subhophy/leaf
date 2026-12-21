@@ -76,7 +76,7 @@ struct OverleafProjectsView: View {
     }
 
     private func load() async {
-        guard let cookie = Keychain.load(account: ProjectConfig.cookieAccount) else { phase = .signedOut; return }
+        guard let cookie = OverleafSession.load() else { phase = .signedOut; return }
         phase = .loading
         do {
             projects = try await OverleafWebBackend.listProjects(cookie: cookie)
