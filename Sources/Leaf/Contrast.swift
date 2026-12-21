@@ -141,6 +141,10 @@ enum Contrast {
     /// (OKLab L), so every level looks its own: a clear step in light themes; in dark ones the
     /// pane also gains chroma against the material, so a smaller step looks as far.
     static func levelStep(dark: Bool) -> Double { dark ? 0.025 : 0.04 }
+    /// How much more chroma each see-through level gives a light pane's tint (a share of its own),
+    /// so a light pane deepens in colour as it deepens in tone instead of turning dusty; dark
+    /// grounds are rich enough already.
+    static func tintGain(dark: Bool) -> Double { dark ? 0 : 0.15 }
 
     /// The colour a see-through pane lays over the blurred material, at `alpha`, so the pane shows
     /// the theme's tint at every transparency rather than fading toward grey as it gets clearer.
@@ -158,7 +162,8 @@ enum Contrast {
         guard alpha < 1 else { return paper }
         let d = material(dark: dark)
         let (L0, C, h) = oklch(paper)
-        let C0 = C > tinted ? max(C, minimumTint) : 0           // no tinted pane turns grey
+        let C0 = C > tinted                                     // no tinted pane turns grey
+            ? max(C, minimumTint) * (1 + tintGain(dark: dark) * Double(depth)) : 0
         let lo = (1 - alpha) * d, hi = lo + alpha              // what the pane can show, per channel
         let toward: Double = oklch(d, d, d).0 > L0 ? 1 : -1     // the material's side of the paper
         let start = L0 + toward * levelStep(dark: dark) * Double(depth)
