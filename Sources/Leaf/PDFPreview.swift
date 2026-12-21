@@ -177,9 +177,9 @@ final class LeafPDFView: PDFView {
         guard let size = largest?.size, size.width > 0 else { return nil }
         var scale = bounds.width / size.width
         if doc.pageCount == 1, size.height > 0 {
-            // The page and the gap PDFKit leaves after it, both at the page's scale.
+            // No gap after the last page (`restOnBottom`): the page alone meets the height.
             let height = bounds.height - (scrollView?.contentInsets.top ?? 0)
-            scale = min(scale, height / (size.height + pageBreakMargins.bottom))
+            scale = min(scale, height / size.height)
         }
         if doc is ImageDocument { scale = min(scale, 1) }
         return clamped(scale)
@@ -352,6 +352,7 @@ final class LeafPDFView: PDFView {
     /// take the tone of what now lies under them (`TitlebarPaper`), and the page in view is
     /// counted again.
     private func pagesMoved() {
+        restOnBottom()
         scrollView?.titlebarHaze?.limit(to: sheets)
         if let w = window { NotificationCenter.default.post(name: .titlebarPaperMoved, object: w) }
         onPagesMoved?()
@@ -375,6 +376,32 @@ final class LeafPDFView: PDFView {
         let below = sv.contentInsets.top + 1
         let top = convert(NSPoint(x: sv.bounds.midX, y: sv.isFlipped ? sv.bounds.minY + below : sv.bounds.maxY - below), from: sv)
         return page(for: top, nearest: true) ?? currentPage
+    }
+
+    /// The last page rests on the pane's bottom edge as the first rests on its top: PDFKit's gap
+    /// between pages lies all below each page (`PDFPreview.makeNSView`), and after the last one
+    /// the scrollable document ends at the page instead. (The scroll view won't scroll past the
+    /// document's end, even with a negative inset.) Measured from the last page itself, so it
+    /// holds however PDFKit lays the pages out, and does nothing once trimmed.
+    private func restOnBottom() {
+        guard let pages = documentView, let doc = document, doc.pageCount > 0,
+              let last = doc.page(at: doc.pageCount - 1) else { return }
+        let end = pages.convert(convert(last.bounds(for: displayBox), from: last), from: self)
+        let b = pages.bounds
+        let excess = pages.isFlipped ? b.maxY - end.maxY : end.minY - b.minY
+        guard excess > 0.01, excess < b.height else { return }
+        if pages.isFlipped {
+            pages.setFrameSize(NSSize(width: pages.frame.width, height: pages.frame.height - excess))
+        } else {
+            pages.setFrameOrigin(NSPoint(x: pages.frame.minX, y: pages.frame.minY + excess))
+            pages.setFrameSize(NSSize(width: pages.frame.width, height: pages.frame.height - excess))
+            pages.setBoundsOrigin(NSPoint(x: b.minX, y: b.minY + excess))
+        }
+    }
+
+    override func layoutDocumentView() {
+        super.layoutDocumentView()
+        restOnBottom()
     }
 
     /// Pages move under the bar with every scroll and zoom (the clip view's bounds).
@@ -521,9 +548,10 @@ struct PDFPreview: NSViewRepresentable {
         let v = LeafPDFView()
         v.displayMode = .singlePageContinuous
         v.displaysPageBreaks = true
-        // Fitted to the width, a page meets the pane's edges, with no strip of background beside it
-        // (a dark line in dark themes), and the first page meets the window's top; pages keep
-        // PDFKit's own gap between them, all of it below each page. No shadows, which
+        // Fitted to the width, a page meets the pane's edges, with no strip of background beside
+        // it (a dark line in dark themes), the first page meets the window's top and the last its
+        // bottom (`restOnBottom`); pages keep PDFKit's own gap between them, all of it below each
+        // page. No shadows, which
         // darken the page's rim.
         v.pageShadowsEnabled = false
         var margins = v.pageBreakMargins
