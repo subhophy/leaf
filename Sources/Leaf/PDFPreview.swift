@@ -444,6 +444,47 @@ final class LeafPDFView: PDFView {
     }
     func scrollToTop() { scrollView?.scrollToTop() }
 
+    /// Where the reader is in a document, to show it, or another version of it, there again: the
+    /// zoom (or the fit), and the page point at the view's top-left corner, taken from the page
+    /// actually under that corner (`currentPage` and `currentDestination` can name different
+    /// pages). A reader at the top stays at the top.
+    struct Spot {
+        var fitted: Bool, scale: CGFloat, atTop: Bool, page: Int, point: NSPoint?
+        /// A document seen for the first time: fitted, at its top.
+        static let start = Spot(fitted: true, scale: 1, atTop: true, page: 0, point: nil)
+    }
+
+    var spot: Spot {
+        let corner = NSPoint(x: bounds.minX + 1, y: isFlipped ? bounds.minY + 1 : bounds.maxY - 1)
+        let page = document == nil ? nil : page(for: corner, nearest: true)
+        return Spot(fitted: fitted, scale: scaleFactor, atTop: scrollView?.isAtTop ?? true,
+                     page: page.flatMap { document?.index(for: $0) } ?? 0, point: page.map { convert(corner, to: $0) })
+    }
+
+    /// Show `doc` at `spot`: laid out at its zoom first, then scrolled there, and once more on
+    /// the next turn of the run loop, after PDFKit's own deferred layout.
+    func show(_ doc: PDFDocument, at spot: Spot) {
+        stopZooming()
+        fitted = spot.fitted
+        document = doc
+        if fitted { fit() } else { scaleFactor = clamped(spot.scale) }
+        layoutDocumentView()
+        guard !spot.atTop, doc.pageCount > 0, let page = doc.page(at: min(spot.page, doc.pageCount - 1)) else {
+            scrollToTop()
+            return keepingPlace {}                     // and hold it there through PDFKit's layout
+        }
+        let destination = spot.point.map { PDFDestination(page: page, at: $0) }
+        func restore() {
+            guard page.document === document else { return }
+            if let destination { go(to: destination) } else { go(to: page) }
+            // go(to:) puts the point at the top of the area it thinks is visible; put it back at
+            // the very spot it was (the view's top edge).
+            if let point = spot.point { place(point, on: page, fromTop: 1) }
+        }
+        restore()
+        DispatchQueue.main.async(execute: restore)
+    }
+
     // MARK: Reading position
 
     // When the pages are laid out again (the view resized, which rescales them with its width,
@@ -588,6 +629,8 @@ struct PDFPreview: NSViewRepresentable {
     private func reloadIfNeeded(_ v: LeafPDFView, _ c: Coordinator) {
         guard c.loadedRevision != revision || c.loadedURL != url else { return }
         let another = c.loadedURL != url
+        // A file left for another keeps its place, to come back to.
+        if another, let old = c.loadedURL, v.document != nil { c.spots[old] = v.spot }
         c.loadedRevision = revision
         c.loadedURL = url
 
@@ -598,44 +641,9 @@ struct PDFPreview: NSViewRepresentable {
             controls.refresh()
         }
         guard let url, let doc = PDFDocument.open(url) else { v.document = nil; return }
-
-        // Another file starts afresh: fitted, at its top. Nothing of the last one's zoom or place
-        // means anything for it.
-        guard !another else {
-            v.document = doc
-            v.scrollToTop()
-            return v.zoomToFit()
-        }
-
-        // The same file again (rewritten): remember where the reader was: the page point at the view's top-left corner, taken from
-        // the page actually under that corner (`currentPage` and `currentDestination` can name
-        // different pages), and the zoom. Restore it after the new document is laid out, and once
-        // more on the next turn of the run loop, after PDFKit's own deferred layout. A reader at
-        // the top (and a first PDF) stays at the top.
-        let corner = NSPoint(x: v.bounds.minX + 1, y: v.isFlipped ? v.bounds.minY + 1 : v.bounds.maxY - 1)
-        let oldPage = v.document == nil ? nil : v.page(for: corner, nearest: true)
-        let pageIndex = oldPage.flatMap { v.document?.index(for: $0) }
-        let pointOnPage = oldPage.map { v.convert(corner, to: $0) }
-        let scale = v.scaleFactor
-
-        func load() {
-            v.document = doc
-            if v.fitted { v.fit() } else { v.scaleFactor = scale }
-            v.layoutDocumentView()
-        }
-        guard !(v.scrollView?.isAtTop ?? true), let pageIndex, let page = doc.page(at: min(pageIndex, max(doc.pageCount - 1, 0))) else {
-            return v.keepingPlace(load)
-        }
-        let destination = pointOnPage.map { PDFDestination(page: page, at: $0) }
-        func restore() {
-            if let destination { v.go(to: destination) } else { v.go(to: page) }
-            // go(to:) puts the point at the top of the area it thinks is visible; put it back at
-            // the very spot it was (the view's top edge).
-            if let pointOnPage { v.place(pointOnPage, on: page, fromTop: 1) }
-        }
-        load()
-        restore()
-        DispatchQueue.main.async(execute: restore)
+        // The same file again (rewritten) stays where the reader is; a file come back to returns
+        // where it was left; a file seen for the first time starts fitted, at its top.
+        v.show(doc, at: another ? c.spots[url] ?? .start : v.spot)
     }
 
     /// Put the pins on their pages: again for a new document, which has none. The view draws
@@ -684,6 +692,8 @@ struct PDFPreview: NSViewRepresentable {
     final class Coordinator {
         var loadedRevision = -1
         var loadedURL: URL?
+        /// Where each file left for another was (`LeafPDFView.Spot`).
+        var spots: [URL: LeafPDFView.Spot] = [:]
         var shownHighlight: UUID?
         var marks: [PDFAnnotation] = []
         var pins: [TodoPin] = []

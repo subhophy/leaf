@@ -1141,18 +1141,20 @@ struct EditorView: NSViewRepresentable {
         let newText = revision != c.revision || document != c.document
         if newText {   // another file, or new text (a pull…)
             let sameFile = document == c.document
-            let place = sameFile ? tv.place() : nil
-            let caret = tv.selectedRange()
+            // A file left for another keeps its place and caret, to come back to.
+            if !sameFile, let old = c.document, let place = tv.place() { c.places[old] = (place, tv.selectedRange()) }
+            let (place, caret) = sameFile ? (tv.place(), tv.selectedRange())
+                : document.flatMap { c.places[$0] }.map { ($0.place, $0.caret) } ?? (nil, NSRange())
             tv.load(text)
             c.revision = revision
             c.document = document
             tv.undoManager?.removeAllActions()
             c.rehighlight(tv)
-            if let place {                             // the same file, changed: stay where you were
+            if let place {                             // the same file, or one come back to: where you were
                 let n = (text as NSString).length
                 tv.setSelectedRange(NSRange(location: min(caret.location, n), length: 0))
                 tv.restore(place)
-            } else {
+            } else {                                   // a file opened for the first time: at its top
                 tv.scroll(.zero)
                 scroll.flashScrollers()                // show where you are in the new file
             }
@@ -1206,6 +1208,8 @@ struct EditorView: NSViewRepresentable {
         /// The store's text revision the view shows, and the file it belongs to.
         var revision = -1
         var document: URL?
+        /// Where each file left for another was, and its caret.
+        var places: [URL: (place: LeafTextView.Place, caret: NSRange)] = [:]
         /// The issues the marks were made from, and the open card.
         var issues: [CompileIssue] = []
         var todos: [Todo] = []
