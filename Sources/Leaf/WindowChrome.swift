@@ -229,8 +229,12 @@ struct TitlebarBacking: NSViewRepresentable {
 extension NSScrollView {
     /// Thin overlay scrollers, over the content, even where System Settings says "Show scroll
     /// bars: Always" or a mouse is connected: a legacy scroller's track is an opaque strip that
-    /// keeps the content off the window's edge.
+    /// keeps the content off the window's edge. Their knobs are short (`ShortScroller`). Safe to
+    /// call on every layout.
     func keepOverlayScrollers() {
+        guard !(verticalScroller is ShortScroller) else { return }
+        verticalScroller = ShortScroller()
+        horizontalScroller = ShortScroller()
         scrollerStyle = .overlay
         OverlayScrollers.add(self)
     }
@@ -730,6 +734,23 @@ final class TitlebarHaze: NSView {
             }
             guard let shown = image(f), let clear = image(f.map { 1 - $0 }) else { return nil }
             (self.f, self.clear) = (shown, clear)
+        }
+    }
+}
+
+/// A scroller with a short knob: a third of the length macOS gives it (the visible share of the
+/// document), down to the system's own shortest knob, which stays easy to grab. Where the knob
+/// stands is a share of the track it leaves free, so it still runs from end to end.
+final class ShortScroller: NSScroller {
+    override class var isCompatibleWithOverlayScrollers: Bool { true }
+
+    /// The document's visible share, as the scroll view set it; only the drawn knob is shorter.
+    private var visibleShare: CGFloat = 1
+    override var knobProportion: CGFloat {
+        get { visibleShare }
+        set {
+            visibleShare = newValue
+            super.knobProportion = newValue < 1 ? newValue / 3 : newValue     // 1: all in view, no knob
         }
     }
 }

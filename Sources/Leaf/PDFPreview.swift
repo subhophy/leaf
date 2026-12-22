@@ -278,8 +278,8 @@ final class LeafPDFView: PDFView {
     var underTitlebar = true { didSet { if underTitlebar != oldValue { needsLayout = true } } }
 
     func fitUnderTitlebar() {
+        scrollView?.keepOverlayScrollers()                                          // pages to the edge
         scrollView?.fitUnderTitlebar(self, titled: underTitlebar, paper: .white)     // PDFKit's page colour
-        if scrollView?.scrollerStyle != .overlay { scrollView?.keepOverlayScrollers() }  // pages to the edge
         watchScrolling()
         pagesMoved()
     }
