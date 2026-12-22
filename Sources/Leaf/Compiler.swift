@@ -135,6 +135,8 @@ enum Compiler {
     /// The page around margin notes (see `NoteMargins`): TeX runs `main`'s preamble once more, under
     /// a job name of its own, and stops as the document begins.
     static func noteMargins(main: URL, root: URL, engine: TeXEngine) async -> NoteMargins? {
+        let turn = await FileLock.wait("margins", root: root)
+        defer { turn?.release() }
         let rel = main.path(inside: root) ?? main.path, job = main.deletingPathExtension().lastPathComponent + "-margins"
         let log = root.appendingPathComponent(buildDirName).appendingPathComponent(job + ".log")
         try? FileManager.default.removeItem(at: log)
