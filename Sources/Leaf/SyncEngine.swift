@@ -218,7 +218,8 @@ final class SyncEngine: ObservableObject {
         let remoteDir = fm.scratchFolder("sync")
         defer { try? fm.removeItem(at: remoteDir) }
         do {
-            try await backend.downloadSnapshot(into: remoteDir, here: LocalCopy(root: root, outputs: BuildOutputs.paths(root)))
+            let missing = try await backend.downloadSnapshot(into: remoteDir, here: LocalCopy(root: root, outputs: BuildOutputs.paths(root)))
+            if let first = missing.first { log(root, "fetched the whole project: \(missing.count) file(s) not the same here, \(first) first") }
         } catch SyncError.offline {
             log(root, "offline: could not reach Overleaf")
             state = .offline(await Self.pendingCount(root, saved)); return   // the network monitor will retry

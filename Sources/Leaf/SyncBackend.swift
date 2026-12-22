@@ -13,8 +13,10 @@ protocol SyncBackend: Sendable {
 
     /// Write the complete current remote project into the empty directory `dir`. A file that is the same
     /// in the copy `here` may be taken from there instead of being fetched, and build output that isn't
-    /// the same may be left out: what is there of it never matters.
-    func downloadSnapshot(into dir: URL, here: LocalCopy?) async throws
+    /// the same may be left out: what is there of it never matters. Answers with the files that weren't
+    /// the same and made it fetch the whole project, for the log.
+    @discardableResult
+    func downloadSnapshot(into dir: URL, here: LocalCopy?) async throws -> [String]
 
     /// Create or overwrite one file. `relativePath` uses "/" separators, e.g. "chapters/intro.tex".
     /// Looked at again just before, what is there must still be `seen`, so that an edit someone made
@@ -75,7 +77,8 @@ struct FolderBackend: SyncBackend {
         guard remoteRoot.isFolderOnDisk == true else { throw SyncError.offline }
     }
 
-    func downloadSnapshot(into dir: URL, here: LocalCopy?) async throws {
+    @discardableResult
+    func downloadSnapshot(into dir: URL, here: LocalCopy?) async throws -> [String] {
         try await reach()
         let files = Snapshot.listFiles(remoteRoot).filter { p in
             guard let here, here.outputs.contains(p) else { return true }
@@ -83,6 +86,7 @@ struct FolderBackend: SyncBackend {
                                                      andPath: remoteRoot.appendingPathComponent(p).path)
         }
         try FileManager.default.copy(files, from: remoteRoot, to: dir)
+        return []
     }
 
     func upload(relativePath: String, data: Data, over seen: Seen) async throws {

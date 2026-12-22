@@ -89,7 +89,8 @@ struct OverleafWebBackend: SyncBackend {
 
     // MARK: SyncBackend
 
-    func downloadSnapshot(into dir: URL, here: LocalCopy?) async throws {
+    @discardableResult
+    func downloadSnapshot(into dir: URL, here: LocalCopy?) async throws -> [String] {
         let (docs, files) = try await live()
         var same: [String: Data] = [:]
         for (path, hash) in files {
@@ -97,13 +98,15 @@ struct OverleafWebBackend: SyncBackend {
                   Snapshot.gitHash(data) == hash else { continue }
             same[path] = data
         }
-        if files.keys.contains(where: { same[$0] == nil && here?.outputs.contains($0) != true }) {
-            try await unzip(into: dir)
-        } else {
+        let missing = files.keys.filter { same[$0] == nil && here?.outputs.contains($0) != true }.sorted()
+        if missing.isEmpty {
             for (path, data) in same { try data.write(creatingFolderTo: dir.appendingPathComponent(path)) }
+        } else {
+            try await unzip(into: dir)
         }
         // Text docs: their live text, in place of the zip's stored copies (see `live`).
         for (path, text) in docs { try Data(text.utf8).write(creatingFolderTo: dir.appendingPathComponent(path)) }
+        return missing
     }
 
     /// The whole project as Overleaf has it stored.
