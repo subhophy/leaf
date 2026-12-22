@@ -87,6 +87,20 @@ struct TextOp: Equatable {
         return op
     }
 
+    /// The inverse, for Undo. What a replacement took out goes in right behind what it put there, before that is
+    /// deleted: so it lands between what others have since written before and after it.
+    var undoing: TextOp {
+        var op = inverse
+        for i in op.parts.indices.dropLast() {
+            let a = op.parts[i], b = op.parts[i + 1]
+            let (new, old) = a.inserts ? (a, b) : (b, a)
+            guard new.inserts, !old.inserts, b.at == (a.inserts ? a.end : a.at) else { continue }
+            op.parts[i] = Part(at: a.at + old.text.count, text: new.text, inserts: true)
+            op.parts[i + 1] = Part(at: a.at, text: old.text, inserts: false)
+        }
+        return op
+    }
+
     /// Whether each deletion finds in `text` what it deletes, and nothing reaches past the end.
     func fits(_ text: NSString) -> Bool {
         let copy = parts.count > 1 ? NSMutableString(string: text as String) : nil          // later parts are on what earlier ones leave

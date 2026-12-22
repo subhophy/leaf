@@ -242,4 +242,4 @@ io.sockets.on('connection', (s) => {
   })
 })
 reset({ 'main.tex': 'start\n' })
-srv.listen(PORT, () => console.log('up'))
+srv.listen(PORT, '127.0.0.1', () => console.log('up'))

@@ -35,13 +35,13 @@ final class EditHistory {
         let end = place + new.utf16.count, now = Date()
         // Typing on, or taking back the last characters typed, without a pause or a new line.
         if let t = typing, place + old == t.range.upperBound, now.timeIntervalSince(t.last) < 1, !new.contains("\n") {
-            var back = change.inverse
+            var back = change.undoing
             back.append(t.step.back)
             t.step.back = back
             typing = (t.step, min(place, t.range.lowerBound)..<end, now)
             return
         }
-        let step = Step(change.inverse)
+        let step = Step(change.undoing)
         typing = (step, place..<end, now)
         add(step, to: &past, manager)
         manager.setActionName("Typing")                       // until the caller names it
@@ -74,7 +74,7 @@ final class EditHistory {
         typing = nil
         playing = TextOp()
         play(step.back)
-        let other = Step(playing!.inverse)
+        let other = Step(playing!.undoing)
         playing = nil
         past.removeAll { $0.step === step || $0.step == nil }
         future.removeAll { $0.step === step || $0.step == nil }

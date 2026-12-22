@@ -136,7 +136,7 @@ var converge = true, invert = true
 for _ in 0..<20_000 {
     let s = String("abcdefghij".prefix(Int.random(in: 0...10))), a = randomOp(s), b = randomOp(s), (a2, b2) = TextOp.transform(a, b)
     converge = converge && text(s, a, b2) == text(s, b, a2)
-    invert = invert && text(s, a, a.inverse) == s
+    invert = invert && text(s, a, a.inverse) == s && text(s, a, a.undoing) == s
 }
 check("two people's changes lead to one text", converge)
 check("a change can be taken back", invert)

@@ -619,7 +619,7 @@ struct ProjectConfig: Codable, Equatable {
                   let cookie = OverleafSession.load() else { return nil }
             var overleaf = OverleafWebBackend(projectId: id, sessionCookie: cookie, rootFolderId: rootFolderId)
             // `-LeafOverleafHost <url>`: a stand-in for Overleaf, in scripted runs only.
-            if Projects.scripted, let host = UserDefaults.standard.url(forKey: "LeafOverleafHost") { overleaf.host = host }
+            if Projects.scripted, let host = UserDefaults.standard.string(forKey: "LeafOverleafHost").flatMap(URL.init(string:)) { overleaf.host = host }
             return overleaf
         }
     }
