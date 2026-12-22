@@ -95,6 +95,8 @@ for n, lines in want.items():
         print(f"{n} in {where}: {len(lines) - len(lost)} of {len(lines)}", f"LOST {lost[:6]}" if lost else "", f"TWICE {twice}" if twice else "")
         bad += len(lost) + len(twice)
 same = len(set(places.values())) == 1
+if mode == "arrived" and not all("sent and edited." in text for text in places.values()):
+    print("the edit made since the upload is LOST"); bad += 1
 conflicts = os.path.exists(f"{work}/project/.leaf/conflicts.json")
 log = read("project/.leaf/sync.log") if os.path.exists(f"{work}/project/.leaf/sync.log") else ""
 print("all copies the same:", same, "| conflicts:", conflicts, "| uploads:", log.count("uploaded main.tex"),
