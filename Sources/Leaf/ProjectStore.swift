@@ -88,6 +88,8 @@ final class ProjectStore: ObservableObject {
     private var savedText = ""
     /// The last save failed, and you know.
     private var saveFailed = false
+    /// When the oldest edit not saved yet was made.
+    private var dirtySince = Date.distantPast
     private var autosaveTask: Task<Void, Never>?
     /// The check of cached pictures that follows a typeset (`FigureCache.check`).
     private var figureCheck: Task<Void, Never>?
@@ -221,7 +223,7 @@ final class ProjectStore: ObservableObject {
         try FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
         let backend = OverleafWebBackend(projectId: project.id, sessionCookie: cookie, rootFolderId: nil)
         do {
-            try await backend.downloadSnapshot(into: dest)
+            try await backend.downloadSnapshot(into: dest, here: nil)
         } catch {
             try? FileManager.default.removeItem(at: dest)
             throw error
@@ -574,7 +576,7 @@ final class ProjectStore: ObservableObject {
                 // can't be read now, nothing is shared yet: the first sync then only adds or asks.
                 let remote = tmp.appendingPathComponent("remote")
                 try fm.createDirectory(at: remote, withIntermediateDirectories: true)
-                let kept: Set<String> = (try? await cfg.makeBackend()?.downloadSnapshot(into: remote)) != nil
+                let kept: Set<String> = (try? await cfg.makeBackend()?.downloadSnapshot(into: remote, here: nil)) != nil
                     ? Set(Snapshot.listFiles(remote)) : []
                 SyncState.markInSync(root: root, link: cfg.link!, source: stage, only: kept)
                 guard self.root == root else { return }           // another project was opened meanwhile
@@ -684,7 +686,7 @@ final class ProjectStore: ObservableObject {
     func edited(_ s: String, revision: Int) {
         guard revision == textRevision else { return }
         text = s
-        if !dirty { dirty = true }
+        if !dirty { dirty = true; dirtySince = Date() }
         scheduleAutosave()
         if let selection { names.edited(selection, text: s) }
     }
@@ -742,10 +744,13 @@ final class ProjectStore: ObservableObject {
 
     // MARK: Saving
 
+    /// Save once you pause, or every 5 s while you type on, unless the last save got stuck.
     private func scheduleAutosave() {
         autosaveTask?.cancel()
+        let stuck = saveFailed || overlap != nil
+        let wait = stuck ? 1.5 : max(0, min(1.5, dirtySince.addingTimeInterval(5).timeIntervalSinceNow))
         autosaveTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(1.5))
+            try? await Task.sleep(for: .seconds(wait))
             guard !Task.isCancelled else { return }
             self?.saveNow(quietly: true)
         }

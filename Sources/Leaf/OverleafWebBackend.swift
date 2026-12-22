@@ -6,9 +6,9 @@ import Foundation
 /// `overleaf_session2` cookie copied from your browser. Overleaf does not document these
 /// endpoints and may change them; using them may go against Overleaf's terms.
 ///
-///   download : GET  /project/{id}/download/zip                    → whole project as .zip
-///              (stored copies; text docs are then replaced by their live text via joinDoc,
-///              which answers in either of Overleaf's two document forms, see `docText`)
+///   read     : text docs by their live text via joinDoc, which answers in either of Overleaf's two
+///              document forms, see `docText`. The tree gives other files' git hashes; only if one
+///              isn't the same here: GET /project/{id}/download/zip  → whole project as .zip
 ///   csrf     : GET  /project/{id}  → <meta name="ol-csrfToken" content="…">, once per session
 ///   upload   : POST /project/{id}/upload?folder_id={rootFolderId}  multipart field "qqfile",
 ///              plus "relativePath" for files in sub-folders; same name overwrites
@@ -89,7 +89,25 @@ struct OverleafWebBackend: SyncBackend {
 
     // MARK: SyncBackend
 
-    func downloadSnapshot(into dir: URL) async throws {
+    func downloadSnapshot(into dir: URL, here: LocalCopy?) async throws {
+        let (docs, files) = try await live()
+        var same: [String: Data] = [:]
+        for (path, hash) in files {
+            guard let here, let data = try? Data(contentsOf: here.root.appendingPathComponent(path)),
+                  Snapshot.gitHash(data) == hash else { continue }
+            same[path] = data
+        }
+        if files.keys.contains(where: { same[$0] == nil && here?.outputs.contains($0) != true }) {
+            try await unzip(into: dir)
+        } else {
+            for (path, data) in same { try data.write(creatingFolderTo: dir.appendingPathComponent(path)) }
+        }
+        // Text docs: their live text, in place of the zip's stored copies (see `live`).
+        for (path, text) in docs { try Data(text.utf8).write(creatingFolderTo: dir.appendingPathComponent(path)) }
+    }
+
+    /// The whole project as Overleaf has it stored.
+    private func unzip(into dir: URL) async throws {
         let data = try await send(request("/project/\(projectId)/download/zip"))
         guard data.starts(with: [0x50, 0x4B]) else {               // "PK" zip signature
             throw SyncError.remote("Expected a zip from Overleaf but got something else (session expired?)")
@@ -99,10 +117,6 @@ struct OverleafWebBackend: SyncBackend {
         defer { try? FileManager.default.removeItem(at: zip) }
         let r = await Shell.run("ditto", ["-x", "-k", zip.path, dir.path], cwd: dir)
         guard r.ok else { throw SyncError.remote("Could not unzip Overleaf snapshot: \(r.stderr)") }
-        // Text docs: replace the zip's stored copies with the live ones (see liveDocs).
-        for (path, text) in try await liveDocs() {
-            try Data(text.utf8).write(creatingFolderTo: dir.appendingPathComponent(path))
-        }
     }
 
     /// All that an upload needs is fetched before the file is looked at again, so that hardly any time
@@ -160,7 +174,7 @@ struct OverleafWebBackend: SyncBackend {
         for name in parts.dropLast() { folder = named(name, folder?["folders"]) }
         let name = parts.last ?? "", doc = named(name, folder?["docs"]), file = named(name, folder?["fileRefs"])
         guard let old else { return doc == nil && file == nil && named(name, folder?["folders"]) == nil }
-        if let id = doc?["_id"] as? String { return Data(try await liveText(id, path, emit).utf8) == old }
+        if let id = doc?["_id"] as? String { return try await liveTexts([(path, id)], emit).map { Data($0.utf8) } == [old] }
         guard let file else { return false }
         return Self.version(file) == Self.cacheLock.withLock { Self.fileVersions[projectId]?[path] }
     }
@@ -260,22 +274,25 @@ struct OverleafWebBackend: SyncBackend {
         return (id, root)
     }
 
-    /// Every doc's current text, keyed by path, read the way the editor reads it ("joinDoc").
+    /// Every doc's current text, keyed by path, read the way the editor reads it ("joinDoc"), and the
+    /// other files' hashes (`Snapshot.gitHash`).
     ///
     /// The zip download comes from Overleaf's stored copy, which lags the live document while
     /// someone has it open in the browser: edits stay in the real-time layer until it flushes,
     /// minutes later or when the last editor leaves. Reading through joinDoc gets those edits
     /// too, so Leaf neither misses them nor uploads over them.
-    func liveDocs() async throws -> [String: String] {
+    private func live() async throws -> (docs: [String: String], files: [String: String]) {
         try await withRealtime { project, emit in
             let root = try rootFolder(of: project).tree
-            var docs: [(path: String, id: String)] = [], versions: [String: String] = [:]
+            var docs: [(path: String, id: String)] = [], versions: [String: String] = [:], files: [String: String] = [:]
             func walk(_ folder: [String: Any], _ prefix: String) {
                 for d in folder["docs"] as? [[String: Any]] ?? [] {
                     if let id = d["_id"] as? String, let name = d["name"] as? String { docs.append((prefix + name, id)) }
                 }
                 for f in folder["fileRefs"] as? [[String: Any]] ?? [] {
-                    if let name = f["name"] as? String { versions[prefix + name] = Self.version(f) }
+                    guard let name = f["name"] as? String else { continue }
+                    versions[prefix + name] = Self.version(f)
+                    files[prefix + name] = f["hash"] as? String ?? ""
                 }
                 for f in folder["folders"] as? [[String: Any]] ?? [] {
                     if let name = f["name"] as? String { walk(f, prefix + name + "/") }
@@ -283,26 +300,25 @@ struct OverleafWebBackend: SyncBackend {
             }
             walk(root, "")
             Self.cacheLock.withLock { Self.fileVersions[projectId] = versions }
-            var out: [String: String] = [:]
-            for d in docs {
-                out[d.path] = try await liveText(d.id, d.path, emit)
-            }
-            return out
+            let texts = try await liveTexts(docs, emit)
+            return (Dictionary(zip(docs.map(\.path), texts), uniquingKeysWith: { _, new in new }), files)
         }
     }
 
-    /// The current text of the doc `id`, which is at `path`.
-    private func liveText(_ id: String, _ path: String, _ emit: Emit) async throws -> String {
+    /// The current texts of docs, asked for all at once.
+    private func liveTexts(_ docs: [(path: String, id: String)], _ emit: Emit) async throws -> [String] {
         // ack: [err, snapshot, version, updates, ranges, type]. Announcing history-ot
         // support is required: without it the server refuses documents in that form.
-        let r = try await emit("joinDoc", [id, ["supportsHistoryOT": true]])
-        if let err = r.first, !(err is NSNull) {
-            throw SyncError.remote("Overleaf would not open \(path) for reading: \(err)")
+        let acks = try await emit(docs.map { ("joinDoc", [$0.id, ["supportsHistoryOT": true]]) })
+        return try zip(docs, acks).map { doc, r in
+            if let err = r.first, !(err is NSNull) {
+                throw SyncError.remote("Overleaf would not open \(doc.path) for reading: \(err)")
+            }
+            guard r.count > 1, let text = Self.docText(r[1]) else {
+                throw SyncError.remote("Overleaf sent \(doc.path) in an unexpected form")
+            }
+            return text
         }
-        guard r.count > 1, let text = Self.docText(r[1]) else {
-            throw SyncError.remote("Overleaf sent \(path) in an unexpected form")
-        }
-        return text
     }
 
     /// A joinDoc snapshot as the file's text. Overleaf sends one of two forms, chosen per project:
@@ -339,8 +355,8 @@ struct OverleafWebBackend: SyncBackend {
         return String(bytes: bytes, encoding: .utf8) ?? s
     }
 
-    /// Emits an event with its arguments, and answers with its ack.
-    typealias Emit = (String, [Any]) async throws -> [Any]
+    /// Emits events, each with its arguments, and answers with their acks.
+    typealias Emit = ([(String, [Any])]) async throws -> [[Any]]
 
     /// Join the project the way the editor does (socket.io 0.9, xhr-polling), run `body` with
     /// the project object and a function that emits an event and waits for its ack, then
@@ -428,18 +444,31 @@ struct OverleafWebBackend: SyncBackend {
             }
         }
 
-        func emit(_ name: String, _ args: [Any]) async throws -> [Any] {
-            let id = nextId
-            nextId += 1
-            let json = try JSONSerialization.data(withJSONObject: ["name": name, "args": args])
-            _ = try await call(req(channel + "&t=\(stamp())", method: "POST",
-                                   body: "5:\(id)+::" + String(decoding: json, as: UTF8.self)))
-            for _ in 0..<6 {
-                if let a = acks.removeValue(forKey: id) { return a }
-                try await poll()
+        func emit(_ events: [(String, [Any])]) async throws -> [[Any]] {
+            guard !events.isEmpty else { return [] }
+            let ids = nextId..<(nextId + events.count)
+            nextId = ids.upperBound
+            // Side by side, a few at a time. One POST could carry them all, but the frames around them (see
+            // `packets`) don't survive the server reading the body in pieces that split a U+FFFD.
+            var posts = try zip(ids, events).map { id, event in
+                let json = try JSONSerialization.data(withJSONObject: ["name": event.0, "args": event.1])
+                return req(channel + "&t=\(stamp())", method: "POST", body: "5:\(id)+::" + String(decoding: json, as: UTF8.self))
+            }[...]
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                func next() { if let post = posts.popFirst() { group.addTask { _ = try await send(post) } } }
+                for _ in 0..<6 { next() }
+                while try await group.next() != nil { next() }
             }
-            if let a = acks.removeValue(forKey: id) { return a }
-            throw SyncError.remote("Overleaf's real-time server did not answer \(name)")
+            // The acks come in any order, over as many polls as they need; six in a row without one are too many.
+            var idle = 0, missing = ids.filter { acks[$0] == nil }
+            while !missing.isEmpty {
+                guard idle < 6 else { throw SyncError.remote("Overleaf's real-time server did not answer \(events[missing[0] - ids.lowerBound].0)") }
+                try await poll()
+                let left = missing.filter { acks[$0] == nil }
+                idle = left.count < missing.count ? 0 : idle + 1
+                missing = left
+            }
+            return ids.map { acks.removeValue(forKey: $0) ?? [] }
         }
 
         func join() async throws -> [String: Any] {
@@ -449,7 +478,7 @@ struct OverleafWebBackend: SyncBackend {
                 if let project { return project }
                 if accepted { pollsSinceAccepted += 1 }
                 if accepted && pollsSinceAccepted >= 2 {       // it did not join on its own
-                    let r = try await emit("joinProject", [["project_id": projectId]])
+                    let r = try await emit([("joinProject", [["project_id": projectId]])])[0]
                     if r.count > 1, let p = r[1] as? [String: Any] { return p }
                     throw SyncError.remote("Overleaf refused to open the project: \(r.first.map { "\($0)" } ?? "?")")
                 }

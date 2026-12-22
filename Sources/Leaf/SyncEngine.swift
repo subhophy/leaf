@@ -72,8 +72,15 @@ final class SyncEngine: ObservableObject {
     /// The shortest time between two uploads of build output; a newer PDF waits for the next slot.
     nonisolated static let outputInterval: TimeInterval = 120
     private var lastOutputUpload = Date.distantPast
+    /// The shortest time from one sync's start to the next's, unless you ask for one. Overleaf's server lets
+    /// an account join a project 45 times a minute and download its zip 10 times; a sync that sends one file
+    /// joins twice, and two copies of Leaf may be at it.
+    nonisolated static let interval: TimeInterval = 8
+    private var lastStart = Date.distantPast
     /// Overleaf asked for fewer requests: no sync by itself before then.
     private var slowUntil = Date.distantPast
+    /// When the first save was made that no sync has taken up yet.
+    private var waitingSince: Date?
 
     init() {
         monitor.pathUpdateHandler = { [weak self] path in
@@ -124,11 +131,19 @@ final class SyncEngine: ObservableObject {
 
     deinit { monitor.cancel() }
 
-    /// Called after every save. No background polling: we sync 10 s after the last save,
-    /// when the network returns, on open, and when you press Sync Now.
+    /// Called after every save. No background polling: a sync runs 2 s after the last save, or 10 s after
+    /// the first one while you type on; when the network returns, on open, when you come back to Leaf, and
+    /// when you press Sync Now.
     func noteSaved() {
         refreshState()
-        scheduleSync(after: 10)
+        let since = waitingSince ?? Date()
+        waitingSince = since
+        scheduleSync(after: min(2, since.addingTimeInterval(10).timeIntervalSinceNow))
+    }
+
+    /// You are back from another app, perhaps from Overleaf in the browser: fetch what changed there.
+    func cameToFront() {
+        if !busy, link != nil, Date() > lastStart.addingTimeInterval(15) { scheduleSync(after: 0) }
     }
 
     /// Files in the folder changed (the project's own if `sources`), perhaps by another copy of
@@ -140,10 +155,10 @@ final class SyncEngine: ObservableObject {
         if changed || sources { refreshState() }
     }
 
-    /// Sync by itself in `seconds`, or once Overleaf takes requests again.
+    /// Sync by itself in `seconds`, or as soon after as Overleaf's limits on requests allow.
     private func scheduleSync(after seconds: Double) {
         debounce?.cancel()
-        let wait = max(seconds, slowUntil.timeIntervalSinceNow)
+        let wait = max(seconds, max(lastStart.addingTimeInterval(Self.interval), slowUntil).timeIntervalSinceNow, 0)
         debounce = Task { [weak self] in
             try? await Task.sleep(for: .seconds(wait))
             guard !Task.isCancelled else { return }
@@ -157,7 +172,7 @@ final class SyncEngine: ObservableObject {
     private func retryLater(_ error: Error) {
         switch error {
         case SyncError.authExpired: return
-        case SyncError.changedMeanwhile: scheduleSync(after: 10)       // nothing is wrong: someone is writing there
+        case SyncError.changedMeanwhile: scheduleSync(after: 0)        // nothing is wrong: someone is writing there
         default:
             backoff += 1
             let wait = min(30 * pow(2, Double(backoff - 1)), 1800)
@@ -180,14 +195,17 @@ final class SyncEngine: ObservableObject {
         defer {
             busy = false
             if case .syncing = state { refreshState() }     // finished in step: show idle / pending
-            if again { again = false; Task { await sync() } }
+            if again { again = false; scheduleSync(after: 0) }
         }
         let started = Date(), epoch = self.epoch
         guard isOnline else { log(root, "skipped: macOS reports no network"); refreshState(); return }
         // Another copy of Leaf is syncing this folder: take a turn after it.
         guard let turn = FileLock("sync", root: root) else { scheduleSync(after: 3); return }
         defer { turn.release() }
+        lastStart = started
         willSync?()
+        debounce?.cancel()                                     // what it waited to send goes now
+        waitingSince = nil
         connect(root)                                          // another copy may have changed either
         guard let backend, let link else { refreshState(); return }
         if SyncState.adopt(link, root: root) {
@@ -200,7 +218,7 @@ final class SyncEngine: ObservableObject {
         let remoteDir = fm.scratchFolder("sync")
         defer { try? fm.removeItem(at: remoteDir) }
         do {
-            try await backend.downloadSnapshot(into: remoteDir)
+            try await backend.downloadSnapshot(into: remoteDir, here: LocalCopy(root: root, outputs: BuildOutputs.paths(root)))
         } catch SyncError.offline {
             log(root, "offline: could not reach Overleaf")
             state = .offline(await Self.pendingCount(root, saved)); return   // the network monitor will retry
@@ -355,7 +373,7 @@ final class SyncEngine: ObservableObject {
         log(root, String(format: "sync done in %.1f s: %d files on Overleaf, %d differ from here; pulled %d, uploaded %d, %d new conflict(s)",
                          Date().timeIntervalSince(started), R.count,
                          Set(L.keys).union(R.keys).filter { L[$0] != R[$0] }.count, pulls, sent, found))
-        if let failure { retryLater(failure) } else if let outputWait { scheduleSync(after: outputWait) }
+        if let failure { retryLater(failure) } else if let outputWait, waitingSince == nil { scheduleSync(after: outputWait) }
         if let stop { show(stop) }
         else if !conflicts.isEmpty { state = .conflict(conflicts.map(\.path)) }      // else shown as the sync ends
     }

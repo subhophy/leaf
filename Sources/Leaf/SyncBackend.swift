@@ -11,8 +11,10 @@ import Foundation
 protocol SyncBackend: Sendable {
     var displayName: String { get }
 
-    /// Write the complete current remote project into the empty directory `dir`.
-    func downloadSnapshot(into dir: URL) async throws
+    /// Write the complete current remote project into the empty directory `dir`. A file that is the same
+    /// in the copy `here` may be taken from there instead of being fetched, and build output that isn't
+    /// the same may be left out: what is there of it never matters.
+    func downloadSnapshot(into dir: URL, here: LocalCopy?) async throws
 
     /// Create or overwrite one file. `relativePath` uses "/" separators, e.g. "chapters/intro.tex".
     /// Looked at again just before, what is there must still be `seen`, so that an edit someone made
@@ -21,6 +23,12 @@ protocol SyncBackend: Sendable {
 
     /// Move a file or folder that is there to a place where nothing is, making the folders it needs.
     func move(_ move: FileMove) async throws
+}
+
+/// The project as it is on this Mac, with the paths of its build output.
+struct LocalCopy {
+    let root: URL
+    let outputs: Set<String>
 }
 
 /// What an upload may replace.
@@ -67,9 +75,14 @@ struct FolderBackend: SyncBackend {
         guard remoteRoot.isFolderOnDisk == true else { throw SyncError.offline }
     }
 
-    func downloadSnapshot(into dir: URL) async throws {
+    func downloadSnapshot(into dir: URL, here: LocalCopy?) async throws {
         try await reach()
-        try FileManager.default.copy(Snapshot.listFiles(remoteRoot), from: remoteRoot, to: dir)
+        let files = Snapshot.listFiles(remoteRoot).filter { p in
+            guard let here, here.outputs.contains(p) else { return true }
+            return FileManager.default.contentsEqual(atPath: here.root.appendingPathComponent(p).path,
+                                                     andPath: remoteRoot.appendingPathComponent(p).path)
+        }
+        try FileManager.default.copy(files, from: remoteRoot, to: dir)
     }
 
     func upload(relativePath: String, data: Data, over seen: Seen) async throws {
