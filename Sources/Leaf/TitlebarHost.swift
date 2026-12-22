@@ -354,18 +354,18 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         }
 
         /// The stretch a pane's row of controls has (`full` is this view's rect, over its pane),
-        /// from `lead` (the title's end) on. In the first pane, which holds the title, the row
-        /// keeps to the pane's end, packed. Across a later pane its groups spread evenly
-        /// (`spreads`), from `air` in (or from after the centrepiece, when that goes into this
-        /// pane) to the pane's end, rather than huddle in one place. Either way the centrepiece
-        /// ranks above a row's least needed controls: room is kept for it where it goes into this
-        /// pane, and the row steps down first. Nil in a pane on its way out: the row stays put.
+        /// from `lead` (the title's end) on, to the pane's end: from `air` in, or from after the
+        /// centrepiece when that goes into this pane (room is kept for it, as it ranks above a
+        /// row's least needed controls, and the row steps down first). Across it the row's groups
+        /// spread evenly (`spreads`), rather than huddle in one place; only right after the title,
+        /// with nothing between, they keep packed to the pane's end. Nil in a pane on its way
+        /// out: the row stays put.
         private func rowSpan(_ full: NSRect, lead: CGFloat, in parent: NSView) -> (from: CGFloat, to: CGFloat, spreads: Bool)? {
             guard let own = ownPane(full, in: parent) else { return nil }
             let (pane, before) = own
             let kept = centrepiece(before: before, parent: parent).map { $0 + 2 * Self.air }
             let end = min(pane.maxX, parent.bounds.maxX)       // never past the window's edge
-            guard !before.isEmpty else { return (max(pane.minX, lead + (kept ?? 0)), end, false) }
+            guard !before.isEmpty else { return (max(pane.minX, lead + (kept ?? 0)), end, kept != nil) }
             return (pane.minX + (kept ?? Self.air), end, true)
         }
 
@@ -696,8 +696,8 @@ struct TitlebarFit<Content: View>: View {
 }
 
 /// A row of title bar controls, `TitlebarStrip.spacing` apart. Spreading, it takes all the
-/// width it is offered, the room over shared evenly between its gaps (its ideal width, which
-/// `TitlebarFit` fits by, stays the packed one).
+/// width it is offered, the room over shared evenly between its gaps, a lone control at its
+/// end (its ideal width, which `TitlebarFit` fits by, stays the packed one).
 private struct TitlebarRow: Layout {
     let spreads: Bool
 
@@ -716,8 +716,9 @@ private struct TitlebarRow: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let (sizes, width) = packed(subviews)
-        let extra = spreads && subviews.count > 1 ? max(bounds.width - width, 0) / CGFloat(subviews.count - 1) : 0
-        var x = bounds.minX
+        let over = spreads ? max(bounds.width - width, 0) : 0
+        let extra = subviews.count > 1 ? over / CGFloat(subviews.count - 1) : 0
+        var x = bounds.minX + (subviews.count == 1 ? over : 0)
         for (view, size) in zip(subviews, sizes) {
             view.place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(size))
             x += size.width + TitlebarStrip<EmptyView>.spacing + extra
