@@ -324,8 +324,9 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         private func rowSpan(_ full: NSRect, lead: CGFloat, in parent: NSView) -> (from: CGFloat, to: CGFloat, spreads: Bool) {
             let (pane, before, shift) = ownPane(full, in: parent)
             let kept = centrepiece(before: before, shift: shift, parent: parent).map { $0 + 2 * Self.air }
-            guard !before.isEmpty else { return (max(pane.minX, lead + (kept ?? 0)), pane.maxX, false) }
-            return (pane.minX + (kept ?? Self.air), pane.maxX, true)
+            let end = min(pane.maxX, parent.bounds.maxX)       // never past the window's edge
+            guard !before.isEmpty else { return (max(pane.minX, lead + (kept ?? 0)), end, false) }
+            return (pane.minX + (kept ?? Self.air), end, true)
         }
 
         /// Where a pane's row of controls `width` wide goes (see `rowSpan`): spread, from the

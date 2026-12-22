@@ -162,6 +162,7 @@ struct ContentView: View {
         // The sidebar button: Leaf's own, on a pill like the other title bar controls (the system's
         // has Liquid Glass, and is taken off in `Sidebar`), and none in PDF Only.
         .toolbar { TitlebarToolbar(columns: pdfOnly ? nil : $columns) }
+        .focusedSceneValue(\.sidebarColumns, pdfOnly ? nil : $columns)
         .background(TitlebarClear())
         .background(TitlebarHeight(height: $bar))
         .navigationTitle(pdfOnly ? (store.pdfURL?.lastPathComponent ?? store.root?.lastPathComponent ?? "PDF")
@@ -241,14 +242,36 @@ private struct SidebarButton: View {
 
     var body: some View {
         TitlebarGroup(pill: false) {                  // on `TitlebarBacking`'s
-            Button { withAnimation(PaneSlide.animation) { columns.wrappedValue = columns.wrappedValue == .detailOnly ? .all : .detailOnly } } label: {
+            Button { SidebarToggle.toggle(columns) } label: {
                 TitlebarSymbol(name: "sidebar.left")
             }
-            .titlebarHelp(columns.wrappedValue == .detailOnly ? "Show Sidebar" : "Hide Sidebar")
+            .titlebarHelp(SidebarToggle.name(columns))
         }
         .background(TitlebarBacking.Mark(room: room))
         .padding(.trailing, room.after)
     }
+}
+
+/// Showing or hiding a window's sidebar, from its button or the View menu alike: always through
+/// its columns, with the panes' own motion, so the split view knows from the start where the
+/// panes end (`PaneSlide`) and the title bar's controls head straight there.
+enum SidebarToggle {
+    static func toggle(_ columns: Binding<NavigationSplitViewVisibility>) {
+        withAnimation(PaneSlide.animation) { columns.wrappedValue = columns.wrappedValue == .detailOnly ? .all : .detailOnly }
+    }
+
+    static func name(_ columns: Binding<NavigationSplitViewVisibility>?) -> String {
+        columns?.wrappedValue == .detailOnly ? "Show Sidebar" : "Hide Sidebar"
+    }
+}
+
+extension FocusedValues {
+    /// The front window's sidebar columns; nil where it has no sidebar (PDF Only).
+    var sidebarColumns: Binding<NavigationSplitViewVisibility>? {
+        get { self[SidebarColumnsKey.self] }
+        set { self[SidebarColumnsKey.self] = newValue }
+    }
+    private struct SidebarColumnsKey: FocusedValueKey { typealias Value = Binding<NavigationSplitViewVisibility> }
 }
 
 /// What a project window shows. Split is the default.

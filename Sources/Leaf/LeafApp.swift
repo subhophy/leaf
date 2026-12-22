@@ -80,6 +80,7 @@ struct ProjectWindow: View {
 /// The menu bar. Project commands act on the front window's project.
 struct LeafCommands: Commands {
     @FocusedObject private var store: ProjectStore?
+    @FocusedValue(\.sidebarColumns) private var sidebarColumns
     @Environment(\.openWindow) private var openWindow
     @ObservedObject private var recent = RecentProjects.shared
     @AppStorage(FocusMode.key) private var focus = false
@@ -92,7 +93,11 @@ struct LeafCommands: Commands {
         // The app's own way to open windows. Taken from here, not from a window, so that holding
         // on to it never keeps a closed window's project alive.
         let _ = Projects.useOpener(openWindow)
-        SidebarCommands()                                   // View ▸ Show/Hide Sidebar (⌃⌘S)
+        CommandGroup(replacing: .sidebar) {                 // View ▸ Show/Hide Sidebar, as its button does
+            Button(SidebarToggle.name(sidebarColumns)) { sidebarColumns.map(SidebarToggle.toggle) }
+                .keyboardShortcut("s", modifiers: [.control, .command])
+                .disabled(sidebarColumns == nil)
+        }
         CommandGroup(replacing: .newItem) {
             Button("New Project…") { ProjectStore.newProject(from: store) }.keyboardShortcut("n")
             Button("New File…") { store?.newFile() }.keyboardShortcut("n", modifiers: [.command, .option])
