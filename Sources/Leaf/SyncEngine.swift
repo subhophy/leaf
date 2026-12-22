@@ -261,6 +261,12 @@ final class SyncEngine: ObservableObject {
             func theirs(_ p: String) -> Data? { R[p] == nil ? nil : try? Data(contentsOf: remoteDir.appendingPathComponent(p)) }
             for (p, hash) in s.sending where R[p] == hash { s.agree(on: theirs(p), at: p, root: root) }   // it did arrive
             s.sending = [:]
+            /// The file here as it is now, with Overleaf's changes too; nil if both changed the same lines.
+            func merged(_ p: String) -> Data? {
+                let sides = [try? Data(contentsOf: root.appendingPathComponent(p)), s.copy(of: p, root: root), theirs(p)]
+                let texts = sides.compactMap { $0.flatMap { String(data: $0, encoding: .utf8) } }
+                return texts.count < 3 ? nil : Merge3.merge(mine: texts[0], base: texts[1], theirs: texts[2]).map { Data($0.utf8) }
+            }
             // Paths waiting for your choice stay exactly as they are until you make it.
             let held = Set(s.conflicts.map(\.path))
             for p in Set(L.keys).union(R.keys).union(s.base.keys).sorted() where !held.contains(p) {
@@ -301,7 +307,16 @@ final class SyncEngine: ObservableObject {
                     let wait = output ? lastOutputUpload.addingTimeInterval(Self.outputInterval).timeIntervalSinceNow : 0
                     if wait > 0 { outputWait = wait; log(root, String(format: "\(p) goes up in %.0f s", wait)) }
                     else { uploads.append(p) }
-                } else {                                  // both changed: ask, touch nothing
+                } else if let both = merged(p) {          // both changed, on different lines: keep all of it
+                    do { try both.write(creatingFolderTo: root.appendingPathComponent(p)) } catch {
+                        log(root, "could not write \(p): \(error.localizedDescription)")
+                        notes.append(error.localizedDescription); continue
+                    }
+                    s.agree(on: theirs(p), at: p, root: root)
+                    if both != theirs(p) { uploads.append(p) }
+                    pulls += 1
+                    log(root, "merged \(p): changed here and on Overleaf, on different lines")
+                } else {                                  // both changed the same lines: ask, touch nothing
                     s.conflicts.append(SyncConflict(path: p, base: s.copy(of: p, root: root), theirs: theirs(p)))
                     found += 1
                     log(root, "conflict on \(p): changed here and on Overleaf; waiting for your choice")
@@ -328,7 +343,7 @@ final class SyncEngine: ObservableObject {
                 log(root, "uploaded \(p)"); sent += 1
             } catch SyncError.changedMeanwhile {
                 log(root, "held back \(p): it changed on Overleaf while this sync ran")
-                failure = SyncError.changedMeanwhile           // the next sync asks, with both changes in view
+                failure = SyncError.changedMeanwhile           // the next sync has both changes in view
             } catch SyncError.offline {
                 guard epoch == self.epoch else { return }
                 state = .offline(await Self.pendingCount(root, saved.base)); return

@@ -1127,16 +1127,7 @@ final class Bench: NSObject {
         _ = await poll(timeout: 30) { ProjectStore.current?.sync.lastSynced }
         let end = Date().addingTimeInterval(max(10, UserDefaults.standard.double(forKey: "LeafShareSeconds")))
         var typed = 0, slowest = 0.0, answered = 0
-        /// Asked about edits made here and online: Merge Both. Whether there was such a question.
-        func merge() async -> Bool {
-            guard let store = ProjectStore.current, let c = store.sync.conflicts.first else { return false }
-            let review = await ConflictReview.make(c, mine: store.currentContents(of: c))
-            if let merged = review.merged, store.resolve(c, keeping: Data(merged.utf8), over: review.mine) { answered += 1 }
-            try? await Task.sleep(for: .seconds(1))
-            return true
-        }
         while Date() < end {
-            if await merge() { continue }
             // Asked about lines changed on both sides: keep the editor's, once the question has shown.
             if let store = ProjectStore.current, let c = store.overlap {
                 try? await Task.sleep(for: .seconds(3))
@@ -1160,8 +1151,7 @@ final class Bench: NSObject {
             }
             try? await Task.sleep(for: .milliseconds(Int.random(in: 100...2500)))
         }
-        let settled = Date().addingTimeInterval(35)
-        while Date() < settled { if await !merge() { try? await Task.sleep(for: .seconds(1)) } }
+        try? await Task.sleep(for: .seconds(35))
         results["typed"] = typed
         results["answered"] = answered
         results["slowest_key_ms"] = slowest * 1000
