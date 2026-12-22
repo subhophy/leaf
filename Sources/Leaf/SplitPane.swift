@@ -68,12 +68,17 @@ final class LeafSplitView: NSSplitView {
         return l
     }()
 
+    /// The window's panes, if it has any.
+    static func panes(of window: NSWindow) -> LeafSplitView? { all.allObjects.first { $0.window === window } }
+    private static let all = NSHashTable<LeafSplitView>.weakObjects()
+
     /// Every move of the divider resizes the panes, though not every one lays the split view out.
     private let resizes = Observers()
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         resizes.removeAll()
         guard window != nil else { return }
+        Self.all.add(self)
         resizes.observe(NSSplitView.didResizeSubviewsNotification, object: self, queue: nil) { [weak self] _ in
             self?.placeGlow()                     // at once, so it moves with the edge
         }
@@ -142,17 +147,6 @@ final class LeafSplitView: NSSplitView {
     }
     /// Whether the sidebar beside it shows once the window settles (nil: none).
     var sidebarShown: Bool?
-    /// Where AppKit rests a window's title (the same in every window): `inset` past the panes'
-    /// start, beside the sidebar; at `floor`, past the window buttons, with the panes starting
-    /// at the window's edge: by whether the PDF shows alone, as the window then has no sidebar
-    /// and no sidebar button before the title. Noted as the title bar is placed at rest (see
-    /// `TitlebarHost`). Kept from one launch to the next, so even the first toggle after a
-    /// launch knows them.
-    struct Title: Codable, Equatable { var inset: CGFloat?, floor: [Bool: CGFloat] = [:] }
-    static var title = UserDefaults.standard.data(forKey: titleKey).flatMap { try? JSONDecoder().decode(Title.self, from: $0) } ?? Title() {
-        didSet { if title != oldValue { UserDefaults.standard.set(try? JSONEncoder().encode(title), forKey: titleKey) } }
-    }
-    private static let titleKey = "titlebarTitlePlaces"
 
     /// The panes that show once the window settles, by index, and where, in this view's
     /// coordinates as they are now; nil while they rest. As a slide ends, or the sidebar beside
@@ -477,9 +471,9 @@ final class PaneView: NSView {
     /// How far along the spring is, when not keeping step with the sidebar.
     private var p: CGFloat = 0
     private var link: CADisplayLink?
-    static let duration: CFTimeInterval = 0.45
+    nonisolated static let duration: CFTimeInterval = 0.45
     /// The spring's rate: (1 + ωT) e^-ωT = 0.001 at T = `duration`.
-    static let omega = 9.23 / duration
+    nonisolated static let omega = 9.23 / duration
 
     /// Which panes show when it ends, left and right.
     let goal: [Bool]
@@ -629,7 +623,7 @@ final class PaneView: NSView {
 
     /// The same motion for SwiftUI (the sidebar), so what moves together moves alike: a spring
     /// with no bounce, its response 2π/ω.
-    static let animation = Animation.smooth(duration: 2 * .pi / omega)
+    nonisolated static let animation = Animation.smooth(duration: 2 * .pi / omega)
 
     @objc private func step(_ link: CADisplayLink) {
         guard let split else { return finish() }

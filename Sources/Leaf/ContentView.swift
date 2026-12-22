@@ -47,11 +47,6 @@ struct ContentView: View {
         // button, the PDF's name as the title and the PDF's controls in the title bar. The
         // sidebar is only kept out meanwhile: leaving PDF Only shows it again if it was shown.
         let pdfOnly = layout == .pdf
-        // The window's controls end its title bar, over the last pane that has one: the PDF,
-        // unless Focus Mode takes its title bar off (see `PDFPane`), else the editor. Focus Mode
-        // keeps only the sidebar button and the editor's own controls (Typeset): no title or
-        // sync status.
-        let controlsOverPDF = layout.showsPDF && !focus
         let titled = !focus
         let sidebar: NavigationSplitViewVisibility = pdfOnly ? .detailOnly : columns
         return NavigationSplitView(columnVisibility: $shownColumns) {
@@ -109,18 +104,11 @@ struct ContentView: View {
                 // sharp (the scroll view makes room for it at the top, so nothing starts hidden),
                 // and the bar's controls float over it on glass, as over pages.
                 .ignoresSafeArea(.container, edges: .top)
-                .overlay(alignment: .top) {
-                    if layout.showsEditor && !controlsOverPDF {
-                        windowControls(layout)
-                    }
-                }
                 .environmentObject(store)       // each pane is its own hosting view
             } right: {
                 PDFPane(store: store, controls: store.panePDF, colors: settings.prefs.colors,
                         ground: look.palette.pdfGround, besideEditor: layout.showsEditor && layout.showsPDF,
-                        onCommandClick: { store.inverseSearch(pageIndex: $0, x: $1, y: $2) }) {
-                    if layout.showsPDF { windowControls(layout) }
-                }
+                        onCommandClick: { store.inverseSearch(pageIndex: $0, x: $1, y: $2) })
                     .environmentObject(store)
             }
             .ignoresSafeArea(.container, edges: .top)
@@ -134,6 +122,17 @@ struct ContentView: View {
                     TitlebarHost(.centre) { LayoutSwitcher(look: settings.prefs) }
                         .frame(height: TitlebarHover.band(bar))
                         .ignoresSafeArea(.container, edges: .top)
+                }
+            }
+            // The window's controls end its title bar, over the last pane that has one: the PDF,
+            // unless Focus Mode takes its title bar off (see `PDFPane`), else the editor. Focus Mode
+            // keeps only the sidebar button and the editor's own controls (Typeset): no title or
+            // sync status.
+            .overlay(alignment: .top) {
+                if layout.showsEditor || !focus {
+                    TitlebarStrip(height: bar, overFirst: focus) {
+                        WindowTitlebarControls(settings: settings, layout: layout).environmentObject(store)
+                    }
                 }
             }
             // One surface behind both panes (the PDF's surround is see-through), so the window's
@@ -173,9 +172,16 @@ struct ContentView: View {
             if shownColumns != s { withAnimation(PaneSlide.animation) { shownColumns = s } }
         }
         .onChange(of: shownColumns) { _, s in if !pdfOnly { columns = s } }
-        // Separate Windows: the PDF gets its own window, opened now and closed with the layout.
+        // Separate Windows: the PDF gets its own window, opened and closed with the layout.
         .onChange(of: layout, initial: true) { _, l in
-            if l == .windows { store.openPDFWindow() } else { store.closePDFWindow() }
+            if l == .windows {
+                // Once the panes have moved: making a window takes longer than a frame, and held them up.
+                DispatchQueue.main.asyncAfter(deadline: .now() + PaneSlide.duration) {
+                    if store.look.layout == .windows { store.openPDFWindow() }
+                }
+            } else {
+                store.closePDFWindow()
+            }
             if l == .pdf {
                 if sidebarBeforePDF == nil { sidebarBeforePDF = columns }
             } else if let c = sidebarBeforePDF {
@@ -191,13 +197,6 @@ struct ContentView: View {
         }
         .sheet(isPresented: $store.showLog) { LogView(log: store.log) }
         .sheet(isPresented: $store.showConflicts) { ConflictSheet(sync: store.sync).environmentObject(store) }
-    }
-
-    /// The window's title bar actions, at the end of the pane that ends the title bar.
-    private func windowControls(_ layout: PaneLayout) -> some View {
-        TitlebarStrip(height: bar) {
-            WindowTitlebarControls(settings: settings, layout: layout).environmentObject(store)
-        }
     }
 }
 
@@ -443,12 +442,9 @@ struct LayoutSwitcher: View {
 }
 
 /// A project's PDF, as a pane: beside the editor, or alone (PDF Only, or its own window,
-/// `PDFWindow`). At rest its pages start below its part of the title bar, with `titlebar`
-/// (controls in a `TitlebarStrip`) on it. Scrolled, the pages run up to the window's top edge,
-/// all shown, and the controls float over them on glass (`TitlebarStrip.floating`), back on the
-/// plain bar once the pages are at the top again. In Focus Mode the PDF has no title bar: its
-/// pages reach the window's top edge, and nothing is drawn over them.
-struct PDFPane<Titlebar: View>: View {
+/// `PDFWindow`). Its pages run up to the window's top edge, the title bar's controls floating
+/// over them (`TitlebarStrip`). In Focus Mode the PDF has no title bar: nothing is drawn over them.
+struct PDFPane: View {
     @ObservedObject var store: ProjectStore
     /// This view's zoom and page, for its title bar controls.
     let controls: PDFControls
@@ -459,7 +455,6 @@ struct PDFPane<Titlebar: View>: View {
     /// The PDF shares its window with the editor (see `LeafPDFView.holdsFit`).
     var besideEditor = false
     var onCommandClick: (Int, Double, Double) -> Void
-    @ViewBuilder var titlebar: Titlebar
     @AppStorage(FocusMode.key) private var focus = false
     @AppStorage(TodoPins.key) private var showsPins = true
 
@@ -472,9 +467,6 @@ struct PDFPane<Titlebar: View>: View {
                 if store.pdfURL == nil { Text("Press ⌘B to typeset").foregroundStyle(.tertiary) }
             }
             .ignoresSafeArea(.container, edges: .top)
-            .overlay(alignment: .top) {
-                if !focus { titlebar }
-            }
     }
 }
 

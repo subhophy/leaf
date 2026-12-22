@@ -64,7 +64,9 @@ final class LeafPDFView: PDFView {
         leaving = false
         needsLayout = true                              // measure the title bar in the new window
         if let w = gestureWatcher { NSEvent.removeMonitor(w); gestureWatcher = nil }
-        layoutRect = window?.observe(\.contentLayoutRect) { [weak self] _, _ in
+        // (Told also as the title bar is laid out at the height it had, in every step of a drag.)
+        layoutRect = window?.observe(\.contentLayoutRect, options: [.old, .new]) { [weak self] _, change in
+            guard change.oldValue?.maxY != change.newValue?.maxY else { return }
             MainActor.assumeIsolated { self?.needsLayout = true }
         }
         guard window != nil else { return }
