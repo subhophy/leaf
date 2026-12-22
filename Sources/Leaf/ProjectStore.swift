@@ -232,7 +232,7 @@ final class ProjectStore: ObservableObject {
             $0.kind = .overleaf
             $0.overleafProjectId = project.id
         }
-        SyncEngine.markInSync(root: dest, link: cfg.link!)
+        SyncState.markInSync(root: dest, link: cfg.link!)
         Projects.open(dest, from: self)
     }
 
@@ -356,7 +356,7 @@ final class ProjectStore: ObservableObject {
                 try fm.createDirectory(at: remote, withIntermediateDirectories: true)
                 let kept: Set<String> = (try? await cfg.makeBackend()?.downloadSnapshot(into: remote)) != nil
                     ? Set(Snapshot.listFiles(remote)) : []
-                SyncEngine.markInSync(root: root, link: cfg.link!, source: stage, only: kept)
+                SyncState.markInSync(root: root, link: cfg.link!, source: stage, only: kept)
                 guard self.root == root else { return }           // another project was opened meanwhile
                 config = cfg
                 sync.reconfigure()                                // relinks the engine and syncs

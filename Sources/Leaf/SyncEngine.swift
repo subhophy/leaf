@@ -200,7 +200,7 @@ final class SyncEngine: ObservableObject {
     // MARK: Sync
 
     func sync() async {
-        guard let root, let backend else { refreshState(); return }
+        guard let root, backend != nil else { refreshState(); return }
         guard !busy else { again = true; return }
         busy = true
         defer {
