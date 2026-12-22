@@ -128,6 +128,12 @@ private final class DevTools {
             if popup == nil { try await Task.sleep(for: .milliseconds(100)) }
         }
         guard let popup, let session = try await attach(popup) else { return nil }
+        // window.open sizes the page; this sets the whole window, bars included, to `frame`.
+        if let window = try await call("Browser.getWindowForTarget", ["targetId": popup])["windowId"] {
+            _ = try await call("Browser.setWindowBounds", ["windowId": window, "bounds": [
+                "left": Int(frame.minX), "top": Int(BrowserLogin.top(of: frame)),
+                "width": Int(frame.width), "height": Int(frame.height)]])
+        }
         _ = try await call("Target.closeTarget", ["targetId": blank])
         _ = try await call("Fetch.enable", ["patterns": [["urlPattern": "*", "resourceType": "Document"]]], session: session)
         // Not awaited: its reply comes only once the navigation commits, and Leaf pauses that below.
