@@ -572,9 +572,13 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             // that moves each frame in the title bar has AppKit lay its title out again each time,
             // and the title stepped back and forth by 11 pt. They are drawn at `shown` within it.
             let frame = shown == rounded ? rounded : host.frame.union(shown).union(rounded)
-            host.show(shown == rounded ? nil : shown, in: frame)
-            guard host.frame != frame else { return }
-            host.frame = frame
+            let moved = host.frame != frame
+            if moved { host.frame = frame }
+            // The frame takes effect in this frame's drawing, the controls' new span only at
+            // SwiftUI's next update: lay them out now, so both are drawn together (else the
+            // controls showed a frame late, past or short of where the frame put them).
+            if host.show(shown == rounded ? nil : shown, in: frame) || moved { host.layoutSubtreeIfNeeded() }
+            guard moved else { return }
             if let w = window { NotificationCenter.default.post(name: .titlebarPaperMoved, object: w) }
             host.pointerMoved()                                           // moved under the pointer
             if placement != .centre, let w = window {
@@ -599,10 +603,13 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         /// Where the controls are drawn while they glide (`Anchor.follow`), in the title bar; nil
         /// at rest, where they fill the frame.
         private(set) var shown: NSRect?
-        func show(_ rect: NSRect?, in frame: NSRect) {
+        /// Whether the controls' span changed.
+        func show(_ rect: NSRect?, in frame: NSRect) -> Bool {
             shown = rect
             let span = rect.map { NSRect(x: $0.minX - frame.minX, y: 0, width: $0.width, height: frame.height) }
-            if row.span != span { row.span = span }
+            guard row.span != span else { return false }
+            row.span = span
+            return true
         }
 
         /// Whether the controls spread across their room (see `Anchor.rowSpan`).
