@@ -23,14 +23,14 @@ private struct SyncBadgeContent: View {
 
     private enum Status: String {
         case synced = "Synced", edited = "Edited", syncing = "Syncing", offline = "Offline"
-        case conflict = "Conflict", error = "Sync error", local = "Local"
+        case signedOut = "Signed out", conflict = "Conflict", error = "Sync error", local = "Local"
 
         var color: Color {
             switch self {
             case .local: return .secondary
             case .synced: return .green
             case .edited, .syncing: return .blue
-            case .offline: return .orange
+            case .offline, .signedOut: return .orange
             case .conflict, .error: return .red
             }
         }
@@ -48,6 +48,7 @@ private struct SyncBadgeContent: View {
         case .idle: return unsaved ? .edited : .synced
         case .pending: return .edited
         case .syncing: return .syncing
+        case .signedOut: return .signedOut
         case .offline: return .offline
         case .conflict: return .conflict
         case .error: return .error
@@ -83,6 +84,8 @@ private struct SyncBadgeContent: View {
             if case .conflict = sync.state {
                 Button("Resolve Conflicts…", action: onResolve)
             }
+            if case .signedOut = sync.state { Button("Sign In to Overleaf…", action: onOpenSettings) }
+            if case .error(let why) = sync.state { Text(why) }
             Divider()
             if let onPutOnOverleaf { Button("Put on Overleaf…", action: onPutOnOverleaf) }
             Button("Sync Settings…", action: onOpenSettings)
@@ -114,6 +117,7 @@ private struct SyncBadgeContent: View {
             return "Edited both here and on Overleaf: \(p.joined(separator: ", ")). "
                 + "Choose Resolve Conflicts… to compare and pick a version. Until then these files aren't synced."
         case .error(let m): return m
+        case .signedOut: return "You are signed out of Overleaf. Your edits are saved here and go up once you sign in again."
         case .notConfigured: return "This project is only on this Mac. Sync Settings… links it to Overleaf."
         default: return "Edits are saved locally and sent when you're online."
         }
@@ -125,7 +129,6 @@ struct SyncSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var kind: ProjectConfig.Kind = .none
     @State private var projectRef = ""
-    @State private var mirror = ""
     @State private var cookie = ""
     @State private var rootFolderId = ""
     @ObservedObject private var account = OverleafAccount.shared
@@ -136,12 +139,10 @@ struct SyncSettingsView: View {
             Picker("Online copy", selection: $kind) {
                 Text("None (local only)").tag(ProjectConfig.Kind.none)
                 Text("Overleaf").tag(ProjectConfig.Kind.overleaf)
-                Text("Another folder (testing)").tag(ProjectConfig.Kind.folder)
             }
             .pickerStyle(.radioGroup)
 
-            switch kind {
-            case .overleaf:
+            if kind == .overleaf {
                 TextField("Overleaf project URL or id", text: $projectRef)
                 HStack {
                     SignInButtons { _ in }
@@ -157,25 +158,21 @@ struct SyncSettingsView: View {
                      + "never in the background.")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-            case .folder:
-                TextField("Folder path, e.g. ~/Desktop/mirror", text: $mirror)
-            case .none:
-                EmptyView()
             }
 
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Save") {
-                    store.config.kind = kind
-                    store.config.overleafProjectId = projectRef.isEmpty ? nil : ProjectConfig.projectId(from: projectRef)
-                    store.config.mirrorFolder = mirror.isEmpty ? nil : mirror
-                    store.config.rootFolderId = rootFolderId.isEmpty ? nil : rootFolderId
                     if !cookie.isEmpty {
                         OverleafSession.save(cookie.trimmingCharacters(in: .whitespacesAndNewlines))
                         account.refresh()
                     }
-                    store.persistConfig()
+                    store.relink {
+                        $0.kind = kind
+                        $0.overleafProjectId = projectRef.isEmpty ? nil : ProjectConfig.projectId(from: projectRef)
+                        $0.rootFolderId = rootFolderId.isEmpty ? nil : rootFolderId
+                    }
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
@@ -184,9 +181,8 @@ struct SyncSettingsView: View {
         .padding(22)
         .frame(width: 440)
         .onAppear {
-            kind = store.config.kind
+            kind = store.config.kind == .overleaf ? .overleaf : .none
             projectRef = store.config.overleafProjectId ?? ""
-            mirror = store.config.mirrorFolder ?? ""
             rootFolderId = store.config.rootFolderId ?? ""
         }
     }

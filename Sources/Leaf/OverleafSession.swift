@@ -7,6 +7,12 @@ enum OverleafSession {
     /// The cookie's name on overleaf.com.
     static let cookieName = "overleaf_session2"
 
+    /// Whether `host` (or a cookie's domain) is Overleaf's: overleaf.com or a name under it, not one that only ends alike.
+    static func isOverleaf(host: String) -> Bool { ("." + host.lowercased()).hasSuffix(".overleaf.com") }
+
+    /// Whether `url` is a page of Overleaf's, over a secure connection. Every step of the sign-in asks this.
+    static func isOverleaf(_ url: URL) -> Bool { url.scheme?.lowercased() == "https" && isOverleaf(host: url.host ?? "") }
+
     private static var file: URL { AppCopy.folder.appendingPathComponent("overleaf-session") }
 
     /// The saved cookie; nil when signed out.

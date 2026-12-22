@@ -2,8 +2,8 @@ import Foundation
 
 /// Anything that can hold the "online" copy of a project.
 ///
-/// The engine only needs two primitives: fetch a full snapshot, and upload one file. It never
-/// deletes remotely: a file deleted here comes back from the remote copy.
+/// The engine only needs three primitives: fetch a full snapshot, upload one file, and move one. It
+/// never deletes remotely: a file deleted here comes back from the remote copy.
 /// Swap implementations without touching the offline logic:
 ///   • `FolderBackend`        — mirrors to another folder; for testing the engine offline.
 ///   • `OverleafWebBackend`   — unofficial, uses your browser session (works on the free plan).
@@ -11,11 +11,37 @@ import Foundation
 protocol SyncBackend: Sendable {
     var displayName: String { get }
 
-    /// Write the complete current remote project into the empty directory `dir`.
-    func downloadSnapshot(into dir: URL) async throws
+    /// Write the complete current remote project into the empty directory `dir`. A file that is the same
+    /// in the copy `here` may be taken from there instead of being fetched, and build output that isn't
+    /// the same may be left out: what is there of it never matters. Answers with the files that weren't
+    /// the same and made it fetch the whole project, for the log.
+    @discardableResult
+    func downloadSnapshot(into dir: URL, here: LocalCopy?) async throws -> [String]
 
     /// Create or overwrite one file. `relativePath` uses "/" separators, e.g. "chapters/intro.tex".
-    func upload(relativePath: String, data: Data) async throws
+    /// It is looked at again just before. Text someone changed there since it was `seen` goes to `merging`,
+    /// which answers with what to send in place of `data`; any other change throws `SyncError.changedMeanwhile`.
+    /// What someone types in a text while it is being sent must stay.
+    func upload(relativePath: String, data: Data, over seen: Seen, merging: Merging) async throws
+
+    /// Move a file or folder that is there to a place where nothing is, making the folders it needs.
+    func move(_ move: FileMove) async throws
+}
+
+/// The project as it is on this Mac, with the paths of its build output.
+struct LocalCopy {
+    let root: URL
+    let outputs: Set<String>
+}
+
+/// Joins what is online now with the edits made here.
+typealias Merging = @MainActor (Data) throws -> Data
+
+/// What an upload may replace.
+enum Seen {
+    case anything
+    /// Only what the sync read there; nil if there was no such file.
+    case exactly(Data?)
 }
 
 enum SyncError: LocalizedError {
@@ -23,19 +49,24 @@ enum SyncError: LocalizedError {
     case authExpired
     case rateLimited
     case remote(String)
+    /// The request itself was turned down: asking again wouldn't help.
+    case refused(String)
+    /// The file online isn't as it was when this sync read it. Nothing was sent.
+    case changedMeanwhile
 
     var errorDescription: String? {
         switch self {
         case .offline: return "No connection to Overleaf."
         case .authExpired: return "Your Overleaf session has expired. Sign in again in Sync Settings."
-        case .rateLimited: return "Overleaf is rate-limiting requests. Sync paused; try Sync Now later."
-        case .remote(let msg): return msg
+        case .rateLimited: return "Overleaf asked Leaf to slow down. Your edits are saved here and go up a little later."
+        case .remote(let msg), .refused(let msg): return msg
+        case .changedMeanwhile: return "The file was just changed on Overleaf."
         }
     }
 }
 
 /// Mirrors the project into another local folder. Useful to exercise conflicts and the
-/// offline queue without touching Overleaf (point two Leaf windows at it).
+/// offline queue without touching Overleaf (`scripts/share-test.sh`).
 struct FolderBackend: SyncBackend {
     let remoteRoot: URL
     /// Seconds each call takes, to act like a network (`-LeafFolderLatency 2` for scripted runs).
@@ -44,13 +75,37 @@ struct FolderBackend: SyncBackend {
 
     private func wait() async { if latency > 0 { try? await Task.sleep(for: .seconds(latency)) } }
 
-    func downloadSnapshot(into dir: URL) async throws {
+    /// A folder that isn't there (its disk is unplugged, say) is out of reach, not empty.
+    private func reach() async throws {
         await wait()
-        try FileManager.default.copy(Snapshot.listFiles(remoteRoot), from: remoteRoot, to: dir)
+        guard remoteRoot.isFolderOnDisk == true else { throw SyncError.offline }
     }
 
-    func upload(relativePath: String, data: Data) async throws {
-        await wait()
-        try data.write(creatingFolderTo: remoteRoot.appendingPathComponent(relativePath))
+    @discardableResult
+    func downloadSnapshot(into dir: URL, here: LocalCopy?) async throws -> [String] {
+        try await reach()
+        let files = Snapshot.listFiles(remoteRoot).filter { p in
+            guard let here, here.outputs.contains(p) else { return true }
+            return FileManager.default.contentsEqual(atPath: here.root.appendingPathComponent(p).path,
+                                                     andPath: remoteRoot.appendingPathComponent(p).path)
+        }
+        try FileManager.default.copy(files, from: remoteRoot, to: dir)
+        return []
+    }
+
+    func upload(relativePath: String, data: Data, over seen: Seen, merging: Merging) async throws {
+        try await reach()
+        let file = remoteRoot.appendingPathComponent(relativePath), now = try? Data(contentsOf: file)
+        var data = data
+        if case .exactly(let old) = seen, now != old {
+            guard old != nil, let now else { throw SyncError.changedMeanwhile }
+            data = try await merging(now)
+        }
+        try data.write(creatingFolderTo: file)
+    }
+
+    func move(_ move: FileMove) async throws {
+        try await reach()
+        try FileManager.default.move(move, in: remoteRoot)
     }
 }

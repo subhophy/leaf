@@ -246,18 +246,13 @@ extension Projects {
     @discardableResult
     static func setOnOverleaf(_ on: Bool, _ url: URL, from window: ProjectStore?) -> Bool {
         let open = store(for: url)
-        var config = open?.config ?? ProjectConfig.load(root: url)
+        let config = open?.config ?? ProjectConfig.load(root: url)
         if on, (config.overleafProjectId ?? "").isEmpty {
             Projects.open(url, from: window) { $0.putOnOverleaf() }
             return false
         }
-        config.kind = on ? .overleaf : .none
-        if let open {
-            open.config = config
-            open.persistConfig()
-        } else {
-            config.save(root: url)
-        }
+        let change = { (c: inout ProjectConfig) in c.kind = on ? .overleaf : .none }
+        if let open { open.relink(change) } else { ProjectConfig.update(root: url, change) }
         return true
     }
 }
