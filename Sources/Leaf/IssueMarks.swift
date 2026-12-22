@@ -85,8 +85,14 @@ enum EditorMark {
     func color(_ s: Signals) -> NSColor {
         switch self {
         case .issue(let m): return m.issue.severity.color(s)
-        case .todo(let m): return m.inPDF ? m.todo.color(s) : m.todo.color(s).withAlphaComponent(0.55)
+        case .todo(let m): return m.todo.color(s)
         }
+    }
+    /// How strongly its underline and margin dot are drawn: fainter for a to-do kept only in a
+    /// comment (not in the PDF). Its line number keeps full strength, to stay readable.
+    var strength: CGFloat {
+        if case .todo(let m) = self, !m.inPDF { return 0.55 }
+        return 1
     }
     /// Which of a line's marks it shows: errors and warnings, then to-dos, then layout advice.
     var rank: Int {
@@ -129,7 +135,7 @@ extension LeafTextView {
         guard let font, let shown = shownCharacters(in: rect.insetBy(dx: 0, dy: -4)) else { return }
         for mark in marks {
             guard let range = mark.underlined, !folds.hides(range.location), let part = range.clipped(to: shown) else { continue }
-            mark.color(signals).withAlphaComponent(0.8).setFill()
+            mark.color(signals).withAlphaComponent(0.8 * mark.strength).setFill()
             for (line, baseline) in rowRects(part) where line.intersects(rect.insetBy(dx: 0, dy: -4)) {
                 let y = baseline + max(2, -font.descender * 0.7)
                 guard case .issue = mark else {
@@ -161,7 +167,7 @@ extension LeafTextView {
                 mark.color(signals).setFill()
                 dot.fill()
             case .todo(let m) where !m.inPDF:
-                mark.color(signals).setStroke()
+                mark.color(signals).withAlphaComponent(mark.strength).setStroke()
                 dot.lineWidth = 1.2
                 dot.setLineDash([1.6, 1.4], count: 2, phase: 0)
                 dot.stroke()
