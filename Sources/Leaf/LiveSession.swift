@@ -480,6 +480,9 @@ final class LiveSession: ObservableObject {
         return SyncState.update(link.root, link: link.link) { $0.agree(on: data, at: path, root: link.root) } != nil
     }
 
+    /// A sync has sent what there was, but for the files held then.
+    func synced(allBut held: Set<String>) { unsent = unsent.filter { held.contains(LiveFiles.lock($0)) } }
+
     /// Whether edits of the open file wait for the connection to come back.
     var isWaiting: Bool { channel == nil && open?.text.isSettled == false }
 

@@ -432,6 +432,7 @@ final class SyncEngine: ObservableObject {
         if let stop { show(stop) }
         else if !conflicts.isEmpty { state = .conflict(conflicts.map(\.path)) }      // else shown as the sync ends
         if failure == nil {                                    // now the open file may be the same on both sides
+            live.synced(allBut: liveFiles)
             live.connect(root, link, backend)
             Task { live.start() }                              // once this sync has let go of the folder
         }
