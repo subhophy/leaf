@@ -133,14 +133,15 @@ NOTES     - Swift 6 concurrency warnings are expected.
 - **From Overleaf:** *File ▸ Open from Overleaf…* (⇧⌘O), sign in, pick a project and a place to keep it.
 - **To Overleaf:** with a folder open, *File ▸ Put on Overleaf…* creates a matching Overleaf project.
 
-Linked projects sync all files, text and images, in both directions: after you save, when the network
-returns, and on *Sync Now* (⇧⌘S). Leaf's `.leaf/` folder, hidden files and LaTeX build debris stay local.
+Linked projects sync all files, text and images, in both directions: a few seconds after you pause and
+every ten or so while you type on, when you come back to Leaf from another app, when the network returns,
+and on *Sync Now* (⇧⌘S). Leaf's `.leaf/` folder, hidden files and LaTeX build debris stay local.
 An existing folder can also be linked in *Sync Settings…*; Leaf then asks about every file that differs.
 
 **Sign‑in.** Overleaf's Git bridge needs a paid plan, so Leaf talks to Overleaf the way its web editor does.
 You sign in in Leaf's own window, on Overleaf's page, with your email and password or with Google. Google
 allows its sign‑in only in a real browser, so just Google's page opens in a small browser window of Leaf's
-own, which closes by itself when you're done and remembers this Mac until you disconnect. Leaf keeps only the session cookie. It uploads only changed files, never polls in the background, and stops on rate limits.
+own, which closes by itself when you're done and remembers this Mac until you disconnect. Leaf keeps only the session cookie. It uploads only changed files, never polls in the background, starts syncs at least 8 s apart, and waits longer when Overleaf asks it to.
 Leaf never deletes on Overleaf: a file deleted here comes back, and you delete it on Overleaf in the browser.
 A file moved to another folder in the sidebar moves on Overleaf too.
 
@@ -153,11 +154,13 @@ Let $B$ be the file hashes at the last sync, $L$ the local ones and $R$ Overleaf
 | $L(p)=R(p)$ | in sync | none |
 | $L(p)=B(p)\neq R(p)$, or $L(p)=\varnothing\neq R(p)$ | edited on Overleaf, or deleted here | download |
 | $R(p)=B(p)\neq L(p)$ | edited here | upload |
-| otherwise | edited on both sides | ask (keep / take / merge) |
+| otherwise | edited on both sides | merge; ask if both changed the same lines |
 
 So the offline queue is just $\{p : L(p)\neq B(p)\}$, which survives quitting or crashing. Linking a new
 project starts from $B=\varnothing$, so the first sync never deletes. Merges are three‑way, by line, against
-the last synced text; failures back off from 30 s to 30 min; each sync logs one line to `.leaf/sync.log`.
+the last synced text. Each file is looked at again just before it goes up, and an edit made on Overleaf since
+$R$ was read is merged in then. Text goes up as edits, the way Overleaf's own editor sends them, so what a
+coauthor types in the meantime stays; failures back off from 30 s to 30 min; each sync logs one line to `.leaf/sync.log`.
 The PDF Leaf writes beside the main `.tex` is build output and goes one way: whenever $L(p)\neq R(p)$ and
 $L(p)\neq\varnothing$ it is uploaded, whatever $B$ and $R$ say, at most once every two minutes. It is never
 downloaded, deleted or held as a conflict, so the local copy always wins.

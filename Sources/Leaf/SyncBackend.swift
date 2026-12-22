@@ -11,17 +11,31 @@ import Foundation
 protocol SyncBackend: Sendable {
     var displayName: String { get }
 
-    /// Write the complete current remote project into the empty directory `dir`.
-    func downloadSnapshot(into dir: URL) async throws
+    /// Write the complete current remote project into the empty directory `dir`. A file that is the same
+    /// in the copy `here` may be taken from there instead of being fetched, and build output that isn't
+    /// the same may be left out: what is there of it never matters. Answers with the files that weren't
+    /// the same and made it fetch the whole project, for the log.
+    @discardableResult
+    func downloadSnapshot(into dir: URL, here: LocalCopy?) async throws -> [String]
 
     /// Create or overwrite one file. `relativePath` uses "/" separators, e.g. "chapters/intro.tex".
-    /// Looked at again just before, what is there must still be `seen`, so that an edit someone made
-    /// there meanwhile isn't lost (`SyncError.changedMeanwhile`).
-    func upload(relativePath: String, data: Data, over seen: Seen) async throws
+    /// It is looked at again just before. Text someone changed there since it was `seen` goes to `merging`,
+    /// which answers with what to send in place of `data`; any other change throws `SyncError.changedMeanwhile`.
+    /// What someone types in a text while it is being sent must stay.
+    func upload(relativePath: String, data: Data, over seen: Seen, merging: Merging) async throws
 
     /// Move a file or folder that is there to a place where nothing is, making the folders it needs.
     func move(_ move: FileMove) async throws
 }
+
+/// The project as it is on this Mac, with the paths of its build output.
+struct LocalCopy {
+    let root: URL
+    let outputs: Set<String>
+}
+
+/// Joins what is online now with the edits made here.
+typealias Merging = @MainActor (Data) throws -> Data
 
 /// What an upload may replace.
 enum Seen {
@@ -44,7 +58,7 @@ enum SyncError: LocalizedError {
         switch self {
         case .offline: return "No connection to Overleaf."
         case .authExpired: return "Your Overleaf session has expired. Sign in again in Sync Settings."
-        case .rateLimited: return "Overleaf is rate-limiting requests. Sync paused; try Sync Now later."
+        case .rateLimited: return "Overleaf asked Leaf to slow down. Your edits are saved here and go up a little later."
         case .remote(let msg), .refused(let msg): return msg
         case .changedMeanwhile: return "The file was just changed on Overleaf."
         }
@@ -67,15 +81,26 @@ struct FolderBackend: SyncBackend {
         guard remoteRoot.isFolderOnDisk == true else { throw SyncError.offline }
     }
 
-    func downloadSnapshot(into dir: URL) async throws {
+    @discardableResult
+    func downloadSnapshot(into dir: URL, here: LocalCopy?) async throws -> [String] {
         try await reach()
-        try FileManager.default.copy(Snapshot.listFiles(remoteRoot), from: remoteRoot, to: dir)
+        let files = Snapshot.listFiles(remoteRoot).filter { p in
+            guard let here, here.outputs.contains(p) else { return true }
+            return FileManager.default.contentsEqual(atPath: here.root.appendingPathComponent(p).path,
+                                                     andPath: remoteRoot.appendingPathComponent(p).path)
+        }
+        try FileManager.default.copy(files, from: remoteRoot, to: dir)
+        return []
     }
 
-    func upload(relativePath: String, data: Data, over seen: Seen) async throws {
+    func upload(relativePath: String, data: Data, over seen: Seen, merging: Merging) async throws {
         try await reach()
-        let file = remoteRoot.appendingPathComponent(relativePath)
-        if case .exactly(let old) = seen, (try? Data(contentsOf: file)) != old { throw SyncError.changedMeanwhile }
+        let file = remoteRoot.appendingPathComponent(relativePath), now = try? Data(contentsOf: file)
+        var data = data
+        if case .exactly(let old) = seen, now != old {
+            guard old != nil, let now else { throw SyncError.changedMeanwhile }
+            data = try await merging(now)
+        }
         try data.write(creatingFolderTo: file)
     }
 

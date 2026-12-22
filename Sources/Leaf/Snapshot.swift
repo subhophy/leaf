@@ -37,4 +37,9 @@ enum Snapshot {
     }
 
     static func hash(_ d: Data) -> String { SHA256.hash(data: d).map { String(format: "%02x", $0) }.joined() }
+
+    /// The hash git gives a file's contents, which Overleaf lists for each file that isn't a text document.
+    static func gitHash(_ d: Data) -> String {
+        Insecure.SHA1.hash(data: Data("blob \(d.count)\0".utf8) + d).map { String(format: "%02x", $0) }.joined()
+    }
 }
