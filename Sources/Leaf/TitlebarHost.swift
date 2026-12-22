@@ -617,17 +617,17 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             return true
         }
         /// Draws the controls `dx` from their frame, by their layer alone (clicks meanwhile go to
-        /// where they are headed).
+        /// where they are headed). By the layer's sublayers: AppKit sets the layer's own transform
+        /// back whenever it lays the title bar out, which dropped the controls to their place
+        /// mid-glide; it leaves the sublayers' alone.
         func slide(_ dx: CGFloat) {
-            guard dx != offset else { return }
-            offset = dx
             wantsLayer = true
+            guard let layer, layer.sublayerTransform.m41 != dx else { return }
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            layer?.setAffineTransform(CGAffineTransform(translationX: dx, y: 0))
+            layer.sublayerTransform = CATransform3DMakeTranslation(dx, 0, 0)
             CATransaction.commit()
         }
-        private var offset: CGFloat = 0
 
         /// Whether the controls spread across their room (see `Anchor.rowSpan`).
         var spreads: Bool {
