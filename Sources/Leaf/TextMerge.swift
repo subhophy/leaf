@@ -79,6 +79,30 @@ struct LineEdit: Equatable {
         return whole
     }
 
+    /// The same edit without what `old` and `new` start and end with alike, in the text `text`.
+    func trimmed(in text: [UInt16]) -> LineEdit {
+        let a = text[old], b = Array(new.utf16), most = min(a.count, b.count)
+        var start = 0, end = 0
+        while start < most, a[a.startIndex + start] == b[start] { start += 1 }
+        if start > 0, UTF16.isLeadSurrogate(b[start - 1]) { start -= 1 }                  // never half a character
+        while end < most - start, a[a.endIndex - 1 - end] == b[b.count - 1 - end] { end += 1 }
+        if end > 0, UTF16.isTrailSurrogate(b[b.count - end]) { end -= 1 }
+        return LineEdit(old: (old.lowerBound + start)..<(old.upperBound - end), new: String(decoding: b[start..<(b.count - end)], as: UTF16.self))
+    }
+
+    /// The same edit character by character, in the text `text`.
+    func split(in text: [UInt16]) -> [LineEdit] {
+        func characters(_ s: String.UnicodeScalarView) -> (ids: [Int], starts: [Int]) {
+            (s.map { Int($0.value) }, s.reduce(into: [0]) { $0.append($0.last! + UTF16.width($1)) })
+        }
+        let a = characters(String(decoding: text[old], as: UTF16.self).unicodeScalars), b = characters(new.unicodeScalars)
+        let units = Array(new.utf16)
+        return Self.changes(a.ids, b.ids, limit: 1000).map { change in
+            LineEdit(old: (old.lowerBound + a.starts[change.old.lowerBound])..<(old.lowerBound + a.starts[change.old.upperBound]),
+                     new: String(decoding: units[b.starts[change.new.lowerBound]..<b.starts[change.new.upperBound]], as: UTF16.self))
+        }
+    }
+
     /// Where offset `i` of the old text is once `edits` are made: it moves with the text round it,
     /// and in a replaced line it stays as far in as the new text goes.
     static func moved(_ i: Int, by edits: [LineEdit]) -> Int {

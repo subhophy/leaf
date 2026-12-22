@@ -162,7 +162,8 @@ Let $B$ be the file hashes at the last sync, $L$ the local ones and $R$ Overleaf
 So the offline queue is just $\{p : L(p)\neq B(p)\}$, which survives quitting or crashing. Linking a new
 project starts from $B=\varnothing$, so the first sync never deletes. Merges are three‑way, by line, against
 the last synced text. Each file is looked at again just before it goes up, and an edit made on Overleaf since
-$R$ was read is merged in then; failures back off from 30 s to 30 min; each sync logs one line to `.leaf/sync.log`.
+$R$ was read is merged in then. Text goes up as edits, the way Overleaf's own editor sends them, so what a
+coauthor types in the meantime stays; failures back off from 30 s to 30 min; each sync logs one line to `.leaf/sync.log`.
 The PDF Leaf writes beside the main `.tex` is build output and goes one way: whenever $L(p)\neq R(p)$ and
 $L(p)\neq\varnothing$ it is uploaded, whatever $B$ and $R$ say, at most once every two minutes. It is never
 downloaded, deleted or held as a conflict, so the local copy always wins.

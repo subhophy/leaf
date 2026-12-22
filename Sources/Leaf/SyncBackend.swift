@@ -21,6 +21,7 @@ protocol SyncBackend: Sendable {
     /// Create or overwrite one file. `relativePath` uses "/" separators, e.g. "chapters/intro.tex".
     /// It is looked at again just before. Text someone changed there since it was `seen` goes to `merging`,
     /// which answers with what to send in place of `data`; any other change throws `SyncError.changedMeanwhile`.
+    /// What someone types in a text while it is being sent must stay.
     func upload(relativePath: String, data: Data, over seen: Seen, merging: Merging) async throws
 
     /// Move a file or folder that is there to a place where nothing is, making the folders it needs.
