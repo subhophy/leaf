@@ -230,33 +230,33 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             host.pointerMoved()
         }
 
-        /// How far the title, starting at `x` now, moves before the window settles, as the sidebar
-        /// comes or goes (0 at rest). AppKit moves it its own way, in steps, and not with the
+        /// Where the title, starting at `x` now, will start once the window settles, as the panes
+        /// change or the sidebar comes or goes (nil at rest). AppKit moves it its own way, in steps, and not with the
         /// panes: it rests a fixed way from where the panes start, but never before a fixed place
         /// past the window buttons, where it rests with the sidebar hidden (`LeafSplitView.Title`,
         /// noted here whenever the title and the panes have held still).
-        private func titleMove(_ x: CGFloat, in parent: NSView) -> CGFloat {
+        private func titleRest(_ x: CGFloat, in parent: NSView) -> CGFloat? {
             if leafSplit?.window !== window {
                 leafSplit = window?.contentView.flatMap { Self.splitViews(in: $0) }?.compactMap { $0 as? LeafSplitView }.first
             }
-            guard let split = leafSplit else { return 0 }
+            guard let split = leafSplit else { return nil }
             let now = parent.convert(split.bounds, from: split).minX
             guard let start = split.settled()?.first.map({ parent.convert($0.rect, from: split).minX }) else {
                 defer { titleSample = (x, now) }
-                guard let last = titleSample, abs(last.x - x) < 0.5, abs(last.panes - now) < 0.5 else { return 0 }
+                guard let last = titleSample, abs(last.x - x) < 0.5, abs(last.panes - now) < 0.5 else { return nil }
                 if now - parent.bounds.minX < 1 { LeafSplitView.title.floor = x } else { LeafSplitView.title.inset = x - now }
-                return 0
+                return nil
             }
             titleSample = nil
             let buttons = window?.standardWindowButton(.zoomButton).map { parent.convert($0.bounds, from: $0).maxX } ?? parent.bounds.minX
             let t = LeafSplitView.title
             // (What isn't known yet, from what is: the same way past the window buttons as past the panes' start.)
             guard let inset = t.inset ?? t.floor.map({ $0 - buttons }), let floor = t.floor ?? t.inset.map({ buttons + $0 })
-            else { return start - now }
-            return max(start + inset, floor) - x
+            else { return x + start - now }
+            return max(start + inset, floor)
         }
 
-        /// The title's start and the panes', when last placed at rest (see `titleMove`).
+        /// The title's start and the panes', when last placed at rest (see `titleRest`).
         private var titleSample: (x: CGFloat, panes: CGFloat)?
 
         /// The window's panes (found once, again only when they leave it).
@@ -291,11 +291,16 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             let buttons = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].compactMap {
                 window?.standardWindowButton($0).map { b in parent.convert(b.bounds, from: b).maxX }
             }
-            // The title's pill reaches past its text (`TitlebarBacking.pad`). The title and what
-            // follows it as they will rest (`titleMove`).
-            let title = titleText(in: parent), move = title.map { titleMove($0.rect.minX, in: parent) } ?? 0
-            let lead = (buttons + [title.map { $0.rect.maxX + TitlebarBacking.pad + move }].compactMap { $0 }
-                        + others.filter { $0.placement == .afterTitle }.map { $0.frame.maxX + move }).max() ?? parent.bounds.minX
+            // The title as it will rest (`titleRest`), by its whole text while it moves (AppKit may
+            // squeeze its field on the way); its pill reaches past it (`TitlebarBacking.pad`), and
+            // what follows it goes half a gap after it (see `place`).
+            let title = titleText(in: parent).map { t -> CGFloat in
+                guard let x = titleRest(t.rect.minX, in: parent) else { return t.rect.maxX }
+                return x + t.field.attributedStringValue.size().width
+            }
+            let after = others.filter { $0.placement == .afterTitle && $0.frame.width > 0 }
+                .map { o in title.map { $0 + TitlebarStrip<EmptyView>.spacing / 2 + o.frame.width } ?? o.frame.maxX }
+            let lead = (buttons + [title.map { $0 + TitlebarBacking.pad }].compactMap { $0 } + after).max() ?? parent.bounds.minX
             let trail = placement == .centre
                 ? others.filter { $0.placement == .trailing && $0.frame.width > 0 }.map(\.frame.minX).min() : nil
             return (lead, trail)
