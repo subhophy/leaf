@@ -17,6 +17,11 @@ enum TeXEngine: String, CaseIterable, Identifiable {
 enum Compiler {
     static let buildDirName = ".leaf/build"
 
+    /// The program typesetting with `engine` needs that isn't on this Mac, if any.
+    static func missingTool(for engine: TeXEngine) -> String? {
+        ["latexmk", engine.rawValue].first { Shell.which($0) == nil }
+    }
+
     /// Where `compile` leaves the PDF of `main` inside `root`.
     static func pdf(for main: URL, in root: URL) -> URL {
         root.appendingPathComponent(buildDirName)
@@ -39,8 +44,7 @@ enum Compiler {
             .filter { $0.pathExtension == "tex" }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
         func isRoot(_ u: URL) -> Bool {
-            guard let s = try? String(contentsOf: u, encoding: .utf8) else { return false }
-            return s.contains("\\documentclass")
+            String(textFile: u)?.contains("\\documentclass") ?? false
         }
         if let main = tex.first(where: { $0.lastPathComponent == "main.tex" }), isRoot(main) { return main }
         return tex.first(where: isRoot) ?? tex.first
@@ -49,6 +53,9 @@ enum Compiler {
     /// Typeset `main`: one pass of TeX when that is all it takes (`SinglePass`), else latexmk; with
     /// the preamble's format when there is one, and making it, for next time, when there isn't.
     static func compile(main: URL, root: URL, engine: TeXEngine) async -> Output {
+        // Copies of Leaf with this folder open share its build folder: one typesets at a time.
+        let turn = await FileLock.wait("build", root: root)
+        defer { turn?.release() }
         let started = Date()
         let outDir = root.appendingPathComponent(buildDirName)
         try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
@@ -63,7 +70,7 @@ enum Compiler {
         var result: ShellResult
         if let pass { result = pass } else {
             _ = await FigureCache.extract(main: main, root: root)       // so latexmk's passes reuse them
-            let setup = flags + [
+            let setup = ProjectRecipe.flags(root) + flags + [
                 "-outdir=\(buildDirName)",
                 // Run bibtex from the project folder, not from inside the build folder, so that
                 // relative paths such as \bibliography{../references} resolve as on Overleaf.
@@ -127,6 +134,8 @@ enum Compiler {
     /// The page around margin notes (see `NoteMargins`): TeX runs `main`'s preamble once more, under
     /// a job name of its own, and stops as the document begins.
     static func noteMargins(main: URL, root: URL, engine: TeXEngine) async -> NoteMargins? {
+        let turn = await FileLock.wait("margins", root: root)
+        defer { turn?.release() }
         let rel = main.path(inside: root) ?? main.path, job = main.deletingPathExtension().lastPathComponent + "-margins"
         let log = root.appendingPathComponent(buildDirName).appendingPathComponent(job + ".log")
         try? FileManager.default.removeItem(at: log)
@@ -163,6 +172,42 @@ enum Compiler {
     }
 }
 
+/// The project's own `latexmkrc`, which latexmk runs as a program: it can do anything you can on this
+/// Mac, and may come from a coauthor or a download. So it is left out until you have said yes to it,
+/// and again whenever it changes.
+enum ProjectRecipe {
+    private static let key = "trustedLatexmkrc"
+
+    /// What latexmk would run, as a hash; nil if the project has none.
+    private static func hash(_ root: URL) -> String? {
+        let found = [".latexmkrc", "latexmkrc"].compactMap { try? Data(contentsOf: root.appendingPathComponent($0)) }
+        return found.isEmpty ? nil : Snapshot.hash(Data(found.joined()))
+    }
+
+    /// The recipe still waiting for your yes, if there is one.
+    static func untrusted(_ root: URL) -> String? {
+        hash(root).flatMap { (UserDefaults.standard.stringArray(forKey: key) ?? []).contains($0) ? nil : $0 }
+    }
+
+    static func trust(_ recipe: String) {
+        UserDefaults.standard.set((UserDefaults.standard.stringArray(forKey: key) ?? []) + [recipe], forKey: key)
+    }
+
+    /// Your own recipe, for every project, if you have one.
+    private static var own: String? {
+        [".config/latexmk/latexmkrc", ".latexmkrc"].map { NSHomeDirectory() + "/" + $0 }.first { FileManager.default.fileExists(atPath: $0) }
+    }
+
+    /// Whether latexmk follows a recipe here. It may set how TeX runs (its options, where it finds files),
+    /// so then latexmk makes every pass: none of Leaf's own (`TypesetCache`).
+    static func applies(_ root: URL) -> Bool { own != nil || (hash(root) != nil && untrusted(root) == nil) }
+
+    /// What tells latexmk to leave out an untrusted recipe: read no recipes but your own.
+    static func flags(_ root: URL) -> [String] {
+        untrusted(root) == nil ? [] : ["-norc"] + (own.map { ["-r", $0] } ?? [])
+    }
+}
+
 /// Files Leaf itself writes into the project folder: the typeset PDF beside the main .tex, as
 /// other TeX editors keep it. Their paths are listed in `.leaf/outputs.json`.
 ///
@@ -171,12 +216,14 @@ enum Compiler {
 enum BuildOutputs {
     private static let file = "outputs.json"
 
-    static func paths(_ root: URL) -> Set<String> { Set(LeafFolder.load([String].self, file, root: root) ?? []) }
+    static func paths(_ root: URL) -> Set<String> { Set((LeafFolder.load([String].self, file, root: root) ?? []).filter(\.staysInside)) }
 
     /// Treat `rel` as build output from now on.
     static func claim(_ rel: String, root: URL) {
-        var claimed = paths(root)
-        if claimed.insert(rel).inserted { LeafFolder.save(claimed.sorted(), file, root: root) }
+        LeafFolder.exclusively(root) {
+            var claimed = paths(root)
+            if claimed.insert(rel).inserted { LeafFolder.save(claimed.sorted(), file, root: root) }
+        }
     }
 
     /// Copy `source` to `rel` in `root`, a claimed path, over the last copy, and remove the copies

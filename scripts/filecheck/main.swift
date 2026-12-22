@@ -1,0 +1,118 @@
+// Checks what Leaf does to the files in a project folder (saving, scanning, discarding), and what it takes for Overleaf.
+//   swiftc -o /tmp/filecheck scripts/filecheck/main.swift Sources/Leaf/{TeXText,FileNode,FileLock,OverleafSession,Snapshot,Arrival,FileMoves}.swift && /tmp/filecheck
+import Foundation
+
+let fm = FileManager.default
+let root = fm.scratchFolder("filecheck")
+defer { try? fm.removeItem(at: root) }
+var failures = 0
+func check(_ what: String, _ ok: Bool) { print(ok ? "ok    " : "FAILED", what); if !ok { failures += 1 } }
+func at(_ path: String) -> URL { root.appendingPathComponent(path) }
+func put(_ path: String, _ data: Data = Data("x".utf8)) { try! data.write(creatingFolderTo: at(path)) }
+func bytes(_ path: String) -> Data? { try? Data(contentsOf: at(path)) }
+func hiddenInFinder(_ path: String) -> Bool {
+    (try? URL(fileURLWithPath: at(path).path).resourceValues(forKeys: [.isHiddenKey]))?.isHidden == true
+}
+
+// Encodings: Latin-1 stays, UTF-8 stays, a character Latin-1 lacks makes the file UTF-8.
+put("old.tex", "Schrödinger".data(using: .isoLatin1)!)
+check("Latin-1 is read", String(textFile: at("old.tex")) == "Schrödinger")
+try! "Schrödinger é".write(textFile: at("old.tex"))
+check("Latin-1 stays Latin-1", bytes("old.tex") == "Schrödinger é".data(using: .isoLatin1))
+try! "Erdős".write(textFile: at("old.tex"))
+check("what Latin-1 lacks is kept, as UTF-8", bytes("old.tex") == Data("Erdős".utf8))
+try! "ψ".write(textFile: at("new.tex"))
+check("a new file is UTF-8", bytes("new.tex") == Data("ψ".utf8))
+
+// A link is written through, and stays a link.
+put("library/refs.bib")
+try! fm.createSymbolicLink(at: at("refs.bib"), withDestinationURL: at("library/refs.bib"))
+try! "@book{}".write(textFile: at("refs.bib"))
+check("a link's target is written", bytes("library/refs.bib") == Data("@book{}".utf8))
+check("the link stays", (try? fm.destinationOfSymbolicLink(atPath: at("refs.bib").path)) != nil)
+
+// A file that can't be read is never replaced; a folder that can't be written says so.
+put("closed.tex", Data("precious".utf8))
+chmod(at("closed.tex").path, 0)
+check("an unreadable file isn't replaced", (try? "".write(textFile: at("closed.tex"))) == nil)
+chmod(at("closed.tex").path, 0o644)
+check("and is as it was", bytes("closed.tex") == Data("precious".utf8))
+put("locked/a.tex", Data("before".utf8))
+chmod(at("locked").path, 0o555)
+check("a failed save throws", (try? "after".write(textFile: at("locked/a.tex"))) == nil)
+chmod(at("locked").path, 0o755)
+check("and leaves the file whole", bytes("locked/a.tex") == Data("before".utf8))
+
+// Scanning: links that lead back end; only a document's own build files are hidden in Finder.
+put("paper.tex"); put("paper.aux"); put("figures/paper-figure0.md5"); put("tools/server.log"); put("papers.log")
+try! fm.createSymbolicLink(at: at("tools/up"), withDestinationURL: root)
+try! fm.createSymbolicLink(at: at("tools/across"), withDestinationURL: at("figures"))
+try! fm.createSymbolicLink(at: at("figures/back"), withDestinationURL: at("tools"))
+func count(_ n: FileNode) -> Int { 1 + (n.children ?? []).reduce(0) { $0 + count($1) } }
+let tree = FileNode.scan(root)
+check("links that lead back end (\(count(tree)) entries)", count(tree) < 60)
+check("a document's build files are hidden", hiddenInFinder("paper.aux") && hiddenInFinder("figures/paper-figure0.md5"))
+check("other programs' files are not", !hiddenInFinder("tools/server.log") && !hiddenInFinder("papers.log"))
+
+put("gone.tex")
+try! fm.discard(at("gone.tex"))
+check("a discarded file leaves the project", at("gone.tex").isFolderOnDisk == nil)
+
+// Arrivals: folders join, clashes wait for an answer, the original stays, and all of it can be taken back.
+let paper = at("arrivals/paper"), desk = at("arrivals/desk")
+func text(_ url: URL) -> String? { String(textFile: url) }
+func arrive(_ items: [String], replacing: Bool = false, into folder: URL? = nil) throws -> (Arrival, [Arrival.Placed]) {
+    let a = try Arrival(items.map { desk.appendingPathComponent($0) }, for: folder ?? paper)
+    defer { a.discard() }
+    return (a, try a.place(replacing: replacing))
+}
+put("arrivals/paper/main.tex", Data("mine".utf8)); put("arrivals/paper/figures/a.pdf", Data("old".utf8)); put("arrivals/paper/figures/same.pdf")
+put("arrivals/desk/figures/a.pdf", Data("new".utf8)); put("arrivals/desk/figures/same.pdf"); put("arrivals/desk/figures/deep/b.pdf")
+put("arrivals/desk/figures/.git/config"); put("arrivals/desk/figures/plot.aux"); put("arrivals/desk/paper.log"); put("arrivals/desk/.hidden")
+let (kept, first) = try! arrive(["figures"])
+let figures = paper.appendingPathComponent("figures")
+check("a file with other contents is a clash, an equal one isn't", kept.clashes.map(\.lastPathComponent) == ["a.pdf"])
+check("a clash is left alone until you say so", text(figures.appendingPathComponent("a.pdf")) == "old")
+check("a folder joins one of its name", first.map(\.url.lastPathComponent) == ["deep"] && Snapshot.listFiles(figures) == ["a.pdf", "deep/b.pdf", "same.pdf"])
+check("the original stays", text(desk.appendingPathComponent("figures/deep/b.pdf")) == "x")
+let (_, second) = try! arrive(["figures"], replacing: true)
+check("replaced when you say so", text(figures.appendingPathComponent("a.pdf")) == "new" && second.count == 1)
+for p in second + first { try! p.takeBack() }
+check("taken back, all is as before", text(figures.appendingPathComponent("a.pdf")) == "old" && Snapshot.listFiles(paper) == ["figures/a.pdf", "figures/same.pdf", "main.tex"])
+let (none, nothing) = try! arrive(["paper.log", ".hidden"])
+check("what Leaf hides is left out", none.leftOut == ["paper.log", ".hidden"] && nothing.isEmpty)
+put("arrivals/desk/main.tex/inside.txt"); put("arrivals/desk/early.txt")
+check("a folder never replaces a file, and nothing else goes in", (try? arrive(["early.txt", "main.tex"], replacing: true)) == nil && Snapshot.listFiles(paper).count == 3)
+check("a folder can't go inside itself", (try? Arrival([at("arrivals")], for: paper)) == nil && (try? Arrival([figures], for: figures)) == nil)
+try! fm.createSymbolicLink(at: desk.appendingPathComponent("latest.pdf"), withDestinationURL: desk.appendingPathComponent("figures/a.pdf"))
+_ = try! arrive(["latest.pdf"])
+check("a link arrives as the file it leads to", Snapshot.listFiles(paper).contains("latest.pdf"))
+
+// Names of moved files in the sources.
+func renamed(_ text: String, _ moves: [(String, String)], main: String = "main.tex", files: Set<String> = ["main.tex", "a.pdf", "figures/b.png", "chapters/one.tex", "refs.bib", "code/run.py"]) -> String {
+    let out = NSMutableString(string: text)
+    for e in FileReferences.edits(for: moves.map { FileMove(from: $0.0, to: $0.1) }, in: [main: text], files: files, main: main).reversed() {
+        out.replaceCharacters(in: e.range, with: e.new)
+    }
+    return out as String
+}
+check("a picture's name follows, without an ending as before",
+      renamed("\\includegraphics[width=2cm]{a} \\includegraphics{a.pdf}", [("a.pdf", "figures/a.pdf")]) == "\\includegraphics[width=2cm]{figures/a} \\includegraphics{figures/a.pdf}")
+check("a folder's files follow", renamed("\\input{chapters/one}", [("chapters", "text/chapters")]) == "\\input{text/chapters/one}")
+check("one of several names", renamed("\\bibliography{other, refs}", [("refs.bib", "bib/refs.bib")]) == "\\bibliography{other, bib/refs}")
+check("comments and other commands stay", renamed("% \\input{a.pdf}\n\\textbf{a.pdf} \\usepackage{amsmath}", [("a.pdf", "x/a.pdf")]) == "% \\input{a.pdf}\n\\textbf{a.pdf} \\usepackage{amsmath}")
+check("a name found through \\graphicspath stays", renamed("\\graphicspath{{figures/}}\\includegraphics{a}", [("a.pdf", "figures/a.pdf")]) == "\\graphicspath{{figures/}}\\includegraphics{a}")
+check("and is written out once it isn't", renamed("\\graphicspath{{figures/}}\\includegraphics{b}", [("figures/b.png", "old/b.png")]) == "\\graphicspath{{figures/}}\\includegraphics{old/b}")
+check("the language of a listing isn't a file", renamed("\\inputminted{python}{code/run.py}", [("code/run.py", "run.py")]) == "\\inputminted{python}{run.py}")
+check("names count from the main file's folder too", renamed("\\input{one}", [("tex/one.tex", "one.tex")], main: "tex/main.tex", files: ["tex/main.tex", "tex/one.tex"]) == "\\input{../one}")
+check("moves follow each other", [FileMove(from: "a", to: "b/a"), FileMove(from: "b", to: "c/b")].moved("a/x.tex") == "c/b/a/x.tex" && [FileMove(from: "a", to: "b")].moved("ab") == "ab")
+
+// Paths from a project's own `.leaf/` can't lead out of it; only Overleaf's own hosts are Overleaf.
+check("paths stay inside", "a/b.tex".staysInside && "a..b/c".staysInside && !"../a".staysInside && !"a/../../b".staysInside && !"/a".staysInside)
+func overleaf(_ url: String) -> Bool { OverleafSession.isOverleaf(URL(string: url)!) }
+check("Overleaf is Overleaf", overleaf("https://www.overleaf.com/project") && overleaf("https://overleaf.com") && overleaf("https://WWW.Overleaf.com/"))
+check("look-alikes are not", !overleaf("https://evil-overleaf.com/project") && !overleaf("https://overleaf.com.evil.org") && !overleaf("http://www.overleaf.com"))
+check("nor are their cookies", OverleafSession.isOverleaf(host: ".overleaf.com") && !OverleafSession.isOverleaf(host: ".evil-overleaf.com"))
+
+print(failures == 0 ? "all passed" : "\(failures) failed")
+exit(failures == 0 ? 0 : 1)
