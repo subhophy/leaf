@@ -618,7 +618,11 @@ final class Bench: NSObject {
         /// Where everything that moves is now; `page` is the PDF's page to follow.
         func places(_ page: PDFPage?) -> [String: Double] {
             var at: [String: Double] = [:]
-            func x(_ v: NSView, _ x: CGFloat) -> Double { Double(v.convert(NSPoint(x: x, y: 0), to: nil).x) }
+            // As drawn: what glides in the title bar is moved by its layers (`slideContent`).
+            func x(_ v: NSView, _ x: CGFloat) -> Double {
+                let slid = sequence(first: v, next: \.superview).reduce(CGFloat(0)) { $0 + ($1.layer?.sublayerTransform.m41 ?? 0) }
+                return Double(v.convert(NSPoint(x: x, y: 0), to: nil).x + slid)
+            }
             if let side = outer.arrangedSubviews.first, side !== panes { at["sidebar edge"] = side.isHidden ? 0 : x(side, side.bounds.maxX) }
             let shown = panes.arrangedSubviews.map { !$0.isHidden }
             if shown[0] { at["text"] = x(tv, tv.textContainerOrigin.x) }
@@ -628,10 +632,11 @@ final class Bench: NSObject {
                 at["page left"] = Double(f.minX); at["page right"] = Double(f.maxX); at["page top (y)"] = Double(f.maxY)
             }
             if let title = TitleMenu.titleField(in: window) { at["title"] = x(title, 0) }
+            let button: TitlebarBacking.MarkView? = Self.find(in: window.contentView?.superview) { _ in true }
+            if let button { at["sidebar button"] = x(button, button.bounds.midX) }
             for case let bar as TitlebarLayer in window.standardWindowButton(.closeButton)?.superview?.subviews ?? [] where !bar.isHidden {
                 // Its controls, counted from its end (Typeset is always the last).
-                let glide = bar.layer?.sublayerTransform.m41 ?? 0
-                for (i, cell) in bar.cells.reversed().enumerated() { at["\(bar.placement) control -\(i + 1)"] = x(bar, cell.midX + glide) }
+                for (i, cell) in bar.cells.reversed().enumerated() { at["\(bar.placement) control -\(i + 1)"] = x(bar, cell.midX) }
             }
             return at
         }

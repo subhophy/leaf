@@ -57,7 +57,7 @@ struct TitlebarBacking: NSViewRepresentable {
 
         /// The title's ink in its pill's tone (the system makes a new field with each title).
         private func inkTitle() {
-            guard let w = window, let field = TitleMenu.titleField(in: w), (field.appearance != nil) != onPaper else { return }
+            guard let w = window, let field = TitlebarTitle.of(w).field, (field.appearance != nil) != onPaper else { return }
             field.appearance = onPaper ? NSAppearance(named: .aqua) : nil
             field.needsDisplay = true
         }
@@ -88,19 +88,18 @@ struct TitlebarBacking: NSViewRepresentable {
             guard let w = window, let bar = w.standardWindowButton(.closeButton)?.superview else { return }
             func local(_ v: NSView) -> NSRect { bar.convert(v.bounds, from: v) }
             let icon = TitlebarBacking.pad
-            let field = TitleMenu.titleField(in: w), documentIcon = w.standardWindowButton(.documentIconButton)
+            let title = TitlebarTitle.of(w), at = title.place(), field = at?.field, documentIcon = w.standardWindowButton(.documentIconButton)
             watchTitle([field, documentIcon].compactMap { $0 })
+            // The title's views where they rest or will, ahead of where the system has them now.
             var ink: [NSRect] = []
-            if let t = field {
+            if let at {
                 // The text sits inside the field by its alignment insets.
-                let i = t.alignmentRectInsets
-                let text = NSRect(x: i.left, y: 0, width: max(0, t.bounds.width - i.left - i.right), height: t.bounds.height)
-                var r = bar.convert(text, from: t)
-                r.size.width = min(t.attributedStringValue.size().width, local(t).maxX - r.minX)
-                ink.append(r)
-            }
-            if let d = documentIcon, !d.isHiddenOrHasHiddenAncestor, d.alphaValue > 0, d.bounds.width > 0 {
-                ink.append(local(d))
+                let i = at.field.alignmentRectInsets
+                ink.append(NSRect(x: at.text.minX + i.left, y: at.text.minY,
+                                  width: min(at.text.width, at.room - i.left), height: at.text.height))
+                if let d = documentIcon, !d.isHiddenOrHasHiddenAncestor, d.alphaValue > 0, d.bounds.width > 0 {
+                    ink.append(local(d).offsetBy(dx: at.ahead, dy: 0))
+                }
             }
             ink += bar.subviews.compactMap { $0 as? any TitlebarLayer }
                 .filter { $0.placement == .afterTitle && $0.frame.width > 0 }
@@ -115,7 +114,8 @@ struct TitlebarBacking: NSViewRepresentable {
             pill.frame = bar.backingAlignedRect(NSRect(x: minX, y: bar.bounds.midY - h / 2, width: maxX - minX, height: h),
                                                 options: .alignAllEdgesNearest)
             pill.isHidden = false
-            keepClear(of: bar, in: w)
+            title.carry(pill)
+            if title.rests { keepClear(of: bar, in: w) }      // (on the way, the two are not where they will be)
             inkTitle()
         }
 
