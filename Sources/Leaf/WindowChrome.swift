@@ -680,8 +680,11 @@ final class TitlebarHaze: NSView {
             layer.addSublayer(new)
             washes.append(new)
         }
+        // Inside each page's hairline (its outermost device pixel, `LeafPDFPage`), so the page's
+        // edge, and with it the edge between the panes, stays crisp up to the window's top.
+        let pixel = 1 / (window?.backingScaleFactor ?? 2)
         for (wash, page) in zip(washes, pages) {
-            let r = backingAlignedRect(page.frame, options: .alignAllEdgesNearest)
+            let r = backingAlignedRect(page.frame, options: .alignAllEdgesNearest).insetBy(dx: pixel, dy: pixel)
             wash.frame = r
             wash.backgroundColor = page.ground ?? paper.cgColor
             mask(wash, by: field.f, under: r)
