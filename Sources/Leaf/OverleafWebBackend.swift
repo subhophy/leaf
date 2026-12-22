@@ -124,22 +124,22 @@ struct OverleafWebBackend: SyncBackend {
 
     /// All that an upload needs is fetched before the file is looked at again, so that hardly any time
     /// is left between the look and the upload.
-    func upload(relativePath: String, data: Data, over seen: Seen) async throws {
+    func upload(relativePath: String, data: Data, over seen: Seen, merging: Merging) async throws {
         let folder = try await rootFolder()
         _ = try await csrfToken()
         let name = (relativePath as NSString).lastPathComponent
         var fields = [("name", name)]
         if relativePath.contains("/") { fields.append(("relativePath", relativePath)) }
         // The editor's uploader answers {"success":true,"entity_id":…}.
-        func send() async throws {
+        func send(_ data: Data) async throws {
             _ = try await postForm("/project/\(projectId)/upload?folder_id=\(folder)", fields: fields,
                                    file: (name, "application/octet-stream", data),
                                    failure: "Overleaf did not accept \(relativePath)")
         }
-        guard case .exactly(let old) = seen else { return try await send() }
+        guard case .exactly(let old) = seen else { return try await send(data) }
         try await withRealtime { project, emit in
-            guard try await holds(old, at: relativePath, in: rootFolder(of: project).tree, emit) else { throw SyncError.changedMeanwhile }
-            try await send()
+            let now = try await changed(from: old, at: relativePath, in: rootFolder(of: project).tree, emit)
+            if let now { try await send(merging(now)) } else { try await send(data) }
         }
     }
 
@@ -162,24 +162,28 @@ struct OverleafWebBackend: SyncBackend {
         }
         guard let place = target else { throw SyncError.refused("Overleaf did not make the folder for “\(move.to)”") }
         _ = try await postJSON("/project/\(projectId)/\(kind)/\(id)/move", ["folder_id": place])
-        Self.cacheLock.withLock {                    // the moved files' versions go with them, for `holds`
+        Self.cacheLock.withLock {                    // the moved files' versions go with them, for `changed`
             Self.fileVersions[projectId] = Self.fileVersions[projectId].map { versions in
                 Dictionary(versions.map { (move.moved($0.key) ?? $0.key, $0.value) }, uniquingKeysWith: { _, new in new })
             }
         }
     }
 
-    /// Whether `path` in a joined project's `tree` still holds `old`: a doc by its live text, any other
-    /// file by its `version`, and with `old` nil, nothing at all.
-    private func holds(_ old: Data?, at path: String, in tree: [String: Any], _ emit: Emit) async throws -> Bool {
+    /// The text of the doc at `path`, if it isn't `old` (nil: no file) any more; nil if all is as it was.
+    /// A file that isn't a doc is as it was if it is the one of the last download. Any other change throws.
+    private func changed(from old: Data?, at path: String, in tree: [String: Any], _ emit: Emit) async throws -> Data? {
         let parts = path.split(separator: "/")
         var folder: [String: Any]? = tree
         for name in parts.dropLast() { folder = named(name, folder?["folders"]) }
         let name = parts.last ?? "", doc = named(name, folder?["docs"]), file = named(name, folder?["fileRefs"])
-        guard let old else { return doc == nil && file == nil && named(name, folder?["folders"]) == nil }
-        if let id = doc?["_id"] as? String { return try await liveTexts([(path, id)], emit).map { Data($0.utf8) } == [old] }
-        guard let file else { return false }
-        return Self.version(file) == Self.cacheLock.withLock { Self.fileVersions[projectId]?[path] }
+        if let old, let id = doc?["_id"] as? String {
+            let now = Data(try await liveTexts([(path, id)], emit)[0].utf8)
+            return now == old ? nil : now
+        }
+        let same = old == nil ? doc == nil && file == nil && named(name, folder?["folders"]) == nil
+            : file.map(Self.version) == Self.cacheLock.withLock { Self.fileVersions[projectId]?[path] } && file != nil
+        guard same else { throw SyncError.changedMeanwhile }
+        return nil
     }
 
     /// What tells one upload of a file that isn't a doc from the next: its entity id and its hash.

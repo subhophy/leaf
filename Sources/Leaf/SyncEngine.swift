@@ -135,6 +135,7 @@ final class SyncEngine: ObservableObject {
     /// the first one while you type on; when the network returns, on open, when you come back to Leaf, and
     /// when you press Sync Now.
     func noteSaved() {
+        if case .idle = state { state = .pending(1) }          // until they are counted
         refreshState()
         let since = waitingSince ?? Date()
         waitingSince = since
@@ -272,9 +273,7 @@ final class SyncEngine: ObservableObject {
             s.sending = [:]
             /// The file here as it is now, with Overleaf's changes too; nil if both changed the same lines.
             func merged(_ p: String) -> Data? {
-                let sides = [try? Data(contentsOf: root.appendingPathComponent(p)), s.copy(of: p, root: root), theirs(p)]
-                let texts = sides.compactMap { $0.flatMap { String(data: $0, encoding: .utf8) } }
-                return texts.count < 3 ? nil : Merge3.merge(mine: texts[0], base: texts[1], theirs: texts[2]).map { Data($0.utf8) }
+                Self.merge(mine: try? Data(contentsOf: root.appendingPathComponent(p)), base: s.copy(of: p, root: root), theirs: theirs(p))
             }
             // Paths waiting for your choice stay exactly as they are until you make it.
             let held = Set(s.conflicts.map(\.path))
@@ -336,18 +335,34 @@ final class SyncEngine: ObservableObject {
         if found > 0 { onConflict?() }
         guard compared else { return }                         // linked elsewhere meanwhile
 
-        var stop: SyncError?, failure: Error?
+        var stop: SyncError?, failure: Error?, shown = pulls
         for p in uploads where stop == nil {
             guard epoch == self.epoch else { return }
             guard root.appendingPathComponent(p).isFolderOnDisk == false else { continue }   // taken away meanwhile
             do {
                 // The file as it is now, which may be newer than when this sync read it.
                 // What Overleaf then holds is exactly this, so that is what both sides share.
-                let data = try Data(contentsOf: root.appendingPathComponent(p))
+                var data = try Data(contentsOf: root.appendingPathComponent(p))
                 guard update(root, link, { $0.sending[p] = Snapshot.hash(data) }) else { return }
-                let seen = try outputs.contains(p) ? Seen.anything
-                    : .exactly(R[p] == nil ? nil : Data(contentsOf: remoteDir.appendingPathComponent(p)))
-                try await backend.upload(relativePath: p, data: data, over: seen)
+                let read = R[p] == nil ? nil : try Data(contentsOf: remoteDir.appendingPathComponent(p))
+                try await backend.upload(relativePath: p, data: data, over: outputs.contains(p) ? .anything : .exactly(read)) { now in
+                    // Someone wrote there since this sync read it: send their edits and the file here as it is now.
+                    guard epoch == self.epoch else { throw SyncError.changedMeanwhile }
+                    var both: Data?
+                    update(root, link) { s in
+                        let local = root.appendingPathComponent(p)
+                        guard let merged = Self.merge(mine: try? Data(contentsOf: local), base: read, theirs: now),
+                              (try? merged.write(creatingFolderTo: local)) != nil else { return }
+                        s.agree(on: now, at: p, root: root)
+                        s.sending[p] = Snapshot.hash(merged)
+                        both = merged
+                    }
+                    guard let both else { throw SyncError.changedMeanwhile }
+                    log(root, "merged \(p) just before sending: it had changed on Overleaf")
+                    data = both
+                    pulls += 1
+                    return both
+                }
                 update(root, link) { $0.agree(on: data, at: p, root: root) }
                 if outputs.contains(p) { lastOutputUpload = Date() }
                 log(root, "uploaded \(p)"); sent += 1
@@ -366,6 +381,7 @@ final class SyncEngine: ObservableObject {
                 default: break
                 }
             }
+            if pulls > shown { shown = pulls; onRemoteChange?() }
         }
 
         guard epoch == self.epoch else { return }
@@ -377,6 +393,12 @@ final class SyncEngine: ObservableObject {
         if let failure { retryLater(failure) } else if let outputWait, waitingSince == nil { scheduleSync(after: outputWait) }
         if let stop { show(stop) }
         else if !conflicts.isEmpty { state = .conflict(conflicts.map(\.path)) }      // else shown as the sync ends
+    }
+
+    /// `mine` with the changes from `base` to `theirs` too; nil if both changed the same lines, or one isn't text.
+    nonisolated private static func merge(mine: Data?, base: Data?, theirs: Data?) -> Data? {
+        let texts = [mine, base, theirs].compactMap { $0.flatMap { String(data: $0, encoding: .utf8) } }
+        return texts.count < 3 ? nil : Merge3.merge(mine: texts[0], base: texts[1], theirs: texts[2]).map { Data($0.utf8) }
     }
 
     /// `SyncState.update`, keeping what it leaves as the state shown (unless the window has moved on).

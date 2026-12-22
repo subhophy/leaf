@@ -19,9 +19,9 @@ protocol SyncBackend: Sendable {
     func downloadSnapshot(into dir: URL, here: LocalCopy?) async throws -> [String]
 
     /// Create or overwrite one file. `relativePath` uses "/" separators, e.g. "chapters/intro.tex".
-    /// Looked at again just before, what is there must still be `seen`, so that an edit someone made
-    /// there meanwhile isn't lost (`SyncError.changedMeanwhile`).
-    func upload(relativePath: String, data: Data, over seen: Seen) async throws
+    /// It is looked at again just before. Text someone changed there since it was `seen` goes to `merging`,
+    /// which answers with what to send in place of `data`; any other change throws `SyncError.changedMeanwhile`.
+    func upload(relativePath: String, data: Data, over seen: Seen, merging: Merging) async throws
 
     /// Move a file or folder that is there to a place where nothing is, making the folders it needs.
     func move(_ move: FileMove) async throws
@@ -32,6 +32,9 @@ struct LocalCopy {
     let root: URL
     let outputs: Set<String>
 }
+
+/// Joins what is online now with the edits made here.
+typealias Merging = @MainActor (Data) throws -> Data
 
 /// What an upload may replace.
 enum Seen {
@@ -89,10 +92,14 @@ struct FolderBackend: SyncBackend {
         return []
     }
 
-    func upload(relativePath: String, data: Data, over seen: Seen) async throws {
+    func upload(relativePath: String, data: Data, over seen: Seen, merging: Merging) async throws {
         try await reach()
-        let file = remoteRoot.appendingPathComponent(relativePath)
-        if case .exactly(let old) = seen, (try? Data(contentsOf: file)) != old { throw SyncError.changedMeanwhile }
+        let file = remoteRoot.appendingPathComponent(relativePath), now = try? Data(contentsOf: file)
+        var data = data
+        if case .exactly(let old) = seen, now != old {
+            guard old != nil, let now else { throw SyncError.changedMeanwhile }
+            data = try await merging(now)
+        }
         try data.write(creatingFolderTo: file)
     }
 

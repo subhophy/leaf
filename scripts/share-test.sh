@@ -134,10 +134,10 @@ same = len(set(places.values())) == 1
 if mode == "arrived" and not all("sent and edited." in text for text in places.values()):
     print("the edit made since the upload is LOST"); bad += 1
 log = read("project/.leaf/sync.log") if os.path.exists(f"{work}/project/.leaf/sync.log") else ""
-held = log.count("held back main.tex")
-if mode == "coauthor" and not held: print("no edit fell between a reading and a sending: run it longer"); bad += 1
+merged = log.count("merged main.tex just before sending")
+if mode == "coauthor" and not merged: print("no edit fell between a reading and a sending: run it longer"); bad += 1
 print("all copies the same:", same, "| conflicts:", conflicts, "| uploads:", log.count("uploaded main.tex"),
-      "| offline syncs:", log.count("offline:"), "| held back:", held)
+      "| offline syncs:", log.count("offline:"), "| merged just before sending:", merged, "| held back:", log.count("held back main.tex"))
 sys.exit(bool(bad) or not same or conflicts != (mode == "same") or any("error" in r or r.get("typeset_errors") or not r.get("pdf") for r in runs.values()))
 PY
 echo "passed"; rm -rf "$WORK"
