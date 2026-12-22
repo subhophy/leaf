@@ -124,9 +124,13 @@ final class LeafSplitView: NSSplitView {
     /// start, beside the sidebar; at `floor`, past the window buttons, with the panes starting
     /// at the window's edge: by whether the PDF shows alone, as the window then has no sidebar
     /// and no sidebar button before the title. Noted as the title bar is placed at rest (see
-    /// `TitlebarHost`).
-    struct Title { var inset: CGFloat?, floor: [Bool: CGFloat] = [:] }
-    static var title = Title()
+    /// `TitlebarHost`). Kept from one launch to the next, so even the first toggle after a
+    /// launch knows them.
+    struct Title: Codable, Equatable { var inset: CGFloat?, floor: [Bool: CGFloat] = [:] }
+    static var title = UserDefaults.standard.data(forKey: titleKey).flatMap { try? JSONDecoder().decode(Title.self, from: $0) } ?? Title() {
+        didSet { if title != oldValue { UserDefaults.standard.set(try? JSONEncoder().encode(title), forKey: titleKey) } }
+    }
+    private static let titleKey = "titlebarTitlePlaces"
 
     /// The panes that show once the window settles, by index, and where, in this view's
     /// coordinates as they are now; nil while they rest. As a slide ends, or the sidebar beside
