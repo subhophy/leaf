@@ -101,19 +101,20 @@ final class LeafSplitView: NSSplitView {
     /// A sliding divider (see `PaneSlide`): placed in each layout, so in the same pass as the
     /// sidebar when that comes or goes too (which lays the split view out again).
     weak var slide: PaneSlide? { didSet { needsLayout = true } }
-    /// The sidebar beside it coming or going on its own, no pane changing (with one, see
-    /// `PaneSlide`): the room the panes end with, the left one's share of it, and until when.
-    private(set) var sidebarMove: (end: CGFloat, share: CGFloat, until: Date)?
+    /// The panes settling with no slide (see `settles`): the room they end with, the left one's
+    /// share of it, and until when.
+    private(set) var settling: (end: CGFloat, share: CGFloat, until: Date)?
 
-    /// The sidebar beside it starts to come or go on its own: the panes end with the room `end`,
-    /// `share` of it on the left. Once it has, whatever is placed by them goes by their frames
-    /// again (`titlebarControlsMoved`), should those differ.
-    func sidebarMoves(end: CGFloat, share: CGFloat) {
-        let until = Date().addingTimeInterval(PaneSlide.duration + 0.3)
-        sidebarMove = (end, share, until)
+    /// The panes end with the room `end`, `share` of it on the left, but the system lays them
+    /// out on its own meanwhile, for `time`: as the sidebar comes or goes on its own, or for a
+    /// moment after a slide that it ends (the title still catching up). Then whatever is placed
+    /// by them goes by their frames again (`titlebarControlsMoved`), should those differ.
+    func settles(end: CGFloat, share: CGFloat, for time: TimeInterval) {
+        let until = Date().addingTimeInterval(time)
+        settling = (end, share, until)
         DispatchQueue.main.asyncAfter(deadline: .now() + until.timeIntervalSinceNow) { [weak self] in
-            guard let self, self.sidebarMove?.until == until else { return }
-            self.sidebarMove = nil
+            guard let self, self.settling?.until == until else { return }
+            self.settling = nil
             if let w = self.window { NotificationCenter.default.post(name: .titlebarControlsMoved, object: w) }
         }
     }
@@ -121,8 +122,10 @@ final class LeafSplitView: NSSplitView {
     var sidebarShown: Bool?
     /// Where AppKit rests a window's title (the same in every window): `inset` past the panes'
     /// start, beside the sidebar; at `floor`, past the window buttons, with the panes starting
-    /// at the window's edge. Noted as the title bar is placed at rest (see `TitlebarHost`).
-    struct Title { var inset: CGFloat?, floor: CGFloat? }
+    /// at the window's edge: by whether the PDF shows alone, as the window then has no sidebar
+    /// and no sidebar button before the title. Noted as the title bar is placed at rest (see
+    /// `TitlebarHost`).
+    struct Title { var inset: CGFloat?, floor: [Bool: CGFloat] = [:] }
     static var title = Title()
 
     /// The panes that show once the window settles, by index, and where, in this view's
@@ -131,8 +134,8 @@ final class LeafSplitView: NSSplitView {
     /// view along at its old width, or lay out its panes after it).
     func settled() -> [(index: Int, rect: CGRect)]? {
         if let slide { return slide.ending(in: self) }
-        guard let move = sidebarMove, Date() < move.until else { sidebarMove = nil; return nil }
-        return panes(ending: move.end, share: move.share, showing: arrangedSubviews.map { !$0.isHidden })
+        guard let s = settling, Date() < s.until else { settling = nil; return nil }
+        return panes(ending: s.end, share: s.share, showing: arrangedSubviews.map { !$0.isHidden })
     }
 
     /// The panes `showing` (left, right) in the room `end` they end with, `share` of it on the
@@ -289,7 +292,7 @@ struct SplitPane<Left: View, Right: View>: NSViewRepresentable {
         if context.coordinator.slide == nil, was != nil, was != sidebar, let end = PaneSlide.room(of: split, ending: sidebar) {
             let both = split.arrangedSubviews.allSatisfy { !$0.isHidden }, room = split.bounds.width - split.dividerThickness
             let share = both && room > 1 ? split.arrangedSubviews[0].frame.width / room : 0.5
-            split.sidebarMoves(end: end, share: share)
+            split.settles(end: end, share: share, for: PaneSlide.duration + 0.3)
         }
     }
 
@@ -620,6 +623,7 @@ final class PaneView: NSView {
         guard let link else { return }
         link.invalidate()
         self.link = nil
+        if sidebar != nil { split?.settles(end: end, share: holder?.share ?? 0.5, for: 0.3) }
         split?.slide = nil
         holder?.slide = nil
         done()

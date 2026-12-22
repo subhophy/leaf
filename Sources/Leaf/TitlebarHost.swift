@@ -241,17 +241,19 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             }
             guard let split = leafSplit else { return nil }
             let now = parent.convert(split.bounds, from: split).minX
-            guard let start = split.settled()?.first.map({ parent.convert($0.rect, from: split).minX }) else {
+            guard let settled = split.settled(), let first = settled.first else {
                 defer { titleSample = (x, now) }
                 guard let last = titleSample, abs(last.x - x) < 0.5, abs(last.panes - now) < 0.5 else { return nil }
-                if now - parent.bounds.minX < 1 { LeafSplitView.title.floor = x } else { LeafSplitView.title.inset = x - now }
+                let alone = split.arrangedSubviews.first?.isHidden == true
+                if now - parent.bounds.minX < 1 { LeafSplitView.title.floor[alone] = x } else { LeafSplitView.title.inset = x - now }
                 return nil
             }
             titleSample = nil
+            let start = parent.convert(first.rect, from: split).minX, alone = first.index == 1
             let buttons = window?.standardWindowButton(.zoomButton).map { parent.convert($0.bounds, from: $0).maxX } ?? parent.bounds.minX
             let t = LeafSplitView.title
             // (What isn't known yet, from what is: the same way past the window buttons as past the panes' start.)
-            guard let inset = t.inset ?? t.floor.map({ $0 - buttons }), let floor = t.floor ?? t.inset.map({ buttons + $0 })
+            guard let inset = t.inset ?? t.floor[alone].map({ $0 - buttons }), let floor = t.floor[alone] ?? t.inset.map({ buttons + $0 })
             else { return x + start - now }
             return max(start + inset, floor)
         }
@@ -317,7 +319,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             case .afterTitle:
                 return (nil, x)
             case .trailing:
-                let span = rowSpan(full, lead: lead + gap, in: parent)
+                guard let span = rowSpan(full, lead: lead + gap, in: parent) else { return (host.room, x) }
                 host.spreads = span.spreads
                 return (span.to - span.from, x)
             case .centre:
@@ -357,9 +359,10 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         /// (`spreads`), from `air` in (or from after the centrepiece, when that goes into this
         /// pane) to the pane's end, rather than huddle in one place. Either way the centrepiece
         /// ranks above a row's least needed controls: room is kept for it where it goes into this
-        /// pane, and the row steps down first.
-        private func rowSpan(_ full: NSRect, lead: CGFloat, in parent: NSView) -> (from: CGFloat, to: CGFloat, spreads: Bool) {
-            let (pane, before) = ownPane(full, in: parent)
+        /// pane, and the row steps down first. Nil in a pane on its way out: the row stays put.
+        private func rowSpan(_ full: NSRect, lead: CGFloat, in parent: NSView) -> (from: CGFloat, to: CGFloat, spreads: Bool)? {
+            guard let own = ownPane(full, in: parent) else { return nil }
+            let (pane, before) = own
             let kept = centrepiece(before: before, parent: parent).map { $0 + 2 * Self.air }
             let end = min(pane.maxX, parent.bounds.maxX)       // never past the window's edge
             guard !before.isEmpty else { return (max(pane.minX, lead + (kept ?? 0)), end, false) }
@@ -369,19 +372,20 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         /// Where a pane's row of controls `width` wide goes (see `rowSpan`): spread, from the
         /// stretch's start; packed, at its end.
         private func row(_ width: CGFloat, full: NSRect, in parent: NSView) -> CGFloat {
-            let span = rowSpan(full, lead: obstacles(in: parent).lead + TitlebarStrip<EmptyView>.spacing, in: parent)
+            guard let span = rowSpan(full, lead: obstacles(in: parent).lead + TitlebarStrip<EmptyView>.spacing, in: parent)
+            else { return host.frame.minX }
             return span.spreads ? span.from : span.to - width
         }
 
         /// This view's pane, and the panes shown before it, in the split view that holds it (as
-        /// they end, see `ending`); `full`, and none before, outside a split view or in a pane
+        /// they end, see `ending`); `full`, and none before, outside a split view; nil in a pane
         /// on its way out.
-        private func ownPane(_ full: NSRect, in parent: NSView) -> (rect: NSRect, before: [NSRect]) {
+        private func ownPane(_ full: NSRect, in parent: NSView) -> (rect: NSRect, before: [NSRect])? {
             var v: NSView = self
             while let up = v.superview {
                 if let s = up as? NSSplitView, s.isVertical, s.arrangedSubviews.contains(v) {
                     let panes = ending(s, in: parent)
-                    guard let i = panes.firstIndex(where: { $0.pane === v }) else { return (full, []) }
+                    guard let i = panes.firstIndex(where: { $0.pane === v }) else { return nil }
                     return (panes[i].rect, panes[..<i].map(\.rect))
                 }
                 v = up
