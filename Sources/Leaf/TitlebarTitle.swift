@@ -95,7 +95,7 @@ import AppKit
         rests = goal == nil
         if place != last || rests != rested {
             last = place
-            if let window { NotificationCenter.default.post(name: .titlebarControlsMoved, object: window) }
+            if let window { NotificationCenter.default.post(name: .titlebarTitleMoved, object: window) }
         }
         return place
     }

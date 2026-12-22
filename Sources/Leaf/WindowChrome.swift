@@ -71,7 +71,7 @@ struct TitlebarBacking: NSViewRepresentable {
             keyState.watch(w)                     // in the title bar SwiftUI takes it as inactive
             // What it backs moves with the sidebar and the toolbar; the hosts announce each move.
             for name in [NSWindow.didResizeNotification, NSWindow.didEnterFullScreenNotification,
-                         NSWindow.didExitFullScreenNotification, .titlebarControlsMoved, .titlebarPaperMoved] {
+                         NSWindow.didExitFullScreenNotification, .titlebarTitleMoved, .titlebarControlsMoved, .titlebarPaperMoved] {
                 observers.observe(name, object: w) { [weak self] _ in self?.needsLayout = true }
             }
             place()
@@ -599,7 +599,7 @@ final class TitlebarHaze: NSView {
         observers.removeAll()
         guard let w = window else { return }
         // Pills move with the sidebar and the views; pages move under them.
-        for name in [Notification.Name.titlebarControlsMoved, .titlebarPaperMoved] {
+        for name in [Notification.Name.titlebarTitleMoved, .titlebarControlsMoved, .titlebarPaperMoved] {
             observers.observe(name, object: w) { [weak self] _ in self?.needsLayout = true }
         }
     }

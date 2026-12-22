@@ -113,17 +113,20 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             observers.observe(NSMenu.didEndTrackingNotification, queue: nil) { [weak self] _ in
                 self?.menuClosed()
             }
-            // The title or other controls moved: the place or the room left here changed. (Each goes
-            // by those of a higher priority only, so this ends.)
-            observers.observe(.titlebarControlsMoved, object: w) { [weak self] _ in
-                if let self, !self.placing { self.needsLayout = true }
+            // What comes before these controls in priority moved: the place or the room left here
+            // changed. (The title's follower goes by the title alone, so this ends.)
+            for name in [Notification.Name.titlebarTitleMoved, .titlebarControlsMoved] {
+                observers.observe(name, object: w) { [weak self] _ in
+                    guard let self, !self.placing, name == .titlebarTitleMoved || self.placement != .afterTitle else { return }
+                    self.needsLayout = true
+                }
             }
             // A divider or the sidebar moved: the panes, and this view with them, moved too.
             observers.observe(NSSplitView.didResizeSubviewsNotification) { [weak self] n in
                 guard let self, (n.object as? NSView)?.window === self.window else { return }
                 self.needsLayout = true
             }
-            place()
+            needsLayout = true                    // (it has no place of its own before that)
         }
 
         // A pane that holds these is hidden or shown (a change of view).
@@ -756,6 +759,8 @@ struct TitlebarOverflow<Items: View>: View {
 }
 
 extension Notification.Name {
+    /// The window's title rests elsewhere (`TitlebarTitle`); the object is the window.
+    static let titlebarTitleMoved = Notification.Name("LeafTitlebarTitleMoved")
     /// Title bar controls other than the centrepiece moved (see `TitlebarHost`); the object is
     /// the window.
     static let titlebarControlsMoved = Notification.Name("LeafTitlebarControlsMoved")
