@@ -59,7 +59,6 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             .environmentObject(host.pointer)
             .environment(\.signals, context.environment.signals)    // a host of its own: pass the window's on
             .environment(\.paperSignals, context.environment.paperSignals)
-            .coordinateSpace(.named(TitlebarCells.space))
             .onPreferenceChange(TitlebarCells.self) { [weak host] cells in MainActor.assumeIsolated { host?.cells = cells } })
         v.needsLayout = true
         // Again once the window has applied this update (a new title moves what follows it).
@@ -783,6 +782,7 @@ private struct TitlebarHostedRow<Content: View>: View {
         TitlebarRoom(row: row, width: row.room, span: row.span) { content }
             .environment(\.titlebarRow, row)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)   // from the frame's start, however wide it is meanwhile
+            .coordinateSpace(.named(TitlebarCells.space))      // the host's: a gliding row lies further on in it
     }
 }
 
@@ -791,24 +791,27 @@ private struct TitlebarHostedRow<Content: View>: View {
 /// `Anchor.rowSpan`), the rest packed at its end. Its ideal width, which `TitlebarFit` fits by,
 /// stays the packed one.
 private struct TitlebarRow: Layout {
+    typealias Cache = (sizes: [CGSize], width: CGFloat)
     let spreads: Bool
     let model: TitlebarRowModel?
 
-    private func packed(_ subviews: Subviews) -> (sizes: [CGSize], width: CGFloat) {
+    /// The groups' own sizes, and the row's packed: kept until the groups change, as a row that
+    /// spreads is laid out at a new width in every frame of a glide or a drag.
+    func makeCache(subviews: Subviews) -> Cache {
         let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
         let gaps = CGFloat(max(subviews.count - 1, 0)) * TitlebarStrip<EmptyView>.spacing
         return (sizes, sizes.reduce(gaps) { $0 + $1.width })
     }
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let (sizes, width) = packed(subviews)
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache packed: inout Cache) -> CGSize {
+        let (sizes, width) = packed
         let height = sizes.map(\.height).max() ?? 0
         guard spreads, let offered = proposal.width, offered.isFinite, offered > width else { return CGSize(width: width, height: height) }
         return CGSize(width: offered, height: height)
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let (sizes, width) = packed(subviews)
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache packed: inout Cache) {
+        let (sizes, width) = packed
         let centres = subviews.count > 1 && subviews[0][TitlebarCentred.self]
         model?.centred = centres ? sizes[0].width : nil
         // The room over: after the group to centre, else before them all (packed at the end).
