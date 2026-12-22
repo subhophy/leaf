@@ -15,12 +15,11 @@ fi
 APP="build/$NAME.app"
 # Extra flags, e.g. SWIFT_BUILD_FLAGS="--build-system native" with Command Line Tools only.
 if [ -n "${DIST:-}" ]; then
-    MAP="-Xswiftc -file-prefix-map=$PWD=. -Xcc -ffile-prefix-map=$PWD=."
     BINS=""
     for ARCH in arm64 x86_64; do
-        FLAGS="-c release --arch $ARCH --scratch-path .build/dist-$ARCH $MAP ${SWIFT_BUILD_FLAGS:-}"
-        swift build $FLAGS
-        BINS="$BINS $(swift build $FLAGS --show-bin-path)/Leaf"
+        swift build -c release --arch $ARCH --scratch-path .build/dist-$ARCH ${SWIFT_BUILD_FLAGS:-} \
+            -Xswiftc -file-prefix-map -Xswiftc "$PWD=." -Xcc "-ffile-prefix-map=$PWD=."
+        BINS="$BINS .build/dist-$ARCH/release/Leaf"        # SwiftPM links release/ to the build's folder
     done
 else
     swift build -c release ${SWIFT_BUILD_FLAGS:-}

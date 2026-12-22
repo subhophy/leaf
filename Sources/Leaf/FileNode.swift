@@ -37,9 +37,10 @@ struct FileNode: Identifiable, Hashable {
 
     /// Numbered endings count as their family (minitoc writes .mtc1, .mtc2, … one per chapter).
     static func isHidden(_ url: URL) -> Bool {
-        let name = String(url.lastPathComponent.lowercased().reversed().drop(while: \.isNumber).reversed())
+        let name = url.lastPathComponent.lowercased()
+        let family = String(name.reversed().drop(while: \.isNumber).reversed())
         return hiddenNames.contains(url.lastPathComponent) || name.hasPrefix("_minted")
-            || buildEndings.contains { name.hasSuffix($0) }
+            || buildEndings.contains { name.hasSuffix($0) || family.hasSuffix($0) }
     }
 
     /// Whether TeX made the build file `url` from one of `documents` (names without `.tex`): it is
