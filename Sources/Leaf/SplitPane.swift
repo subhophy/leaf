@@ -515,9 +515,13 @@ final class PaneView: NSView {
     }
 
     private static func room(of split: NSView, after side: Sidebar?) -> CGFloat {
-        split.bounds.width + (side.map { s in
-            (s.from - s.to) + (s.to == 0 ? s.outer.dividerThickness : s.from == 0 ? -s.outer.dividerThickness : 0) } ?? 0)
+        guard let s = side else { return split.bounds.width }
+        // The gap between the sidebar and the panes, seen while the sidebar shows (none on macOS 26,
+        // where the panes start right at the sidebar's edge, though its split view has a divider).
+        if s.from > 0 { sidebarGap = max(s.outer.convert(split.bounds, from: split).minX - s.view.frame.maxX, 0) }
+        return split.bounds.width + (s.from - s.to) + (s.to == 0 ? sidebarGap : s.from == 0 ? -sidebarGap : 0)
     }
+    private static var sidebarGap: CGFloat = 0
 
     /// The split view around `split` (the window's, with the sidebar).
     private static func outer(of split: NSView) -> NSSplitView? {
