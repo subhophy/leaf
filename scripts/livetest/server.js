@@ -112,12 +112,26 @@ const srv = http.createServer((q, r) => {
         }
       }
       if (c.type) {
-        const { w, ch, at } = c.type,
+        const { w, ch, start } = c.type,
           d = docs.d0
-        if (at != null) carets[w] = at
+        if (start) {
+          const lines = [...d.text.matchAll(new RegExp(start, 'gm'))],
+            line = lines[Math.floor(Math.random() * lines.length)]
+          carets[w] = line.index + line[0].length
+        }
         const p = carets[w]
         apply(d, { v: d.v, op: [{ i: ch, p }] }, 'web')
         carets[w] = p + ch.length
+        const before = d.text.slice(0, carets[w]).split('\n')
+        const at = { row: before.length - 1, column: before.at(-1).length }
+        for (const s of all())
+          s.emit('clientTracking.clientUpdated', {
+            id: 'P.w' + w,
+            name: 'Ada Example ' + w,
+            user_id: 'u' + w,
+            doc_id: d.id,
+            ...at,
+          })
       }
       if (c.event) for (const s of all()) s.emit(...c.event)
       return r.end(

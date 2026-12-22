@@ -111,25 +111,14 @@ const run = (app, name) => {
   const writer = async (w) => {
     for (let n = 1; Date.now() - t0 < secs * 1000; n++) {
       const word = `w${w}x${n}z`
-      let s = (await ctl({})).docs['main.tex'],
-        at
-      const lines = [...s.matchAll(/^% (?:[AB]-\d+\.|notes).*$/gm)],
-        m = lines[Math.floor(Math.random() * lines.length)]
-      at = m.index + m[0].length
-      // letter by letter; the server keeps the writer's caret in its place while others type
-      let first = at
+      // letter by letter at the end of some line; the server keeps the writer's caret in its place while others type
+      let start = String.raw`^% (?:[AB]-\d+\.|notes).*$`
       for (const ch of ' ' + word) {
-        await ctl({ type: { w, ch, at: first } })
-        first = undefined
+        await ctl({ type: { w, ch, start } })
+        start = undefined
         await sleep(30 + Math.random() * 120)
       }
       want.push(word)
-      await ctl({
-        event: [
-          'clientTracking.clientUpdated',
-          { id: 'P.w' + w, name: 'Ada Example ' + w, user_id: 'u' + w, doc_id: 'd0', row: 3 + w, column: 2 },
-        ],
-      })
       await sleep(Math.random() * 1200)
     }
   }
