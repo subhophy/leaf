@@ -913,6 +913,13 @@ final class ProjectStore: ObservableObject {
 
     /// Sync brought files down from Overleaf: show them, in the PDF too.
     private func applyRemoteChange() {
+        followMoves()
+        // The open file was deleted there. With words of yours that aren't saved yet, it stays and is saved anew.
+        if !dirty, let file = selection, file.isFolderOnDisk == nil {
+            closeFile()
+            if let mainFile, mainFile.isFolderOnDisk == false { select(mainFile) }
+            flash("“\(file.lastPathComponent)” was deleted on Overleaf. Your copy is in the Trash.")
+        }
         refreshTree()
         _ = try? takeInDisk()
         retypesetIfShown()

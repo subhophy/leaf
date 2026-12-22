@@ -295,6 +295,7 @@ final class SyncEngine: ObservableObject {
             let held = Set(s.conflicts.map(\.path))
             // A deleted file that is here again (Undo, or a new one of its name) is to stay.
             s.deletions = s.deletions.filter { root.appendingPathComponent($0).isFolderOnDisk == nil }
+            var gone: [String: [String]] = [:], came: [String: [String]] = [:]      // on Overleaf, by hash
             for p in Set(L.keys).union(R.keys).union(s.base.keys).union(s.deletions).sorted() where !held.contains(p) {
                 let b = s.base[p], l = L[p], r = R[p], deleted = l == nil && s.deletions.contains(p)
                 // What is online of build output never matters, and may not have come with the download.
@@ -329,7 +330,11 @@ final class SyncEngine: ObservableObject {
                     if l == nil && b != nil {
                         log(root, "restored \(p) from Overleaf: it was missing here")
                         notes.append("“\(p)” was missing here and came back from Overleaf. To delete it there too, delete it in Leaf's sidebar.")
+                    } else if let l, r == nil {
+                        gone[l, default: []].append(p)
+                        log(root, "moved \(p) to the Trash: it is gone on Overleaf")
                     } else {
+                        if l == nil, let r { came[r, default: []].append(p) }
                         log(root, "pulled \(p)")
                     }
                 } else if output || r == b {              // only local changed, or Leaf's own output
@@ -352,6 +357,13 @@ final class SyncEngine: ObservableObject {
                     log(root, "conflict on \(p): changed here and on Overleaf; waiting for your choice")
                 }
             }
+            // The one file gone and the one that came with the same contents: it was renamed or moved there,
+            // so whoever has it open goes on in it under its new name.
+            let renamed = gone.compactMap { hash, old -> FileMove? in
+                guard old.count == 1, let new = came[hash], new.count == 1 else { return nil }
+                return FileMove(from: old[0], to: new[0])
+            }
+            if !renamed.isEmpty { renamed.record(root) }
         }
         if pulls > 0 { onRemoteChange?() }
         if found > 0 { onConflict?() }
