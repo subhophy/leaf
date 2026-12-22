@@ -69,13 +69,13 @@ enum EditorColors: String, CaseIterable, Identifiable {
         comment: hex(0x8DBF87), heading: hex(0xFFFFFF),
         selection: hex(0x1D3F63), cursor: hex(0x74B7FB), pdfGround: hex(0x3A3A3A))
 
-    // Paper: white or charcoal paper with a faint paper texture. Light's F4F4F4 is the paper's
-    // average, below white so a PDF's white pages stand apart from it (texture over a lighter
-    // base, see `PaperGrain.base`). Written in inks, blue commands, red environments and
+    // Paper: warm white or charcoal paper with a paper texture. Light's F4F2EB is the paper's
+    // average, about as light as its texture allows: the base under it is almost white (see
+    // `PaperGrain.base`). Written in inks, blue commands, red environments and
     // bottle-green maths, with pencil-grey comments; in light, a highlighter's yellow selection.
     private static let paperLight = EditorPalette(
         name: "paper-light", isDark: false,
-        background: hex(0xF4F4F4), text: hex(0x333333), command: hex(0x2B528B),
+        background: hex(0xF4F2EB), text: hex(0x333333), command: hex(0x2B528B),
         environment: hex(0x91362F), math: hex(0x275F44), brace: hex(0x636363),
         comment: hex(0x6C6C6C), heading: hex(0x1B1B1B),
         selection: hex(0xF8ECB3), cursor: hex(0x2B528B), grain: true)

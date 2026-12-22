@@ -185,6 +185,12 @@ struct Look: Equatable {
 
     var isClear: Bool { transparency != nil }
 
+    /// `paneColor` for a pane whose paper texture lies over it: the two average the paper's colour,
+    /// as on an opaque pane (see `PaperGrain.base`).
+    var texturedPaneColor: NSColor {
+        Contrast.veil(PaperGrain.base(ink: palette.text, paper: palette.background), alpha: paneOpacity, dark: palette.isDark)
+    }
+
     init(theme: EditorThemeChoice, colors: EditorColors = .seaside, background: EditorBackground, scheme: ColorScheme,
          reduceTransparency: Bool, increaseContrast: Bool) {
         let base = colors.palette(dark: theme.isDark(for: scheme))

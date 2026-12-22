@@ -189,7 +189,7 @@ Typeset ▸ Engine.
 
 Each scheme is designed around its name, in a light and a dark version; the dark one is its light twin at night.
 **Classic** is plain white or black paper with the colors most code editors start with, and PDF pages on grey.
-**Paper** looks like a sheet of white or charcoal paper with a faint grain, written in blue, red and green ink.
+**Paper** looks like a sheet of warm white or charcoal paper with a fine grain, written in blue, red and green ink.
 The other six each have their own paper and code colors:
 
 - **Seaside:** sky blue, sea blue, lagoon and driftwood

@@ -399,8 +399,12 @@ struct PaneBackground: View {
             ZStack {
                 MaterialBackground(dark: look.palette.isDark)
                 if !look.palette.isDark { MaterialLift() }
-                Color(nsColor: look.paneColor).opacity(look.paneOpacity)
-                if textured && look.palette.grain { PaperSurface(palette: look.palette, opaque: false) }
+                if textured && look.palette.grain {
+                    Color(nsColor: look.texturedPaneColor).opacity(look.paneOpacity)
+                    PaperSurface(palette: look.palette, opaque: false)
+                } else {
+                    Color(nsColor: look.paneColor).opacity(look.paneOpacity)
+                }
             }
         } else if textured && look.palette.grain {
             PaperSurface(palette: look.palette, opaque: true)
