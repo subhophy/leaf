@@ -11,7 +11,9 @@ import AppKit
 /// leaves the browser (DevTools `Fetch` domain), closes the window and hands the URL back, so
 /// the site finishes the sign-in in Leaf's window. The browser never holds the site's session.
 /// Its profile is kept so that Google can remember this Mac and passkey permissions stick, until
-/// `forget()` (Disconnect) deletes it. Your own browser profile is never touched.
+/// `forget()` (Disconnect) deletes it. Sync is left on, so a profile signed in to the browser
+/// once can use passkeys kept in Google Password Manager as well as iCloud Keychain ones. Your
+/// own browser profile is never touched.
 @MainActor
 enum BrowserLogin {
     struct Browser { let name: String; let executable: URL }
@@ -63,7 +65,7 @@ enum BrowserLogin {
             "--user-data-dir=\(profile.path)",
             "--remote-debugging-port=\(port)",
             "--remote-allow-origins=http://127.0.0.1:\(port)",
-            "--no-first-run", "--no-default-browser-check", "--disable-sync", "--hide-crash-restore-bubble",
+            "--no-first-run", "--no-default-browser-check", "--hide-crash-restore-bubble",
             "--window-position=\(Int(frame.minX)),\(Int(top))",
             "--window-size=\(Int(frame.width)),\(Int(frame.height))",
             "--app=\(url.absoluteString)",
