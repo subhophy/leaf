@@ -15,7 +15,16 @@ protocol SyncBackend: Sendable {
     func downloadSnapshot(into dir: URL) async throws
 
     /// Create or overwrite one file. `relativePath` uses "/" separators, e.g. "chapters/intro.tex".
-    func upload(relativePath: String, data: Data) async throws
+    /// Looked at again just before, what is there must still be `seen`, so that an edit someone made
+    /// there meanwhile isn't lost (`SyncError.changedMeanwhile`).
+    func upload(relativePath: String, data: Data, over seen: Seen) async throws
+}
+
+/// What an upload may replace.
+enum Seen {
+    case anything
+    /// Only what the sync read there; nil if there was no such file.
+    case exactly(Data?)
 }
 
 enum SyncError: LocalizedError {
@@ -23,6 +32,8 @@ enum SyncError: LocalizedError {
     case authExpired
     case rateLimited
     case remote(String)
+    /// The file online isn't as it was when this sync read it. Nothing was sent.
+    case changedMeanwhile
 
     var errorDescription: String? {
         switch self {
@@ -30,12 +41,13 @@ enum SyncError: LocalizedError {
         case .authExpired: return "Your Overleaf session has expired. Sign in again in Sync Settings."
         case .rateLimited: return "Overleaf is rate-limiting requests. Sync paused; try Sync Now later."
         case .remote(let msg): return msg
+        case .changedMeanwhile: return "The file was just changed on Overleaf."
         }
     }
 }
 
 /// Mirrors the project into another local folder. Useful to exercise conflicts and the
-/// offline queue without touching Overleaf (point two Leaf windows at it).
+/// offline queue without touching Overleaf (`scripts/share-test.sh`).
 struct FolderBackend: SyncBackend {
     let remoteRoot: URL
     /// Seconds each call takes, to act like a network (`-LeafFolderLatency 2` for scripted runs).
@@ -44,13 +56,21 @@ struct FolderBackend: SyncBackend {
 
     private func wait() async { if latency > 0 { try? await Task.sleep(for: .seconds(latency)) } }
 
-    func downloadSnapshot(into dir: URL) async throws {
+    /// A folder that isn't there (its disk is unplugged, say) is out of reach, not empty.
+    private func reach() async throws {
         await wait()
+        guard remoteRoot.isFolderOnDisk == true else { throw SyncError.offline }
+    }
+
+    func downloadSnapshot(into dir: URL) async throws {
+        try await reach()
         try FileManager.default.copy(Snapshot.listFiles(remoteRoot), from: remoteRoot, to: dir)
     }
 
-    func upload(relativePath: String, data: Data) async throws {
-        await wait()
-        try data.write(creatingFolderTo: remoteRoot.appendingPathComponent(relativePath))
+    func upload(relativePath: String, data: Data, over seen: Seen) async throws {
+        try await reach()
+        let file = remoteRoot.appendingPathComponent(relativePath)
+        if case .exactly(let old) = seen, (try? Data(contentsOf: file)) != old { throw SyncError.changedMeanwhile }
+        try data.write(creatingFolderTo: file)
     }
 }

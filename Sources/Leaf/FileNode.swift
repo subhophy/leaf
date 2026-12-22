@@ -37,27 +37,53 @@ struct FileNode: Identifiable, Hashable {
 
     /// Numbered endings count as their family (minitoc writes .mtc1, .mtc2, … one per chapter).
     static func isHidden(_ url: URL) -> Bool {
-        let name = String(url.lastPathComponent.lowercased().reversed().drop(while: \.isNumber).reversed())
+        let name = url.lastPathComponent.lowercased()
+        let family = String(name.reversed().drop(while: \.isNumber).reversed())
         return hiddenNames.contains(url.lastPathComponent) || name.hasPrefix("_minted")
-            || buildEndings.contains { name.hasSuffix($0) }
+            || buildEndings.contains { name.hasSuffix($0) || family.hasSuffix($0) }
+    }
+
+    /// Whether TeX made the build file `url` from one of `documents` (names without `.tex`): it is
+    /// named after it (`paper.aux`, `paper-figure0.md5`), or is minted's. Another program's `.log` isn't.
+    private static func isOutput(_ url: URL, of documents: Set<String>) -> Bool {
+        let name = url.lastPathComponent.lowercased()
+        return name.hasPrefix("_minted") || documents.contains {
+            name.hasPrefix($0) && name.dropFirst($0.count).first.map { !$0.isLetter && !$0.isNumber } ?? true
+        }
     }
 
     /// Recursively scan `url`. Directories first, then files, each alphabetical. Build files are
-    /// left out, and flagged hidden on disk too, so Finder shows the folder as the sidebar does.
-    /// (Leaf's own TeX runs write into `.leaf/build`; this catches what other tools leave beside
-    /// the sources, such as TikZ's externalized figures or another editor's typesets.)
+    /// left out, and those of the project's documents flagged hidden on disk too, so Finder shows
+    /// the folder as the sidebar does. (Leaf's own TeX runs write into `.leaf/build`; this catches
+    /// what other tools leave beside the sources, such as TikZ's externalized figures or another
+    /// editor's typesets.) It reads every folder inside, so not on the main thread.
     static func scan(_ url: URL) -> FileNode {
-        guard url.isFolderOnDisk == true else { return FileNode(url: url, children: nil) }
-        let items = (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isDirectoryKey],
-                                                 options: [.skipsHiddenFiles])) ?? []
+        scan(url, at: url.resolvingSymlinksInPath().path, within: [], documents: [])
+    }
+
+    /// `path` is where `url` really is, `folders` the folders it is in, likewise, and `documents` theirs.
+    private static func scan(_ url: URL, at path: String, within folders: [String], documents: Set<String>) -> FileNode {
+        guard url.isFolderOnDisk == true, !folders.contains(path) else {     // a link back up would never end
+            return FileNode(url: url, children: nil)
+        }
+        let items = (try? FileManager.default.contentsOfDirectory(
+            at: url, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey], options: [.skipsHiddenFiles])) ?? []
+        let documents = documents.union(items.filter { $0.pathExtension.lowercased() == "tex" }
+            .map { $0.deletingPathExtension().lastPathComponent.lowercased() })
         let kids = items
             .filter { item in
                 guard isHidden(item) else { return true }
-                var flag = URLResourceValues(); flag.isHidden = true
-                var hidden = item; try? hidden.setResourceValues(flag)
+                if isOutput(item, of: documents) {
+                    var flag = URLResourceValues(); flag.isHidden = true
+                    var hidden = item; try? hidden.setResourceValues(flag)
+                }
                 return false
             }
-            .map { scan($0) }
+            .map { item in
+                let isLink = (try? item.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true
+                return scan(item, at: isLink ? item.resolvingSymlinksInPath().path : path + "/" + item.lastPathComponent,
+                            within: folders + [path], documents: documents)
+            }
             .sorted { a, b in
                 if a.isDirectory != b.isDirectory { return a.isDirectory }
                 return a.name.localizedStandardCompare(b.name) == .orderedAscending
@@ -92,6 +118,12 @@ extension URL {
     }
 }
 
+extension String {
+    /// Whether this relative path stays in the folder it is relative to. Leaf's files in `.leaf/` come
+    /// with the project, from whoever made it: a path in them that leads out of it is not followed.
+    var staysInside: Bool { !hasPrefix("/") && !split(separator: "/").contains("..") }
+}
+
 extension Data {
     /// Write to `url` in one step (never half written), making its folder first if need be.
     func write(creatingFolderTo url: URL) throws {
@@ -107,6 +139,12 @@ extension FileManager {
         let url = temporaryDirectory.appendingPathComponent("leaf-\(purpose)-\(UUID().uuidString)")
         try? createDirectory(at: url, withIntermediateDirectories: true)
         return url
+    }
+
+    /// Remove a file of the project for good reason, but not for good: it goes to the Trash (where
+    /// a disk has none, it is deleted).
+    func discard(_ url: URL) throws {
+        if (try? trashItem(at: url, resultingItemURL: nil)) == nil { try removeItem(at: url) }
     }
 
     /// Copy the files `paths` (relative, "/"-separated) of `source` to the same places in `destination`.
@@ -140,19 +178,22 @@ enum LeafFolder {
     static func remove(_ name: String, root: URL) { try? FileManager.default.removeItem(at: url(root, name)) }
 }
 
-/// Re-scans the tree when files are added/removed (FSEvents, coalesced).
+/// Reports changes in a folder, whoever makes them (FSEvents, coalesced), with the paths of the
+/// folders they are in, each ending in "/".
 final class DirectoryWatcher {
     private var stream: FSEventStreamRef?
-    private let callback: @MainActor () -> Void
+    private let callback: @MainActor ([String]) -> Void
 
-    init(url: URL, onChange: @escaping @MainActor () -> Void) {
+    init(url: URL, onChange: @escaping @MainActor ([String]) -> Void) {
         callback = onChange
         var ctx = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(),
                                        retain: nil, release: nil, copyDescription: nil)
-        let cb: FSEventStreamCallback = { _, info, _, _, _, _ in
+        let cb: FSEventStreamCallback = { _, info, count, paths, _, _ in
             guard let info else { return }
             let w = Unmanaged<DirectoryWatcher>.fromOpaque(info).takeUnretainedValue()
-            Task { @MainActor in w.callback() }
+            let names = UnsafeBufferPointer(start: paths.assumingMemoryBound(to: UnsafePointer<CChar>.self), count: count)
+            let folders = names.map { String(cString: $0) }
+            Task { @MainActor in w.callback(folders) }
         }
         stream = FSEventStreamCreate(nil, cb, &ctx, [url.path] as CFArray,
                                      FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.5,

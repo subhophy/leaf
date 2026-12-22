@@ -1050,7 +1050,11 @@ struct EditorView: NSViewRepresentable {
     var revision: Int
     /// Which file the text belongs to: new text for the same file keeps your place in it.
     var document: URL?
-    var onEdit: (String) -> Void
+    /// Told the text after each edit, and the `revision` it was made in.
+    var onEdit: (String, Int) -> Void
+    /// Hands over a way to show new text of the open file at once (see `Coordinator.take`), so that
+    /// no key typed meanwhile can land in the old text.
+    var connect: (@escaping (URL, String) -> Bool) -> Void
     /// 1-based line to scroll to and select; reset to nil once handled.
     @Binding var jumpToLine: Int?
     var palette: EditorPalette
@@ -1142,6 +1146,11 @@ struct EditorView: NSViewRepresentable {
         context.coordinator.revision = revision
         context.coordinator.document = document
         context.coordinator.applyAppearance(to: tv, scroll: scroll)
+        connect { [weak tv, weak coordinator = context.coordinator] file, text in
+            guard let tv, let coordinator, coordinator.document == file else { return false }
+            coordinator.take(text, in: tv)
+            return true
+        }
         return scroll
     }
 
@@ -1172,6 +1181,7 @@ struct EditorView: NSViewRepresentable {
         tv.suggestion.color = palette.text.withAlphaComponent(0.4)
         let c = context.coordinator
         let newText = revision != c.revision || document != c.document
+        tv.isEditable = document != nil                  // with no file open, typing would go nowhere
         if newText {   // another file, or new text (a pull…)
             let sameFile = document == c.document
             // A file left for another keeps its place and caret, to come back to.
@@ -1280,7 +1290,27 @@ struct EditorView: NSViewRepresentable {
                 pending = nil
                 highlighter.highlight(storage, around: r)
             }
-            parent.onEdit(tv.string)
+            parent.onEdit(tv.string, revision)
+        }
+
+        /// New text for the open file from elsewhere (another program, a pull, a merge). Only the lines
+        /// that differ are replaced, so the caret, your place and Undo carry on around them.
+        func take(_ text: String, in tv: LeafTextView) {
+            let edits = LineEdit.between(tv.string, text)
+            guard !edits.isEmpty, let storage = tv.textStorage else { return }
+            let place = tv.place(), caret = tv.selectedRange()
+            tv.breakUndoCoalescing()
+            guard tv.shouldChangeText(inRanges: edits.map { NSValue(range: NSRange($0.old)) }, replacementStrings: edits.map(\.new))
+            else { return }
+            storage.beginEditing()
+            for e in edits.reversed() { storage.replaceCharacters(in: NSRange(e.old), with: e.new) }
+            storage.endEditing()
+            tv.didChangeText()
+            tv.undoManager?.setActionName("Changes on Disk")
+            tv.breakUndoCoalescing()
+            let start = LineEdit.moved(caret.location, by: edits), end = LineEdit.moved(NSMaxRange(caret), by: edits)
+            tv.setSelectedRange(NSRange(location: start, length: max(0, end - start)))
+            if let place { tv.restore(.init(index: LineEdit.moved(place.index, by: edits), offset: place.offset)) }
         }
 
         /// Re-theme only when theme, font or size actually changed, keeping your place: a new

@@ -1,0 +1,69 @@
+// Checks what Leaf does to the files in a project folder (saving, scanning, discarding), and what it takes for Overleaf.
+//   swiftc -o /tmp/filecheck scripts/filecheck/main.swift Sources/Leaf/{TeXText,FileNode,FileLock,OverleafSession}.swift && /tmp/filecheck
+import Foundation
+
+let fm = FileManager.default
+let root = fm.scratchFolder("filecheck")
+defer { try? fm.removeItem(at: root) }
+var failures = 0
+func check(_ what: String, _ ok: Bool) { print(ok ? "ok    " : "FAILED", what); if !ok { failures += 1 } }
+func at(_ path: String) -> URL { root.appendingPathComponent(path) }
+func put(_ path: String, _ data: Data = Data("x".utf8)) { try! data.write(creatingFolderTo: at(path)) }
+func bytes(_ path: String) -> Data? { try? Data(contentsOf: at(path)) }
+func hiddenInFinder(_ path: String) -> Bool {
+    (try? URL(fileURLWithPath: at(path).path).resourceValues(forKeys: [.isHiddenKey]))?.isHidden == true
+}
+
+// Encodings: Latin-1 stays, UTF-8 stays, a character Latin-1 lacks makes the file UTF-8.
+put("old.tex", "Schrödinger".data(using: .isoLatin1)!)
+check("Latin-1 is read", String(textFile: at("old.tex")) == "Schrödinger")
+try! "Schrödinger é".write(textFile: at("old.tex"))
+check("Latin-1 stays Latin-1", bytes("old.tex") == "Schrödinger é".data(using: .isoLatin1))
+try! "Erdős".write(textFile: at("old.tex"))
+check("what Latin-1 lacks is kept, as UTF-8", bytes("old.tex") == Data("Erdős".utf8))
+try! "ψ".write(textFile: at("new.tex"))
+check("a new file is UTF-8", bytes("new.tex") == Data("ψ".utf8))
+
+// A link is written through, and stays a link.
+put("library/refs.bib")
+try! fm.createSymbolicLink(at: at("refs.bib"), withDestinationURL: at("library/refs.bib"))
+try! "@book{}".write(textFile: at("refs.bib"))
+check("a link's target is written", bytes("library/refs.bib") == Data("@book{}".utf8))
+check("the link stays", (try? fm.destinationOfSymbolicLink(atPath: at("refs.bib").path)) != nil)
+
+// A file that can't be read is never replaced; a folder that can't be written says so.
+put("closed.tex", Data("precious".utf8))
+chmod(at("closed.tex").path, 0)
+check("an unreadable file isn't replaced", (try? "".write(textFile: at("closed.tex"))) == nil)
+chmod(at("closed.tex").path, 0o644)
+check("and is as it was", bytes("closed.tex") == Data("precious".utf8))
+put("locked/a.tex", Data("before".utf8))
+chmod(at("locked").path, 0o555)
+check("a failed save throws", (try? "after".write(textFile: at("locked/a.tex"))) == nil)
+chmod(at("locked").path, 0o755)
+check("and leaves the file whole", bytes("locked/a.tex") == Data("before".utf8))
+
+// Scanning: links that lead back end; only a document's own build files are hidden in Finder.
+put("paper.tex"); put("paper.aux"); put("figures/paper-figure0.md5"); put("tools/server.log"); put("papers.log")
+try! fm.createSymbolicLink(at: at("tools/up"), withDestinationURL: root)
+try! fm.createSymbolicLink(at: at("tools/across"), withDestinationURL: at("figures"))
+try! fm.createSymbolicLink(at: at("figures/back"), withDestinationURL: at("tools"))
+func count(_ n: FileNode) -> Int { 1 + (n.children ?? []).reduce(0) { $0 + count($1) } }
+let tree = FileNode.scan(root)
+check("links that lead back end (\(count(tree)) entries)", count(tree) < 60)
+check("a document's build files are hidden", hiddenInFinder("paper.aux") && hiddenInFinder("figures/paper-figure0.md5"))
+check("other programs' files are not", !hiddenInFinder("tools/server.log") && !hiddenInFinder("papers.log"))
+
+put("gone.tex")
+try! fm.discard(at("gone.tex"))
+check("a discarded file leaves the project", at("gone.tex").isFolderOnDisk == nil)
+
+// Paths from a project's own `.leaf/` can't lead out of it; only Overleaf's own hosts are Overleaf.
+check("paths stay inside", "a/b.tex".staysInside && "a..b/c".staysInside && !"../a".staysInside && !"a/../../b".staysInside && !"/a".staysInside)
+func overleaf(_ url: String) -> Bool { OverleafSession.isOverleaf(URL(string: url)!) }
+check("Overleaf is Overleaf", overleaf("https://www.overleaf.com/project") && overleaf("https://overleaf.com") && overleaf("https://WWW.Overleaf.com/"))
+check("look-alikes are not", !overleaf("https://evil-overleaf.com/project") && !overleaf("https://overleaf.com.evil.org") && !overleaf("http://www.overleaf.com"))
+check("nor are their cookies", OverleafSession.isOverleaf(host: ".overleaf.com") && !OverleafSession.isOverleaf(host: ".evil-overleaf.com"))
+
+print(failures == 0 ? "all passed" : "\(failures) failed")
+exit(failures == 0 ? 0 : 1)

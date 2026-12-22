@@ -32,6 +32,7 @@ final class Bench: NSObject {
         // Launch: from process start until the window shows the editor with its file.
         guard let tv = await poll(timeout: 30, { self.textView() }) else { return finish("no editor") }
         results["launch_to_editor_ms"] = Self.processAge() * 1000
+        if let name = UserDefaults.standard.string(forKey: "LeafShare") { return await share(tv, as: name) }
         results["contrast"] = Self.contrastTable()
         let t0 = CACurrentMediaTime()
         guard let pdf = await poll(timeout: Self.typesetTimeout, { self.pdfView().flatMap { $0.document == nil ? nil : $0 } })
@@ -1112,6 +1113,53 @@ final class Bench: NSObject {
             await check("after autosave, \(name)", allowed: 0)
         }
         return ["problems": problems, "steps": steps]
+    }
+
+    // MARK: Shared folder
+
+    /// `-LeafShare <name>` instead of the timed phases: several copies of Leaf, each with a name of
+    /// its own, write into one open file at once (`scripts/share-test.sh` runs them and checks that
+    /// nothing was lost). Under the line `% begin <name>` this copy types numbered lines a key at a
+    /// time, with pauses such as a writer makes, for `-LeafShareSeconds`; then it lets the last saves
+    /// and syncs settle.
+    private func share(_ tv: NSTextView, as name: String) async {
+        // The first sync finds both sides the same; typing before it would be a change on both.
+        _ = await poll(timeout: 30) { ProjectStore.current?.sync.lastSynced }
+        let end = Date().addingTimeInterval(max(10, UserDefaults.standard.double(forKey: "LeafShareSeconds")))
+        var typed = 0, slowest = 0.0, answered = 0
+        while Date() < end {
+            // Asked about lines changed on both sides: keep the editor's, once the question has shown.
+            if let store = ProjectStore.current, let c = store.overlap {
+                try? await Task.sleep(for: .seconds(3))
+                if store.resolve(c, keeping: store.currentContents(of: c), over: nil) { answered += 1 }
+                try? await Task.sleep(for: .seconds(1))
+                continue
+            }
+            // Sync every few lines, as Sync Now does: left to itself it waits for a pause of 10 s.
+            if typed % 4 == 3 { Task { await ProjectStore.current?.sync.sync() } }
+            if typed % 6 == 5 { ProjectStore.current?.compile() }            // into the build folder they share
+            // Only now: a typeset saves first, which may take in lines above.
+            let begin = (tv.string as NSString).range(of: "% begin \(name)\n")
+            guard begin.location != NSNotFound else { return finish("no line for \(name)") }
+            tv.setSelectedRange(NSRange(location: NSMaxRange(begin), length: 0))
+            typed += 1
+            for key in "% \(name)-\(typed).\n" {
+                let t0 = CACurrentMediaTime()
+                tv.insertText(String(key), replacementRange: tv.selectedRange())     // at the caret, wherever it is by now
+                slowest = max(slowest, CACurrentMediaTime() - t0)
+                try? await Task.sleep(for: .milliseconds(Int.random(in: 20...90)))
+            }
+            try? await Task.sleep(for: .milliseconds(Int.random(in: 100...2500)))
+        }
+        try? await Task.sleep(for: .seconds(35))
+        results["typed"] = typed
+        results["answered"] = answered
+        results["slowest_key_ms"] = slowest * 1000
+        results["text"] = tv.string
+        results["conflicts"] = ProjectStore.current?.sync.conflicts.count ?? 0
+        results["typeset_errors"] = ProjectStore.current?.issues.filter { $0.severity == .error }.count ?? 0
+        results["pdf"] = ProjectStore.current?.pdfURL != nil
+        finish(nil)
     }
 
     // MARK: Soak
