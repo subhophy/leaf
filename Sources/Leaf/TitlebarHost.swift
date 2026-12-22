@@ -588,8 +588,12 @@ private struct TitlebarRoom: Layout {
     var span: CGRect? = nil
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        row.wanted = subviews.first?.sizeThatFits(.unspecified).width
-        row.least = subviews.first?.sizeThatFits(ProposedViewSize(width: 0, height: nil)).width
+        let wanted = subviews.first?.sizeThatFits(.unspecified).width
+        // (Stepping all the way down is slow to measure, so only for controls that changed, not in every frame of a drag.)
+        if row.least == nil || row.wanted != wanted {
+            row.least = subviews.first?.sizeThatFits(ProposedViewSize(width: 0, height: nil)).width
+        }
+        row.wanted = wanted
         return subviews.first?.sizeThatFits(ProposedViewSize(width: width, height: nil)) ?? .zero
     }
 
