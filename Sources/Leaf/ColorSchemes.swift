@@ -1,7 +1,7 @@
 import AppKit
 
-/// The editor's colour schemes, each in a light and a dark variant: Classic, white or warm charcoal
-/// paper (an orange sidebar in dark), the familiar code-editor colours and its PDFs on grey; Paper, textured white or
+/// The editor's colour schemes, each in a light and a dark variant: Classic, plain white or black
+/// paper, the familiar code-editor colours and its PDFs on grey; Paper, textured white or
 /// charcoal paper with cool code colours; and six tinted ones, each in its own
 /// part of the colour wheel (pink, coral, butter, green, sky-blue and lilac papers), and
 /// with its own command colour, the one seen most.
@@ -66,7 +66,7 @@ enum EditorColors: String, CaseIterable, Identifiable {
 
     private static func hex(_ v: UInt32) -> NSColor { EditorPalette.hex(v) }
 
-    // Classic: plain white paper (dark: charcoal with a breath of orange and an orange sidebar), with the
+    // Classic: plain white or black paper, with the
     // colours most code editors use by default, kept vivid: blue commands, violet environments, red
     // (dark: orange) maths, green comments. Its PDF pages lie on grey, as in Preview, to stand
     // apart from the white paper.
@@ -78,10 +78,10 @@ enum EditorColors: String, CaseIterable, Identifiable {
         selection: hex(0xE0EFFF), cursor: hex(0x2471DC), pdfGround: hex(0xDADADA))
     private static let classicDark = EditorPalette(
         name: "classic-dark", isDark: true,
-        background: hex(0x26201C), text: hex(0xE8E8E8), command: hex(0x7BBCFF),
+        background: hex(0x000000), text: hex(0xE8E8E8), command: hex(0x7BBCFF),
         environment: hex(0xDF9FFF), math: hex(0xFFA064), brace: hex(0xBABABA),
         comment: hex(0x91C491), heading: hex(0xFBEEF1),
-        selection: hex(0x1A3F63), cursor: hex(0x7BBCFF), pdfGround: hex(0x3A3A3A), sidebar: hex(0x43291B))
+        selection: hex(0x1A3F63), cursor: hex(0x7BBCFF), pdfGround: hex(0x3A3A3A))
 
     // Paper: white or charcoal paper with a faint paper texture. Light's F4F4F4 is the paper's
     // average, at the other papers' L 0.97 so a PDF's white pages stand apart from it (texture
