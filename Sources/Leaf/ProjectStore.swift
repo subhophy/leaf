@@ -567,18 +567,22 @@ final class ProjectStore: ObservableObject {
                 let (stage, zip) = try await Self.zipSources(files, of: root, named: name, in: tmp)
                 let id = try await OverleafWebBackend.createProject(name: name, zip: zip, cookie: cookie)
 
-                let cfg = ProjectConfig.update(root: root) {
-                    $0.kind = .overleaf
-                    $0.overleafProjectId = id
-                    $0.rootFolderId = nil
+                func link(_ config: inout ProjectConfig) {
+                    config.kind = .overleaf
+                    config.overleafProjectId = id
+                    config.rootFolderId = nil
                 }
+                var linked = ProjectConfig.load(root: root)
+                link(&linked)
                 // The last shared state is what was sent, limited to what Overleaf kept. If that
                 // can't be read now, nothing is shared yet: the first sync then only adds or asks.
                 let remote = tmp.appendingPathComponent("remote")
                 try fm.createDirectory(at: remote, withIntermediateDirectories: true)
-                let kept: Set<String> = (try? await cfg.makeBackend()?.downloadSnapshot(into: remote, here: nil)) != nil
+                let kept: Set<String> = (try? await linked.makeBackend()?.downloadSnapshot(into: remote, here: nil)) != nil
                     ? Set(Snapshot.listFiles(remote)) : []
-                SyncState.markInSync(root: root, link: cfg.link!, source: stage, only: kept)
+                SyncState.markInSync(root: root, link: linked.link!, source: stage, only: kept)
+                // The link itself last: any window on the folder syncs as soon as it is there.
+                let cfg = ProjectConfig.update(root: root, link)
                 guard self.root == root else { return }           // another project was opened meanwhile
                 config = cfg
                 sync.reconfigure()                                // relinks the engine and syncs
