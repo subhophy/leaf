@@ -1,12 +1,14 @@
 #!/bin/sh
 # Several copies of Leaf working in one project folder at once must lose nothing.
-#   scripts/share-test.sh <first.app> <second.app> [seconds] [offline|kill|overlap]
+#   scripts/share-test.sh <first.app> <second.app> [seconds] [offline|kill|overlap|arrived]
 # Two copies type into the same file while both sync it with a mirror folder that answers slowly,
 # as Overleaf does; then every line either typed must be in both editors, the file and the mirror
 # exactly once. `offline` takes the mirror away for a third of the time; `kill` kills the first copy
 # in the middle of an upload, after which the second must send what the first had saved.
 # `overlap` puts another program in the second copy's place, which writes on the very lines the first
-# one types on: Leaf must ask, and here gets the answer to keep its own.
+# one types on: Leaf must ask, and here gets the answer to keep its own. `arrived` starts from what a
+# quit leaves right after an upload arrived and before Leaf noted it, with an edit made since: that
+# is no conflict.
 # The apps need bundle ids of their own, so that your Leaf's settings and sign-in are left alone.
 set -e
 SECONDS_EACH=${3:-60}
@@ -20,6 +22,19 @@ mkdir -p "$WORK/project/.leaf" "$WORK/mirror"
 cp "$WORK/project/main.tex" "$WORK/mirror/main.tex"
 printf '{"kind":"folder","engine":"pdflatex","mainFile":"main.tex","mirrorFolder":"%s"}' "$WORK/mirror" > "$WORK/project/.leaf/config.json"
 
+if [ "${4:-}" = arrived ]; then
+    /usr/bin/python3 - "$WORK" <<'PY'
+import hashlib, json, sys
+work = sys.argv[1]; main = f"{work}/project/main.tex"
+start = open(main, "rb").read()
+sent = start.replace(b"Between the two.", b"Between the two, sent.")
+open(f"{work}/mirror/main.tex", "wb").write(sent)
+open(main, "wb").write(sent.replace(b"sent.", b"sent and edited."))
+for name, data in ("base", start), ("sending", sent):
+    json.dump({"main.tex": hashlib.sha256(data).hexdigest()}, open(f"{work}/project/.leaf/{name}.json", "w"))
+PY
+fi
+
 run() {   # app, name
     "$1/Contents/MacOS/Leaf" -LeafOpenProject "$WORK/project" -LeafShare "$2" -LeafShareSeconds "$SECONDS_EACH" \
         -LeafBench "$WORK/$2.json" -LeafFolderLatency 2 -editorLayout editor >/dev/null 2>&1 &
@@ -30,7 +45,7 @@ if [ "${4:-}" = overlap ]; then
 import fcntl, os, sys, time
 root, end, n = sys.argv[1], time.time() + float(sys.argv[2]), 0
 while time.time() < end:
-    time.sleep(2.7); n += 1
+    time.sleep(7); n += 1
     with open(f"{root}/.leaf/files.lock", "a") as lock:          # not between Leaf's own reading and writing
         fcntl.flock(lock, fcntl.LOCK_EX)
         text = open(f"{root}/main.tex", encoding="utf-8").read()
@@ -46,6 +61,7 @@ offline)
 kill)
     # The first copy to send lists the file first; the second one's sends are let pass.
     for i in $(seq 1 $((SECONDS_EACH * 20))); do
+        grep -q '^% A-' "$WORK/project/main.tex" || { sleep 0.05; continue; }
         [ -e "$WORK/project/.leaf/sending.json" ] && lsof -p $FIRST 2>/dev/null | grep -q sync.lock && break; sleep 0.05
     done
     kill -9 $FIRST
@@ -83,6 +99,6 @@ conflicts = os.path.exists(f"{work}/project/.leaf/conflicts.json")
 log = read("project/.leaf/sync.log") if os.path.exists(f"{work}/project/.leaf/sync.log") else ""
 print("all copies the same:", same, "| conflicts:", conflicts, "| uploads:", log.count("uploaded main.tex"),
       "| offline syncs:", log.count("offline:"))
-sys.exit(bool(bad) or not same or conflicts or any("error" in r for r in runs.values()))
+sys.exit(bool(bad) or not same or conflicts or any("error" in r or r.get("typeset_errors") or not r.get("pdf") for r in runs.values()))
 PY
 echo "passed"; rm -rf "$WORK"
