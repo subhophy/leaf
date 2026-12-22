@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 /// A window's title, moved with the panes. AppKit draws the title and moves it its own way as the
 /// panes change, the sidebar comes or goes or its edge is dragged: late, in steps, not with the
@@ -32,6 +33,9 @@ import AppKit
         titles.setObject(title, forKey: window)
         return title
     }
+
+    /// The room between the title and what follows it.
+    static let gap = TitlebarStrip<EmptyView>.spacing / 2
 
     private weak var window: NSWindow?
     private init(_ window: NSWindow) { self.window = window }

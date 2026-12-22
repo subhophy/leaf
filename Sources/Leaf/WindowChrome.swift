@@ -103,7 +103,13 @@ struct TitlebarBacking: NSViewRepresentable {
             }
             ink += bar.subviews.compactMap { $0 as? any TitlebarLayer }
                 .filter { $0.placement == .afterTitle && $0.frame.width > 0 }
-                .map { $0.frame.insetBy(dx: TitlebarHover.textInset, dy: 0) }
+                .map { after in
+                    // Beside the title, where it goes as this is laid out too.
+                    var r = after.frame
+                    if let at { r.origin.x = bar.backingAlignedRect(r.offsetBy(dx: at.text.maxX + TitlebarTitle.gap - r.minX, dy: 0),
+                                                                    options: .alignAllEdgesNearest).minX }
+                    return r.insetBy(dx: TitlebarHover.textInset, dy: 0)
+                }
             backLeading(title, in: bar)
             guard let minX = ink.map(\.minX).min().map({ $0 - icon }),
                   let maxX = ink.map(\.maxX).max().map({ $0 + icon }) else {
