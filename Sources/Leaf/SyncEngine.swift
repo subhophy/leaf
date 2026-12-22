@@ -72,6 +72,8 @@ final class SyncEngine: ObservableObject {
     /// The shortest time between two uploads of build output; a newer PDF waits for the next slot.
     nonisolated static let outputInterval: TimeInterval = 120
     private var lastOutputUpload = Date.distantPast
+    /// Overleaf asked for fewer requests: no sync by itself before then.
+    private var slowUntil = Date.distantPast
 
     init() {
         monitor.pathUpdateHandler = { [weak self] path in
@@ -138,10 +140,12 @@ final class SyncEngine: ObservableObject {
         if changed || sources { refreshState() }
     }
 
+    /// Sync by itself in `seconds`, or once Overleaf takes requests again.
     private func scheduleSync(after seconds: Double) {
         debounce?.cancel()
+        let wait = max(seconds, slowUntil.timeIntervalSinceNow)
         debounce = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(seconds))
+            try? await Task.sleep(for: .seconds(wait))
             guard !Task.isCancelled else { return }
             // Its own task, not this one: a later save cancels the wait, never a sync under way
             // (cancelling it mid-download used to drop pulls while you typed).
@@ -149,14 +153,16 @@ final class SyncEngine: ObservableObject {
         }
     }
 
-    /// After a failure, retry once later with exponential backoff; give up on auth/rate-limit errors.
+    /// After a failure, retry once later with exponential backoff; not when signed out.
     private func retryLater(_ error: Error) {
         switch error {
-        case SyncError.authExpired, SyncError.rateLimited: return
+        case SyncError.authExpired: return
         case SyncError.changedMeanwhile: scheduleSync(after: 10)       // nothing is wrong: someone is writing there
         default:
             backoff += 1
-            scheduleSync(after: min(30 * pow(2, Double(backoff - 1)), 1800))
+            let wait = min(30 * pow(2, Double(backoff - 1)), 1800)
+            if case SyncError.rateLimited = error { slowUntil = Date().addingTimeInterval(2 * wait) }  // saves wait too
+            scheduleSync(after: wait)
         }
     }
 

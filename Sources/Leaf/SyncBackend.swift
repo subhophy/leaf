@@ -44,7 +44,7 @@ enum SyncError: LocalizedError {
         switch self {
         case .offline: return "No connection to Overleaf."
         case .authExpired: return "Your Overleaf session has expired. Sign in again in Sync Settings."
-        case .rateLimited: return "Overleaf is rate-limiting requests. Sync paused; try Sync Now later."
+        case .rateLimited: return "Overleaf asked Leaf to slow down. Your edits are saved here and go up a little later."
         case .remote(let msg), .refused(let msg): return msg
         case .changedMeanwhile: return "The file was just changed on Overleaf."
         }

@@ -9,7 +9,7 @@ import Foundation
 ///   download : GET  /project/{id}/download/zip                    → whole project as .zip
 ///              (stored copies; text docs are then replaced by their live text via joinDoc,
 ///              which answers in either of Overleaf's two document forms, see `docText`)
-///   csrf     : GET  /project/{id}  → <meta name="ol-csrfToken" content="…">
+///   csrf     : GET  /project/{id}  → <meta name="ol-csrfToken" content="…">, once per session
 ///   upload   : POST /project/{id}/upload?folder_id={rootFolderId}  multipart field "qqfile",
 ///              plus "relativePath" for files in sub-folders; same name overwrites
 ///   tree     : the editor's real-time channel (socket.io 0.9 over xhr-polling) answers
@@ -57,7 +57,8 @@ struct OverleafWebBackend: SyncBackend {
 
     private func send(_ r: URLRequest) async throws -> Data { try await sendFull(r).0 }
 
-    private func sendFull(_ r: URLRequest) async throws -> (Data, HTTPURLResponse) {
+    /// `allowing`: a status to answer with as it is, for the caller to deal with.
+    private func sendFull(_ r: URLRequest, allowing: Int? = nil) async throws -> (Data, HTTPURLResponse) {
         let data: Data, resp: URLResponse
         do { (data, resp) = try await Self.session.data(for: r) }
         catch let e as URLError where [.notConnectedToInternet, .networkConnectionLost, .cannotFindHost,
@@ -65,6 +66,7 @@ struct OverleafWebBackend: SyncBackend {
             throw SyncError.offline
         }
         guard let http = resp as? HTTPURLResponse else { throw SyncError.remote("Bad response from Overleaf") }
+        if http.statusCode == allowing { return (data, http) }
         // An expired session is redirected to the login page rather than given a 401.
         // A 403 on a POST is usually a CSRF or permission refusal, not a lapsed session.
         if http.statusCode == 401 || (http.statusCode == 403 && r.httpMethod != "POST")
@@ -106,14 +108,15 @@ struct OverleafWebBackend: SyncBackend {
     /// All that an upload needs is fetched before the file is looked at again, so that hardly any time
     /// is left between the look and the upload.
     func upload(relativePath: String, data: Data, over seen: Seen) async throws {
-        let folder = try await rootFolder(), csrf = try await csrfToken()
+        let folder = try await rootFolder()
+        _ = try await csrfToken()
         let name = (relativePath as NSString).lastPathComponent
         var fields = [("name", name)]
         if relativePath.contains("/") { fields.append(("relativePath", relativePath)) }
         // The editor's uploader answers {"success":true,"entity_id":…}.
         func send() async throws {
             _ = try await postForm("/project/\(projectId)/upload?folder_id=\(folder)", fields: fields,
-                                   file: (name, "application/octet-stream", data), csrf: csrf,
+                                   file: (name, "application/octet-stream", data),
                                    failure: "Overleaf did not accept \(relativePath)")
         }
         guard case .exactly(let old) = seen else { return try await send() }
@@ -133,16 +136,15 @@ struct OverleafWebBackend: SyncBackend {
               let (kind, id) = kinds.lazy.compactMap({ kind, list in (named(name, within[list])?["_id"] as? String).map { (kind, $0) } }).first
         else { throw SyncError.refused("Overleaf has no “\(move.from)”") }
 
-        let csrf = try await csrfToken()
         var folder: [String: Any]? = tree, target = tree?["_id"] as? String
         for name in to.dropLast() {
             folder = named(name, folder?["folders"])
             if let there = folder?["_id"] as? String { target = there; continue }
-            let made = try await postJSON("/project/\(projectId)/folder", ["name": String(name), "parent_folder_id": target ?? ""], csrf: csrf)
+            let made = try await postJSON("/project/\(projectId)/folder", ["name": String(name), "parent_folder_id": target ?? ""])
             target = (try? JSONSerialization.jsonObject(with: made) as? [String: Any])?["_id"] as? String
         }
         guard let place = target else { throw SyncError.refused("Overleaf did not make the folder for “\(move.to)”") }
-        _ = try await postJSON("/project/\(projectId)/\(kind)/\(id)/move", ["folder_id": place], csrf: csrf)
+        _ = try await postJSON("/project/\(projectId)/\(kind)/\(id)/move", ["folder_id": place])
         Self.cacheLock.withLock {                    // the moved files' versions go with them, for `holds`
             Self.fileVersions[projectId] = Self.fileVersions[projectId].map { versions in
                 Dictionary(versions.map { (move.moved($0.key) ?? $0.key, $0.value) }, uniquingKeysWith: { _, new in new })
@@ -172,20 +174,19 @@ struct OverleafWebBackend: SyncBackend {
     // MARK: Helpers
 
     /// POST `body` as JSON, as the editor's file tree does.
-    private func postJSON(_ path: String, _ body: [String: String], csrf: String) async throws -> Data {
+    private func postJSON(_ path: String, _ body: [String: String]) async throws -> Data {
         var r = request(path, method: "POST")
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
         r.setValue("application/json", forHTTPHeaderField: "Accept")
-        r.setValue(csrf, forHTTPHeaderField: "X-Csrf-Token")
         r.httpBody = try JSONSerialization.data(withJSONObject: body)
-        return try await send(r)
+        return try await post(r)
     }
 
     /// POST a multipart form as Overleaf's own uploader sends it: `fields`, then one file as
-    /// "qqfile", with a `csrfToken`. Overleaf answers JSON with
-    /// "success": true; anything else throws `failure` with the answer's start.
+    /// "qqfile". Overleaf answers JSON with "success": true; anything else throws `failure` with the
+    /// answer's start.
     private func postForm(_ path: String, fields: [(String, String)], file: (name: String, type: String, data: Data),
-                          csrf: String, failure: String) async throws -> [String: Any] {
+                          failure: String) async throws -> [String: Any] {
         let boundary = "LeafBoundary-\(UUID().uuidString)"
         var body = Data()
         func append(_ s: String) { body.append(Data(s.utf8)) }
@@ -199,10 +200,9 @@ struct OverleafWebBackend: SyncBackend {
 
         var r = request(path, method: "POST")
         r.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-        r.setValue(csrf, forHTTPHeaderField: "X-Csrf-Token")
         r.setValue("application/json", forHTTPHeaderField: "Accept")
         r.httpBody = body
-        let resp = try await send(r)
+        let resp = try await post(r)
         guard let json = try? JSONSerialization.jsonObject(with: resp) as? [String: Any],
               json["success"] as? Bool == true else {
             throw SyncError.remote("\(failure): \(String(decoding: resp.prefix(200), as: UTF8.self))")
@@ -210,20 +210,35 @@ struct OverleafWebBackend: SyncBackend {
         return json
     }
 
-    /// The token Overleaf's pages carry in <meta name="ol-csrfToken">, required on every POST.
-    private func csrfToken(page: String? = nil) async throws -> String {
-        let html = String(decoding: try await send(request(page ?? "/project/\(projectId)")), as: UTF8.self)
+    /// Send a POST with the `csrfToken`; a 403 may mean the token has changed, so then once more with a new one.
+    private func post(_ r: URLRequest) async throws -> Data {
+        var r = r
+        r.setValue(try await csrfToken(), forHTTPHeaderField: "X-Csrf-Token")
+        let (data, http) = try await sendFull(r, allowing: 403)
+        guard http.statusCode == 403 else { return data }
+        r.setValue(try await csrfToken(fresh: true), forHTTPHeaderField: "X-Csrf-Token")
+        return try await send(r)
+    }
+
+    /// The token Overleaf's pages carry in <meta name="ol-csrfToken">, required on every POST. It belongs to
+    /// the sign-in, so it is read once: Overleaf's server lets an account open a project 15 times a minute.
+    private func csrfToken(fresh: Bool = false) async throws -> String {
+        if !fresh, let token = Self.cacheLock.withLock({ Self.csrfTokens[sessionCookie] }) { return token }
+        let html = String(decoding: try await send(request("/project" + (projectId.isEmpty ? "" : "/\(projectId)"))), as: UTF8.self)
         let re = try! NSRegularExpression(pattern: #"name="ol-csrfToken"\s+content="([^"]+)""#)
         guard let m = re.firstMatch(in: html, range: NSRange(html.startIndex..., in: html)),
               let r = Range(m.range(at: 1), in: html) else {
             throw SyncError.remote("Could not find Overleaf's CSRF token")
         }
-        return String(html[r])
+        let token = String(html[r])
+        Self.cacheLock.withLock { Self.csrfTokens[sessionCookie] = token }
+        return token
     }
 
     // MARK: Root folder (real-time channel)
 
     private static let cacheLock = NSLock()
+    private static var csrfTokens: [String: String] = [:]                // by session
     private static var rootFolderCache: [String: String] = [:]
     /// Each project's files that aren't docs, by path, with their `version` at the last download.
     private static var fileVersions: [String: [String: String]] = [:]
@@ -392,6 +407,7 @@ struct OverleafWebBackend: SyncBackend {
                     case "connectionRejected", "otUpdateError":
                         let why = ((args.first as? [String: Any])?["message"] as? String) ?? "\(args)"
                         if why.lowercased().contains("auth") || why.lowercased().contains("login") { throw SyncError.authExpired }
+                        if why.lowercased().contains("rate-limit") { throw SyncError.rateLimited }
                         throw SyncError.remote("Overleaf's real-time server refused the connection: \(why)")
                     default: continue                          // other people's edits etc.
                     }
@@ -508,7 +524,7 @@ extension OverleafWebBackend {
         let file = name.replacingOccurrences(of: "\"", with: "'") + ".zip"
         let json = try await b.postForm("/project/new/upload", fields: [("name", file)],
                                         file: (file, "application/zip", try Data(contentsOf: zip)),
-                                        csrf: try await b.csrfToken(page: "/project"), failure: "Overleaf did not create the project")
+                                        failure: "Overleaf did not create the project")
         guard let id = json["project_id"] as? String, !id.isEmpty else {
             throw SyncError.remote("Overleaf did not create the project: it named no project.")
         }

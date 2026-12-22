@@ -140,7 +140,7 @@ An existing folder can also be linked in *Sync Settings…*; Leaf then asks abou
 **Sign‑in.** Overleaf's Git bridge needs a paid plan, so Leaf talks to Overleaf the way its web editor does.
 You sign in in Leaf's own window, on Overleaf's page, with your email and password or with Google. Google
 allows its sign‑in only in a real browser, so just Google's page opens in a small browser window of Leaf's
-own, which closes by itself when you're done and remembers this Mac until you disconnect. Leaf keeps only the session cookie. It uploads only changed files, never polls in the background, and stops on rate limits.
+own, which closes by itself when you're done and remembers this Mac until you disconnect. Leaf keeps only the session cookie. It uploads only changed files, never polls in the background, and waits when Overleaf asks it to.
 Leaf never deletes on Overleaf: a file deleted here comes back, and you delete it on Overleaf in the browser.
 A file moved to another folder in the sidebar moves on Overleaf too.
 
