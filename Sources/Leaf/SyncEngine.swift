@@ -192,6 +192,7 @@ final class SyncEngine: ObservableObject {
     private func retryLater(_ error: Error) {
         switch error {
         case SyncError.authExpired, SyncError.rateLimited: return
+        case SyncError.changedMeanwhile: scheduleSync(after: 10)       // nothing is wrong: someone is writing there
         default:
             backoff += 1
             scheduleSync(after: min(30 * pow(2, Double(backoff - 1)), 1800))
