@@ -432,7 +432,8 @@ final class ProjectStore: ObservableObject {
         dirty = false
     }
 
-    /// The editor reports each edit here, yours and those `showInEditor` makes, so no work may scale with the document (no string compares).
+    /// The editor reports each edit here, yours and those `showInEditor` makes, so no work may scale
+    /// with the document (no string compares).
     func edited(_ s: String) {
         text = s
         if !dirty { dirty = true }
@@ -508,8 +509,9 @@ final class ProjectStore: ObservableObject {
         do {
             try LeafFolder.exclusively(root) {
                 guard takeInDisk(), dirty else { return }
-                savedText = String(decoding: Data(text.utf8), as: UTF8.self)     // a plain copy, quick to compare
-                try savedText.write(to: url, atomically: true, encoding: .utf8)
+                let copy = String(decoding: Data(text.utf8), as: UTF8.self)       // not the text view's own, slow to compare
+                try copy.write(to: url, atomically: true, encoding: .utf8)
+                savedText = copy
                 dirty = false
             }
             if !dirty { sync.noteSaved() }
@@ -524,13 +526,16 @@ final class ProjectStore: ObservableObject {
     @discardableResult
     private func takeInDisk() -> Bool {
         guard let url = selection, let path = relativePath(url),
-              let disk = String(textFile: url), disk != savedText else { overlap = nil; return true }
+              let disk = String(textFile: url), disk != savedText else {
+            if overlap != nil { overlap = nil }              // published: only when it changes
+            return true
+        }
         guard let merged = dirty ? Merge3.merge(mine: text, base: savedText, theirs: disk) : disk else {
             overlap = SyncConflict(side: .disk, path: path, base: Data(savedText.utf8), theirs: Data(disk.utf8))
             showConflicts = true
             return false
         }
-        overlap = nil
+        if overlap != nil { overlap = nil }
         replaceText(merged, saved: disk)
         return true
     }

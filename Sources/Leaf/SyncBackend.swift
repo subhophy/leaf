@@ -35,7 +35,7 @@ enum SyncError: LocalizedError {
 }
 
 /// Mirrors the project into another local folder. Useful to exercise conflicts and the
-/// offline queue without touching Overleaf (point two Leaf windows at it).
+/// offline queue without touching Overleaf (`scripts/share-test.sh`).
 struct FolderBackend: SyncBackend {
     let remoteRoot: URL
     /// Seconds each call takes, to act like a network (`-LeafFolderLatency 2` for scripted runs).

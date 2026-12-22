@@ -155,11 +155,21 @@ Let $B$ be the file hashes at the last sync, $L$ the local ones and $R$ Overleaf
 | otherwise | edited on both sides | ask (keep / take / merge) |
 
 So the offline queue is just $\{p : L(p)\neq B(p)\}$, which survives quitting or crashing. Linking a new
-project starts from $B=\varnothing$, so the first sync never deletes. Merges are three‑way (`diff3`) against
+project starts from $B=\varnothing$, so the first sync never deletes. Merges are three‑way, by line, against
 the last synced text; failures back off from 30 s to 30 min; each sync logs one line to `.leaf/sync.log`.
 The PDF Leaf writes beside the main `.tex` is build output and goes one way: whenever $L(p)\neq R(p)$ and
 $L(p)\neq\varnothing$ it is uploaded, whatever $B$ and $R$ say, at most once every two minutes. It is never
 downloaded, deleted or held as a conflict, so the local copy always wins.
+
+### Several copies at once
+
+Two copies of Leaf (the stable and the experimental one, say) can have the same project open, and each can
+sync it. What one saves appears in the other's editor, caret and Undo intact: with $S$ the text last read or
+written, $E$ the editor's and $D$ the file's, a save writes $\mathrm{merge}(E, S, D)$, and Leaf asks only if
+both changed the same lines. The same goes for any other program that edits the open file. Syncs take turns
+through a lock that macOS releases when its holder quits or crashes, and each starts from $B$ on disk. An
+upload $u$ is noted before it is sent; if a quit cut it off and later $R(p)=u$, it had arrived, and $B(p):=u$.
+Each app has its own settings and its own Overleaf sign‑in.
 
 ## Shortcuts
 
@@ -217,8 +227,8 @@ let more of the desktop through, so they look best over a calm wallpaper in the 
 | Typesetting, PDF | `Compiler.swift`, `TypesetCache.swift`, `TeXLog.swift`, `IssueMarks.swift`, `IssueViews.swift`, `IssueFix.swift`, `PDFPreview.swift`, `PDFWindow.swift`, `PDFPresentation.swift`, `Shell.swift` |
 | Source ⇄ PDF | `SyncTeX.swift`, `LayoutAlign.swift`, `LayoutPage.swift`, `PDFStreamOrder.swift` (benchmark: `scripts/syncbench`) |
 | To-dos, macros | `Todos.swift`, `TodoViews.swift`, `Promote.swift`, `PromoteCard.swift` |
-| Project state | `ProjectStore.swift`, `FileNode.swift` (file tree, folder watching, `.leaf/` files) |
-| Sync | `SyncEngine.swift`, `Conflicts.swift`, `SyncBackend.swift`, `OverleafWebBackend.swift`, `SyncViews.swift` |
+| Project state | `ProjectStore.swift`, `FileNode.swift` (file tree, folder watching, `.leaf/` files), `FileLock.swift` (turns between copies of Leaf; test: `scripts/share-test.sh`) |
+| Sync | `SyncEngine.swift`, `SyncState.swift`, `Conflicts.swift`, `TextMerge.swift`, `SyncBackend.swift`, `OverleafWebBackend.swift`, `SyncViews.swift` |
 | Overleaf sign‑in | `OverleafLogin.swift`, `BrowserLogin.swift`, `OverleafProjectsView.swift`, `OverleafSession.swift` |
 
 ## License
