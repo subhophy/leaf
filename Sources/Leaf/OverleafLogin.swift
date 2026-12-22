@@ -39,7 +39,7 @@ final class OverleafLogin: NSObject, WKNavigationDelegate, WKUIDelegate {
         let cfg = WKWebViewConfiguration()
         cfg.websiteDataStore = .nonPersistent()
         web = WKWebView(frame: .zero, configuration: cfg)
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 700),
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 660),
                           styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
         super.init()
@@ -175,9 +175,10 @@ struct SignInCover: View {
     private static let header: CGFloat = 104, footer: CGFloat = 52
 
     /// Where the browser's pop-up goes in a sign-in window with `frame` (screen coordinates):
-    /// centred between the header and the way out, at most 480 pt wide.
+    /// centred between the header and the way out. Wide and short: at 880 pt Google lays its
+    /// sign-in out in two columns, which fits that height without scrolling.
     static func popupFrame(in frame: NSRect) -> NSRect {
-        let width = min(480, frame.width - 48)
+        let width = min(880, frame.width - 80)
         return NSRect(x: frame.midX - width / 2, y: frame.minY + footer,
                       width: width, height: frame.height - header - footer)
     }
