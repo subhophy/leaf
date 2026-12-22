@@ -304,7 +304,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
                 .map { o in title.map { $0 + TitlebarStrip<EmptyView>.spacing / 2 + o.frame.width } ?? o.frame.maxX }
             let lead = (buttons + [title.map { $0 + TitlebarBacking.pad }].compactMap { $0 } + after).max() ?? parent.bounds.minX
             let trail = placement == .centre
-                ? others.filter { $0.placement == .trailing && $0.frame.width > 0 }.map(\.frame.minX).min() : nil
+                ? others.filter { $0.placement == .trailing && $0.resting.width > 0 }.map(\.resting.minX).min() : nil
             return (lead, trail)
         }
 
@@ -390,7 +390,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         /// stretch's start; packed, at its end.
         private func row(_ width: CGFloat, full: NSRect, in parent: NSView) -> CGFloat {
             guard let span = rowSpan(full, lead: obstacles(in: parent).lead + TitlebarStrip<EmptyView>.spacing, in: parent)
-            else { return host.frame.minX }
+            else { return host.resting.minX }
             return span.spreads ? span.from : span.to - width
         }
 
@@ -447,54 +447,50 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         }
 
         /// Where the controls' place was last.
-        private var target: CGFloat?
-        /// How far from their place the controls are shown, while they glide.
-        private var offset: CGFloat = 0
+        private var target: NSRect?
 
-        /// Shows the controls `dx` from their place. They glide by their layer alone, their frame
-        /// already at their place: a frame that moves each frame in the title bar has AppKit
-        /// lay its title out again each time, and the title stepped back and forth by 11 pt.
-        /// (Clicks meanwhile go to where they are headed.)
-        private func shown(_ dx: CGFloat) {
-            guard dx != offset else { return }
-            offset = dx
-            host.wantsLayer = true
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            host.layer?.setAffineTransform(CGAffineTransform(translationX: dx, y: 0))
-            CATransaction.commit()
-        }
-        /// Where the controls are while they glide, how fast they move, and when.
-        private var glider: (x: CGFloat, speed: CGFloat, time: CFTimeInterval)?
+        /// Where the controls are while they glide, and when: each edge on its own spring.
+        private var glider: (lo: Spring, hi: Spring, time: CFTimeInterval)?
         private var ticker: Ticker?
-        /// A move of the place larger than this, at once, is a jump.
+        /// A move of an edge of the place larger than this, at once, is a jump.
         private static var jump: CGFloat { 12 }
 
-        /// Where the controls go for their place `x`: there, as their place moves along with the
-        /// window, a pane or the divider; but when it jumps (a view changes, or the divider takes
-        /// the switcher to the other pane), they glide after it on the panes' own spring
-        /// (`PaneSlide`), from where and as fast as they are, so a new jump mid-way bends their
-        /// path rather than breaking it. Time on it goes at most a frame's worth a frame, so a
-        /// busy frame slows the glide rather than skipping it. None under Reduce Motion.
-        private func follow(_ x: CGFloat, in parent: NSView) -> CGFloat {
-            defer { target = x }
+        /// Where the controls are shown for their place `rect`: there, as their place moves along
+        /// with the window, a pane or the divider; but when it jumps (a view changes, the sidebar
+        /// comes or goes, or the divider takes the switcher to the other pane), its two edges glide
+        /// after it on the panes' own spring (`PaneSlide`), from where and as fast as they are, so
+        /// a new jump mid-way bends their path rather than breaking it, and the controls are laid
+        /// out between them meanwhile (a row that spreads re-spreads as it goes, so each control
+        /// keeps its own path). Time on it goes at most a frame's worth a frame, so a busy frame
+        /// slows the glide rather than skipping it. None under Reduce Motion.
+        private func follow(_ rect: NSRect, in parent: NSView) -> NSRect {
+            defer { target = rect }
             let now = CACurrentMediaTime()
-            if glider == nil, let last = target, abs(x - last) > Self.jump, host.superview === parent,
-               host.frame.width > 0, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-                glider = (host.frame.minX + offset, 0, now)
+            if glider == nil, let last = target, abs(rect.minX - last.minX) > Self.jump || abs(rect.maxX - last.maxX) > Self.jump,
+               host.superview === parent, host.frame.width > 0, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                let shown = host.shown ?? host.frame
+                glider = (Spring(x: shown.minX), Spring(x: shown.maxX), now)
                 let t = Ticker()
                 t.onFrame = { [weak self] _ in self?.place() }
                 t.start(on: self)
                 ticker = t
             }
-            guard var g = glider else { return x }
-            // A critically damped spring, solved exactly over the step.
-            let w = PaneSlide.omega, dt = CGFloat(min(now - g.time, 1.0 / 30)), k = exp(-w * dt)
-            let off = g.x - x, push = g.speed + w * off
-            g = (x + (off + push * dt) * k, (g.speed - w * push * dt) * k, now)
-            if abs(g.x - x) < 0.25, abs(g.speed) < 4 { stopGliding(); return x }
+            guard var g = glider else { return rect }
+            let dt = CGFloat(min(now - g.time, 1.0 / 30))
+            g = (g.lo.step(to: rect.minX, dt), g.hi.step(to: rect.maxX, dt), now)
+            if g.lo.rests(at: rect.minX), g.hi.rests(at: rect.maxX) { stopGliding(); return rect }
             glider = g
-            return g.x
+            return NSRect(x: g.lo.x, y: rect.minY, width: max(g.hi.x - g.lo.x, 0), height: rect.height)
+        }
+
+        /// A critically damped spring at `x`, moving at `speed`, solved exactly over each step.
+        private struct Spring {
+            var x: CGFloat, speed: CGFloat = 0
+            func step(to goal: CGFloat, _ dt: CGFloat) -> Spring {
+                let w = PaneSlide.omega, k = exp(-w * dt), off = x - goal, push = speed + w * off
+                return Spring(x: goal + (off + push * dt) * k, speed: (speed - w * push * dt) * k)
+            }
+            func rests(at goal: CGFloat) -> Bool { abs(x - goal) < 0.25 && abs(speed) < 4 }
         }
 
         private func stopGliding() {
@@ -507,6 +503,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         /// layout, where the host can't be asked its size (it answers zero); and again a turn
         /// later, from the host itself.
         func place(taking size: CGSize) {
+            guard host.shown == nil else { return }          // (gliding: they are drawn at a size of the glide's)
             host.incoming = size
             place()
             host.incoming = nil
@@ -569,12 +566,15 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             }
             // On whole device pixels, as the system's own buttons are (a half point on Retina).
             let rounded = parent.backingAlignedRect(r, options: .alignAllEdgesNearest)
-            let scale = window?.backingScaleFactor ?? 2
-            let dx = placement == .afterTitle ? 0 : ((follow(rounded.minX, in: parent) - rounded.minX) * scale).rounded() / scale
-            // The frame first, then the offset from it, so the two are never seen apart.
-            defer { shown(dx) }
-            guard host.frame != rounded else { return }
-            host.frame = rounded
+            host.resting = rounded
+            let shown = placement == .afterTitle ? rounded : parent.backingAlignedRect(follow(rounded, in: parent), options: .alignAllEdgesNearest)
+            // While they glide, the frame holds every place they pass (it grows, at most): a frame
+            // that moves each frame in the title bar has AppKit lay its title out again each time,
+            // and the title stepped back and forth by 11 pt. They are drawn at `shown` within it.
+            let frame = shown == rounded ? rounded : host.frame.union(shown).union(rounded)
+            host.show(shown == rounded ? nil : shown, in: frame)
+            guard host.frame != frame else { return }
+            host.frame = frame
             if let w = window { NotificationCenter.default.post(name: .titlebarPaperMoved, object: w) }
             host.pointerMoved()                                           // moved under the pointer
             if placement != .centre, let w = window {
@@ -591,17 +591,18 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         var content = AnyView(EmptyView()) { didSet { show() } }
         /// The width the controls may take, offered to them (see `TitlebarFit`); nil for any.
         /// Set before their size is asked for: the new room is laid out at once.
-        /// A jump in it (a view switch, the sidebar) is laid out on the panes' spring, as the
-        /// controls glide (`Anchor.follow`): the frame takes its new place and width at once, and
-        /// the glide and this together keep each control on its own path, rather than all of them
-        /// travelling with the frame's edge.
         var room: CGFloat? {
-            didSet {
-                guard room.map({ ($0 * 2).rounded() }) != oldValue.map({ ($0 * 2).rounded() }) else { return }
-                let jump = abs((room ?? 0) - (oldValue ?? 0)) > 12 && room != nil && oldValue != nil && window != nil
-                    && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-                if jump { withAnimation(PaneSlide.animation) { row.room = room } } else { row.room = room }
-            }
+            didSet { if room.map({ ($0 * 2).rounded() }) != oldValue.map({ ($0 * 2).rounded() }) { row.room = room } }
+        }
+        /// Where the controls rest, in the title bar.
+        var resting = NSRect.zero
+        /// Where the controls are drawn while they glide (`Anchor.follow`), in the title bar; nil
+        /// at rest, where they fill the frame.
+        private(set) var shown: NSRect?
+        func show(_ rect: NSRect?, in frame: NSRect) {
+            shown = rect
+            let span = rect.map { NSRect(x: $0.minX - frame.minX, y: 0, width: $0.width, height: frame.height) }
+            if row.span != span { row.span = span }
         }
 
         /// Whether the controls spread across their room (see `Anchor.rowSpan`).
@@ -694,13 +695,20 @@ enum TitlebarPlacement { case trailing, centre, afterTitle }
 /// Offers its content `width` (none: any), and takes the size the content takes in it.
 private struct TitlebarRoom: Layout {
     let width: CGFloat?
+    /// While they glide (see `Anchor.follow`): where in the host they are drawn, and whether
+    /// they spread across it (else they keep to its end). Their size stays the one at rest.
+    var span: CGRect? = nil
+    var spreads = false
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         subviews.first?.sizeThatFits(ProposedViewSize(width: width, height: nil)) ?? .zero
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: nil))
+        guard let row = subviews.first else { return }
+        guard let span else { return row.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: nil)) }
+        let w = spreads ? span.width : row.sizeThatFits(ProposedViewSize(width: width, height: nil)).width
+        row.place(at: CGPoint(x: bounds.minX + span.maxX - w, y: bounds.minY), proposal: ProposedViewSize(width: w, height: nil))
     }
 }
 
@@ -731,6 +739,8 @@ struct TitlebarFit<Content: View>: View {
 final class TitlebarRowModel: ObservableObject {
     @Published var room: CGFloat?
     @Published var spreads = false
+    /// Where in the host the controls are drawn while they glide; nil to fill it.
+    @Published var span: NSRect?
     var slots = 0
 }
 
@@ -740,7 +750,9 @@ private struct TitlebarHostedRow<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
-        TitlebarRoom(width: row.room) { content }.environment(\.titlebarRow, row)
+        TitlebarRoom(width: row.room, span: row.span, spreads: row.spreads) { content }
+            .environment(\.titlebarRow, row)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)   // from the frame's start, however wide it is meanwhile
     }
 }
 
@@ -846,6 +858,8 @@ extension Notification.Name {
 /// The views `TitlebarHost` puts into the title bar, whatever their content.
 protocol TitlebarLayer: NSView {
     var placement: TitlebarPlacement { get }
+    /// Where the controls rest (their frame may be wider while they glide there).
+    var resting: NSRect { get }
     /// The controls' width with all the room they want.
     var wanted: CGFloat { get }
 }
