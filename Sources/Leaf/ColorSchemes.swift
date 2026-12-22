@@ -81,25 +81,26 @@ enum EditorColors: String, CaseIterable, Identifiable {
         selection: hex(0xF8ECB3), cursor: hex(0x2B528B), grain: true)
     private static let paperDark = EditorPalette(
         name: "paper-dark", isDark: true,
-        background: hex(0x202020), text: hex(0xDCDBD8), command: hex(0x9DBDE7),
-        environment: hex(0xE7A698), math: hex(0xA0CEAF), brace: hex(0xBABABA),
+        background: hex(0x202020), text: hex(0xDCDBD8), command: hex(0x97BDF0),
+        environment: hex(0xEFA291), math: hex(0x99D0AB), brace: hex(0xBABABA),
         comment: hex(0xB6B6B6), heading: hex(0xF2F2F2),
-        selection: hex(0x364355), cursor: hex(0x9DBDE7), grain: true)
+        selection: hex(0x364355), cursor: hex(0x97BDF0), grain: true)
 
     // Seaside: a calm day at the shore: sea-blue commands, lagoon environments, driftwood maths
-    // (dark: sand) and a sandy selection on sky-blue paper; a deep ocean night.
+    // (dark: sand), pebble-grey comments and a sandy selection on sky-blue paper; a deep ocean
+    // night. Comments are warm grey so they never read as the lagoon's teal.
     private static let seasideLight = EditorPalette(
         name: "seaside-light", isDark: false,
-        background: hex(0xDFF5FF), text: hex(0x395367), command: hex(0x2F73A2),
-        environment: hex(0x177A75), math: hex(0x9A6025), brace: hex(0x5B707B),
-        comment: hex(0x547275), heading: hex(0x193E5A),
-        selection: hex(0xF6E5BD), cursor: hex(0x2F73A2))
+        background: hex(0xDFF5FF), text: hex(0x395367), command: hex(0x1D73AA),
+        environment: hex(0x007B76), math: hex(0xA05D0B), brace: hex(0x5B707B),
+        comment: hex(0x746A5C), heading: hex(0x193E5A),
+        selection: hex(0xF6E5BD), cursor: hex(0x1D73AA))
     private static let seasideDark = EditorPalette(
         name: "seaside-dark", isDark: true,
-        background: hex(0x031E2E), text: hex(0xD4E4EE), command: hex(0x7EC4F1),
-        environment: hex(0x75D1C5), math: hex(0xE6BD7C), brace: hex(0xA6B8C2),
-        comment: hex(0x9BBBC1), heading: hex(0xE4F3F9),
-        selection: hex(0x154257), cursor: hex(0x7EC4F1))
+        background: hex(0x031E2E), text: hex(0xD4E4EE), command: hex(0x72C5F9),
+        environment: hex(0x65D4C6), math: hex(0xEBBC6F), brace: hex(0xA6B8C2),
+        comment: hex(0xBEB2A3), heading: hex(0xE4F3F9),
+        selection: hex(0x154257), cursor: hex(0x72C5F9))
 
     // Coral: a reef: coral commands, lagoon environments, anemone-violet maths and rosewood ink on
     // shell-pink paper; a wine night.
