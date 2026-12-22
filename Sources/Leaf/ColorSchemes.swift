@@ -1,31 +1,18 @@
 import AppKit
 
 /// The editor's colour schemes, each in a light and a dark variant: Classic, plain white or black
-/// paper, the familiar code-editor colours and its PDFs on grey; Paper, textured white or
-/// charcoal paper with cool code colours; and six tinted ones, each in its own
-/// part of the colour wheel (pink, coral, butter, green, sky-blue and lilac papers), and
-/// with its own command colour, the one seen most.
+/// paper with the familiar code-editor colours; Paper, textured white or charcoal paper with ink
+/// colours; and six tinted ones, each designed by hand around its name, on its own part of the
+/// colour wheel.
 ///
-/// Every scheme follows one rule in OKLCH (Ottosson 2020). Light variants are pastel: papers
-/// are pale tints at L 0.96–0.97 with chroma at least 0.025, each as light as its hue allows (Classic's is plain white; Paper's a textured white, set apart from a PDF's plain white
-/// pages) with a soft tinted ink. The three code colours sit at the lightness, near 0.55, that just
-/// clears the legibility floor, where they are most vivid (chroma 0.12–0.18), at least 40° apart.
-/// Hues that sRGB can't show vividly at that depth (teal, olive, mustard) are left out, and orange,
-/// which on light paper is the warnings' colour, stays off code but for Picnic's tomato commands.
+/// A scheme is either calm (Seaside, Fern, Lavender, Paper: soft inks) or crisp (the others:
+/// livelier code colours on a deeper ink), whichever suits its name. Its commands, environments and
+/// maths are told apart by hue. A dark variant is its light twin at night: the same colour names
+/// on a deep ground of the scheme's own.
 ///
-/// A dark variant is its light twin at night, on a deep jewel-toned ground like Ubuntu's
-/// aubergine terminal (L 0.22, C 0.07): each scheme its own cool or red-violet hue (navy,
-/// wine, indigo, pine, aubergine, violet; never the 40–110° band, which turns muddy brown).
-/// Text is plain white-grey, as there. Code colours keep their colour names, each hue leaning up to
-/// 35° to where it is most vivid at the lightness a dark ground needs (L 0.75–0.80, C 0.12–0.18).
-///
-/// Selections share their hue across the twins: in light, as deep a tint as keeps every code
-/// colour at 4:1 on it; in dark, L 0.36, or the ground's hue where the light one would turn
-/// brown.
-///
-/// Each colour moves toward contrast only as far as the legibility floor needs (text 7:1, the
-/// rest 4.5:1 and APCA Lc 60). The colours below are the Opaque look; `Contrast` adapts them to
-/// each background.
+/// Every colour keeps the legibility floors of `Contrast` on its paper (text and headings 7:1 and
+/// APCA Lc 75, the rest 4.5:1 and Lc 60) and at least 4:1 on the selection. The colours below are
+/// the Opaque look; `Contrast` adapts them to each background, only as far as the floors need.
 enum EditorColors: String, CaseIterable, Identifiable {
     case classic, paper, seaside, coral, picnic, fern, blossom, lavender
     var id: String { rawValue }
@@ -66,127 +53,126 @@ enum EditorColors: String, CaseIterable, Identifiable {
 
     private static func hex(_ v: UInt32) -> NSColor { EditorPalette.hex(v) }
 
-    // Classic: plain white or black paper, with the
-    // colours most code editors use by default, kept vivid: blue commands, violet environments, red
-    // (dark: orange) maths, green comments. Its PDF pages lie on grey, as in Preview, to stand
-    // apart from the white paper.
+    // Classic: plain white or black paper and neutral greys, with the colours most code editors
+    // use by default: blue commands, violet environments, red (dark: orange) maths, green comments. Its
+    // PDF pages lie on grey, as in Preview, to stand apart from the white paper.
     private static let classicLight = EditorPalette(
         name: "classic-light", isDark: false,
-        background: hex(0xFFFFFF), text: hex(0x424242), command: hex(0x2471DC),
-        environment: hex(0x9557C5), math: hex(0xCA4737), brace: hex(0x727272),
-        comment: hex(0x4E7F4F), heading: hex(0x303030),
-        selection: hex(0xE0EFFF), cursor: hex(0x2471DC), pdfGround: hex(0xDADADA))
+        background: hex(0xFFFFFF), text: hex(0x1F1F1F), command: hex(0x0559D2),
+        environment: hex(0x8831B3), math: hex(0xB02B27), brace: hex(0x5F5F5F),
+        comment: hex(0x357A3A), heading: hex(0x000000),
+        selection: hex(0xD1E7FF), cursor: hex(0x0559D2), pdfGround: hex(0xDADADA))
     private static let classicDark = EditorPalette(
         name: "classic-dark", isDark: true,
-        background: hex(0x000000), text: hex(0xE8E8E8), command: hex(0x7BBCFF),
-        environment: hex(0xDF9FFF), math: hex(0xFFA064), brace: hex(0xBABABA),
-        comment: hex(0x91C491), heading: hex(0xFBEEF1),
-        selection: hex(0x1A3F63), cursor: hex(0x7BBCFF), pdfGround: hex(0x3A3A3A))
+        background: hex(0x000000), text: hex(0xDEDEDE), command: hex(0x74B7FB),
+        environment: hex(0xD79BF2), math: hex(0xFAA178), brace: hex(0xB2B2B2),
+        comment: hex(0x8DBF87), heading: hex(0xFFFFFF),
+        selection: hex(0x1D3F63), cursor: hex(0x74B7FB), pdfGround: hex(0x3A3A3A))
 
     // Paper: white or charcoal paper with a faint paper texture. Light's F4F4F4 is the paper's
-    // average, at the other papers' L 0.97 so a PDF's white pages stand apart from it (texture
-    // over a lighter base, see `PaperGrain.base`). Blue commands, violet
-    // environments, green maths, slate comments.
+    // average, below white so a PDF's white pages stand apart from it (texture over a lighter
+    // base, see `PaperGrain.base`). Written in inks, blue commands, red environments and
+    // bottle-green maths, with pencil-grey comments; in light, a highlighter's yellow selection.
     private static let paperLight = EditorPalette(
         name: "paper-light", isDark: false,
-        background: hex(0xF4F4F4), text: hex(0x4D4D4C), command: hex(0x156FC1),
-        environment: hex(0x8E50BE), math: hex(0x1B7E29), brace: hex(0x6E6E6E),
-        comment: hex(0x587273), heading: hex(0x3A3A39),
-        selection: hex(0xE0EFFF), cursor: hex(0x156FC1), grain: true)
+        background: hex(0xF4F4F4), text: hex(0x333333), command: hex(0x2B528B),
+        environment: hex(0x91362F), math: hex(0x275F44), brace: hex(0x636363),
+        comment: hex(0x6C6C6C), heading: hex(0x1B1B1B),
+        selection: hex(0xF8ECB3), cursor: hex(0x2B528B), grain: true)
     private static let paperDark = EditorPalette(
         name: "paper-dark", isDark: true,
-        background: hex(0x202020), text: hex(0xE8E8E8), command: hex(0x6EBEFF),
-        environment: hex(0xDF9EFF), math: hex(0x69CC6F), brace: hex(0xBABABA),
-        comment: hex(0xA1BDBE), heading: hex(0xFBEEF1),
-        selection: hex(0x1A3F63), cursor: hex(0x6EBEFF), grain: true)
+        background: hex(0x202020), text: hex(0xDCDBD8), command: hex(0x9DBDE7),
+        environment: hex(0xE7A698), math: hex(0xA0CEAF), brace: hex(0xBABABA),
+        comment: hex(0xB6B6B6), heading: hex(0xF2F2F2),
+        selection: hex(0x364355), cursor: hex(0x9DBDE7), grain: true)
 
-    // Seaside: sky-blue paper, navy ink: ocean-blue commands, violet environments, sea-green
-    // maths; a deep ocean night.
+    // Seaside: a calm day at the shore: sea-blue commands, lagoon environments, driftwood maths
+    // (dark: sand) and a sandy selection on sky-blue paper; a deep ocean night.
     private static let seasideLight = EditorPalette(
         name: "seaside-light", isDark: false,
-        background: hex(0xE1F4FF), text: hex(0x32445A), command: hex(0x0071AC),
-        environment: hex(0x8055BE), math: hex(0x007C37), brace: hex(0x617083),
-        comment: hex(0x746F5B), heading: hex(0x1A314E),
-        selection: hex(0xACF2F1), cursor: hex(0x0071AC))
+        background: hex(0xDFF5FF), text: hex(0x395367), command: hex(0x2F73A2),
+        environment: hex(0x177A75), math: hex(0x9A6025), brace: hex(0x5B707B),
+        comment: hex(0x547275), heading: hex(0x193E5A),
+        selection: hex(0xF6E5BD), cursor: hex(0x2F73A2))
     private static let seasideDark = EditorPalette(
         name: "seaside-dark", isDark: true,
-        background: hex(0x001E29), text: hex(0xE8E8E8), command: hex(0x00C3FC),
-        environment: hex(0xCEA4FF), math: hex(0x45CE78), brace: hex(0xA2BECA),
-        comment: hex(0xC0BAA5), heading: hex(0xE8F4FA),
-        selection: hex(0x004747), cursor: hex(0x00C3FC))
+        background: hex(0x031E2E), text: hex(0xD4E4EE), command: hex(0x7EC4F1),
+        environment: hex(0x75D1C5), math: hex(0xE6BD7C), brace: hex(0xA6B8C2),
+        comment: hex(0x9BBBC1), heading: hex(0xE4F3F9),
+        selection: hex(0x154257), cursor: hex(0x7EC4F1))
 
-    // Coral: coral-pink paper, rosewood ink: coral commands, leaf-green environments, blue
-    // maths; a wine night.
+    // Coral: a reef: coral commands, lagoon environments, anemone-violet maths and rosewood ink on
+    // shell-pink paper; a wine night.
     private static let coralLight = EditorPalette(
         name: "coral-light", isDark: false,
-        background: hex(0xFFECE6), text: hex(0x583A32), command: hex(0xC4343E),
-        environment: hex(0x267A1E), math: hex(0x186AC5), brace: hex(0x826862),
-        comment: hex(0x676D57), heading: hex(0x4A241B),
-        selection: hex(0xFFE0DB), cursor: hex(0xC4343E))
+        background: hex(0xFFEEEB), text: hex(0x5A373A), command: hex(0xC33F2C),
+        environment: hex(0x13797E), math: hex(0x8959AA), brace: hex(0x7F6867),
+        comment: hex(0x82685A), heading: hex(0x4C1B24),
+        selection: hex(0xFFE2CB), cursor: hex(0xC33F2C))
     private static let coralDark = EditorPalette(
         name: "coral-dark", isDark: true,
-        background: hex(0x340812), text: hex(0xE8E8E8), command: hex(0xFF9B8E),
-        environment: hex(0x61CC68), math: hex(0x45C1FF), brace: hex(0xD0B2B4),
-        comment: hex(0xB3B9A1), heading: hex(0xFAF0E8),
-        selection: hex(0x5E2C26), cursor: hex(0xFF9B8E))
+        background: hex(0x2C0E12), text: hex(0xEFDFDC), command: hex(0xFE9984),
+        environment: hex(0x77CFCF), math: hex(0xCDA8EF), brace: hex(0xC5B0AF),
+        comment: hex(0xC9B0A2), heading: hex(0xFFEBE5),
+        selection: hex(0x582F35), cursor: hex(0xFE9984))
 
-    // Picnic: butter paper, espresso ink, peach selection: tomato commands (dark: golden), berry
-    // environments, leaf-green maths; an indigo night.
+    // Picnic: crisp: leaf-green commands, tomato environments, gingham-blue maths and cocoa ink on
+    // butter paper; an indigo dusk.
     private static let picnicLight = EditorPalette(
         name: "picnic-light", isDark: false,
-        background: hex(0xFAF6D7), text: hex(0x533D28), command: hex(0xBF451E),
-        environment: hex(0xBB3E79), math: hex(0x297E22), brace: hex(0x7E6B5A),
-        comment: hex(0x627080), heading: hex(0x45290A),
-        selection: hex(0xFFDFCA), cursor: hex(0xBF451E))
+        background: hex(0xFFF6D5), text: hex(0x4C382D), command: hex(0x31802A),
+        environment: hex(0xCC3B27), math: hex(0x2970C9), brace: hex(0x7C6D5D),
+        comment: hex(0x7B6E59), heading: hex(0x43241C),
+        selection: hex(0xFFE4E3), cursor: hex(0x31802A))
     private static let picnicDark = EditorPalette(
         name: "picnic-dark", isDark: true,
-        background: hex(0x07183A), text: hex(0xE8E8E8), command: hex(0xF8A410),
-        environment: hex(0xFF92D2), math: hex(0x60CC68), brace: hex(0xC4B4A3),
-        comment: hex(0xABBBCC), heading: hex(0xF4F2E7),
-        selection: hex(0x273C64), cursor: hex(0xF8A410))
+        background: hex(0x111733), text: hex(0xEAE4D5), command: hex(0x84D17C),
+        environment: hex(0xFF9989), math: hex(0x80BDFB), brace: hex(0xBCB4A6),
+        comment: hex(0xBBB4A1), heading: hex(0xFAF0D2),
+        selection: hex(0x2D3B62), cursor: hex(0x84D17C))
 
-    // Fern: pale green paper, pine ink: green commands, indigo environments, raspberry maths; a
-    // pine night.
+    // Fern: a calm forest floor: fern-green commands, bark environments, stream-blue maths and
+    // forest ink on pale green paper; a forest night.
     private static let fernLight = EditorPalette(
         name: "fern-light", isDark: false,
-        background: hex(0xE7FCE2), text: hex(0x2C4A3A), command: hex(0x008035),
-        environment: hex(0x6F5EC9), math: hex(0xC33971), brace: hex(0x5E7568),
-        comment: hex(0x796E5C), heading: hex(0x0D3926),
-        selection: hex(0xCDF1C5), cursor: hex(0x008035))
+        background: hex(0xE9FAE5), text: hex(0x2E4636), command: hex(0x327E3C),
+        environment: hex(0x996432), math: hex(0x337798), brace: hex(0x647466),
+        comment: hex(0x6C725B), heading: hex(0x133621),
+        selection: hex(0xD6F3BF), cursor: hex(0x327E3C))
     private static let fernDark = EditorPalette(
         name: "fern-dark", isDark: true,
-        background: hex(0x002118), text: hex(0xE8E8E8), command: hex(0x43CE6F),
-        environment: hex(0xC7A7FF), math: hex(0xFF95C9), brace: hex(0xA2C0B5),
-        comment: hex(0xC4B8A4), heading: hex(0xEDF4EB),
-        selection: hex(0x26461F), cursor: hex(0x43CE6F))
+        background: hex(0x091E14), text: hex(0xDCE6DA), command: hex(0x86CF8B),
+        environment: hex(0xE4B478), math: hex(0x80C6E1), brace: hex(0xAAB8AC),
+        comment: hex(0xB1B89F), heading: hex(0xEAF5E0),
+        selection: hex(0x29452F), cursor: hex(0x86CF8B))
 
-    // Blossom: blush paper, plum ink: pink commands, violet environments, leaf-green maths,
-    // sage comments; an aubergine night.
+    // Blossom: a cherry tree in spring: cherry-pink commands, young-leaf environments, sky-blue
+    // maths and plum ink on blush paper; a plum night.
     private static let blossomLight = EditorPalette(
         name: "blossom-light", isDark: false,
-        background: hex(0xFFEBF1), text: hex(0x563844), command: hex(0xB93780),
-        environment: hex(0x7558C2), math: hex(0x087C31), brace: hex(0x806770),
-        comment: hex(0x5E7369), heading: hex(0x482232),
-        selection: hex(0xFFDBE8), cursor: hex(0xB93780))
+        background: hex(0xFFECF2), text: hex(0x4E3343), command: hex(0xBC3D75),
+        environment: hex(0x327B41), math: hex(0x4F69B6), brace: hex(0x7C6770),
+        comment: hex(0x7A6778), heading: hex(0x481C33),
+        selection: hex(0xFFDBEA), cursor: hex(0xBC3D75))
     private static let blossomDark = EditorPalette(
         name: "blossom-dark", isDark: true,
-        background: hex(0x2F0A23), text: hex(0xE8E8E8), command: hex(0xFF92D2),
-        environment: hex(0xCBA5FF), math: hex(0x4ECD73), brace: hex(0xCCB2C0),
-        comment: hex(0xA8BFB4), heading: hex(0xFBEEF2),
-        selection: hex(0x5B2B3F), cursor: hex(0xFF92D2))
+        background: hex(0x29111F), text: hex(0xECDFE4), command: hex(0xFA98BC),
+        environment: hex(0x8CD195), math: hex(0x96B8F5), brace: hex(0xC1B0B7),
+        comment: hex(0xC0B0C1), heading: hex(0xFFEAF1),
+        selection: hex(0x533044), cursor: hex(0xFA98BC))
 
-    // Lavender: lilac paper, violet ink: violet commands, raspberry environments, green maths,
-    // sand comments; a violet night.
+    // Lavender: a calm field: violet commands, sage environments, dusty-rose maths and violet ink on
+    // lilac paper; a violet night.
     private static let lavenderLight = EditorPalette(
         name: "lavender-light", isDark: false,
-        background: hex(0xF3EEFF), text: hex(0x443E58), command: hex(0x8152C3),
-        environment: hex(0xBF346D), math: hex(0x007C3A), brace: hex(0x706B81),
-        comment: hex(0x786D5B), heading: hex(0x332A4B),
-        selection: hex(0xEAE0FF), cursor: hex(0x8152C3))
+        background: hex(0xF4EDFF), text: hex(0x413B55), command: hex(0x7A5ABD),
+        environment: hex(0x397862), math: hex(0xAD4C6C), brace: hex(0x6E6A7D),
+        comment: hex(0x666B81), heading: hex(0x322755),
+        selection: hex(0xE9DEFF), cursor: hex(0x7A5ABD))
     private static let lavenderDark = EditorPalette(
         name: "lavender-dark", isDark: true,
-        background: hex(0x201136), text: hex(0xE8E8E8), command: hex(0xD2A2FF),
-        environment: hex(0xFF93C8), math: hex(0x35CE7E), brace: hex(0xBDB5CE),
-        comment: hex(0xC4B8A4), heading: hex(0xF3F0FB),
-        selection: hex(0x43335E), cursor: hex(0xD2A2FF))
+        background: hex(0x1D1530), text: hex(0xE4E0ED), command: hex(0xC4A8F8),
+        environment: hex(0x90CEB2), math: hex(0xF19CAF), brace: hex(0xB6B3C2),
+        comment: hex(0xAFB4C9), heading: hex(0xF2EDFF),
+        selection: hex(0x3F355E), cursor: hex(0xC4A8F8))
 }

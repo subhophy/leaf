@@ -19,7 +19,7 @@
   <img src="docs/screenshots/picnic-light.png" width="32%" alt="Leaf with the sidebar, LaTeX source and the typeset PDF side by side: Picnic colors, light theme, SF Mono">
   <img src="docs/screenshots/lavender-dark.png" width="32%" alt="Leaf with the sidebar, LaTeX source and the typeset PDF side by side: Lavender colors, dark theme, Menlo">
 </p>
-<p align="center"><sub>Pastel color schemes in light and dark, with a choice of fonts.</sub></p>
+<p align="center"><sub>Color schemes in light and dark, with a choice of fonts.</sub></p>
 
 > [!NOTE]
 > Leaf is an independent hobby project, **not affiliated with, endorsed by, or supported by Overleaf**
@@ -49,7 +49,7 @@
 - **Native and minimal.** AppKit editing with LaTeX and BibTeX highlighting, the standard find bar, and a PDF preview
   that keeps your page and zoom across rebuilds, all from one quiet title bar that floats over your text and pages, its controls on small glass pills. A slider
   switches between editor, PDF, both side by side, or separate windows. View ▸ Focus Mode (⇧⌘F) leaves just the sidebar button and ▶.
-- **Your look.** Light or dark; opaque, frosted or see‑through windows; seven color schemes and a choice of
+- **Your look.** Light or dark; opaque, frosted or see‑through windows; eight color schemes and a choice of
   fonts and margins. Optional reading aids: quiet line numbers, space between paragraphs, a line above each
   section, guides beside nested environments (click one to fold it) and a soft mark on the bracket
   that pairs with the one at the cursor. Settings, the View menu and the title bar's palette all
@@ -187,24 +187,21 @@ Typeset ▸ Engine.
 
 ## Colors
 
-Every scheme is soft and pastel. Each dark theme is its light twin at night, on a deep jewel-toned background
-in the spirit of Ubuntu's aubergine terminal, and the code colors stay the same. Code colors are vivid and easy to
-tell apart, and the see-through backgrounds keep each scheme's own tint.
-**Classic** uses the plain colors most code editors start with, with PDF pages on grey.
-**Paper** looks like a sheet of white or charcoal paper with a faint grain, with blue, violet and green code.
-The other six schemes each grow
-out of a small palette, in a light and a dark version:
+Each scheme is designed around its name, in a light and a dark version; the dark one is its light twin at night.
+**Classic** is plain white or black paper with the colors most code editors start with, and PDF pages on grey.
+**Paper** looks like a sheet of white or charcoal paper with a faint grain, written in blue, red and green ink.
+The other six each have their own paper and code colors:
 
-- **Seaside:** sky blue, navy, violet and sea green
-- **Coral:** shell pink, rosewood, coral, leaf green and blue
-- **Picnic:** butter, cocoa, tomato, berry and leaf green
-- **Fern:** pale green, pine, indigo and raspberry
-- **Blossom:** blush pink, plum, violet and leaf green
-- **Lavender:** lilac, violet, raspberry and green
+- **Seaside:** sky blue, sea blue, lagoon and driftwood
+- **Coral:** shell pink, coral, lagoon, violet and rosewood
+- **Picnic:** butter, leaf green, tomato, gingham blue and cocoa
+- **Fern:** pale green, fern green, bark, stream blue and forest
+- **Blossom:** blush, cherry pink, young leaf, spring sky and plum
+- **Lavender:** lilac, violet, sage and dusty rose
 
 Commands, environments and maths each get their own color; braces and comments stay quieter, so the LaTeX
 reads at a glance without shouting. Text is easy to read on opaque and frosted windows, and dark themes avoid
-stark white and neon so letters don't glow. Every scheme works with every background. *Light* and *Clear*
+neon so letters don't glow. Every scheme works with every background. *Light* and *Clear*
 let more of the desktop through, so they look best over a calm wallpaper in the same tone as the theme.
 
 ## Code map

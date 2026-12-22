@@ -15,18 +15,13 @@ import AppKit
 /// Where a colour falls short it moves only in lightness, in OKLab (Ottosson 2020), keeping hue
 /// and as much chroma as sRGB allows. The three accents move together, and so do comments and
 /// braces, so the lightness steps between the kinds survive. Where no lightness reaches the
-/// floor, the colour goes as far as it can.
-///
-/// Code colours are vivid as well as legible: each keeps at least OKLCH chroma 0.15 where its
-/// hue allows, so commands, environments and maths are told apart at a glance.
+/// floor, the colour goes as far as it can. A colour that already passes is left as designed.
 enum Contrast {
     typealias RGB = (r: Double, g: Double, b: Double)
 
     static let textTarget = 7.0, otherTarget = 4.5
     static let textLc = 75.0, otherLc = 60.0
-    /// The least OKLCH chroma of a code colour, as far as sRGB allows at its lightness.
-    static let codeChroma = 0.15
-    /// No glow: on a dark theme nothing is lighter than OKLCH lightness 0.92.
+    /// No glow: on a dark theme no colour is moved past OKLCH lightness 0.92.
     static let darkMaxLightness = 0.92
     /// `palette` tuned for a pane of opacity `alpha` (1 = opaque) over each of `desktops` (sRGB).
     /// Results are cached: a look is resolved on every redraw.
@@ -84,14 +79,9 @@ enum Contrast {
                 return color(rgb(i, L), alpha: c.alphaComponent)
             }
         }
-        /// A code colour at least `codeChroma` vivid, at its own lightness and hue.
-        func vivid(_ c: NSColor) -> NSColor {
-            let i = ink(c)
-            return i.C >= codeChroma ? c : color(fromOKLCH(i.L, codeChroma, i.h), alpha: c.alphaComponent)
-        }
         let text = single(palette.text, wT, lT), heading = single(palette.heading, wT, lT)
         let cursor = single(palette.cursor, wO, lO)
-        let accents = group([palette.command, palette.environment, palette.math].map(vivid), wO, lO)
+        let accents = group([palette.command, palette.environment, palette.math], wO, lO)
         let muted = group([palette.comment, palette.brace], wO, lO)
         let p = EditorPalette(
             name: "\(palette.name)@\(alpha)", isDark: dark, background: palette.background, text: text,
@@ -107,8 +97,8 @@ enum Contrast {
     private static let lock = NSLock()
 
     /// The tone of the system's blurred material behind a see-through pane, over a desktop in the
-    /// theme's own tone (measured: sRGB 226 over white, 39 over black).
-    static func material(dark: Bool) -> Double { dark ? 39 / 255 : 226 / 255 }
+    /// theme's own tone (measured: white over white with `MaterialLift`, sRGB 39 over black).
+    static func material(dark: Bool) -> Double { dark ? 39 / 255 : 1 }
     /// The OKLCH chroma a pane's tint is raised toward as it gets more see-through (see `veil`).
     /// Light panes take less, as more would cost them lightness and turn them, and the code, heavy.
     static func seeThroughTint(dark: Bool) -> Double { dark ? 0.055 : 0.04 }
