@@ -1,12 +1,13 @@
 import SwiftUI
 
-/// Small status pill in the toolbar: a coloured dot plus a word or two.
+/// The status after the file's name in the title bar: a coloured dot and one word for where your
+/// edits are, from typed to on Overleaf. How many files wait is in its menu.
 struct SyncBadge: View {
     @EnvironmentObject var store: ProjectStore
     var onOpenSettings: () -> Void
 
     var body: some View {
-        SyncBadgeContent(sync: store.sync, onOpenSettings: onOpenSettings,
+        SyncBadgeContent(sync: store.sync, unsaved: store.dirty, onOpenSettings: onOpenSettings,
                          onResolve: { store.showConflicts = true },
                          onPutOnOverleaf: store.canPutOnOverleaf ? { store.putOnOverleaf() } : nil)
     }
@@ -14,26 +15,68 @@ struct SyncBadge: View {
 
 private struct SyncBadgeContent: View {
     @ObservedObject var sync: SyncEngine
+    /// The open file has edits not saved yet: "Edited", as saved ones are until they are sent.
+    var unsaved: Bool
     var onOpenSettings: () -> Void
     var onResolve: () -> Void
     var onPutOnOverleaf: (() -> Void)?
 
+    private enum Status: String {
+        case synced = "Synced", edited = "Edited", syncing = "Syncing", offline = "Offline"
+        case conflict = "Conflict", error = "Sync error", local = "Local"
+
+        var color: Color {
+            switch self {
+            case .local: return .secondary
+            case .synced: return .green
+            case .edited, .syncing: return .blue
+            case .offline: return .orange
+            case .conflict, .error: return .red
+            }
+        }
+
+        /// The room for the word: the widest of those that come and go as you work, so the pill
+        /// keeps its width. A local project only ever says so.
+        @MainActor var width: CGFloat? { self == .local ? nil : Self.widest }
+        @MainActor private static let widest = [synced, edited, syncing, offline, conflict]
+            .map { ($0.rawValue as NSString).size(withAttributes: [.font: TitlebarHover.statusFont]).width.rounded(.up) }.max()
+    }
+
+    private var status: Status {
+        switch sync.state {
+        case .notConfigured: return .local
+        case .idle: return unsaved ? .edited : .synced
+        case .pending: return .edited
+        case .syncing: return .syncing
+        case .offline: return .offline
+        case .conflict: return .conflict
+        case .error: return .error
+        }
+    }
+
+    /// Short of room, the dot alone.
+    var body: some View {
+        TitlebarFit(steps: 1) { step in badge(worded: step == 0) }
+    }
+
     /// The dot sits beside the menu, not in its label: a menu's label shows only text and images.
     /// The whole badge is one control: a click on the dot opens the menu too (see `TitlebarHost`).
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            // Centred on the label's lowercase letters, as a bullet is.
-            Circle().fill(color).frame(width: 7, height: 7)
+    private func badge(worded: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: worded ? 6 : 0) {
+            // Centred on the label's lowercase letters, as a bullet is; a ring while syncing.
+            Circle().strokeBorder(status.color, lineWidth: status == .syncing ? 1.5 : 3.5).frame(width: 7, height: 7)
                 .alignmentGuide(.firstTextBaseline) { $0.height / 2 + TitlebarHover.statusFont.xHeight / 2 }
-            menu
+            menu(worded ? status.rawValue : " ")            // (a menu with no label is no control)
+                .frame(minWidth: worded ? status.width : nil, alignment: .leading)
+                .accessibilityLabel(status.rawValue)
         }
-        .padding(.horizontal, TitlebarHover.textInset)
+        .padding(.horizontal, TitlebarHover.room)
         .modifier(TitlebarHover())
         .modifier(TitlebarGlass(pill: false))           // on the title's pill
         .help(help)
     }
 
-    private var menu: some View {
+    private func menu(_ label: String) -> some View {
         Menu {
             Button("Sync Now") { Task { await sync.sync() } }
                 .disabled(sync.state == .notConfigured)
@@ -43,39 +86,25 @@ private struct SyncBadgeContent: View {
             Divider()
             if let onPutOnOverleaf { Button("Put on Overleaf…", action: onPutOnOverleaf) }
             Button("Sync Settings…", action: onOpenSettings)
-            if let d = sync.lastSynced {
-                Divider()
-                Text("Last synced \(d.formatted(date: .omitted, time: .shortened))")
-            }
+            if waiting > 0 || sync.lastSynced != nil { Divider() }
+            if waiting > 0 { Text("\(waiting) file\(waiting == 1 ? "" : "s") waiting to sync") }
+            if let d = sync.lastSynced { Text("Last synced \(d.formatted(date: .omitted, time: .shortened))") }
             ForEach(sync.notes, id: \.self) { Text($0) }
         } label: {
             Text(label).font(Font(TitlebarHover.statusFont))
         }
         .menuStyle(.button)
-        .buttonStyle(.plain)            // no bezel room around the text: the badge pads it evenly
+        .buttonStyle(.borderless)       // a control of its own, which a click on the dot presses (plain has none)
         .menuIndicator(.hidden)
         .fixedSize()
+        .padding(.horizontal, -3)       // less the bezel's room around the text: the badge pads it evenly
     }
 
-    private var label: String {
+    /// How many files wait to go up.
+    private var waiting: Int {
         switch sync.state {
-        case .notConfigured: return "Local"
-        case .idle: return "Synced"
-        case .pending(let n): return "\(n) pending"
-        case .syncing: return "Syncing…"
-        case .offline(let n): return n == 0 ? "Offline" : "Offline · \(n) queued"
-        case .conflict(let p): return "\(p.count) conflict\(p.count == 1 ? "" : "s")"
-        case .error: return "Sync error"
-        }
-    }
-
-    private var color: Color {
-        switch sync.state {
-        case .notConfigured: return .secondary
-        case .idle: return .green
-        case .pending, .syncing: return .blue
-        case .offline: return .orange
-        case .conflict, .error: return .red
+        case .pending(let n), .offline(let n): return n
+        default: return 0
         }
     }
 
