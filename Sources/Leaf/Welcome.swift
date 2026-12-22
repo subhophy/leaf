@@ -22,13 +22,7 @@ struct WelcomeView: View {
             recents
         }
         .frame(width: Self.size.width, height: Self.size.height)
-        .background {
-            ZStack {
-                MaterialBackground(dark: scheme == .dark)
-                Color(nsColor: fern.background).opacity(0.62)
-            }
-            .ignoresSafeArea()
-        }
+        .background { FernGlass().ignoresSafeArea() }
         .tint(Color(nsColor: fern.cursor))
         .focusEffectDisabled()                          // no ring in the system accent on the first button
         .navigationTitle("")
@@ -265,5 +259,17 @@ extension Projects {
             config.save(root: url)
         }
         return true
+    }
+}
+
+/// The welcome screen's green frosted glass (also behind Leaf's sign-in steps).
+struct FernGlass: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        ZStack {
+            MaterialBackground(dark: scheme == .dark)
+            Color(nsColor: EditorColors.fern.palette(dark: scheme == .dark).background).opacity(0.62)
+        }
     }
 }

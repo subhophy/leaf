@@ -4,9 +4,10 @@ import AppKit
 ///
 /// Some identity providers refuse embedded web views (Google has, since 2021: "403
 /// disallowed_useragent"). Leaf does not disguise its web view to get round that. Instead the
-/// sign-in stays in Leaf's own window, and only the provider's pages are shown in a small,
-/// chromeless window of an installed Chromium browser, with a profile of its own that only Leaf
-/// uses.
+/// sign-in stays in Leaf's own window, and only the provider's pages are shown in a small pop-up
+/// window of an installed Chromium browser (no tabs, a read-only address bar), with a profile of
+/// its own that only Leaf uses. A pop-up rather than an `--app` window: Chromium offers no iCloud
+/// Keychain passkeys in app windows (chrome_authenticator_request_delegate.cc, crbug.com/364926914).
 /// When the provider sends the browser back to the site, Leaf stops that request before it
 /// leaves the browser (DevTools `Fetch` domain), closes the window and hands the URL back, so
 /// the site finishes the sign-in in Leaf's window. The browser never holds the site's session.
@@ -54,8 +55,6 @@ enum BrowserLogin {
                           until isReturn: @escaping (URL) -> Bool) async -> URL? {
         guard let browser = availableBrowser else { return nil }
         let port = Int.random(in: 41000...48999)
-        // Chromium places windows in top-left screen coordinates.
-        let top = (NSScreen.screens.first?.frame.maxY ?? frame.maxY) - frame.maxY
 
         let p = Process()
         p.executableURL = browser.executable
@@ -64,9 +63,9 @@ enum BrowserLogin {
             "--remote-debugging-port=\(port)",
             "--remote-allow-origins=http://127.0.0.1:\(port)",
             "--no-first-run", "--no-default-browser-check", "--disable-sync", "--hide-crash-restore-bubble",
-            "--window-position=\(Int(frame.minX)),\(Int(top))",
+            "--window-position=\(Int(frame.minX)),\(Int(top(of: frame)))",
             "--window-size=\(Int(frame.width)),\(Int(frame.height))",
-            "--app=\(url.absoluteString)",
+            "about:blank",
         ]
         do { try p.run() } catch { return nil }
         let timer = Task { try await Task.sleep(for: .seconds(timeout)); p.terminate() }
@@ -76,8 +75,13 @@ enum BrowserLogin {
         }
         return await withTaskCancellationHandler {
             guard let devTools = await DevTools.connect(port: port) else { return nil }
-            return try? await devTools.catchNavigation(until: isReturn)
+            return try? await devTools.catchNavigation(from: url, over: frame, until: isReturn)
         } onCancel: { p.terminate() }       // closing the browser ends the DevTools socket, and so the wait
+    }
+
+    /// Chromium places windows in top-left screen coordinates.
+    fileprivate static func top(of frame: NSRect) -> CGFloat {
+        (NSScreen.screens.first?.frame.maxY ?? frame.maxY) - frame.maxY
     }
 }
 
@@ -92,7 +96,7 @@ private final class DevTools {
 
     static func connect(port: Int) async -> DevTools? {
         let session = URLSession(configuration: .ephemeral)
-        for _ in 0..<40 {
+        for _ in 0..<120 {                          // up to 30 s: a browser's first start can be slow
             if let (data, _) = try? await session.data(from: URL(string: "http://127.0.0.1:\(port)/json/version")!),
                let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                let ws = (json["webSocketDebuggerUrl"] as? String).flatMap(URL.init(string:)) {
@@ -105,16 +109,37 @@ private final class DevTools {
         return nil
     }
 
-    /// Pauses every page navigation; the first whose URL `isReturn` accepts is cancelled and
+    /// Opens `url` in a pop-up placed over `frame` (the browser's first, blank window closes) and
+    /// pauses every navigation in it; the first whose URL `isReturn` accepts is cancelled and
     /// returned, and the browser is closed. Other navigations go on as normal.
-    func catchNavigation(until isReturn: (URL) -> Bool) async throws -> URL? {
+    func catchNavigation(from url: URL, over frame: NSRect, until isReturn: (URL) -> Bool) async throws -> URL? {
         defer { socket.cancel(with: .goingAway, reason: nil) }
-        let targets = try await call("Target.getTargets")
-        guard let page = (targets["targetInfos"] as? [[String: Any]])?.first(where: { $0["type"] as? String == "page" }),
-              let targetId = page["targetId"] as? String else { return nil }
-        let attached = try await call("Target.attachToTarget", ["targetId": targetId, "flatten": true])
-        guard let session = attached["sessionId"] as? String else { return nil }
+        guard let blank = try await pages().first,
+              let blankSession = try await attach(blank) else { return nil }
+        // A pop-up the way sites open "Sign in with…" windows; the paused navigation starts once
+        // Fetch is on, so not one request is missed.
+        // Opened short at its place's top, then set to the full place below: it never covers
+        // what lies above that place, even before its bounds are set.
+        let features = "popup,left=\(Int(frame.minX)),top=\(Int(BrowserLogin.top(of: frame))),"
+                     + "width=\(Int(frame.width)),height=\(Int(frame.height / 2))"
+        _ = try await call("Runtime.evaluate", ["expression": "window.open('about:blank', '_blank', '\(features)'); 0",
+                                                "userGesture": true], session: blankSession)
+        var popup: String?
+        for _ in 0..<40 where popup == nil {
+            popup = try await pages().first { $0 != blank }
+            if popup == nil { try await Task.sleep(for: .milliseconds(100)) }
+        }
+        guard let popup, let session = try await attach(popup) else { return nil }
+        // window.open sizes the page; this sets the whole window, bars included, to `frame`.
+        if let window = try await call("Browser.getWindowForTarget", ["targetId": popup])["windowId"] {
+            _ = try await call("Browser.setWindowBounds", ["windowId": window, "bounds": [
+                "left": Int(frame.minX), "top": Int(BrowserLogin.top(of: frame)),
+                "width": Int(frame.width), "height": Int(frame.height)]])
+        }
+        _ = try await call("Target.closeTarget", ["targetId": blank])
         _ = try await call("Fetch.enable", ["patterns": [["urlPattern": "*", "resourceType": "Document"]]], session: session)
+        // Not awaited: its reply comes only once the navigation commits, and Leaf pauses that below.
+        try await send("Page.navigate", ["url": url.absoluteString], session: session)
 
         while true {
             let event = try await nextEvent()
@@ -135,13 +160,27 @@ private final class DevTools {
         }
     }
 
-    /// Sends one command and waits for its reply; events that arrive meanwhile are kept.
-    private func call(_ method: String, _ params: [String: Any] = [:], session: String? = nil) async throws -> [String: Any] {
+    private func pages() async throws -> [String] {
+        let infos = try await call("Target.getTargets")["targetInfos"] as? [[String: Any]] ?? []
+        return infos.filter { $0["type"] as? String == "page" }.compactMap { $0["targetId"] as? String }
+    }
+
+    private func attach(_ target: String) async throws -> String? {
+        try await call("Target.attachToTarget", ["targetId": target, "flatten": true])["sessionId"] as? String
+    }
+
+    /// Sends one command without waiting for its reply (which is then skipped).
+    private func send(_ method: String, _ params: [String: Any] = [:], session: String? = nil) async throws {
         lastId += 1
         var message: [String: Any] = ["id": lastId, "method": method, "params": params]
         message["sessionId"] = session
         let data = try JSONSerialization.data(withJSONObject: message)
         try await socket.send(.string(String(decoding: data, as: UTF8.self)))
+    }
+
+    /// Sends one command and waits for its reply; events that arrive meanwhile are kept.
+    private func call(_ method: String, _ params: [String: Any] = [:], session: String? = nil) async throws -> [String: Any] {
+        try await send(method, params, session: session)
         while true {
             let json = try await receive()
             if json["id"] as? Int == lastId { return json["result"] as? [String: Any] ?? [:] }
