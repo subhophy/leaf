@@ -15,7 +15,9 @@ protocol SyncBackend: Sendable {
     func downloadSnapshot(into dir: URL) async throws
 
     /// Create or overwrite one file. `relativePath` uses "/" separators, e.g. "chapters/intro.tex".
-    func upload(relativePath: String, data: Data) async throws
+    /// If `seen` is given, the file is overwritten only while it still holds that: looked at again just
+    /// before, so that an edit someone made there meanwhile isn't lost (`SyncError.changedMeanwhile`).
+    func upload(relativePath: String, data: Data, over seen: Data?) async throws
 }
 
 enum SyncError: LocalizedError {
@@ -23,6 +25,8 @@ enum SyncError: LocalizedError {
     case authExpired
     case rateLimited
     case remote(String)
+    /// The file online isn't as it was when this sync read it. Nothing was sent.
+    case changedMeanwhile
 
     var errorDescription: String? {
         switch self {
@@ -30,6 +34,7 @@ enum SyncError: LocalizedError {
         case .authExpired: return "Your Overleaf session has expired. Sign in again in Sync Settings."
         case .rateLimited: return "Overleaf is rate-limiting requests. Sync paused; try Sync Now later."
         case .remote(let msg): return msg
+        case .changedMeanwhile: return "The file was just changed on Overleaf."
         }
     }
 }
@@ -55,8 +60,10 @@ struct FolderBackend: SyncBackend {
         try FileManager.default.copy(Snapshot.listFiles(remoteRoot), from: remoteRoot, to: dir)
     }
 
-    func upload(relativePath: String, data: Data) async throws {
+    func upload(relativePath: String, data: Data, over seen: Data?) async throws {
         try await reach()
-        try data.write(creatingFolderTo: remoteRoot.appendingPathComponent(relativePath))
+        let file = remoteRoot.appendingPathComponent(relativePath)
+        if let seen, (try? Data(contentsOf: file)) != seen { throw SyncError.changedMeanwhile }
+        try data.write(creatingFolderTo: file)
     }
 }

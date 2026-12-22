@@ -255,9 +255,10 @@ final class SyncEngine: ObservableObject {
         var uploads: [String] = [], pulls = 0, sent = 0, found = 0
         var outputWait: TimeInterval?          // build output held back by `outputInterval`
 
+        /// Overleaf's file as this sync read it.
+        func theirs(_ p: String) -> Data? { R[p] == nil ? nil : try? Data(contentsOf: remoteDir.appendingPathComponent(p)) }
         // All that needs no network, in one step: agreements, pulls and conflicts.
         let compared = update(root, link) { s in
-            func theirs(_ p: String) -> Data? { R[p] == nil ? nil : try? Data(contentsOf: remoteDir.appendingPathComponent(p)) }
             for (p, hash) in s.sending where R[p] == hash { s.agree(on: theirs(p), at: p, root: root) }   // it did arrive
             s.sending = [:]
             // Paths waiting for your choice stay exactly as they are until you make it.
@@ -319,10 +320,13 @@ final class SyncEngine: ObservableObject {
                 // What Overleaf then holds is exactly this, so that is what both sides share.
                 let data = try Data(contentsOf: root.appendingPathComponent(p))
                 guard update(root, link, { $0.sending[p] = Snapshot.hash(data) }) else { return }
-                try await backend.upload(relativePath: p, data: data)
+                try await backend.upload(relativePath: p, data: data, over: outputs.contains(p) ? nil : theirs(p))
                 update(root, link) { $0.agree(on: data, at: p, root: root) }
                 if outputs.contains(p) { lastOutputUpload = Date() }
                 log(root, "uploaded \(p)"); sent += 1
+            } catch SyncError.changedMeanwhile {
+                log(root, "held back \(p): it changed on Overleaf while this sync ran")
+                failure = SyncError.changedMeanwhile           // the next sync merges it, or asks
             } catch SyncError.offline {
                 guard epoch == self.epoch else { return }
                 state = .offline(await Self.pendingCount(root, saved.base)); return

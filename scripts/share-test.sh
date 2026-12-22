@@ -1,6 +1,6 @@
 #!/bin/sh
 # Several copies of Leaf working in one project folder at once must lose nothing.
-#   scripts/share-test.sh <first.app> <second.app> [seconds] [offline|kill|overlap|arrived]
+#   scripts/share-test.sh <first.app> <second.app> [seconds] [offline|kill|overlap|arrived|coauthor]
 # Two copies type into the same file while both sync it with a mirror folder that answers slowly,
 # as Overleaf does; then every line either typed must be in both editors, the file and the mirror
 # exactly once. `offline` takes the mirror away for a third of the time; `kill` kills the first copy
@@ -8,7 +8,8 @@
 # `overlap` puts another program in the second copy's place, which writes on the very lines the first
 # one types on: Leaf must ask, and here gets the answer to keep its own. `arrived` starts from what a
 # quit leaves right after an upload arrived and before Leaf noted it, with an edit made since: that
-# is no conflict.
+# is no conflict. `coauthor` puts someone who edits the mirror itself, every second or so, in the
+# second copy's place: Leaf must notice what changed there between its reading and its sending.
 # The apps need bundle ids of their own, so that your Leaf's settings and sign-in are left alone.
 set -e
 SECONDS_EACH=${3:-60}
@@ -52,6 +53,17 @@ while time.time() < end:
         with open(f"{root}/.other", "w", encoding="utf-8") as f: f.write(text.replace("% begin A\n", f"% begin A\n% X-{n}.\n"))
         os.replace(f"{root}/.other", f"{root}/main.tex")
 PY
+elif [ "${4:-}" = coauthor ]; then
+    /usr/bin/python3 - "$WORK" $((SECONDS_EACH - 20)) <<'PY' &
+import json, os, sys, time
+work, end, n = sys.argv[1], time.time() + float(sys.argv[2]), 0
+while time.time() < end:
+    time.sleep(1.3); n += 1
+    text = open(f"{work}/mirror/main.tex", encoding="utf-8").read()
+    with open(f"{work}/coauthor.tex", "w", encoding="utf-8") as f: f.write(text.replace("% begin B\n", f"% begin B\n% X-{n}.\n"))
+    os.replace(f"{work}/coauthor.tex", f"{work}/mirror/main.tex")
+open(f"{work}/coauthor.count", "w").write(str(n))
+PY
 else run "$2" B; fi
 SECOND=$!
 case "${4:-}" in
@@ -74,7 +86,7 @@ finish() {   # process, results
     sleep 3; kill "$1" 2>/dev/null || true; wait "$1" 2>/dev/null || true
 }
 finish $FIRST "$WORK/A.json"
-if [ "${4:-}" = overlap ]; then wait $SECOND || true; else finish $SECOND "$WORK/B.json"; fi
+case "${4:-}" in overlap|coauthor) wait $SECOND || true ;; *) finish $SECOND "$WORK/B.json" ;; esac
 /usr/bin/python3 - "$WORK" "${4:-}" <<'PY' || { echo "FAILED; kept $WORK"; exit 1; }
 import collections, json, os, re, sys
 work, mode = sys.argv[1], sys.argv[2]
@@ -86,8 +98,9 @@ print({n: {k: v for k, v in r.items() if k != "text"} for n, r in runs.items()})
 want = {n: {f"% {n}-{i}." for i in range(1, r.get("typed", 0) + 1)} for n, r in runs.items()}
 if os.path.exists(f"{work}/at-kill.tex"):
     want["A"] = set(re.findall(r"^% A-\d+\.$", read("at-kill.tex"), re.M))
+if mode == "coauthor": want["X"] = {f"% X-{i}." for i in range(1, int(read("coauthor.count")) + 1)}
 asked = sum(r.get("answered", 0) for r in runs.values())
-bad = 0 if want.get("A") and (asked if mode == "overlap" else want.get("B") and not asked) else 1
+bad = 0 if want.get("A") and (asked if mode == "overlap" else want.get("X" if mode == "coauthor" else "B") and not asked) else 1
 for n, lines in want.items():
     for where, text in places.items():
         got = collections.Counter(re.findall(rf"^% {n}-\d+\.$", text, re.M))
@@ -99,8 +112,10 @@ if mode == "arrived" and not all("sent and edited." in text for text in places.v
     print("the edit made since the upload is LOST"); bad += 1
 conflicts = os.path.exists(f"{work}/project/.leaf/conflicts.json")
 log = read("project/.leaf/sync.log") if os.path.exists(f"{work}/project/.leaf/sync.log") else ""
+held = log.count("held back main.tex")
+if mode == "coauthor" and not held: print("no edit fell between a reading and a sending: run it longer"); bad += 1
 print("all copies the same:", same, "| conflicts:", conflicts, "| uploads:", log.count("uploaded main.tex"),
-      "| offline syncs:", log.count("offline:"))
+      "| offline syncs:", log.count("offline:"), "| held back:", held)
 sys.exit(bool(bad) or not same or conflicts or any("error" in r or r.get("typeset_errors") or not r.get("pdf") for r in runs.values()))
 PY
 echo "passed"; rm -rf "$WORK"
