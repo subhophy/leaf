@@ -452,18 +452,11 @@ final class ProjectStore: ObservableObject {
         return ask.runModal() == .alertFirstButtonReturn
     }
 
-    /// Undo a `delete`: out of the Trash again. What has gone from Overleaf meanwhile goes up as new.
+    /// Undo a `delete`.
     private func putBack(_ trashed: [(path: String, trashed: URL)]) {
         guard let root else { return }
-        do {
-            try LeafFolder.exclusively(root) {
-                for (path, place) in trashed {
-                    let url = root.appendingPathComponent(path)
-                    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-                    try FileManager.default.moveItem(at: place, to: url)
-                }
-            }
-        } catch { alert("Couldn't put everything back.", error.localizedDescription) }
+        do { try sync.putBack(trashed, in: root) }
+        catch { alert("Couldn't put everything back.", error.localizedDescription) }
         refreshTree()
         sync.noteSaved()
     }

@@ -258,7 +258,7 @@ final class SyncEngine: ObservableObject {
         let L = await Self.manifest(root)
         guard epoch == self.epoch else { return }
         // Taken at its word, a copy with nothing in it would send every file here to the Trash.
-        guard !R.isEmpty || saved.base.isEmpty else {
+        guard !R.isEmpty || saved.deletions.isSuperset(of: saved.base.keys) else {
             let error = SyncError.remote("Overleaf sent this project without any files, so Leaf left yours as they are.")
             log(root, error.localizedDescription)
             show(error); retryLater(error); return
@@ -468,6 +468,23 @@ final class SyncEngine: ObservableObject {
         change(root, go)
         if let failure { throw failure }
         return trashed
+    }
+
+    /// Undo a `delete`: out of the Trash again. What has gone online meanwhile goes up as new.
+    func putBack(_ trashed: [(path: String, trashed: URL)], in root: URL) throws {
+        var failure: Error?
+        func go(_ s: inout SyncState) {
+            for (path, place) in trashed where failure == nil {
+                let url = root.appendingPathComponent(path)
+                do {
+                    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try FileManager.default.moveItem(at: place, to: url)
+                    s.keep(path)
+                } catch { failure = error }
+            }
+        }
+        change(root, go)
+        if let failure { throw failure }
     }
 
     /// Move files or folders of the project, here now and online with the next sync, which `noteSaved` starts.

@@ -49,6 +49,12 @@ struct SyncState: Equatable {
         return Set(base.keys).union(sending.keys).subtracting(deletions).filter { place.moved(moves.moved($0)) != nil }
     }
 
+    /// The file `path` of this folder, or those in the folder `path`, are not to be deleted online after all.
+    mutating func keep(_ path: String) {
+        let place = FileMove(from: path, to: path), moves = self.moves
+        deletions = deletions.filter { place.moved(moves.moved($0)) == nil }
+    }
+
     /// The first move waiting is dealt with. What is known of its files follows them, unless both
     /// places are taken online (not `done`): then each is compared as it is.
     mutating func finishMove(_ done: Bool, root: URL) {

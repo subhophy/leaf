@@ -58,8 +58,8 @@ struct OverleafWebBackend: SyncBackend {
 
     private func send(_ r: URLRequest) async throws -> Data { try await sendFull(r).0 }
 
-    /// `allowing`: a status to answer with as it is, for the caller to deal with.
-    private func sendFull(_ r: URLRequest, allowing: Int? = nil) async throws -> (Data, HTTPURLResponse) {
+    /// `allowing`: statuses to answer with as they are, for the caller to deal with.
+    private func sendFull(_ r: URLRequest, allowing: Set<Int> = []) async throws -> (Data, HTTPURLResponse) {
         let data: Data, resp: URLResponse
         do { (data, resp) = try await Self.session.data(for: r) }
         catch let e as URLError where [.notConnectedToInternet, .networkConnectionLost, .cannotFindHost,
@@ -67,7 +67,7 @@ struct OverleafWebBackend: SyncBackend {
             throw SyncError.offline
         }
         guard let http = resp as? HTTPURLResponse else { throw SyncError.remote("Bad response from Overleaf") }
-        if http.statusCode == allowing { return (data, http) }
+        if allowing.contains(http.statusCode) { return (data, http) }
         // An expired session is redirected to the login page rather than given a 401.
         // A 403 to a change is usually a CSRF or permission refusal, not a lapsed session.
         if http.statusCode == 401 || (http.statusCode == 403 && r.httpMethod == "GET")
@@ -272,14 +272,15 @@ struct OverleafWebBackend: SyncBackend {
         return json
     }
 
-    /// Send a request that changes something, with the `csrfToken`; a 403 may mean the token has changed, so then once more with a new one.
+    /// Send a request that changes something, with the `csrfToken`. What is to be deleted may be gone already (404). A 403 may mean the token has changed, so then once more with a new one.
     private func change(_ r: URLRequest) async throws -> Data {
         var r = r
         r.setValue(try await csrfToken(), forHTTPHeaderField: "X-Csrf-Token")
-        let (data, http) = try await sendFull(r, allowing: 403)
+        let fine: Set<Int> = r.httpMethod == "DELETE" ? [404] : []
+        let (data, http) = try await sendFull(r, allowing: fine.union([403]))
         guard http.statusCode == 403 else { return data }
         r.setValue(try await csrfToken(fresh: true), forHTTPHeaderField: "X-Csrf-Token")
-        return try await send(r)
+        return try await sendFull(r, allowing: fine).0
     }
 
     /// The token Overleaf's pages carry in <meta name="ol-csrfToken">, required on every change. It belongs to
