@@ -40,6 +40,8 @@ private struct SyncBadgeContent: View {
             if case .conflict = sync.state {
                 Button("Resolve Conflicts…", action: onResolve)
             }
+            if case .signedOut = sync.state { Button("Sign In to Overleaf…", action: onOpenSettings) }
+            if case .error(let why) = sync.state { Text(why) }
             Divider()
             if let onPutOnOverleaf { Button("Put on Overleaf…", action: onPutOnOverleaf) }
             Button("Sync Settings…", action: onOpenSettings)
@@ -60,6 +62,7 @@ private struct SyncBadgeContent: View {
     private var label: String {
         switch sync.state {
         case .notConfigured: return "Local"
+        case .signedOut: return "Signed out"
         case .idle: return "Synced"
         case .pending(let n): return "\(n) pending"
         case .syncing: return "Syncing…"
@@ -74,7 +77,7 @@ private struct SyncBadgeContent: View {
         case .notConfigured: return .secondary
         case .idle: return .green
         case .pending, .syncing: return .blue
-        case .offline: return .orange
+        case .offline, .signedOut: return .orange
         case .conflict, .error: return .red
         }
     }
@@ -85,6 +88,7 @@ private struct SyncBadgeContent: View {
             return "Edited both here and on Overleaf: \(p.joined(separator: ", ")). "
                 + "Choose Resolve Conflicts… to compare and pick a version. Until then these files aren't synced."
         case .error(let m): return m
+        case .signedOut: return "You are signed out of Overleaf. Your edits are saved here and go up once you sign in again."
         case .notConfigured: return "This project is only on this Mac. Sync Settings… links it to Overleaf."
         default: return "Edits are saved locally and sent when you're online."
         }

@@ -17,6 +17,11 @@ enum TeXEngine: String, CaseIterable, Identifiable {
 enum Compiler {
     static let buildDirName = ".leaf/build"
 
+    /// The program typesetting with `engine` needs that isn't on this Mac, if any.
+    static func missingTool(for engine: TeXEngine) -> String? {
+        ["latexmk", engine.rawValue].first { Shell.which($0) == nil }
+    }
+
     /// Where `compile` leaves the PDF of `main` inside `root`.
     static func pdf(for main: URL, in root: URL) -> URL {
         root.appendingPathComponent(buildDirName)

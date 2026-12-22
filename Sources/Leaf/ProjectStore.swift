@@ -86,6 +86,8 @@ final class ProjectStore: ObservableObject {
 
     /// The open file's contents as last read from or written to disk.
     private var savedText = ""
+    /// The last save failed, and you know.
+    private var saveFailed = false
     private var autosaveTask: Task<Void, Never>?
     /// The check of cached pictures that follows a typeset (`FigureCache.check`).
     private var figureCheck: Task<Void, Never>?
@@ -111,7 +113,7 @@ final class ProjectStore: ObservableObject {
     init() {
         if Self.current == nil { Self.current = self }
         sync.onRemoteChange = { [weak self] in self?.applyRemoteChange() }
-        sync.willSync = { [weak self] in self?.saveNow() }
+        sync.willSync = { [weak self] in self?.saveNow(quietly: true) }
         sync.onConflict = { [weak self] in self?.showConflicts = true }
         outline.todosRead = { [weak self] in self?.todos = $0 }
     }
@@ -155,7 +157,7 @@ final class ProjectStore: ObservableObject {
     /// The window is closing: save, and stop watching and syncing the folder.
     func close() {
         closePDFWindow()
-        saveNow()
+        if !saveNow(quietly: true) { _ = giveUpText(canCancel: false) }
         autosaveTask?.cancel()
         figureCheck?.cancel()
         watcher = nil
@@ -390,11 +392,23 @@ final class ProjectStore: ObservableObject {
         a.runModal()
     }
 
-    /// Rescan the folder (the watcher calls this on every write in it, builds included). The
-    /// tree is published only when it really changed, so saves and typesets don't redraw the window.
+    private var scan: Task<Void, Never>?, scanAgain = false
+
+    /// Rescan the folder, off the main thread (the watcher calls this on every write in it, builds
+    /// included; calls during a scan make one more). The tree is published only when it really
+    /// changed, so saves and typesets don't redraw the window.
     func refreshTree() {
-        let t = root.map { FileNode.scan($0).children ?? [] } ?? []
-        if t != tree { tree = t }
+        scanAgain = true
+        if scan == nil {
+            scan = Task { [weak self] in
+                while let root = self?.root, self?.scanAgain == true {
+                    self?.scanAgain = false
+                    let t = await Task.detached(priority: .userInitiated) { FileNode.scan(root).children ?? [] }.value
+                    if let self, root == self.root, t != tree { tree = t }
+                }
+                self?.scan = nil
+            }
+        }
         refreshOutline()                      // a file it reads in may have changed
         if let file = shownFile {
             let date = file.modificationDate
@@ -423,10 +437,12 @@ final class ProjectStore: ObservableObject {
         // must not reload it: that used to reset the caret and scroll position while you typed.
         // The same file however it is named (a symlinked folder, SyncTeX's resolved paths).
         if let selection, Projects.key(url) == Projects.key(selection) { return }
-        saveNow()
-        guard overlap == nil else { return }              // your text here first needs your choice
+        guard saveNow() else { return }                   // your text here has nowhere else to be yet
+        guard let s = String(textFile: url) ?? (url.isFolderOnDisk == nil ? "" : nil) else {
+            return alert("Couldn't open “\(url.lastPathComponent)”.",
+                         "Leaf can't read it. The file may still be in iCloud, or closed to your account.")
+        }
         selection = url
-        let s = String(textFile: url) ?? ""
         load(s)
         savedText = s
         dirty = false
@@ -499,24 +515,59 @@ final class ProjectStore: ObservableObject {
         autosaveTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(1.5))
             guard !Task.isCancelled else { return }
-            self?.saveNow()
+            self?.saveNow(quietly: true)
         }
     }
 
     /// Write the editor's text to its file, with what others wrote there meanwhile (`takeInDisk`).
-    func saveNow() {
-        guard dirty, let url = selection, let root else { return }
+    /// False if some of it is still only in the editor. Leaf then goes on trying; a save you
+    /// didn't ask for (`quietly`) says so only the first time.
+    @discardableResult
+    func saveNow(quietly: Bool = false) -> Bool {
+        guard dirty, let url = selection, let root else { return true }
         do {
             try LeafFolder.exclusively(root) {
                 guard takeInDisk(), dirty else { return }
                 let copy = String(decoding: Data(text.utf8), as: UTF8.self)       // not the text view's own, slow to compare
-                try copy.write(to: url, atomically: true, encoding: .utf8)
+                try copy.write(textFile: url)
                 savedText = copy
                 dirty = false
             }
+            saveFailed = false
             if !dirty { sync.noteSaved() }
         } catch {
-            NSAlert(error: error).runModal()
+            let known = saveFailed
+            saveFailed = true
+            scheduleAutosave()
+            if !(quietly && known) { NSAlert(error: error).runModal() }
+        }
+        return !dirty
+    }
+
+    /// The window or Leaf is closing with text that `saveNow` couldn't save: save a copy of it
+    /// elsewhere, or drop it, as you choose. False if you'd rather go back.
+    func giveUpText(canCancel: Bool) -> Bool {
+        guard let name = selection?.lastPathComponent else { return true }
+        let ask = NSAlert()
+        ask.messageText = "Your last changes to “\(name)” aren't saved."
+        ask.informativeText = "Leaf couldn't save them in the file itself. Save a copy of your text somewhere else, or it is lost."
+        ask.addButton(withTitle: "Save a Copy…")
+        ask.addButton(withTitle: "Don't Save").hasDestructiveAction = true
+        if canCancel { ask.addButton(withTitle: "Cancel") }
+        while true {
+            switch ask.runModal() {
+            case .alertFirstButtonReturn:
+                let panel = NSSavePanel()
+                panel.nameFieldStringValue = name
+                panel.canCreateDirectories = true
+                guard panel.runModal() == .OK, let copy = panel.url else { continue }
+                do { try Data(text.utf8).write(to: copy, options: .atomic) }
+                catch { NSAlert(error: error).runModal(); continue }
+            case .alertSecondButtonReturn: break
+            default: return false
+            }
+            dirty = false
+            return true
         }
     }
 
@@ -624,13 +675,31 @@ final class ProjectStore: ObservableObject {
 
     /// The files changed under a PDF on show: typeset again, so it matches them.
     private func retypesetIfShown() {
-        if pdfURL != nil, !isCompiling { compile() }
+        if pdfURL != nil, !isCompiling, Compiler.missingTool(for: engine) == nil { compile() }
+    }
+
+    /// Typesetting needs `tool`, which isn't on this Mac: say what to install.
+    private func askForTeX(_ tool: String) {
+        let ask = NSAlert()
+        if Shell.which("tex") == nil {
+            ask.messageText = "Typesetting needs TeX, which isn't on this Mac."
+            ask.informativeText = "MacTeX is free and has everything. Once it is installed, typeset again. "
+                + "Writing and syncing with Overleaf work without it."
+        } else {
+            ask.messageText = "Your TeX installation has no \(tool)."
+            ask.informativeText = (tool == "latexmk" ? "To add it, run “sudo tlmgr install latexmk” in Terminal. " : "")
+                + "The full MacTeX includes it."
+        }
+        ask.addButton(withTitle: "Get MacTeX…")
+        ask.addButton(withTitle: "Not Now")
+        if ask.runModal() == .alertFirstButtonReturn { NSWorkspace.shared.open(URL(string: "https://tug.org/mactex/")!) }
     }
 
     // MARK: Compile
 
     func compile() {
         guard let root, let main = mainFile, !isCompiling else { return }
+        if let tool = Compiler.missingTool(for: engine) { return askForTeX(tool) }
         saveNow()
         isCompiling = true
         figureCheck?.cancel()
@@ -643,7 +712,7 @@ final class ProjectStore: ObservableObject {
             names.typesetDone(main: main.lastPathComponent)
             log = out.log
             if let pdf = out.pdf { pdfURL = pdf; pdfRevision += 1; placePins() }
-            if out.pdf == nil && out.issues.isEmpty { showLog = true }   // e.g. latexmk missing
+            if out.pdf == nil && out.issues.isEmpty { showLog = true }   // nothing else says why
             if let pdf = out.pdf, !out.issues.contains(where: { $0.severity == .error }) { keepCopy(of: pdf) }
             // Once you pause, make sure no cached picture is out of date, and show any that was.
             figureCheck = Task {
@@ -707,7 +776,7 @@ final class ProjectStore: ObservableObject {
               var lines = (try? String(contentsOf: file, encoding: .utf8))?.components(separatedBy: "\n"),
               lines.indices.contains(fix.number - 1) else { return false }
         lines[fix.number - 1] = fix.line
-        guard (try? lines.joined(separator: "\n").write(to: file, atomically: true, encoding: .utf8)) != nil,
+        guard (try? lines.joined(separator: "\n").write(textFile: file)) != nil,
               !Task.isCancelled else { return false }
         // An error after the fix may be new: one that TeX, thrown off by the mistake, never reached.
         let after = await Compiler.errors(main: copy.appendingPathComponent(main), root: copy, engine: engine)
@@ -1056,7 +1125,7 @@ final class ProjectStore: ObservableObject {
             let changed = NSMutableString(string: current as String)
             guard filled.allSatisfy({ NSMaxRange($0.range) <= changed.length && changed.substring(with: $0.range) == $0.old }) else { continue }
             for e in filled.sorted(by: { $0.range.location > $1.range.location }) { changed.replaceCharacters(in: e.range, with: e.new) }
-            if (try? (changed as String).write(to: root.appendingPathComponent(file), atomically: true, encoding: .utf8)) != nil { wroteOthers = true }
+            if (try? (changed as String).write(textFile: root.appendingPathComponent(file))) != nil { wroteOthers = true }
         }
         if wroteOthers {
             sync.noteSaved()

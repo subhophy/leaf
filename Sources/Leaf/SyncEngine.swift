@@ -69,6 +69,7 @@ final class SyncEngine: ObservableObject {
 
     enum State: Equatable {
         case notConfigured
+        case signedOut             // linked, but without a session Overleaf accepts
         case idle
         case pending(Int)          // local edits waiting to go up
         case syncing
@@ -197,6 +198,11 @@ final class SyncEngine: ObservableObject {
         }
     }
 
+    /// Show the failure that ended a sync.
+    private func show(_ error: Error) {
+        if case SyncError.authExpired = error { state = .signedOut } else { state = .error(error.localizedDescription) }
+    }
+
     // MARK: Sync
 
     func sync() async {
@@ -232,7 +238,7 @@ final class SyncEngine: ObservableObject {
             state = .offline(await Self.pendingCount(root, saved.base)); return   // the network monitor will retry
         } catch {
             log(root, "download failed: \(error.localizedDescription)")
-            state = .error(error.localizedDescription); retryLater(error); return
+            show(error); retryLater(error); return
         }
 
         let outputs = BuildOutputs.paths(root)
@@ -269,7 +275,7 @@ final class SyncEngine: ObservableObject {
                         log(root, "left \(p) for the next sync: it changed here while this one ran"); continue
                     }
                     do {
-                        if r == nil { try fm.removeItem(at: local) }
+                        if r == nil { try fm.discard(local) }
                         else { try Data(contentsOf: remoteDir.appendingPathComponent(p)).write(creatingFolderTo: local) }
                     } catch {                             // the base stays, so the next sync tries again
                         log(root, "could not write \(p): \(error.localizedDescription)")
@@ -330,7 +336,7 @@ final class SyncEngine: ObservableObject {
                          Date().timeIntervalSince(started), R.count,
                          Set(L.keys).union(R.keys).filter { L[$0] != R[$0] }.count, pulls, sent, found))
         if let outputWait, stop == nil { scheduleSync(after: outputWait) }
-        if let stop { state = .error(stop.localizedDescription) }
+        if let stop { show(stop) }
         else if !conflicts.isEmpty { state = .conflict(conflicts.map(\.path)) }      // else shown as the sync ends
     }
 
@@ -357,7 +363,7 @@ final class SyncEngine: ObservableObject {
         update(root, link) { s in
             guard s.conflicts.contains(c), (try? Data(contentsOf: url)) == mine else { return }
             if content != mine {
-                do { if let content { try content.write(creatingFolderTo: url) } else { try FileManager.default.removeItem(at: url) } }
+                do { if let content { try content.write(creatingFolderTo: url) } else { try FileManager.default.discard(url) } }
                 catch { return log(root, "could not write \(c.path): \(error.localizedDescription)") }
             }
             s.agree(on: c.theirs, at: c.path, root: root)
@@ -387,7 +393,7 @@ final class SyncEngine: ObservableObject {
     private var refreshGeneration = 0
 
     private func refreshState() {
-        guard let root, backend != nil else { state = .notConfigured; return }
+        guard let root, backend != nil else { state = link == nil ? .notConfigured : .signedOut; return }
         if busy { return }                                  // the running sync sets the state
         if !conflicts.isEmpty { state = .conflict(conflicts.map(\.path)); return }
         refreshGeneration += 1

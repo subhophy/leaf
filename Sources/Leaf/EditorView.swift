@@ -1186,6 +1186,7 @@ struct EditorView: NSViewRepresentable {
             if !sameFile, let old = c.document, let place = tv.place() { c.places[old] = (place, tv.selectedRange()) }
             let (place, caret) = sameFile ? (tv.place(), tv.selectedRange())
                 : document.flatMap { c.places[$0] }.map { ($0.place, $0.caret) } ?? (nil, NSRange())
+            tv.isEditable = document != nil              // with no file open, typing would go nowhere
             tv.load(text)
             c.revision = revision
             c.document = document

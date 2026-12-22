@@ -19,10 +19,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         // Text that waits for a choice has no place on disk yet: ask before it is lost.
-        if let store = Projects.stores.first(where: { $0.saveNow(); return $0.overlap != nil }) {
+        for store in Projects.stores where !store.saveNow(quietly: true) {
             store.focus()
-            store.showConflicts = true
-            return .terminateCancel
+            if store.overlap != nil { store.showConflicts = true; return .terminateCancel }
+            guard store.giveUpText(canCancel: true) else { return .terminateCancel }
         }
         Projects.quitting = true             // the windows still open are the ones to reopen next time
         return .terminateNow
@@ -75,7 +75,7 @@ struct ProjectWindow: View {
             .onChange(of: url) { _, new in if let new { Projects.show(new, in: store) } }
             .onChange(of: store.root) { _, new in if let new, url != new { url = new } }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.willResignActiveNotification)) { _ in
-                store.saveNow()
+                store.saveNow(quietly: true)
             }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
                 store.saveNow()
@@ -206,6 +206,10 @@ struct LeafCommands: Commands {
                 .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
             Button("Unfold All") { NSApp.sendAction(#selector(LeafTextView.unfoldAll(_:)), to: nil, from: nil) }
                 .keyboardShortcut(.rightArrow, modifiers: [.command, .option, .shift])
+        }
+        CommandGroup(replacing: .help) {
+            Link("Leaf Help", destination: URL(string: "https://github.com/subhophy/leaf#readme")!)
+            Link("Report a Problem…", destination: URL(string: "https://github.com/subhophy/leaf/issues")!)
         }
         CommandMenu("Typeset") {
             Button("Typeset") { store?.compile() }.keyboardShortcut("b").disabled(store?.mainFile == nil)

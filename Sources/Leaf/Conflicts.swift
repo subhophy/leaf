@@ -105,7 +105,7 @@ struct ConflictReview {
         var merged: String?
         let note: String
         if mine == nil {
-            note = "You deleted this file here, and Overleaf changed it. Keep Mine deletes it on Overleaf too."
+            note = "You deleted this file here, and Overleaf changed it. Leaf doesn't delete files on Overleaf, so either way it comes back here."
         } else if c.theirs == nil {
             note = "Overleaf deleted this file, and you changed it here. Use Overleaf's deletes it here too."
         } else if let baseText = b ?? nil {

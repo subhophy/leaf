@@ -139,10 +139,10 @@ final class OverleafLogin: NSObject, WKNavigationDelegate, WKUIDelegate {
         show(.page)                                 // a page that needs you
     }
 
-    /// A page that failed to load is shown, unless Leaf cancelled it to go to the browser.
+    /// A page that failed to load is said to have, unless Leaf cancelled it to go to the browser.
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         let cancelled = (error as? URLError)?.code == .cancelled || (error as NSError).code == 102  // 102: policy change
-        if browserStep == nil, !cancelled { show(.page) }
+        if browserStep == nil, !cancelled { show(.failed(error.localizedDescription)) }
     }
 
     /// After a successful sign-in Overleaf lands on /project; that's when the session is real.
@@ -169,7 +169,7 @@ final class OverleafLogin: NSObject, WKNavigationDelegate, WKUIDelegate {
 /// welcome screen's green glass, with Leaf's icon above and the way out below the space where the
 /// browser's sign-in pop-up sits (`popupFrame`).
 struct SignInCover: View {
-    enum State: Equatable { case page, working(String), noBrowser }
+    enum State: Equatable { case page, working(String), noBrowser, failed(String) }
     var state: State
     var cancel: () -> Void = {}
     @Environment(\.colorScheme) private var scheme
@@ -202,6 +202,9 @@ struct SignInCover: View {
                 case .working(let message):
                     ProgressView().controlSize(.small)
                     Text(message).foregroundStyle(.secondary)
+                case .failed(let why):
+                    Text("Overleaf's page didn't load.")
+                    Text(why).foregroundStyle(.secondary)
                 case .noBrowser:
                     Text("Google signs in only in a browser, and Leaf uses Chrome, Edge, Brave or Chromium "
                          + "for that step.")
@@ -215,10 +218,10 @@ struct SignInCover: View {
             .frame(maxWidth: 380)
             Spacer()
             Group {
-                if state == .noBrowser {
-                    Button("Use Email and Password", action: cancel).keyboardShortcut(.defaultAction)
-                } else {
-                    Button("Sign In Another Way", action: cancel).buttonStyle(.link)
+                switch state {
+                case .noBrowser: Button("Use Email and Password", action: cancel).keyboardShortcut(.defaultAction)
+                case .failed: Button("Try Again", action: cancel).keyboardShortcut(.defaultAction)
+                default: Button("Sign In Another Way", action: cancel).buttonStyle(.link)
                 }
             }
             .frame(height: Self.footer)
