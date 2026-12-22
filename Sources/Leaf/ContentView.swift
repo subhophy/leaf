@@ -172,12 +172,15 @@ struct ContentView: View {
             if shownColumns != s { withAnimation(PaneSlide.animation) { shownColumns = s } }
         }
         .onChange(of: shownColumns) { _, s in if !pdfOnly { columns = s } }
-        // Separate Windows: the PDF gets its own window, opened now and closed with the layout.
+        // Separate Windows: the PDF gets its own window, opened and closed with the layout.
         .onChange(of: layout, initial: true) { _, l in
-            guard l == .windows else { return store.closePDFWindow() }
-            // Once the panes have moved: making a window takes longer than a frame, and held them up.
-            DispatchQueue.main.asyncAfter(deadline: .now() + PaneSlide.duration) {
-                if store.look.layout == .windows { store.openPDFWindow() }
+            if l == .windows {
+                // Once the panes have moved: making a window takes longer than a frame, and held them up.
+                DispatchQueue.main.asyncAfter(deadline: .now() + PaneSlide.duration) {
+                    if store.look.layout == .windows { store.openPDFWindow() }
+                }
+            } else {
+                store.closePDFWindow()
             }
             if l == .pdf {
                 if sidebarBeforePDF == nil { sidebarBeforePDF = columns }
