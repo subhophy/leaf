@@ -1,0 +1,245 @@
+// A stand-in for Overleaf's real-time server, for run.js: it combines edits with Overleaf's own code, keeps the
+// changes made, checks hashes, recognises repeats, and can lose connections and confirmations (DROP), answer late
+// (LAG, ms), remember few changes (KEEP) and refuse. POST /ctl {reset, kick, refuse, edit, type, event} steers it.
+const http = require('http'),
+  crypto = require('crypto')
+const ST = require(process.env.OVERLEAF_TEXT)
+const PORT = +process.env.PORT || 4567,
+  J = () => Math.random() * (+process.env.LAG || 60),
+  KEEP = +process.env.KEEP || 100
+const sio = require('socket.io')
+let carets = {},
+  docs = {},
+  files = [],
+  late = [],
+  seen = {},
+  drops = 0,
+  stats = { ops: 0, dups: 0, errors: [], conns: 0 },
+  refuse = 0
+const mk = (id, name, text) => (docs[id] = { id, name, text, v: 3, hist: [], q: Promise.resolve() })
+const enc = (l) => unescape(encodeURIComponent(l)),
+  hash = (c) =>
+    crypto
+      .createHash('sha1')
+      .update('blob ' + c.length + '\0')
+      .update(c, 'utf8')
+      .digest('hex')
+function reset(o) {
+  docs = {}
+  for (const [i, [n, t]] of Object.entries(o).entries()) mk('d' + i, n, t)
+  stats = { ops: 0, dups: 0, errors: [], conns: 0 }
+  for (const s of all()) s.disconnect()
+}
+const all = () => io.sockets.clients()
+function apply(d, u, source) {
+  // as model.applyOp
+  const at0 = d.v
+  if (u.v > d.v) throw 'Op at future version'
+  if (u.v + 80 < d.v) throw 'Op too old'
+  let op = u.op.map((c) => (c.i != null ? { ...c, i: c.i.replace(/[\uD800-\uDFFF]/g, '\uFFFD') } : c)),
+    v = u.v
+  for (const h of d.hist.slice(d.hist.length - (d.v - v))) {
+    if ((u.dupIfSource || []).includes(h.meta.source)) {
+      stats.dups++
+      send(d, { v, doc: d.id, op, meta: { source }, dup: true })
+      return
+    }
+    op = ST.transform(op, h.op, 'left')
+    v++
+  }
+  const next = ST.apply(d.text, op)
+  if (u.hash && u.v === at0 && hash(next) !== u.hash) throw 'Invalid hash'
+  for (const c of op)
+    for (const w in carets) {
+      const k = carets[w]
+      if (c.i != null) {
+        if (c.p < k) carets[w] += c.i.length
+      } else if (c.d != null && c.p < k) carets[w] -= Math.min(c.d.length, k - c.p)
+    }
+  d.text = next
+  d.v++
+  seen[d.id + d.v] = Date.now()
+  if (source != 'web' && seen[d.id + u.v] && u.v > (d.top || 0)) {
+    late.push(Date.now() - seen[d.id + u.v])
+    d.top = u.v
+  }
+  stats.ops++
+  const rec = { doc: d.id, op, v, meta: { source, user_id: 'u', ts: 0 } }
+  d.hist.push(rec)
+  send(d, rec)
+}
+function send(d, u) {
+  const drop = Math.random() < (+process.env.DROP || 0)
+  for (const s of all()) {
+    if (s.pid === u.meta.source) {
+      if (drop) {
+        s.disconnect()
+        continue
+      }
+      later(s, () => s.emit('otUpdateApplied', { v: u.v, doc: d.id }))
+    } else if (!u.dup) later(s, () => s.emit('otUpdateApplied', JSON.parse(JSON.stringify(u))))
+  }
+}
+function later(s, f) {
+  s.fq = (s.fq || Promise.resolve()).then(
+    () =>
+      new Promise((k) =>
+        setTimeout(() => {
+          f()
+          k()
+        }, J() / 6),
+      ),
+  )
+} // in order
+const srv = http.createServer((q, r) => {
+  const u = q.url.split('?')[0]
+  if (u.startsWith('/socket.io')) return
+  let b = []
+  q.on('data', (c) => b.push(c))
+  q.on('end', () => {
+    b = Buffer.concat(b)
+    if (u == '/ctl') {
+      const c = JSON.parse(b)
+      if (c.reset) reset(c.reset)
+      if (c.kick) for (const s of all()) s.disconnect()
+      if (c.refuse != null) refuse = c.refuse
+      if (c.edit) {
+        const d = docs[c.edit.doc]
+        try {
+          apply(d, { v: d.v, op: c.edit.op }, c.edit.source || 'web')
+        } catch (e) {
+          stats.errors.push('web ' + e)
+        }
+      }
+      if (c.type) {
+        const { w, ch, at } = c.type,
+          d = docs.d0
+        if (at != null) carets[w] = at
+        const p = carets[w]
+        apply(d, { v: d.v, op: [{ i: ch, p }] }, 'web')
+        carets[w] = p + ch.length
+      }
+      if (c.event) for (const s of all()) s.emit(...c.event)
+      return r.end(
+        JSON.stringify({
+          docs: Object.fromEntries(Object.values(docs).map((d) => [d.name, d.text])),
+          v: Object.values(docs).map((d) => d.v),
+          ...stats,
+          clients: all().length,
+          files: files.map((f) => f.name),
+          late,
+        }),
+      )
+    }
+    if (u.endsWith('/upload')) {
+      const t = b.toString('latin1'),
+        m = /name="qqfile"; filename="([^"]*)"[^]*?\r\n\r\n/.exec(t),
+        end = t.lastIndexOf('\r\n--')
+      const data = b.subarray(m.index + m[0].length, end),
+        name = m[1]
+      files = files.filter((f) => f.name != name)
+      const f = {
+        _id: 'f' + Date.now(),
+        name,
+        hash: crypto
+          .createHash('sha1')
+          .update('blob ' + data.length + '\0')
+          .update(data)
+          .digest('hex'),
+      }
+      files.push(f)
+      for (const s of all()) s.emit('reciveNewFile', 'root', f, 'upload', null, 'u')
+      r.setHeader('content-type', 'application/json')
+      return r.end(JSON.stringify({ success: true, entity_id: f._id }))
+    }
+    if (u.startsWith('/project/')) return r.end('<meta name="ol-csrfToken" content="t">')
+    r.writeHead(404)
+    r.end()
+  })
+})
+const io = sio.listen(srv, { 'log level': 0, transports: ['xhr-polling'] })
+io.sockets.on('connection', (s) => {
+  stats.conns++
+  s.pid = 'P.' + Math.random().toString(36).slice(2)
+  const joined = new Set()
+  setTimeout(
+    () =>
+      s.emit('joinProjectResponse', {
+        publicId: s.pid,
+        permissionsLevel: 'owner',
+        project: {
+          rootFolder: [
+            {
+              _id: 'root',
+              name: 'rootFolder',
+              docs: Object.values(docs).map((d) => ({ _id: d.id, name: d.name })),
+              fileRefs: files,
+              folders: [],
+            },
+          ],
+        },
+      }),
+    J(),
+  )
+  s.on('joinDoc', (id, from, o, cb) => {
+    if (typeof from == 'object') {
+      cb = o
+      from = -1
+    }
+    setTimeout(() => {
+      const d = docs[id]
+      if (!d) return cb({ message: 'no doc' })
+      if (from >= 0 && d.v - from > KEEP) return cb({ message: 'doc updater could not load requested ops' })
+      joined.add(id)
+      const ans = [
+        null,
+        d.text.split('\n').map(enc),
+        d.v,
+        from < 0 ? [] : d.hist.slice(d.hist.length - (d.v - from)),
+        {},
+        'sharejs-text-ot',
+      ]
+      later(s, () => cb(...ans))
+    }, J())
+  })
+  s.on('clientTracking.getConnectedUsers', (cb) => cb(null, []))
+  s.on('clientTracking.updatePosition', (c) => {
+    for (const o of all())
+      if (o !== s) o.emit('clientTracking.clientUpdated', { ...c, id: s.pid, name: 'Ada Example', user_id: 'u1' })
+  })
+  s.on('applyOtUpdate', (id, u, cb) => {
+    if (!joined.has(id)) stats.errors.push('not joined')
+    const d = docs[id]
+    const lose = Math.random() < (+process.env.DROP || 0) / 2
+    if (lose) {
+      s.disconnect()
+      if (Math.random() < 0.5) return
+    } // lost before or after it arrived
+    setTimeout(() => {
+      if (!lose) later(s, () => cb())
+      d.q = d.q.then(
+        () =>
+          new Promise((k) =>
+            setTimeout(() => {
+              try {
+                if (refuse > 0) {
+                  refuse--
+                  throw 'refused on purpose'
+                }
+                apply(d, u, s.pid)
+              } catch (e) {
+                if (e != 'refused on purpose') stats.errors.push(String(e))
+                for (const c of all()) {
+                  c.emit('otUpdateError', String(e), { doc_id: id })
+                  c.disconnect()
+                }
+              }
+              k()
+            }, J() / 2),
+          ),
+      )
+    }, J() / 2)
+  })
+})
+reset({ 'main.tex': 'start\n' })
+srv.listen(PORT, () => console.log('up'))
