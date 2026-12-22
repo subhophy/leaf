@@ -8,8 +8,8 @@
 # `overlap` puts another program in the second copy's place, which writes on the very lines the first
 # one types on: Leaf must ask, and here gets the answer to keep its own. `arrived` starts from what a
 # quit leaves right after an upload arrived and before Leaf noted it, with an edit made since: that
-# is no conflict. `coauthor` puts someone who edits the mirror itself, every second or so, in the
-# second copy's place: Leaf must notice what changed there between its reading and its sending,
+# is no conflict. `coauthor` puts someone who edits the mirror itself in the second copy's place,
+# now and then and right before every other upload: Leaf must notice what changed there between its reading and its sending,
 # and ask; here it gets the answer to merge both.
 # The apps need bundle ids of their own, so that your Leaf's settings and sign-in are left alone.
 set -e
@@ -58,13 +58,24 @@ elif [ "${4:-}" = coauthor ]; then
     /usr/bin/python3 - "$WORK" $((SECONDS_EACH - 20)) <<'PY' &
 import json, os, sys, time
 work, start = sys.argv[1], time.time()
-while not os.path.exists(f"{work}/project/.leaf/base.json") and time.time() < start + 60: time.sleep(0.2)   # both sides agree first
-end, n = time.time() + float(sys.argv[2]), 0
-while time.time() < end:
-    time.sleep(1.3); n += 1
+def note(name):
+    try: return json.load(open(f"{work}/project/.leaf/{name}.json")).get("main.tex")
+    except (OSError, ValueError): return None
+while not note("base") and time.time() < start + 60: time.sleep(0.05)   # both sides agree first
+end, last, n, sends, sent = time.time() + float(sys.argv[2]), time.time(), 0, 0, None
+def edit():
+    global last, n
+    last, n = time.time(), n + 1
     text = open(f"{work}/mirror/main.tex", encoding="utf-8").read()
     with open(f"{work}/coauthor.tex", "w", encoding="utf-8") as f: f.write(text.replace("% begin B\n", f"% begin B\n% X-{n}.\n"))
     os.replace(f"{work}/coauthor.tex", f"{work}/mirror/main.tex")
+while time.time() < end:
+    time.sleep(0.05)
+    sending = note("sending")
+    if sending and sending != sent:                             # Leaf has read, and is about to send
+        sent, sends = sending, sends + 1
+        if sends % 2: edit()
+    elif time.time() > last + 9: edit()
 open(f"{work}/coauthor.count", "w").write(str(n))
 PY
 else run "$2" B; fi
