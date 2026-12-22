@@ -1,9 +1,10 @@
 #!/bin/sh
 # Several copies of Leaf working in one project folder at once must lose nothing.
-#   scripts/share-test.sh <first.app> <second.app> [seconds] [kill]
+#   scripts/share-test.sh <first.app> <second.app> [seconds] [offline|kill]
 # Two copies type into the same file while both sync it with a mirror folder that answers slowly,
 # as Overleaf does; then every line either typed must be in both editors, the file and the mirror
-# exactly once. `kill` also kills the first copy in the middle of a sync and starts it again.
+# exactly once. `offline` takes the mirror away for a third of the time; `kill` kills the first copy
+# in the middle of an upload, after which the second must send what the first had saved.
 # The apps need bundle ids of their own, so that your Leaf's settings and sign-in are left alone.
 set -e
 SECONDS_EACH=${3:-60}
@@ -17,39 +18,48 @@ mkdir -p "$WORK/project/.leaf" "$WORK/mirror"
 cp "$WORK/project/main.tex" "$WORK/mirror/main.tex"
 printf '{"kind":"folder","engine":"pdflatex","mainFile":"main.tex","mirrorFolder":"%s"}' "$WORK/mirror" > "$WORK/project/.leaf/config.json"
 
-run() {   # app, name, seconds, result file
-    "$1/Contents/MacOS/Leaf" -LeafOpenProject "$WORK/project" -LeafShare "$2" -LeafShareSeconds "$3" \
-        -LeafBench "$WORK/$4.json" -LeafFolderLatency 2 -editorLayout editor >/dev/null 2>&1 &
+run() {   # app, name
+    "$1/Contents/MacOS/Leaf" -LeafOpenProject "$WORK/project" -LeafShare "$2" -LeafShareSeconds "$SECONDS_EACH" \
+        -LeafBench "$WORK/$2.json" -LeafFolderLatency 2 -editorLayout editor >/dev/null 2>&1 &
 }
-run "$1" A "$SECONDS_EACH" A; FIRST=$!
-run "$2" B "$SECONDS_EACH" B; SECOND=$!
-KILLED=0
-if [ "${4:-}" = kill ]; then
-    # Overleaf's answer to an upload takes 2 s here: the mirror changes only at its end, so kill
-    # the first copy as soon as the mirror holds one of its lines.
-    for i in $(seq 1 400); do grep -q '% A-' "$WORK/mirror/main.tex" && break; sleep 0.1; done
-    kill -9 $FIRST; KILLED=1
-fi
+run "$1" A; FIRST=$!
+run "$2" B; SECOND=$!
+case "${4:-}" in
+offline)
+    sleep $((SECONDS_EACH / 3)); mv "$WORK/mirror" "$WORK/away"
+    sleep $((SECONDS_EACH / 3)); mv "$WORK/away" "$WORK/mirror" ;;
+kill)
+    # The first copy to send lists the file first; the second one's sends are let pass.
+    for i in $(seq 1 $((SECONDS_EACH * 20))); do
+        [ -e "$WORK/project/.leaf/sending.json" ] && lsof -p $FIRST 2>/dev/null | grep -q sync.lock && break; sleep 0.05
+    done
+    [ -e "$WORK/project/.leaf/sending.json" ] || { echo "no upload to interrupt"; exit 1; }
+    kill -9 $FIRST; cp "$WORK/project/main.tex" "$WORK/at-kill.tex" ;;
+esac
 wait $FIRST 2>/dev/null || true; wait $SECOND || true
-/usr/bin/python3 - "$WORK" $KILLED <<'PY' || { echo "kept $WORK"; exit 1; }
+/usr/bin/python3 - "$WORK" <<'PY' || { echo "FAILED; kept $WORK"; exit 1; }
 import collections, json, os, re, sys
-work, killed = sys.argv[1], sys.argv[2] == "1"
-runs = {n: json.load(open(f"{work}/{n}.json")) for n in "AB" if os.path.exists(f"{work}/{n}.json")}
-places = {"file": open(f"{work}/project/main.tex").read(), "mirror": open(f"{work}/mirror/main.tex").read()}
+work = sys.argv[1]
+def read(name): return open(f"{work}/{name}", encoding="utf-8").read()
+runs = {n: json.loads(read(n + ".json")) for n in "AB" if os.path.exists(f"{work}/{n}.json")}
+places = {"file": read("project/main.tex"), "mirror": read("mirror/main.tex")}
 places.update({f"editor {n}": r.get("text", "") for n, r in runs.items()})
 print({n: {k: v for k, v in r.items() if k != "text"} for n, r in runs.items()})
-bad = 0
-for n, r in runs.items():
-    want = {f"% {n}-{i}." for i in range(1, r.get("typed", 0) + 1)}
+want = {n: {f"% {n}-{i}." for i in range(1, r.get("typed", 0) + 1)} for n, r in runs.items()}
+if os.path.exists(f"{work}/at-kill.tex"):
+    want["A"] = set(re.findall(r"^% A-\d+\.$", read("at-kill.tex"), re.M))
+bad = 0 if want.get("A") and want.get("B") else 1
+for n, lines in want.items():
     for where, text in places.items():
-        lines = collections.Counter(re.findall(rf"^% {n}-\d+\.$", text, re.M))
-        lost, twice = sorted(want - set(lines)), [l for l, c in lines.items() if c > 1]
-        print(f"{n} in {where}: {len(want) - len(lost)} of {len(want)}", f"LOST {lost[:6]}" if lost else "", f"TWICE {twice}" if twice else "")
+        got = collections.Counter(re.findall(rf"^% {n}-\d+\.$", text, re.M))
+        lost, twice = sorted(lines - set(got)), [l for l, c in got.items() if c > 1]
+        print(f"{n} in {where}: {len(lines) - len(lost)} of {len(lines)}", f"LOST {lost[:6]}" if lost else "", f"TWICE {twice}" if twice else "")
         bad += len(lost) + len(twice)
 same = len(set(places.values())) == 1
-print("all copies the same:", same)
 conflicts = os.path.exists(f"{work}/project/.leaf/conflicts.json")
-print("conflicts asked about:", conflicts)
-sys.exit(bool(bad) or not same or conflicts or not runs or any("error" in r for r in runs.values()))
+log = read("project/.leaf/sync.log") if os.path.exists(f"{work}/project/.leaf/sync.log") else ""
+print("all copies the same:", same, "| conflicts:", conflicts, "| uploads:", log.count("uploaded main.tex"),
+      "| offline syncs:", log.count("offline:"))
+sys.exit(bool(bad) or not same or conflicts or any("error" in r for r in runs.values()))
 PY
 echo "passed"; rm -rf "$WORK"

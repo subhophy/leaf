@@ -49,6 +49,9 @@ enum Compiler {
     /// Typeset `main`: one pass of TeX when that is all it takes (`SinglePass`), else latexmk; with
     /// the preamble's format when there is one, and making it, for next time, when there isn't.
     static func compile(main: URL, root: URL, engine: TeXEngine) async -> Output {
+        // Copies of Leaf with this folder open share its build folder: one typesets at a time.
+        let turn = await FileLock.wait("build", root: root)
+        defer { turn?.release() }
         let started = Date()
         let outDir = root.appendingPathComponent(buildDirName)
         try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
@@ -163,8 +166,10 @@ enum BuildOutputs {
 
     /// Treat `rel` as build output from now on.
     static func claim(_ rel: String, root: URL) {
-        var claimed = paths(root)
-        if claimed.insert(rel).inserted { LeafFolder.save(claimed.sorted(), file, root: root) }
+        LeafFolder.exclusively(root) {
+            var claimed = paths(root)
+            if claimed.insert(rel).inserted { LeafFolder.save(claimed.sorted(), file, root: root) }
+        }
     }
 
     /// Copy `source` to `rel` in `root`, a claimed path, over the last copy, and remove the copies

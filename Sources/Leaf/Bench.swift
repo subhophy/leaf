@@ -1038,7 +1038,7 @@ final class Bench: NSObject {
             }
             try? await Task.sleep(for: .milliseconds(Int.random(in: 100...2500)))
         }
-        try? await Task.sleep(for: .seconds(25))
+        try? await Task.sleep(for: .seconds(35))
         results["typed"] = typed
         results["slowest_key_ms"] = slowest * 1000
         results["text"] = tv.string

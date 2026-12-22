@@ -44,13 +44,19 @@ struct FolderBackend: SyncBackend {
 
     private func wait() async { if latency > 0 { try? await Task.sleep(for: .seconds(latency)) } }
 
-    func downloadSnapshot(into dir: URL) async throws {
+    /// A folder that isn't there (its disk is unplugged, say) is out of reach, not empty.
+    private func reach() async throws {
         await wait()
+        guard remoteRoot.isFolderOnDisk == true else { throw SyncError.offline }
+    }
+
+    func downloadSnapshot(into dir: URL) async throws {
+        try await reach()
         try FileManager.default.copy(Snapshot.listFiles(remoteRoot), from: remoteRoot, to: dir)
     }
 
     func upload(relativePath: String, data: Data) async throws {
-        await wait()
+        try await reach()
         try data.write(creatingFolderTo: remoteRoot.appendingPathComponent(relativePath))
     }
 }

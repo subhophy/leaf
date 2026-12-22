@@ -18,6 +18,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// brings a window back).
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // Text that waits for a choice has no place on disk yet: ask before it is lost.
+        if let store = Projects.stores.first(where: { $0.saveNow(); return $0.overlap != nil }) {
+            store.focus()
+            store.showConflicts = true
+            return .terminateCancel
+        }
         Projects.quitting = true             // the windows still open are the ones to reopen next time
         return .terminateNow
     }

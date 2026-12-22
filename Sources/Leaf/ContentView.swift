@@ -70,6 +70,7 @@ struct ContentView: View {
                       live: [false, true]) {
                 EditorView(text: store.text, revision: store.textRevision, document: store.selection,
                            onEdit: store.edited,
+                           connect: { store.showInEditor = $0 },
                            jumpToLine: $store.jumpToLine,
                            palette: look.palette,
                            font: settings.prefs.font,

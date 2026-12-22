@@ -35,7 +35,10 @@ final class ProjectStore: ObservableObject {
         }
     }
     @Published private(set) var pdfURL: URL?
-    @Published private(set) var pdfRevision = 0
+    @Published private(set) var pdfRevision = 0 { didSet { pdfDate = pdfURL?.modificationDate } }
+    /// When the PDF on show was typeset.
+    private var pdfDate: Date?
+    private var pdfCheck: Task<Void, Never>?
     @Published private(set) var isCompiling = false
     @Published private(set) var issues: [CompileIssue] = []
     /// An issue for the editor to go to, with its card (see `reveal`).
@@ -61,6 +64,10 @@ final class ProjectStore: ObservableObject {
     @Published var statusMessage: String?
     @Published var showOverleafPicker = false
     @Published var showConflicts = false
+    /// The open file changed on disk on the lines you changed here: what `takeInDisk` leaves to you.
+    @Published private(set) var overlap: SyncConflict?
+    /// Shows new text of a file in the editor, in place (see `EditorView`); false if it isn't there.
+    var showInEditor: ((URL, String) -> Bool)?
     /// The document's outline, read as you type.
     let outline = Outline()
 
@@ -86,7 +93,7 @@ final class ProjectStore: ObservableObject {
 
     var engine: TeXEngine {
         get { TeXEngine(rawValue: config.engine) ?? .pdflatex }
-        set { config.engine = newValue.rawValue; saveConfig() }
+        set { configure { $0.engine = newValue.rawValue } }
     }
 
     /// The first window's store, for scripted runs (`Bench`).
@@ -153,6 +160,7 @@ final class ProjectStore: ObservableObject {
         figureCheck?.cancel()
         watcher = nil
         names.open(nil)
+        pdfCheck?.cancel()
         sync.close()
         Projects.didClose(self)
     }
@@ -194,7 +202,7 @@ final class ProjectStore: ObservableObject {
         issues = []
         if let mainFile { select(mainFile) }
         sync.open(root: url)
-        watcher = DirectoryWatcher(url: url) { [weak self] in self?.refreshTree(); self?.names.filesChanged() }
+        watcher = DirectoryWatcher(url: url) { [weak self] in self?.folderChanged($0) }
     }
 
     /// Download an Overleaf project into `parent/<name>`, link it for sync and open it.
@@ -220,10 +228,10 @@ final class ProjectStore: ObservableObject {
             try? FileManager.default.removeItem(at: dest)
             throw error
         }
-        var cfg = ProjectConfig()
-        cfg.kind = .overleaf
-        cfg.overleafProjectId = project.id
-        cfg.save(root: dest)
+        let cfg = ProjectConfig.update(root: dest) {
+            $0.kind = .overleaf
+            $0.overleafProjectId = project.id
+        }
         SyncEngine.markInSync(root: dest, link: cfg.link!)
         Projects.open(dest, from: self)
     }
@@ -327,7 +335,6 @@ final class ProjectStore: ObservableObject {
         guard ask.runModal() == .alertFirstButtonReturn else { return }
 
         statusMessage = "Creating “\(name)” on Overleaf…"
-        let start = config
         Task {
             let fm = FileManager.default
             let tmp = fm.scratchFolder("new")
@@ -338,11 +345,11 @@ final class ProjectStore: ObservableObject {
                 let (stage, zip) = try await Self.zipSources(files, of: root, named: name, in: tmp)
                 let id = try await OverleafWebBackend.createProject(name: name, zip: zip, cookie: cookie)
 
-                var cfg = start
-                cfg.kind = .overleaf
-                cfg.overleafProjectId = id
-                cfg.rootFolderId = nil
-                cfg.save(root: root)
+                let cfg = ProjectConfig.update(root: root) {
+                    $0.kind = .overleaf
+                    $0.overleafProjectId = id
+                    $0.rootFolderId = nil
+                }
                 // The last shared state is what was sent, limited to what Overleaf kept. If that
                 // can't be read now, nothing is shared yet: the first sync then only adds or asks.
                 let remote = tmp.appendingPathComponent("remote")
@@ -417,6 +424,7 @@ final class ProjectStore: ObservableObject {
         // The same file however it is named (a symlinked folder, SyncTeX's resolved paths).
         if let selection, Projects.key(url) == Projects.key(selection) { return }
         saveNow()
+        guard overlap == nil else { return }              // your text here first needs your choice
         selection = url
         let s = String(textFile: url) ?? ""
         load(s)
@@ -424,7 +432,7 @@ final class ProjectStore: ObservableObject {
         dirty = false
     }
 
-    /// The editor reports each edit here, so no work may scale with the document (no string compares).
+    /// The editor reports each edit here, yours and those `showInEditor` makes, so no work may scale with the document (no string compares).
     func edited(_ s: String) {
         text = s
         if !dirty { dirty = true }
@@ -468,17 +476,18 @@ final class ProjectStore: ObservableObject {
     func setMainFile(_ url: URL) {
         guard let root else { return }
         mainFile = url
-        config.mainFile = url.path(inside: root)
-        saveConfig()
+        configure { $0.mainFile = url.path(inside: root) }
     }
 
-    private func saveConfig() {
-        if let root { config.save(root: root) }
+    /// Change the project's settings.
+    private func configure(_ change: (inout ProjectConfig) -> Void) {
+        guard let root else { return change(&config) }
+        config = ProjectConfig.update(root: root, change)
     }
 
-    /// Save a new link (Sync Settings) and sync with it.
-    func persistConfig() {
-        saveConfig()
+    /// Change what the project syncs with (Sync Settings) and sync with it.
+    func relink(_ change: (inout ProjectConfig) -> Void) {
+        configure(change)
         sync.reconfigure()
     }
 
@@ -493,40 +502,68 @@ final class ProjectStore: ObservableObject {
         }
     }
 
+    /// Write the editor's text to its file, with what others wrote there meanwhile (`takeInDisk`).
     func saveNow() {
-        guard dirty, let url = selection else { return }
+        guard dirty, let url = selection, let root else { return }
         do {
-            try text.write(to: url, atomically: true, encoding: .utf8)
-            savedText = text
-            dirty = false
-            sync.noteSaved()
+            try LeafFolder.exclusively(root) {
+                guard takeInDisk(), dirty else { return }
+                savedText = String(decoding: Data(text.utf8), as: UTF8.self)     // a plain copy, quick to compare
+                try savedText.write(to: url, atomically: true, encoding: .utf8)
+                dirty = false
+            }
+            if !dirty { sync.noteSaved() }
         } catch {
             NSAlert(error: error).runModal()
         }
     }
 
-    /// After a sync brought files down from Overleaf: show the open file's new contents and
-    /// typeset again so the PDF matches.
-    ///
-    /// If you typed while the sync ran, the editor holds edits made on the old version. Then
-    /// nothing is replaced: it becomes a conflict (base = what was last on disk, yours = the
-    /// editor, Overleaf's = the file just pulled) and the conflict sheet asks which to keep,
-    /// offering a merge when the two changed different lines.
+    /// Take what others (another copy of Leaf, a sync, any program) wrote to the open file into the
+    /// editor, together with what you typed since Leaf last read or wrote it. False when both
+    /// changed the same lines: then nothing changes, on disk or here, until you choose (`overlap`).
+    @discardableResult
+    private func takeInDisk() -> Bool {
+        guard let url = selection, let path = relativePath(url),
+              let disk = String(textFile: url), disk != savedText else { overlap = nil; return true }
+        guard let merged = dirty ? Merge3.merge(mine: text, base: savedText, theirs: disk) : disk else {
+            overlap = SyncConflict(side: .disk, path: path, base: Data(savedText.utf8), theirs: Data(disk.utf8))
+            showConflicts = true
+            return false
+        }
+        overlap = nil
+        replaceText(merged, saved: disk)
+        return true
+    }
+
+    /// Show `new` for the open file, whose contents on disk are `disk`.
+    private func replaceText(_ new: String, saved disk: String) {
+        if new != text, let selection, showInEditor?(selection, new) != true { load(new) }
+        savedText = disk
+        dirty = new != disk
+        if dirty { scheduleAutosave() } else { autosaveTask?.cancel() }
+    }
+
+    /// Files in the folder changed, by Leaf or anyone else, in `folders`.
+    private func folderChanged(_ folders: [String]) {
+        refreshTree()
+        names.filesChanged()
+        takeInDisk()
+        showTypesetPDF()
+        guard folders.contains(where: { !$0.contains("/\(Compiler.buildDirName)/") }) else { return }
+        let settings = root.map(ProjectConfig.load) ?? config
+        if settings != config {                             // another copy of Leaf changed them
+            let link = config.link
+            config = settings
+            if settings.link != link { sync.reconfigure() }
+        }
+        sync.folderChanged(sources: folders.contains { !$0.contains("/.leaf/") })
+    }
+
+    /// Sync brought files down from Overleaf: show them, in the PDF too.
     private func applyRemoteChange() {
         refreshTree()
-        defer { retypesetIfShown() }
-        guard let url = selection, let path = relativePath(url),
-              let theirs = try? String(contentsOf: url, encoding: .utf8), theirs != savedText else { return }
-        let mine = text, base = savedText
-        savedText = theirs                                  // what the file on disk now holds
-        if !dirty || mine == base || mine == theirs {       // nothing of yours to lose
-            if text != theirs { load(theirs) }
-            dirty = false
-            autosaveTask?.cancel()
-            sync.note("reloaded \(url.lastPathComponent) in the editor")
-            return
-        }
-        sync.raise(SyncConflict(path: path, base: Data(base.utf8), theirs: Data(theirs.utf8)))
+        takeInDisk()
+        retypesetIfShown()
     }
 
     // MARK: Conflicts
@@ -538,27 +575,46 @@ final class ProjectStore: ObservableObject {
 
     private func isOpen(_ path: String) -> Bool { selection.flatMap { relativePath($0) } == path }
 
-    /// Your side of a conflict right now: the editor's text if the file is open, else the file.
+    /// Your side of a conflict right now: the editor's text, saved first unless that is what the
+    /// conflict is about.
     func currentContents(of c: SyncConflict) -> Data? {
-        guard let root else { return nil }
-        if isOpen(c.path) { return Data(text.utf8) }
-        return try? Data(contentsOf: root.appendingPathComponent(c.path))
+        if c.side == .disk { return Data(text.utf8) }
+        saveNow()
+        return root.flatMap { try? Data(contentsOf: $0.appendingPathComponent(c.path)) }
     }
 
-    /// Keep `content` (yours, Overleaf's or the merge; nil = deleted) and show it in the editor.
-    func resolve(_ c: SyncConflict, keeping content: Data?) {
-        let open = isOpen(c.path)
-        if open { autosaveTask?.cancel() }
-        sync.resolve(c, with: content)
-        if open {
-            let s = content.flatMap { String(data: $0, encoding: .utf8) } ?? ""
-            if text != s { load(s) }
-            savedText = s
-            dirty = false
-            if content == nil { selection = nil }
+    /// Keep `content` (yours, the other version or the merge; nil = deleted) and show it in the
+    /// editor. False, with nothing done, if your side is no longer `mine`, as the choice showed it.
+    func resolve(_ c: SyncConflict, keeping content: Data?, over mine: Data?) -> Bool {
+        if c.side == .disk {
+            guard c == overlap, let content, let theirs = c.theirs else { return false }
+            overlap = nil
+            replaceText(String(decoding: content, as: UTF8.self), saved: String(decoding: theirs, as: UTF8.self))
+            saveNow()                                      // which takes in anything written since
+            return true
+        }
+        saveNow()
+        guard sync.resolve(c, with: content, over: mine) else { return false }
+        if isOpen(c.path) {
+            if content == nil { selection = nil; load(""); savedText = "" } else { takeInDisk() }
         }
         refreshTree()
         retypesetIfShown()
+        return true
+    }
+
+    /// A PDF that another copy of Leaf typeset in this folder shows here too, once it is done.
+    private func showTypesetPDF() {
+        pdfCheck?.cancel()
+        guard let root, !isCompiling, let pdf = typesetPDF, pdf.modificationDate != pdfDate else { return }
+        pdfCheck = Task {
+            guard let done = await FileLock.wait("build", root: root) else { return }
+            done.release()
+            guard !Task.isCancelled, !isCompiling, pdf.modificationDate != pdfDate else { return }
+            pdfURL = pdf
+            pdfRevision += 1
+            placePins()
+        }
     }
 
     /// The files changed under a PDF on show: typeset again, so it matches them.

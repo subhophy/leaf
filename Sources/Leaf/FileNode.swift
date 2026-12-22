@@ -140,19 +140,22 @@ enum LeafFolder {
     static func remove(_ name: String, root: URL) { try? FileManager.default.removeItem(at: url(root, name)) }
 }
 
-/// Re-scans the tree when files are added/removed (FSEvents, coalesced).
+/// Reports changes in a folder, whoever makes them (FSEvents, coalesced), with the paths of the
+/// folders they are in, each ending in "/".
 final class DirectoryWatcher {
     private var stream: FSEventStreamRef?
-    private let callback: @MainActor () -> Void
+    private let callback: @MainActor ([String]) -> Void
 
-    init(url: URL, onChange: @escaping @MainActor () -> Void) {
+    init(url: URL, onChange: @escaping @MainActor ([String]) -> Void) {
         callback = onChange
         var ctx = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(),
                                        retain: nil, release: nil, copyDescription: nil)
-        let cb: FSEventStreamCallback = { _, info, _, _, _, _ in
+        let cb: FSEventStreamCallback = { _, info, count, paths, _, _ in
             guard let info else { return }
             let w = Unmanaged<DirectoryWatcher>.fromOpaque(info).takeUnretainedValue()
-            Task { @MainActor in w.callback() }
+            let names = UnsafeBufferPointer(start: paths.assumingMemoryBound(to: UnsafePointer<CChar>.self), count: count)
+            let folders = names.map { String(cString: $0) }
+            Task { @MainActor in w.callback(folders) }
         }
         stream = FSEventStreamCreate(nil, cb, &ctx, [url.path] as CFArray,
                                      FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.5,

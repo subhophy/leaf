@@ -138,15 +138,16 @@ struct SyncSettingsView: View {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Save") {
-                    store.config.kind = kind
-                    store.config.overleafProjectId = projectRef.isEmpty ? nil : ProjectConfig.projectId(from: projectRef)
-                    store.config.mirrorFolder = mirror.isEmpty ? nil : mirror
-                    store.config.rootFolderId = rootFolderId.isEmpty ? nil : rootFolderId
                     if !cookie.isEmpty {
                         OverleafSession.save(cookie.trimmingCharacters(in: .whitespacesAndNewlines))
                         account.refresh()
                     }
-                    store.persistConfig()
+                    store.relink {
+                        $0.kind = kind
+                        $0.overleafProjectId = projectRef.isEmpty ? nil : ProjectConfig.projectId(from: projectRef)
+                        $0.mirrorFolder = mirror.isEmpty ? nil : mirror
+                        $0.rootFolderId = rootFolderId.isEmpty ? nil : rootFolderId
+                    }
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)

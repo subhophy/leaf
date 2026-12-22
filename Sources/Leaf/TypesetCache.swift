@@ -101,13 +101,12 @@ actor PreambleFormat {
         return end == NSNotFound ? text : (text as NSString).substring(to: end)
     }
 
-    private var making: Set<URL> = []
-
     /// Make the format for `main`'s preamble, if there isn't one yet (usable or not), at low priority.
     func prepare(main: URL, engine: TeXEngine, root: URL) async {
-        guard engine == .pdflatex, Self.record(main: main, root: root) == nil,
-              let rel = main.path(inside: root), making.insert(main).inserted else { return }
-        defer { making.remove(main) }
+        // One is made at a time, here or in another copy of Leaf.
+        guard engine == .pdflatex, let rel = main.path(inside: root), let turn = FileLock("preamble", root: root) else { return }
+        defer { turn.release() }
+        guard Self.record(main: main, root: root) == nil else { return }
         let stem = main.deletingPathExtension().lastPathComponent
         let dir = root.appendingPathComponent(Self.folder)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -281,6 +280,8 @@ enum FigureCache {
         guard let format = PreambleFormat.current(main: main, engine: engine, root: root), let rel = main.path(inside: root),
               let cached = try? fm.contentsOfDirectory(atPath: cache.path), cached.contains(where: { $0.hasSuffix(".pdf") })
         else { return false }
+        guard let turn = FileLock("figure-check", root: root) else { return false }     // another copy of Leaf is at it
+        defer { turn.release() }
         let scratchName = "figure-check", scratch = build.appendingPathComponent(scratchName)
         try? fm.removeItem(at: scratch)
         defer { try? fm.removeItem(at: scratch) }

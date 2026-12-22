@@ -56,6 +56,11 @@ enum Snapshot {
 ///
 /// Beside the hashes, `.leaf/base/` keeps the text of each text file as of the last sync: the
 /// common ancestor a three-way merge needs.
+///
+/// Several copies of Leaf may have the folder open and sync it. One syncs at a time (`FileLock`),
+/// from its download to its last upload, starting from the state on disk as the last sync left it
+/// (`SyncState`). What it sends and receives is recorded as it goes, so a sync cut off anywhere
+/// goes on from there, in whichever copy syncs next.
 @MainActor
 final class SyncEngine: ObservableObject {
     /// Older builds saved Overleaf's side of a conflict as `name.overleaf-conflict.ext`; such
@@ -87,7 +92,11 @@ final class SyncEngine: ObservableObject {
 
     private(set) var root: URL?
     private var backend: SyncBackend?
-    private var base: Snapshot.Manifest = [:]
+    private var link: String?
+    /// The state on disk, as last read.
+    private var saved = SyncState() {
+        didSet { if saved.conflicts != conflicts { conflicts = saved.conflicts } }
+    }
     private let monitor = NWPathMonitor()
     private var debounce: Task<Void, Never>?
     /// Consecutive failures; the wait before an automatic retry doubles each time (30 s … 30 min).
@@ -120,15 +129,19 @@ final class SyncEngine: ObservableObject {
     func open(root: URL) {
         self.root = root
         epoch += 1
-        let config = ProjectConfig.load(root: root)
-        backend = config.makeBackend()
-        if let link = config.link { Self.adoptLink(link, root: root) { self.log(root, $0) } }
-        base = Self.loadBase(root)
-        conflicts = Self.loadConflicts(root)
+        connect(root)
         backoff = 0
         refreshState()
         if !conflicts.isEmpty { onConflict?() }
         Task { await sync() }
+    }
+
+    /// The folder's online copy, by its settings as they are now.
+    private func connect(_ root: URL) {
+        let config = ProjectConfig.load(root: root)
+        backend = config.makeBackend()
+        link = config.link
+        saved = link.map { SyncState.load(root, link: $0) } ?? SyncState()
     }
 
     func reconfigure() {
@@ -142,6 +155,7 @@ final class SyncEngine: ObservableObject {
         debounce?.cancel()
         root = nil
         backend = nil
+        link = nil
     }
 
     deinit { monitor.cancel() }
@@ -151,6 +165,15 @@ final class SyncEngine: ObservableObject {
     func noteSaved() {
         refreshState()
         scheduleSync(after: 10)
+    }
+
+    /// Files in the folder changed (the project's own if `sources`), perhaps by another copy of
+    /// Leaf: show where things stand. A change made elsewhere goes up with the next sync.
+    func folderChanged(sources: Bool) {
+        guard let root, let link, !busy else { return }           // a sync reads the state itself
+        let state = SyncState.load(root, link: link), changed = state != saved
+        if changed { saved = state }
+        if changed || sources { refreshState() }
     }
 
     private func scheduleSync(after seconds: Double) {
@@ -187,7 +210,15 @@ final class SyncEngine: ObservableObject {
         }
         let started = Date(), epoch = self.epoch
         guard isOnline else { log(root, "skipped: macOS reports no network"); refreshState(); return }
+        // Another copy of Leaf is syncing this folder: take a turn after it.
+        guard let turn = FileLock("sync", root: root) else { scheduleSync(after: 3); return }
+        defer { turn.release() }
         willSync?()
+        connect(root)                                          // another copy may have changed either
+        guard let backend, let link else { refreshState(); return }
+        if SyncState.adopt(link, root: root) {
+            log(root, "linked to a different online copy: starting afresh (nothing is deleted on a first sync)")
+        }
         state = .syncing
         notes = []
 
@@ -198,7 +229,7 @@ final class SyncEngine: ObservableObject {
             try await backend.downloadSnapshot(into: remoteDir)
         } catch SyncError.offline {
             log(root, "offline: could not reach Overleaf")
-            state = .offline(await Self.pendingCount(root, base)); return   // the network monitor will retry
+            state = .offline(await Self.pendingCount(root, saved.base)); return   // the network monitor will retry
         } catch {
             log(root, "download failed: \(error.localizedDescription)")
             state = .error(error.localizedDescription); retryLater(error); return
@@ -208,128 +239,137 @@ final class SyncEngine: ObservableObject {
         let R = await Self.manifest(remoteDir)
         let L = await Self.manifest(root)
         guard epoch == self.epoch else { return }
-        let oldBase = base
-        var newBase = base
-        var found: [SyncConflict] = []
-        var pulled = false
-        var pulls = 0, uploads = 0
-        var stop: SyncError?
+        let backfill = SyncState.makeCopiesFolder(root)
+        var uploads: [String] = [], pulls = 0, sent = 0, found = 0
         var outputWait: TimeInterval?          // build output held back by `outputInterval`
-        // Paths waiting for your choice stay exactly as they are until you make it.
-        let held = Set(conflicts.map(\.path))
 
-        paths: for p in Set(L.keys).union(R.keys).union(base.keys).sorted() {
-            guard epoch == self.epoch else { return }               // relinked meanwhile: drop the rest
-            if held.contains(p) || conflicts.contains(where: { $0.path == p }) { continue }
-            let b = base[p], l = L[p], r = R[p]
-            if l == r { newBase[p] = l; continue }
-            let output = outputs.contains(p)
-            if output && l == nil { continue }            // not built yet, or removed here: Overleaf's copy stays
+        // All that needs no network, in one step: agreements, pulls and conflicts.
+        let compared = update(root, link) { s in
+            func theirs(_ p: String) -> Data? { R[p] == nil ? nil : try? Data(contentsOf: remoteDir.appendingPathComponent(p)) }
+            for (p, hash) in s.sending where R[p] == hash { s.agree(on: theirs(p), at: p, root: root) }   // it did arrive
+            s.sending = [:]
+            // Paths waiting for your choice stay exactly as they are until you make it.
+            let held = Set(s.conflicts.map(\.path))
+            for p in Set(L.keys).union(R.keys).union(s.base.keys).sorted() where !held.contains(p) {
+                let b = s.base[p], l = L[p], r = R[p]
+                if l == r {
+                    if b != r || backfill { s.agree(on: theirs(p), at: p, root: root) }
+                    continue
+                }
+                let output = outputs.contains(p)
+                if output && l == nil { continue }        // not built yet, or removed here: Overleaf's copy stays
 
-            // Leaf never deletes on Overleaf: a file deleted here that Overleaf still has (l ≠ r, so
-            // r is there) comes back from it, as if only Overleaf had changed.
-            let restore = l == nil && b != nil
-            if !output && (l == b || l == nil) {          // only remote changed, or deleted here
-                let local = root.appendingPathComponent(p)
-                // Only if the file still holds what this sync read: you may have saved since (typing
-                // while the sync ran). Then it is left alone, and the next sync sees both changes.
-                guard Self.hashOfFile(local) == l else {
-                    log(root, "left \(p) for the next sync: it changed here while this one ran"); continue
-                }
-                if r == nil { try? fm.removeItem(at: local) }
-                else { try? Data(contentsOf: remoteDir.appendingPathComponent(p)).write(creatingFolderTo: local) }
-                newBase[p] = r; pulled = true; pulls += 1
-                if restore {
-                    log(root, "restored \(p) from Overleaf: Leaf doesn't delete files there")
-                    notes.append("“\(p)” came back from Overleaf: Leaf doesn't delete files there. Delete it on Overleaf in the browser.")
-                } else {
-                    log(root, "pulled \(p)")
-                }
-            } else if output || r == b {                  // only local changed, or Leaf's own output
-                if output {
-                    let wait = lastOutputUpload.addingTimeInterval(Self.outputInterval).timeIntervalSinceNow
-                    if wait > 0 { outputWait = wait; log(root, String(format: "\(p) goes up in %.0f s", wait)); continue }
-                }
-                do {
-                    // The file as it is now, which may be newer than when this sync read it.
-                    // What Overleaf then holds is exactly this, so that is what both sides share.
-                    let data = try Data(contentsOf: root.appendingPathComponent(p))
-                    try await backend.upload(relativePath: p, data: data)
-                    newBase[p] = Snapshot.hash(data)
-                    Self.storeBaseCopy(data, for: p, root: root)
-                    if output { lastOutputUpload = Date() }
-                    log(root, "uploaded \(p)"); uploads += 1
-                } catch SyncError.offline {
-                    guard epoch == self.epoch else { return }
-                    Self.saveBase(newBase, root); base = newBase
-                    state = .offline(await Self.pendingCount(root, base)); return
-                } catch let e as SyncError {
-                    log(root, "upload of \(p) failed: \(e.localizedDescription)")
-                    notes.append(e.localizedDescription)       // leave newBase[p] = b so it retries
-                    switch e {                                 // stop uploading at once
-                    case .rateLimited, .authExpired: stop = e; break paths
-                    default: break
+                // Leaf never deletes on Overleaf: a file deleted here that Overleaf still has (l ≠ r, so
+                // r is there) comes back from it, as if only Overleaf had changed.
+                if !output && (l == b || l == nil) {      // only remote changed, or deleted here
+                    let local = root.appendingPathComponent(p)
+                    // Only if the file still holds what this sync read: it may have been saved since (typing
+                    // while the sync ran). Then it is left alone, and the next sync sees both changes.
+                    guard Self.hashOfFile(local) == l else {
+                        log(root, "left \(p) for the next sync: it changed here while this one ran"); continue
                     }
-                } catch {
-                    log(root, "upload of \(p) failed: \(error.localizedDescription)")
-                    notes.append(error.localizedDescription)
+                    do {
+                        if r == nil { try fm.removeItem(at: local) }
+                        else { try Data(contentsOf: remoteDir.appendingPathComponent(p)).write(creatingFolderTo: local) }
+                    } catch {                             // the base stays, so the next sync tries again
+                        log(root, "could not write \(p): \(error.localizedDescription)")
+                        notes.append(error.localizedDescription); continue
+                    }
+                    s.agree(on: theirs(p), at: p, root: root)
+                    pulls += 1
+                    if l == nil && b != nil {
+                        log(root, "restored \(p) from Overleaf: Leaf doesn't delete files there")
+                        notes.append("“\(p)” came back from Overleaf: Leaf doesn't delete files there. Delete it on Overleaf in the browser.")
+                    } else {
+                        log(root, "pulled \(p)")
+                    }
+                } else if output || r == b {              // only local changed, or Leaf's own output
+                    let wait = output ? lastOutputUpload.addingTimeInterval(Self.outputInterval).timeIntervalSinceNow : 0
+                    if wait > 0 { outputWait = wait; log(root, String(format: "\(p) goes up in %.0f s", wait)) }
+                    else { uploads.append(p) }
+                } else {                                  // both changed: ask, touch nothing
+                    s.conflicts.append(SyncConflict(path: p, base: s.copy(of: p, root: root), theirs: theirs(p)))
+                    found += 1
+                    log(root, "conflict on \(p): changed here and on Overleaf; waiting for your choice")
                 }
-            } else {                                      // both changed: ask, touch nothing
-                var theirs: Data?
-                if r != nil { theirs = try? Data(contentsOf: remoteDir.appendingPathComponent(p)) }
-                found.append(SyncConflict(path: p, base: Self.baseCopy(p, hash: b, root: root), theirs: theirs))
+            }
+        }
+        if pulls > 0 { onRemoteChange?() }
+        if found > 0 { onConflict?() }
+        guard compared else { return }                         // linked elsewhere meanwhile
+
+        var stop: SyncError?
+        for p in uploads where stop == nil {
+            guard epoch == self.epoch else { return }
+            do {
+                // The file as it is now, which may be newer than when this sync read it.
+                // What Overleaf then holds is exactly this, so that is what both sides share.
+                let data = try Data(contentsOf: root.appendingPathComponent(p))
+                guard update(root, link, { $0.sending[p] = Snapshot.hash(data) }) else { return }
+                try await backend.upload(relativePath: p, data: data)
+                update(root, link) { $0.agree(on: data, at: p, root: root) }
+                if outputs.contains(p) { lastOutputUpload = Date() }
+                log(root, "uploaded \(p)"); sent += 1
+            } catch SyncError.offline {
+                guard epoch == self.epoch else { return }
+                state = .offline(await Self.pendingCount(root, saved.base)); return
+            } catch {                                          // its base stays, so it is sent again
+                log(root, "upload of \(p) failed: \(error.localizedDescription)")
+                notes.append(error.localizedDescription)
+                switch error {                                 // stop uploading at once
+                case SyncError.rateLimited, SyncError.authExpired: stop = error as? SyncError
+                default: break
+                }
             }
         }
 
         guard epoch == self.epoch else { return }
-        // Held paths keep their base; one resolved while this sync ran has already set its own.
-        for p in held.union(conflicts.map(\.path)) { newBase[p] = base[p] }
-        let backfill = !fm.fileExists(atPath: LeafFolder.url(root, Self.baseCopies).path)
-        Self.storeBaseCopies(newBase, changedFrom: oldBase, all: backfill, remote: R, remoteDir: remoteDir, root: root)
-        base = newBase
-        Self.saveBase(base, root)
         lastSynced = Date()
         backoff = 0
         log(root, String(format: "sync done in %.1f s: %d files on Overleaf, %d differ from here; pulled %d, uploaded %d, %d new conflict(s)",
                          Date().timeIntervalSince(started), R.count,
-                         Set(L.keys).union(R.keys).filter { L[$0] != R[$0] }.count, pulls, uploads, found.count))
-        for c in found { raise(c) }
-        if pulled { onRemoteChange?() }
+                         Set(L.keys).union(R.keys).filter { L[$0] != R[$0] }.count, pulls, sent, found))
         if let outputWait, stop == nil { scheduleSync(after: outputWait) }
         if let stop { state = .error(stop.localizedDescription) }
-        else if !conflicts.isEmpty { state = .conflict(conflicts.map(\.path)) } else { refreshState() }
+        else if !conflicts.isEmpty { state = .conflict(conflicts.map(\.path)) }      // else shown as the sync ends
+    }
+
+    /// `SyncState.update`, keeping what it leaves as the state shown (unless the window has moved on).
+    /// Whether it was done: not if the folder has been linked elsewhere meanwhile.
+    @discardableResult
+    private func update(_ root: URL, _ link: String, _ change: (inout SyncState) -> Void) -> Bool {
+        guard let new = SyncState.update(root, link: link, change) else { return false }
+        if root == self.root, link == self.link { saved = new }
+        return true
     }
 
     // MARK: Conflicts
 
-    /// Hold `c.path` until you choose a version, and show it.
-    func raise(_ c: SyncConflict) {
-        guard let root else { return }
-        conflicts.removeAll { $0.path == c.path }
-        conflicts.append(c)
-        Self.saveConflicts(conflicts, root)
-        log(root, "conflict on \(c.path): changed here and on Overleaf; waiting for your choice")
-        if state != .syncing { state = .conflict(conflicts.map(\.path)) }
-        onConflict?()
-    }
-
     /// Put `content` in the local file (nil deletes it) and take Overleaf's side as the last
     /// common version, so the next sync uploads whatever you kept that differs from Overleaf's.
     /// If Overleaf changed the file again meanwhile, that sync raises a fresh conflict.
-    func resolve(_ c: SyncConflict, with content: Data?) {
-        guard let root else { return }
+    /// False, with nothing done, if things aren't as you saw them when choosing: another copy of
+    /// Leaf resolved the conflict, or the file no longer holds `mine`.
+    func resolve(_ c: SyncConflict, with content: Data?, over mine: Data?) -> Bool {
+        guard let root, let link else { return false }
         let url = root.appendingPathComponent(c.path)
-        if let content { try? content.write(creatingFolderTo: url) } else { try? FileManager.default.removeItem(at: url) }
-        base[c.path] = c.theirs.map(Snapshot.hash)
-        Self.saveBase(base, root)
-        Self.storeBaseCopy(c.theirs, for: c.path, root: root)
-        conflicts.removeAll { $0.path == c.path }
-        Self.saveConflicts(conflicts, root)
+        var done = false
+        update(root, link) { s in
+            guard s.conflicts.contains(c), (try? Data(contentsOf: url)) == mine else { return }
+            if content != mine {
+                do { if let content { try content.write(creatingFolderTo: url) } else { try FileManager.default.removeItem(at: url) } }
+                catch { return log(root, "could not write \(c.path): \(error.localizedDescription)") }
+            }
+            s.agree(on: c.theirs, at: c.path, root: root)
+            s.conflicts.removeAll { $0 == c }
+            done = true
+        }
+        guard done else { return false }
         let kept = content == c.theirs ? "Overleaf's version" : content == nil ? "the deletion" : "your version or the merge"
         log(root, "resolved \(c.path): kept \(kept)")
-        if conflicts.isEmpty, case .conflict = state { state = .idle }
         refreshState()
         scheduleSync(after: 2)
+        return true
     }
 
     /// Hashing reads every file of the project, so it never runs on the main thread: it used to
@@ -351,7 +391,7 @@ final class SyncEngine: ObservableObject {
         if busy { return }                                  // the running sync sets the state
         if !conflicts.isEmpty { state = .conflict(conflicts.map(\.path)); return }
         refreshGeneration += 1
-        let generation = refreshGeneration, base = self.base
+        let generation = refreshGeneration, base = saved.base
         Task { [weak self] in
             let n = await Self.pendingCount(root, base)
             guard let self, generation == self.refreshGeneration else { return }   // a newer refresh won
@@ -385,104 +425,11 @@ final class SyncEngine: ObservableObject {
         }
     }
 
-    // MARK: Persistence
-
-    private static let conflictsFile = "conflicts.json"
-
-    private static func loadConflicts(_ root: URL) -> [SyncConflict] {
-        LeafFolder.load([SyncConflict].self, conflictsFile, root: root) ?? []
-    }
-
-    private static func saveConflicts(_ c: [SyncConflict], _ root: URL) {
-        if c.isEmpty { LeafFolder.remove(conflictsFile, root: root) } else { LeafFolder.save(c, conflictsFile, root: root) }
-    }
-
-    // Copies of the last-synced text, the common ancestor for merges. Text only (binary files
-    // can't be merged anyway), so images don't double the project's size on disk.
-
-    private static let baseCopies = "base"
-
-    /// The last-synced content of `p`, if a copy exists and still matches the base hash.
-    static func baseCopy(_ p: String, hash: String?, root: URL) -> Data? {
-        guard let hash, let d = try? Data(contentsOf: LeafFolder.url(root, baseCopies).appendingPathComponent(p)),
-              Snapshot.hash(d) == hash else { return nil }
-        return d
-    }
-
-    static func storeBaseCopy(_ data: Data?, for p: String, root: URL) {
-        let url = LeafFolder.url(root, baseCopies).appendingPathComponent(p)
-        guard let data, data.count <= 8_000_000, String(data: data, encoding: .utf8) != nil else {
-            try? FileManager.default.removeItem(at: url); return
-        }
-        try? data.write(creatingFolderTo: url)
-    }
-
-    /// Refresh the copies of paths whose base changed (or of all paths, the first time),
-    /// taking each from whichever side holds exactly the new base version.
-    private static func storeBaseCopies(_ newBase: Snapshot.Manifest, changedFrom old: Snapshot.Manifest, all: Bool,
-                                        remote: Snapshot.Manifest, remoteDir: URL, root: URL) {
-        try? FileManager.default.createDirectory(at: LeafFolder.url(root, baseCopies), withIntermediateDirectories: true)
-        for p in Set(newBase.keys).union(old.keys) where all || newBase[p] != old[p] {
-            guard let h = newBase[p] else { storeBaseCopy(nil, for: p, root: root); continue }
-            let src = remote[p] == h ? remoteDir.appendingPathComponent(p) : root.appendingPathComponent(p)
-            guard let d = try? Data(contentsOf: src), Snapshot.hash(d) == h else { continue }
-            storeBaseCopy(d, for: p, root: root)
-        }
-    }
-
-    private static let baseFile = "base.json"
-
     private static func hashOfFile(_ url: URL) -> String? { (try? Data(contentsOf: url)).map(Snapshot.hash) }
-
-    private static func loadBase(_ root: URL) -> Snapshot.Manifest {
-        LeafFolder.load(Snapshot.Manifest.self, baseFile, root: root) ?? [:]
-    }
-
-    /// Record `source` (by default the folder itself) as the last state both sides shared with
-    /// `link`: after a fresh download, or after creating the online copy from this folder.
-    /// `only` limits it to the paths the online copy really holds, so a file it didn't take
-    /// counts as new here (and is uploaded) rather than as deleted there (and removed here).
-    static func markInSync(root: URL, link: String, source: URL? = nil, only: Set<String>? = nil) {
-        let src = source ?? root
-        var m = Snapshot.manifest(src)
-        if let only { m = m.filter { only.contains($0.key) } }
-        LeafFolder.remove(baseCopies, root: root)
-        saveBase(m, root)
-        for p in m.keys { storeBaseCopy(try? Data(contentsOf: src.appendingPathComponent(p)), for: p, root: root) }
-        saveConflicts([], root)
-        saveLink(link, root)
-    }
-
-    // The sync state (base, base copies, held conflicts) is only valid for the online copy it was
-    // made with. B taken against another project would read every file missing there as deleted
-    // there, and remove it here. So the state records its link, and a new link starts afresh:
-    // with B = ∅ a sync can only pull, upload or ask, never delete.
-
-    private static let linkFile = "link"
-
-    private static func saveLink(_ link: String, _ root: URL) {
-        try? Data(link.utf8).write(creatingFolderTo: LeafFolder.url(root, linkFile))
-    }
-
-    private static func adoptLink(_ link: String, root: URL, log: (String) -> Void) {
-        let stored = (try? String(contentsOf: LeafFolder.url(root, linkFile), encoding: .utf8))?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard stored != link else { return }
-        // State from builds that didn't record the link belongs to the current one.
-        if stored != nil {
-            LeafFolder.remove(baseFile, root: root)
-            LeafFolder.remove(baseCopies, root: root)
-            saveConflicts([], root)
-            log("linked to a different online copy: starting afresh (nothing is deleted on a first sync)")
-        }
-        saveLink(link, root)
-    }
-
-    private static func saveBase(_ m: Snapshot.Manifest, _ root: URL) { LeafFolder.save(m, baseFile, root: root) }
 }
 
 /// Per-project settings in `.leaf/config.json`. The Overleaf session cookie is kept apart, in `OverleafSession`.
-struct ProjectConfig: Codable {
+struct ProjectConfig: Codable, Equatable {
     enum Kind: String, Codable, CaseIterable { case none, overleaf, folder }
     var kind: Kind = .none
     var overleafProjectId: String?
@@ -493,7 +440,16 @@ struct ProjectConfig: Codable {
 
     static func load(root: URL) -> ProjectConfig { LeafFolder.load(Self.self, "config.json", root: root) ?? ProjectConfig() }
 
-    func save(root: URL) { LeafFolder.save(self, "config.json", root: root, readable: true) }
+    /// Change the settings on disk as they are now: another copy of Leaf may have changed others.
+    @discardableResult
+    static func update(root: URL, _ change: (inout ProjectConfig) -> Void) -> ProjectConfig {
+        LeafFolder.exclusively(root) {
+            var config = load(root: root)
+            change(&config)
+            LeafFolder.save(config, "config.json", root: root, readable: true)
+            return config
+        }
+    }
 
     /// The folder a `.folder` project mirrors to, if one is set.
     private var mirrorURL: URL? {
