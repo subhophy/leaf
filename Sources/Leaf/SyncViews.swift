@@ -72,7 +72,7 @@ private struct SyncBadgeContent: View {
                 .accessibilityLabel(status.rawValue)
         }
         .padding(.horizontal, TitlebarHover.room)
-        .modifier(TitlebarHover())
+        .modifier(TitlebarHover(minWidth: 0))           // the dot alone as far from the title as with its word
         .modifier(TitlebarGlass(pill: false))           // on the title's pill
         .help(help)
     }
