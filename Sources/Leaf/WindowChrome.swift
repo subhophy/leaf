@@ -72,11 +72,13 @@ struct TitlebarBacking: NSViewRepresentable {
             // What it backs moves with the sidebar and the toolbar; the hosts announce each move.
             for name in [NSWindow.didResizeNotification, NSWindow.didEnterFullScreenNotification,
                          NSWindow.didExitFullScreenNotification, .titlebarControlsMoved, .titlebarPaperMoved] {
-                observers.observe(name, object: w) { [weak self] _ in self?.place() }
+                observers.observe(name, object: w) { [weak self] _ in self?.needsLayout = true }
             }
             place()
         }
 
+        // Once a frame, however much moved (see `TitlebarHost.Anchor`).
+        override func layout() { super.layout(); place() }
 
         /// A control's height, centred in the bar, from the ink of the first thing it backs to
         /// the ink of the last, with the room an icon has in its control on either side. What it
@@ -150,7 +152,7 @@ struct TitlebarBacking: NSViewRepresentable {
             guard views.map(ObjectIdentifier.init) != titleViews.map(ObjectIdentifier.init) else { return }
             titleViews = views
             // After the change, never inside the system's own layout of the title.
-            let replace = { [weak self] in DispatchQueue.main.async { self?.place() } }
+            let replace = { [weak self] in DispatchQueue.main.async { self?.needsLayout = true } }
             titleChanges = views.flatMap { v in [
                 v.observe(\.frame) { _, _ in replace() },
                 v.observe(\.isHidden) { _, _ in replace() },
@@ -598,14 +600,17 @@ final class TitlebarHaze: NSView {
         guard let w = window else { return }
         // Pills move with the sidebar and the views; pages move under them.
         for name in [Notification.Name.titlebarControlsMoved, .titlebarPaperMoved] {
-            observers.observe(name, object: w) { [weak self] _ in self?.update() }
+            observers.observe(name, object: w) { [weak self] _ in self?.needsLayout = true }
         }
     }
+
+    // Once a frame, however much moved (see `TitlebarHost.Anchor`).
+    override func layout() { super.layout(); update() }
 
     func set(covered: CGFloat, paper: NSColor?) {
         self.covered = covered
         self.paper = paper
-        update()
+        needsLayout = true
     }
 
     /// A page under the bar: where it is (window coordinates, whole) and, once found, its
@@ -617,7 +622,7 @@ final class TitlebarHaze: NSView {
     /// Haze the pages only.
     func limit(to sheets: [Sheet]) {
         self.sheets = sheets
-        update()
+        needsLayout = true
     }
 
     private func update() {

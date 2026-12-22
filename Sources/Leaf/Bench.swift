@@ -62,7 +62,7 @@ final class Bench: NSObject {
                     await self.scroll(sv, by: CGFloat(step), in: window, seconds: 5)
                 }
                 results["wheel_\(pane)\(pace)"] = await phase("wheel_\(pane)\(pace)") {
-                    await self.wheel(view, by: Int32(step), in: window, seconds: 5)
+                    await self.wheel(sv ?? view, by: Int32(step), in: window, seconds: 5)
                 }
             }
         }
@@ -90,6 +90,7 @@ final class Bench: NSObject {
     private var phases: [String: [Double]] = [:]
     /// `-LeafBenchPhases typing,scroll_editor` runs only the phases named (all when absent).
     private let only = UserDefaults.standard.string(forKey: "LeafBenchPhases").map { Set($0.split(separator: ",").map(String.init)) }
+    private let moves = UserDefaults.standard.string(forKey: "LeafBenchMoves").map { $0.split(separator: ",").map(String.init) }
     private func phase<T>(_ name: String, _ body: () async -> T) async -> T? {
         if let only, !only.contains(name) { return nil }
         let t0 = Date().timeIntervalSince1970
@@ -365,8 +366,7 @@ final class Bench: NSObject {
     /// Scroll-wheel events of `pace` points, one per frame, over the middle of the visible part of
     /// `view`, turning back at either end of the document.
     private func wheel(_ view: NSView, by pace: Int32, in window: NSWindow, seconds: Double) async -> [String: Any] {
-        guard let sv = (view as? NSScrollView) ?? view.enclosingScrollView
-                ?? (view as? PDFView)?.documentView?.enclosingScrollView else { return ["error": "no scroll view"] }
+        guard let sv = (view as? NSScrollView) ?? view.enclosingScrollView else { return ["error": "no scroll view"] }
         let mid = window.convertPoint(toScreen: view.convert(NSPoint(x: view.visibleRect.midX, y: view.visibleRect.midY), to: nil))
         let location = CGPoint(x: mid.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - mid.y)   // CG: top-left origin
         var delta = -pace, lastY = CGFloat.nan, moved = 0
@@ -607,7 +607,7 @@ final class Bench: NSObject {
     /// And how evenly everything moves (`paths`, points across the window unless said): for each
     /// element that moves, where it starts and ends, how far it went the wrong way (`back`) and
     /// the largest change of its step from one frame to the next (`kink`; the panes' spring makes
-    /// that at most 0.12 of the way).
+    /// that at most 0.12 of the way). `-LeafBenchMoves pdf,split,divider` makes only these moves.
     private func motion(_ tv: NSTextView, in window: NSWindow) async -> [String: Any] {
         guard let store = ProjectStore.current else { return ["error": "no project"] }
         let splits = sequence(first: tv as NSView, next: \.superview).compactMap { $0 as? NSSplitView }
@@ -673,18 +673,25 @@ final class Bench: NSObject {
 
         let original = store.look.layout
         store.look.layout = .split
-        for _ in 1...3 {
-            for l in Self.circuit where l != store.look.layout {
-                await watch("\(store.look.layout.rawValue)->\(l.rawValue)") { _ in store.look.layout = l; return false }
-            }
-            for title in ["Hide Sidebar", "Show Sidebar"] {
-                await watch(title) { _ in
-                    if let item = Self.menuItem(title, in: NSApp.mainMenu) { item.menu?.performActionForItem(at: item.menu!.index(of: item)) }
-                    return false
+        let all = Self.circuit.map(\.rawValue) + ["sidebar", "divider", "sidebar edge"]
+        for move in Array(repeating: moves ?? all, count: 3).joined() {
+            switch move {
+            case "sidebar":
+                for name in ["sidebar goes", "sidebar comes"] {
+                    await watch(name) { n in                         // a click on its button
+                        guard let button: TitlebarBacking.MarkView = Self.find(in: window.contentView?.superview, where: { _ in true })
+                        else { return false }
+                        let p = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+                        Self.postMouse(n == 0 ? .leftMouseDown : .leftMouseUp, at: p, in: window)
+                        return n == 0
+                    }
                 }
+            case "divider": await drag(move, panes)
+            case "sidebar edge": await drag(move, outer)
+            default:
+                guard let l = PaneLayout(rawValue: move), l != store.look.layout else { continue }
+                await watch("\(store.look.layout.rawValue)->\(move)") { _ in store.look.layout = l; return false }
             }
-            await drag("divider", panes)
-            await drag("sidebar edge", outer)
         }
         store.look.layout = original
         return r
