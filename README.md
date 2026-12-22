@@ -188,9 +188,8 @@ Typeset ▸ Engine.
 ## Colors
 
 Every scheme is soft and pastel. Each dark theme is its light twin at night, on a deep jewel-toned background
-in the spirit of Ubuntu's aubergine terminal, and the code colors stay the same. Every color is tuned to be
-easy to read yet calm, with a little life on each background and no glare, and the see-through backgrounds keep
-each scheme's own tint, one step deeper at each level.
+in the spirit of Ubuntu's aubergine terminal, and the code colors stay the same. Code colors are vivid and easy to
+tell apart, and the see-through backgrounds keep each scheme's own tint.
 **Classic** uses the plain colors most code editors start with, softened, with PDF pages on grey.
 **Paper** looks like a sheet of white or charcoal paper with a faint grain; its light version uses the code
 colors of the Tomorrow theme. The other six schemes each grow
