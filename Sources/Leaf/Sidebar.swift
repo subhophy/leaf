@@ -489,7 +489,7 @@ private final class SidebarOutline: NSOutlineView {
     }
 
     override func draggingExited(_ sender: NSDraggingInfo?) { super.draggingExited(sender); dragLeft() }
-    override func draggingEnded(_ sender: NSDraggingInfo) { super.draggingEnded(sender); dragLeft() }
+    override func draggingEnded(_ sender: NSDraggingInfo) { dragLeft() }      // AppKit declares it but has none to call
 }
 
 /// Where you are: a thin bar in the theme's cursor colour at the row's leading edge, fading into
