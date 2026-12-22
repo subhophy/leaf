@@ -347,11 +347,10 @@ final class ProjectStore: ObservableObject {
                 if !placed.isEmpty {
                     refreshTree()
                     sync.noteSaved()
-                    let editor = window?.contentView?.firstSubview(LeafTextView.self)
-                    editor?.breakUndoCoalescing()                 // typing before and after stay steps of their own
+                    window?.contentView?.firstSubview(LeafTextView.self)?.breakUndoCoalescing()                 // typing before and after stay steps of their own
                     // Once Undo itself is done, as taking back may have something to say.
-                    editor?.undoManager?.registerUndo(withTarget: self) { store in Task { @MainActor in store.takeBack(placed) } }
-                    editor?.undoManager?.setActionName(items.count == 1 ? "Add “\(items[0].lastPathComponent)”" : "Add \(items.count) Items")
+                    window?.undoManager?.registerUndo(withTarget: self) { store in Task { @MainActor in store.takeBack(placed) } }
+                    window?.undoManager?.setActionName(items.count == 1 ? "Add “\(items[0].lastPathComponent)”" : "Add \(items.count) Items")
                 }
                 if !arrival.leftOut.isEmpty {
                     focus()
@@ -470,10 +469,9 @@ final class ProjectStore: ObservableObject {
             }
             followMoves()
             if let main, let new = moves.lazy.compactMap({ $0.moved(main) }).first { setMainFile(root.appendingPathComponent(new)) }
-            let editor = window?.contentView?.firstSubview(LeafTextView.self)
-            editor?.breakUndoCoalescing()
-            editor?.undoManager?.registerUndo(withTarget: self) { store in Task { @MainActor in store.moveBack(moves, updating: update) } }
-            editor?.undoManager?.setActionName("Move \(Self.list(moves.map { ($0.from as NSString).lastPathComponent }))")
+            window?.contentView?.firstSubview(LeafTextView.self)?.breakUndoCoalescing()
+            window?.undoManager?.registerUndo(withTarget: self) { store in Task { @MainActor in store.moveBack(moves, updating: update) } }
+            window?.undoManager?.setActionName("Move \(Self.list(moves.map { ($0.from as NSString).lastPathComponent }))")
             if update { make(edits, name: "Update File Names", retypeset: false) }
             refreshTree()
             sync.noteSaved()

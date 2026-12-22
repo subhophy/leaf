@@ -982,7 +982,7 @@ final class Bench: NSObject {
         tv.insertText(" \\se", replacementRange: tv.selectedRange())
         await act("autocomplete_open") { tv.insertText("c", replacementRange: tv.selectedRange()) }
         leaf.completer.close()
-        tv.undoManager?.removeAllActions()
+        tv.window?.undoManager?.removeAllActions()
 
         // The error card of the file's last issue, as a click on its mark opens it.
         if let issue = store.issues.last(where: { $0.isInProject && $0.line > 0 }) {
@@ -1157,7 +1157,7 @@ final class Bench: NSObject {
         results["slowest_key_ms"] = slowest * 1000
         results["text"] = tv.string
         if UserDefaults.standard.bool(forKey: "LeafShareUndo") {
-            while tv.undoManager?.canUndo == true { tv.undoManager?.undo() }
+            while tv.window?.undoManager?.canUndo == true { tv.window?.undoManager?.undo() }
             try? await Task.sleep(for: .seconds(5))
             results["undone"] = tv.string
         }

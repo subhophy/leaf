@@ -127,10 +127,9 @@ final class LeafTextView: NSTextView {
     private var writer = Writer.you
     /// Told of each change but a coauthor's.
     var onChange: ((TextOp) -> Void)?
-    /// The window's, which AppKit would give only to a view that keeps its own Undo (`allowsUndo`).
-    override var undoManager: UndoManager? { window?.undoManager }
-    /// Undo takes back what you did, and only that.
-    private(set) lazy var history = EditHistory({ [weak self] in self?.undoManager }) { [weak self] op in self?.takeBack(op) }
+    /// Undo takes back what you did, and only that. The steps are the window's: the view's own `undoManager` is nil,
+    /// or AppKit would add its steps to them.
+    private(set) lazy var history = EditHistory({ [weak self] in self?.window?.undoManager }) { [weak self] op in self?.takeBack(op) }
 
     /// Every change of characters passes through here, right before it is made.
     private func willReplace(_ range: NSRange, _ old: String, by new: String) {
@@ -1021,7 +1020,7 @@ final class LeafTextView: NSTextView {
         textStorage?.replaceCharacters(in: range, with: text)
         didChangeText()
         history.close()
-        undoManager?.setActionName(actionName)
+        window?.undoManager?.setActionName(actionName)
         return true
     }
 
@@ -1261,7 +1260,7 @@ struct EditorView: NSViewRepresentable {
             tv.load(text)
             c.revision = revision
             c.document = document
-            tv.undoManager?.removeAllActions()
+            tv.window?.undoManager?.removeAllActions()
             c.rehighlight(tv)
             if let place {                             // the same file, or one come back to: where you were
                 let n = (text as NSString).length
@@ -1462,10 +1461,10 @@ struct EditorView: NSViewRepresentable {
             guard list.allSatisfy({ e in NSMaxRange(e.range) <= text.length && (e.old.map { text.substring(with: e.range) == $0 } ?? true) })
             else { return NSSound.beep() }
             tv.breakUndoCoalescing()
-            tv.undoManager?.beginUndoGrouping()
+            tv.window?.undoManager?.beginUndoGrouping()
             for e in list { _ = tv.replace(e.range, with: e.new, actionName: batch.name) }
-            tv.undoManager?.endUndoGrouping()
-            tv.undoManager?.setActionName(batch.name)
+            tv.window?.undoManager?.endUndoGrouping()
+            tv.window?.undoManager?.setActionName(batch.name)
             tv.breakUndoCoalescing()
         }
 
@@ -1484,7 +1483,7 @@ struct EditorView: NSViewRepresentable {
                 popover?.performClose(nil)
                 guard let tv else { return }
                 tv.breakUndoCoalescing()
-                let placed = model.commit(current: tv.string, undo: tv.undoManager) { edits in
+                let placed = model.commit(current: tv.string, undo: tv.window?.undoManager) { edits in
                     edits.allSatisfy { tv.replace($0.0, with: $0.1, actionName: "Promote to Macro") }
                 }
                 if let placed { tv.setSelectedRange(placed) } else { NSSound.beep() }
