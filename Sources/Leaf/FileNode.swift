@@ -81,7 +81,8 @@ struct FileNode: Identifiable, Hashable {
             }
             .map { item in
                 let isLink = (try? item.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true
-                return scan(item, at: isLink ? item.resolvingSymlinksInPath().path : path + "/" + item.lastPathComponent,
+                // Named from `url`, as every path in the project is: listed through a link, `item` isn't.
+                return scan(url.appendingPathComponent(item.lastPathComponent), at: isLink ? item.resolvingSymlinksInPath().path : path + "/" + item.lastPathComponent,
                             within: folders + [path], documents: documents)
             }
             .sorted { a, b in
@@ -142,9 +143,28 @@ extension FileManager {
     }
 
     /// Remove a file of the project for good reason, but not for good: it goes to the Trash (where
-    /// a disk has none, it is deleted).
-    func discard(_ url: URL) throws {
-        if (try? trashItem(at: url, resultingItemURL: nil)) == nil { try removeItem(at: url) }
+    /// a disk has none, it is deleted). Returns where it is now.
+    @discardableResult
+    func discard(_ url: URL) throws -> URL? {
+        var trashed: NSURL?
+        if (try? trashItem(at: url, resultingItemURL: &trashed)) == nil { try removeItem(at: url) }
+        return trashed as URL?
+    }
+
+    /// Remove `folder`, and those it is in as far as `root`, while nothing is left in them.
+    func removeEmptyFolders(from folder: URL, below root: URL) {
+        var folder = folder
+        while folder.path(inside: root) != nil, let left = try? contentsOfDirectory(atPath: folder.path),
+              left.allSatisfy({ $0 == ".DS_Store" }), (try? removeItem(at: folder)) != nil {
+            folder.deleteLastPathComponent()
+        }
+    }
+
+    /// Move a file or folder of `root`, making the folders it needs.
+    func move(_ move: FileMove, in root: URL) throws {
+        let place = root.appendingPathComponent(move.to)
+        try createDirectory(at: place.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try moveItem(at: root.appendingPathComponent(move.from), to: place)
     }
 
     /// Copy the files `paths` (relative, "/"-separated) of `source` to the same places in `destination`.

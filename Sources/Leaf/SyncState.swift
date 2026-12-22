@@ -16,8 +16,10 @@ struct SyncState: Equatable {
     /// Hashes of the files on their way to Overleaf. One still listed at the next sync was cut off
     /// (a quit, a lost connection): if Overleaf holds it, it did arrive, and is the base.
     var sending: Snapshot.Manifest = [:]
+    /// Moves made here and not yet online. Until then `base` has the files where they are online.
+    var moves: [FileMove] = []
 
-    private static let baseFile = "base.json", conflictsFile = "conflicts.json", sendingFile = "sending.json"
+    private static let baseFile = "base.json", conflictsFile = "conflicts.json", sendingFile = "sending.json", movesFile = "moves.json"
     private static let copies = "base", linkFile = "link"
 
     // MARK: Reading and changing
@@ -30,7 +32,30 @@ struct SyncState: Equatable {
         }
         return SyncState(base: hashes(baseFile),
                          conflicts: (LeafFolder.load([SyncConflict].self, conflictsFile, root: root) ?? []).filter(\.path.staysInside),
-                         sending: hashes(sendingFile))
+                         sending: hashes(sendingFile),
+                         moves: (LeafFolder.load([FileMove].self, movesFile, root: root) ?? [])
+                             .filter { $0.from.staysInside && $0.to.staysInside })
+    }
+
+    /// Whether the online copy holds the file `path` of this folder, or files in the folder `path`.
+    func isOnline(_ path: String, but outputs: Set<String> = []) -> Bool {
+        let place = FileMove(from: path, to: path)
+        return (Array(base.keys) + sending.keys).map(moves.moved).contains { place.moved($0) != nil && !outputs.contains($0) }
+    }
+
+    /// The first move waiting is dealt with. What is known of its files follows them, unless both
+    /// places are taken online (not `done`): then each is compared as it is.
+    mutating func finishMove(_ done: Bool, root: URL) {
+        let move = moves.removeFirst()
+        guard done else { return }
+        for p in Set(base.keys).union(sending.keys) {
+            guard let new = move.moved(p) else { continue }
+            let text = copy(of: p, root: root)
+            base[new] = base.removeValue(forKey: p)
+            sending[new] = sending.removeValue(forKey: p)
+            Self.storeCopy(text, of: new, root: root)
+            Self.storeCopy(nil, of: p, root: root)
+        }
     }
 
     /// Change the state on disk, and files of the project with it, while no other copy of Leaf does.
@@ -53,6 +78,7 @@ struct SyncState: Equatable {
         if base != old?.base { LeafFolder.save(base, Self.baseFile, root: root) }
         if conflicts != old?.conflicts { save(conflicts, Self.conflictsFile, empty: conflicts.isEmpty) }
         if sending != old?.sending { save(sending, Self.sendingFile, empty: sending.isEmpty) }
+        if moves != old?.moves { save(moves, Self.movesFile, empty: moves.isEmpty) }
     }
 
     /// Both sides hold `data` at `p` (nil: neither has the file).
