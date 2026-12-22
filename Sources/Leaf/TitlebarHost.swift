@@ -230,6 +230,40 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             host.pointerMoved()
         }
 
+        /// Where the title, starting at `x` now, will start once the window settles, as the panes
+        /// change or the sidebar comes or goes (nil at rest). AppKit moves it its own way, in steps, and not with the
+        /// panes: it rests a fixed way from where the panes start, but never before a fixed place
+        /// past the window buttons, where it rests with the sidebar hidden (`LeafSplitView.Title`,
+        /// noted here whenever the title and the panes have held still).
+        private func titleRest(_ x: CGFloat, in parent: NSView) -> CGFloat? {
+            if leafSplit?.window !== window {
+                leafSplit = window?.contentView.flatMap { Self.splitViews(in: $0) }?.compactMap { $0 as? LeafSplitView }.first
+            }
+            guard let split = leafSplit else { return nil }
+            let now = parent.convert(split.bounds, from: split).minX
+            guard let settled = split.settled(), let first = settled.first else {
+                defer { titleSample = (x, now) }
+                guard let last = titleSample, abs(last.x - x) < 0.5, abs(last.panes - now) < 0.5 else { return nil }
+                let alone = split.arrangedSubviews.first?.isHidden == true
+                if now - parent.bounds.minX < 1 { LeafSplitView.title.floor[alone] = x } else { LeafSplitView.title.inset = x - now }
+                return nil
+            }
+            titleSample = nil
+            let start = parent.convert(first.rect, from: split).minX, alone = first.index == 1
+            let buttons = window?.standardWindowButton(.zoomButton).map { parent.convert($0.bounds, from: $0).maxX } ?? parent.bounds.minX
+            let t = LeafSplitView.title
+            // (What isn't known yet, from what is: the same way past the window buttons as past the panes' start.)
+            guard let inset = t.inset ?? t.floor[alone].map({ $0 - buttons }), let floor = t.floor[alone] ?? t.inset.map({ buttons + $0 })
+            else { return x + start - now }
+            return max(start + inset, floor)
+        }
+
+        /// The title's start and the panes', when last placed at rest (see `titleRest`).
+        private var titleSample: (x: CGFloat, panes: CGFloat)?
+
+        /// The window's panes (found once, again only when they leave it).
+        private weak var leafSplit: LeafSplitView?
+
         /// The window title's text (not its field, which is wider), in `parent`'s coordinates.
         private func titleText(in parent: NSView) -> (field: NSTextField, rect: NSRect)? {
             guard let w = window, let title = TitleMenu.titleField(in: w) else { return nil }
@@ -259,9 +293,16 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             let buttons = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].compactMap {
                 window?.standardWindowButton($0).map { b in parent.convert(b.bounds, from: b).maxX }
             }
-            // The title's pill reaches past its text (`TitlebarBacking.pad`).
-            let lead = (buttons + [titleText(in: parent).map { $0.rect.maxX + TitlebarBacking.pad }].compactMap { $0 }
-                        + others.filter { $0.placement == .afterTitle }.map(\.frame.maxX)).max() ?? parent.bounds.minX
+            // The title as it will rest (`titleRest`), by its whole text while it moves (AppKit may
+            // squeeze its field on the way); its pill reaches past it (`TitlebarBacking.pad`), and
+            // what follows it goes half a gap after it (see `place`).
+            let title = titleText(in: parent).map { t -> CGFloat in
+                guard let x = titleRest(t.rect.minX, in: parent) else { return t.rect.maxX }
+                return x + t.field.attributedStringValue.size().width
+            }
+            let after = others.filter { $0.placement == .afterTitle && $0.frame.width > 0 }
+                .map { o in title.map { $0 + TitlebarStrip<EmptyView>.spacing / 2 + o.frame.width } ?? o.frame.maxX }
+            let lead = (buttons + [title.map { $0 + TitlebarBacking.pad }].compactMap { $0 } + after).max() ?? parent.bounds.minX
             let trail = placement == .centre
                 ? others.filter { $0.placement == .trailing && $0.frame.width > 0 }.map(\.frame.minX).min() : nil
             return (lead, trail)
@@ -278,14 +319,11 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             case .afterTitle:
                 return (nil, x)
             case .trailing:
-                // The centrepiece ranks above a row's least needed controls: room is kept for it
-                // where it goes into this pane, and the row steps down first.
-                let pane = ownPane(full, in: parent)
-                let kept = centrepiece(before: pane.before, shift: pane.shift, parent: parent).map { $0 + 2 * Self.air } ?? 0
-                return (pane.rect.maxX - max(pane.rect.minX, lead + gap + kept), x)
+                guard let span = rowSpan(full, lead: lead + gap, in: parent) else { return (host.room, x) }
+                host.spreads = span.spreads
+                return (span.to - span.from, x)
             case .centre:
-                let under = panes(in: parent, full: full)
-                let c = centre(width, among: under.rects, from: lead + under.shift, to: trail ?? parent.bounds.maxX)
+                let c = centre(width, among: panes(in: parent, full: full), from: lead, to: trail ?? parent.bounds.maxX)
                 return (c.room, c.x)
             }
         }
@@ -307,46 +345,58 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         }
 
         /// The width of the centrepiece in the title bar (`parent`), if it goes into the pane after
-        /// `before`: it does when none of them has room for it (see `centre`). The title will have
-        /// moved by `shift` then (see `shift`).
-        private func centrepiece(before: [NSRect], shift: CGFloat, parent: NSView) -> CGFloat? {
+        /// `before`: it does when none of them has room for it (see `centre`).
+        private func centrepiece(before: [NSRect], parent: NSView) -> CGFloat? {
             guard let centre = parent.subviews.compactMap({ $0 as? TitlebarLayer })   // (each host is a type of its own)
                 .first(where: { $0 !== host && $0.placement == .centre && !$0.isHidden }) else { return nil }
-            let lead = obstacles(in: parent).lead + shift, wanted = centre.wanted
+            let lead = obstacles(in: parent).lead, wanted = centre.wanted
             return before.contains { $0.maxX - max($0.minX, lead) - 2 * Self.air >= wanted } ? nil : wanted
         }
 
-        /// Where a pane's row of controls `width` wide goes (`full` is this view's rect, over its
-        /// pane): at the end of the first pane, which holds the title; centred over any later
-        /// one, moved along just enough to leave room before it for the centrepiece when that
-        /// goes into this pane.
+        /// The stretch a pane's row of controls has (`full` is this view's rect, over its pane),
+        /// from `lead` (the title's end) on. In the first pane, which holds the title, the row
+        /// keeps to the pane's end, packed. Across a later pane its groups spread evenly
+        /// (`spreads`), from `air` in (or from after the centrepiece, when that goes into this
+        /// pane) to the pane's end, rather than huddle in one place. Either way the centrepiece
+        /// ranks above a row's least needed controls: room is kept for it where it goes into this
+        /// pane, and the row steps down first. Nil in a pane on its way out: the row stays put.
+        private func rowSpan(_ full: NSRect, lead: CGFloat, in parent: NSView) -> (from: CGFloat, to: CGFloat, spreads: Bool)? {
+            guard let own = ownPane(full, in: parent) else { return nil }
+            let (pane, before) = own
+            let kept = centrepiece(before: before, parent: parent).map { $0 + 2 * Self.air }
+            let end = min(pane.maxX, parent.bounds.maxX)       // never past the window's edge
+            guard !before.isEmpty else { return (max(pane.minX, lead + (kept ?? 0)), end, false) }
+            return (pane.minX + (kept ?? Self.air), end, true)
+        }
+
+        /// Where a pane's row of controls `width` wide goes (see `rowSpan`): spread, from the
+        /// stretch's start; packed, at its end.
         private func row(_ width: CGFloat, full: NSRect, in parent: NSView) -> CGFloat {
-            let (pane, before, shift) = ownPane(full, in: parent), end = pane.maxX - width
-            guard !before.isEmpty else { return end }
-            let from = pane.minX + (centrepiece(before: before, shift: shift, parent: parent).map { $0 + 2 * Self.air } ?? 0)
-            return min(max(pane.midX - width / 2, from), end)
+            guard let span = rowSpan(full, lead: obstacles(in: parent).lead + TitlebarStrip<EmptyView>.spacing, in: parent)
+            else { return host.frame.minX }
+            return span.spreads ? span.from : span.to - width
         }
 
         /// This view's pane, and the panes shown before it, in the split view that holds it (as
-        /// they end, see `ending`); `full`, and none before, outside a split view or in a pane
-        /// on its way out; and how far the title will have moved (`shift`).
-        private func ownPane(_ full: NSRect, in parent: NSView) -> (rect: NSRect, before: [NSRect], shift: CGFloat) {
+        /// they end, see `ending`); `full`, and none before, outside a split view; nil in a pane
+        /// on its way out.
+        private func ownPane(_ full: NSRect, in parent: NSView) -> (rect: NSRect, before: [NSRect])? {
             var v: NSView = self
             while let up = v.superview {
                 if let s = up as? NSSplitView, s.isVertical, s.arrangedSubviews.contains(v) {
                     let panes = ending(s, in: parent)
-                    guard let i = panes.firstIndex(where: { $0.pane === v }) else { return (full, [], 0) }
-                    return (panes[i].rect, panes[..<i].map(\.rect), shift(s))
+                    guard let i = panes.firstIndex(where: { $0.pane === v }) else { return nil }
+                    return (panes[i].rect, panes[..<i].map(\.rect))
                 }
                 v = up
             }
-            return (full, [], 0)
+            return (full, [])
         }
 
         /// The panes under this view, left to right, in `parent`'s coordinates (as they end, see
         /// `ending`): those of a side-by-side split view spanning it (one window's editor and
-        /// PDF), else this view; and how far the title will have moved (`shift`).
-        private func panes(in parent: NSView, full: NSRect) -> (rects: [NSRect], shift: CGFloat) {
+        /// PDF), else this view.
+        private func panes(in parent: NSView, full: NSRect) -> [NSRect] {
             func spans(_ s: NSSplitView) -> Bool {
                 guard s.isVertical, s.window === window else { return false }
                 let r = parent.convert(s.bounds, from: s)
@@ -356,28 +406,22 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             // sidebar is hidden, with all the panes as one.
             if split.map(spans) != true { split = window?.contentView.flatMap { Self.splitViews(in: $0) }?.last(where: spans) }
             let panes = split.map { ending($0, in: parent).map(\.rect) } ?? []
-            return panes.isEmpty ? ([full], 0) : (panes, split.map(shift) ?? 0)
+            return panes.isEmpty ? [full] : panes
         }
 
         /// The split view whose panes `panes` reads (found once, again only when it no longer spans this view).
         private weak var split: NSSplitView?
 
         /// The panes of `split` that show, and where, in `parent`'s coordinates: while they slide
-        /// from one view to another (`PaneSlide`), as they will end, so what is placed by them
-        /// heads straight for where it will rest (see `follow`), not by way of a pane that goes.
+        /// from one view to another, or the sidebar comes or goes, as they will rest
+        /// (`LeafSplitView.settled`), so what is placed by them heads straight for where it will
+        /// rest (see `follow`), not by way of a pane that goes or a frame laid out half way.
         private func ending(_ split: NSSplitView, in parent: NSView) -> [(pane: NSView, rect: NSRect)] {
-            if let s = split as? LeafSplitView, let slide = s.slide {
-                return slide.ending(in: s).map { (s.arrangedSubviews[$0.index], parent.convert($0.rect, from: s)) }
+            if let s = split as? LeafSplitView, let panes = s.settled() {
+                return panes.map { (s.arrangedSubviews[$0.index], parent.convert($0.rect, from: s)) }
             }
             return split.arrangedSubviews.filter { !$0.isHidden && $0.bounds.width > 0 }
                 .map { ($0, parent.convert($0.bounds, from: $0)) }
-        }
-
-        /// How far `split`'s left edge, and the title with it, moves by the end of its slide, as the
-        /// sidebar comes or goes (see `ending`).
-        private func shift(_ split: NSSplitView) -> CGFloat {
-            guard let s = split as? LeafSplitView, let slide = s.slide else { return 0 }
-            return slide.ending(in: s).first?.rect.minX ?? 0
         }
 
         /// The split views in `view`, each before those inside it.
@@ -471,12 +515,12 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             if host.superview !== parent || !isOnTop(in: parent) { lift(in: parent) }
             let full = parent === self ? bounds : parent.convert(convert(bounds, to: nil), from: nil)
             // The room first (it can change their size), where it is limited: in the title bar.
-            if parent !== self { host.room = fit(0, width: 0, full: full, in: parent).room } else { host.room = nil }
+            if parent !== self { host.room = fit(0, width: 0, full: full, in: parent).room } else { host.room = nil; host.spreads = false }
             let size = host.incoming ?? host.fittingSize
             // (In full screen, where the controls stay here, as in the title bar: by their panes.)
             let x = switch placement {
-            case .trailing: row(size.width, full: bounds, in: self)
-            case .centre: centre(size.width, among: panes(in: self, full: bounds).rects, from: bounds.minX, to: bounds.maxX).x
+            case .trailing: bounds.maxX - size.width        // (packed: in full screen they have no room set)
+            case .centre: centre(size.width, among: panes(in: self, full: bounds), from: bounds.minX, to: bounds.maxX).x
             case .afterTitle: bounds.minX
             }
             let mine = NSRect(x: x, y: bounds.midY - size.height / 2,
@@ -534,7 +578,12 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             didSet { if room.map({ ($0 * 2).rounded() }) != oldValue.map({ ($0 * 2).rounded() }) { show() } }
         }
 
-        private func show() { rootView = AnyView(TitlebarRoom(width: room) { content }) }
+        /// Whether the controls spread across their room (see `Anchor.rowSpan`).
+        var spreads = false { didSet { if spreads != oldValue { show() } } }
+
+        private func show() {
+            rootView = AnyView(TitlebarRoom(width: room) { content }.environment(\.titlebarSpreads, spreads))
+        }
 
         var wanted: CGFloat {
             measure.rootView = AnyView(TitlebarRoom(width: nil) { content })     // else its smallest form
@@ -634,13 +683,55 @@ struct TitlebarFit<Content: View>: View {
     /// How many steps down there are.
     let steps: Int
     @ViewBuilder let content: (Int) -> Content
+    @Environment(\.titlebarSpreads) private var spreads
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
             ForEach(0...steps, id: \.self) { step in
-                HStack(spacing: TitlebarStrip<EmptyView>.spacing) { content(step) }.fixedSize()
+                TitlebarRow(spreads: spreads) { content(step) }
+                    .fixedSize(horizontal: !spreads, vertical: true)
             }
         }
+    }
+}
+
+/// A row of title bar controls, `TitlebarStrip.spacing` apart. Spreading, it takes all the
+/// width it is offered, the room over shared evenly between its gaps (its ideal width, which
+/// `TitlebarFit` fits by, stays the packed one).
+private struct TitlebarRow: Layout {
+    let spreads: Bool
+
+    private func packed(_ subviews: Subviews) -> (sizes: [CGSize], width: CGFloat) {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let gaps = CGFloat(max(subviews.count - 1, 0)) * TitlebarStrip<EmptyView>.spacing
+        return (sizes, sizes.reduce(gaps) { $0 + $1.width })
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let (sizes, width) = packed(subviews)
+        let height = sizes.map(\.height).max() ?? 0
+        guard spreads, let offered = proposal.width, offered.isFinite, offered > width else { return CGSize(width: width, height: height) }
+        return CGSize(width: offered, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let (sizes, width) = packed(subviews)
+        let extra = spreads && subviews.count > 1 ? max(bounds.width - width, 0) / CGFloat(subviews.count - 1) : 0
+        var x = bounds.minX
+        for (view, size) in zip(subviews, sizes) {
+            view.place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(size))
+            x += size.width + TitlebarStrip<EmptyView>.spacing + extra
+        }
+    }
+}
+
+private struct TitlebarSpreadsKey: EnvironmentKey { static let defaultValue = false }
+
+extension EnvironmentValues {
+    /// Whether a title bar row spreads across the room it is offered (`TitlebarRow`).
+    var titlebarSpreads: Bool {
+        get { self[TitlebarSpreadsKey.self] }
+        set { self[TitlebarSpreadsKey.self] = newValue }
     }
 }
 
