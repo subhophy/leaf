@@ -169,7 +169,8 @@ final class LiveSession: ObservableObject {
             failures += 1
             // Out of reach, Leaf waits with the file held; but if only this connection can't be made, sync takes over.
             if unjoined > 3 { if case SyncError.offline = why {} else { stop() } }
-            let wait = if case SyncError.rateLimited = why { 60.0 } else { min(60, pow(2, Double(failures - 1))) }
+            // One that was there and got lost is soon tried again; one that can't be made, ever later.
+            let wait = if case SyncError.rateLimited = why { 60.0 } else { min(unjoined == 0 ? 4 : 60, pow(2, Double(failures - 1))) }
             pause = Task { try? await Task.sleep(for: .seconds(wait)) }
             await pause?.value
         }
