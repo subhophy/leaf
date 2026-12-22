@@ -623,7 +623,7 @@ final class PaneView: NSView {
 
     /// The same motion for SwiftUI (the sidebar), so what moves together moves alike: a spring
     /// with no bounce, its response 2π/ω.
-    static let animation = Animation.smooth(duration: 2 * .pi / omega)
+    nonisolated static let animation = Animation.smooth(duration: 2 * .pi / omega)
 
     @objc private func step(_ link: CADisplayLink) {
         guard let split else { return finish() }

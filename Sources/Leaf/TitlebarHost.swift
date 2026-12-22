@@ -358,7 +358,8 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         /// path), but never closer than the controls need: new ones come in beside the rest.
         private func follow(_ rect: NSRect) -> NSRect {
             let at = glide.follow([rect.minX, rect.maxX], on: self, glides: host.frame.width > 0)
-            let lo = min(at[0], at[1] - min(host.wanted, rect.width))
+            // (A point over, so that rounding to pixels never leaves them short and a step down.)
+            let lo = min(at[0], at[1] - min(host.wanted.rounded(.up) + 1, rect.width))
             return NSRect(x: lo, y: rect.minY, width: at[1] - lo, height: rect.height)
         }
 
@@ -600,9 +601,9 @@ struct TitlebarFit<Content: View>: View {
     let steps: Int
     @ViewBuilder let content: (Int) -> Content
     @Environment(\.titlebarRow) private var row
+    @Environment(\.titlebarSpreads) private var spreads
 
     var body: some View {
-        let spreads = row?.spreads == true
         ViewThatFits(in: .horizontal) {
             ForEach(0...steps, id: \.self) { step in
                 TitlebarRow(spreads: spreads, model: row) { content(step) }
@@ -633,6 +634,7 @@ private struct TitlebarHostedRow<Content: View>: View {
     var body: some View {
         TitlebarRoom(row: row, width: row.room, span: row.span) { content }
             .environment(\.titlebarRow, row)
+            .environment(\.titlebarSpreads, row.spreads)       // (a value: the model stays the same object)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)   // from the frame's start, however wide it is meanwhile
             .coordinateSpace(.named(TitlebarCells.space))      // the host's: a gliding row lies further on in it
     }
@@ -685,12 +687,18 @@ extension View {
 }
 
 private struct TitlebarRowKey: EnvironmentKey { static let defaultValue: TitlebarRowModel? = nil }
+private struct TitlebarSpreadsKey: EnvironmentKey { static let defaultValue = false }
 
 extension EnvironmentValues {
     /// The row model of the host the controls are in (`TitlebarRow`).
     fileprivate var titlebarRow: TitlebarRowModel? {
         get { self[TitlebarRowKey.self] }
         set { self[TitlebarRowKey.self] = newValue }
+    }
+    /// Whether that row spreads across its room (`TitlebarRowModel.spreads`).
+    fileprivate var titlebarSpreads: Bool {
+        get { self[TitlebarSpreadsKey.self] }
+        set { self[TitlebarSpreadsKey.self] = newValue }
     }
 }
 
