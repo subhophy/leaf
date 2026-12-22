@@ -61,14 +61,14 @@ enum FileReferences {
                 // Where a name may count from, before the moves and after.
                 var bases = [("", "")]
                 if !mainFolder.isEmpty { bases.append((mainFolder, folder(moves.moved(main!)))) }
-                if endings.contains("pdf") { bases += bases.flatMap { b in pictures.map { (join(b.0, $0), join(b.1, $0)) } } }
+                let searched = endings.contains("pdf") ? bases.flatMap { b in pictures.map { (join(b.0, $0), join(b.1, $0)) } } : []
                 return names(in: m.range(at: 3), of: text).compactMap { range in
                     let name = text.substring(with: range)
-                    for (base, newBase) in bases {
+                    for (base, newBase) in bases + searched {
                         let path = join(base, name)
                         guard let ending = ([""] + endings.map { "." + $0 }).first(where: { files.contains(path + $0) }) else { continue }
                         let new = moves.moved(path + ending)
-                        if bases.contains(where: { join($0.1, name) + ending == new }) { return nil }     // still leads there
+                        if ([(base, newBase)] + searched).contains(where: { join($0.1, name) + ending == new }) { return nil }     // still leads there
                         // From a folder of \graphicspath, a file is named by where it is in the project.
                         let from = base == mainFolder ? newBase : ""
                         return Edit(file: moves.moved(file), range: range, old: name, new: relative(String(new.dropLast(ending.count)), to: from))
