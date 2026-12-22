@@ -1026,8 +1026,15 @@ final class Bench: NSObject {
         // The first sync finds both sides the same; typing before it would be a change on both.
         _ = await poll(timeout: 30) { ProjectStore.current?.sync.lastSynced }
         let end = Date().addingTimeInterval(max(10, UserDefaults.standard.double(forKey: "LeafShareSeconds")))
-        var typed = 0, slowest = 0.0
+        var typed = 0, slowest = 0.0, answered = 0
         while Date() < end {
+            // Asked about lines changed on both sides: keep the editor's, once the question has shown.
+            if let store = ProjectStore.current, let c = store.overlap {
+                try? await Task.sleep(for: .seconds(4))
+                if store.resolve(c, keeping: store.currentContents(of: c), over: nil) { answered += 1 }
+                try? await Task.sleep(for: .seconds(1))
+                continue
+            }
             let begin = (tv.string as NSString).range(of: "% begin \(name)\n")
             guard begin.location != NSNotFound else { return finish("no line for \(name)") }
             // Sync every few lines, as Sync Now does: left to itself it waits for a pause of 10 s.
@@ -1044,6 +1051,7 @@ final class Bench: NSObject {
         }
         try? await Task.sleep(for: .seconds(35))
         results["typed"] = typed
+        results["answered"] = answered
         results["slowest_key_ms"] = slowest * 1000
         results["text"] = tv.string
         results["conflicts"] = ProjectStore.current?.sync.conflicts.count ?? 0

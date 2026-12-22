@@ -1,10 +1,12 @@
 #!/bin/sh
 # Several copies of Leaf working in one project folder at once must lose nothing.
-#   scripts/share-test.sh <first.app> <second.app> [seconds] [offline|kill]
+#   scripts/share-test.sh <first.app> <second.app> [seconds] [offline|kill|overlap]
 # Two copies type into the same file while both sync it with a mirror folder that answers slowly,
 # as Overleaf does; then every line either typed must be in both editors, the file and the mirror
 # exactly once. `offline` takes the mirror away for a third of the time; `kill` kills the first copy
 # in the middle of an upload, after which the second must send what the first had saved.
+# `overlap` puts another program in the second copy's place, which writes on the very lines the first
+# one types on: Leaf must ask, and here gets the answer to keep its own.
 # The apps need bundle ids of their own, so that your Leaf's settings and sign-in are left alone.
 set -e
 SECONDS_EACH=${3:-60}
@@ -23,7 +25,20 @@ run() {   # app, name
         -LeafBench "$WORK/$2.json" -LeafFolderLatency 2 -editorLayout editor >/dev/null 2>&1 &
 }
 run "$1" A; FIRST=$!
-run "$2" B; SECOND=$!
+if [ "${4:-}" = overlap ]; then
+    /usr/bin/python3 - "$WORK/project" $((SECONDS_EACH - 10)) <<'PY' &
+import fcntl, os, sys, time
+root, end, n = sys.argv[1], time.time() + float(sys.argv[2]), 0
+while time.time() < end:
+    time.sleep(2.7); n += 1
+    with open(f"{root}/.leaf/files.lock", "a") as lock:          # not between Leaf's own reading and writing
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        text = open(f"{root}/main.tex", encoding="utf-8").read()
+        with open(f"{root}/.other", "w", encoding="utf-8") as f: f.write(text.replace("% begin A\n", f"% begin A\n% X-{n}.\n"))
+        os.replace(f"{root}/.other", f"{root}/main.tex")
+PY
+else run "$2" B; fi
+SECOND=$!
 case "${4:-}" in
 offline)
     sleep $((SECONDS_EACH / 3)); mv "$WORK/mirror" "$WORK/away"
@@ -42,10 +57,11 @@ finish() {   # process, results
     while kill -0 "$1" 2>/dev/null && [ ! -e "$2" ]; do sleep 1; done
     sleep 3; kill "$1" 2>/dev/null || true; wait "$1" 2>/dev/null || true
 }
-finish $FIRST "$WORK/A.json"; finish $SECOND "$WORK/B.json"
-/usr/bin/python3 - "$WORK" <<'PY' || { echo "FAILED; kept $WORK"; exit 1; }
+finish $FIRST "$WORK/A.json"
+if [ "${4:-}" = overlap ]; then wait $SECOND || true; else finish $SECOND "$WORK/B.json"; fi
+/usr/bin/python3 - "$WORK" "${4:-}" <<'PY' || { echo "FAILED; kept $WORK"; exit 1; }
 import collections, json, os, re, sys
-work = sys.argv[1]
+work, mode = sys.argv[1], sys.argv[2]
 def read(name): return open(f"{work}/{name}", encoding="utf-8").read()
 runs = {n: json.loads(read(n + ".json")) for n in "AB" if os.path.exists(f"{work}/{n}.json")}
 places = {"file": read("project/main.tex"), "mirror": read("mirror/main.tex")}
@@ -54,7 +70,8 @@ print({n: {k: v for k, v in r.items() if k != "text"} for n, r in runs.items()})
 want = {n: {f"% {n}-{i}." for i in range(1, r.get("typed", 0) + 1)} for n, r in runs.items()}
 if os.path.exists(f"{work}/at-kill.tex"):
     want["A"] = set(re.findall(r"^% A-\d+\.$", read("at-kill.tex"), re.M))
-bad = 0 if want.get("A") and want.get("B") else 1
+asked = sum(r.get("answered", 0) for r in runs.values())
+bad = 0 if want.get("A") and (asked if mode == "overlap" else want.get("B") and not asked) else 1
 for n, lines in want.items():
     for where, text in places.items():
         got = collections.Counter(re.findall(rf"^% {n}-\d+\.$", text, re.M))
