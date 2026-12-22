@@ -208,7 +208,8 @@ struct LeafCommands: Commands {
                 .keyboardShortcut(.rightArrow, modifiers: [.command, .option, .shift])
         }
         CommandGroup(replacing: .help) {
-            Link("Leaf Help", destination: URL(string: "https://github.com/subhophy/leaf#readme")!)
+            Link("Leaf Help", destination: URL(string: "https://github.com/subhophy/leaf/blob/main/docs/guide.md")!)
+                .keyboardShortcut("?")
             Link("Report a Problem…", destination: URL(string: "https://github.com/subhophy/leaf/issues")!)
         }
         CommandMenu("Typeset") {
