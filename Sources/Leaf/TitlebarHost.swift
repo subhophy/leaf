@@ -365,8 +365,25 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             let (pane, before) = own
             let kept = centrepiece(before: before, parent: parent).map { $0 + 2 * Self.air }
             let end = min(pane.maxX, parent.bounds.maxX)       // never past the window's edge
-            guard !before.isEmpty else { return (max(pane.minX, lead + (kept ?? 0)), end, kept != nil) }
+            guard !before.isEmpty else {
+                let start = max(pane.minX, lead + (kept ?? 0))
+                guard let kept, host.row.slots > 0 else { return (start, end, kept != nil) }
+                return (evenStart(after: lead - TitlebarStrip<EmptyView>.spacing, centrepiece: kept - 2 * Self.air,
+                                  slots: CGFloat(host.row.slots), end: end, min: start), end, true)
+            }
             return (pane.minX + (kept ?? Self.air), end, true)
+        }
+
+        /// Where a row that spreads to `end` starts, after the centrepiece (`centrepiece` wide), which
+        /// goes centred between the title's end (`lead`) and it, so the centrepiece's two gaps and
+        /// the row's `slots` gaps between its groups all come out alike (from `min` on, which
+        /// leaves the centrepiece its air). With the row's start r, its packed width P, its leading
+        /// padding p and its packed gap between groups s₀ (two gaps and a divider):
+        ///   (r − lead − w)/2 + p = s₀ + (end − r − P)/q  ⇒  r = (q(lead + w + 2s₀ − 2p) + 2(end − P))/(q + 2).
+        private func evenStart(after lead: CGFloat, centrepiece w: CGFloat, slots q: CGFloat, end: CGFloat, min: CGFloat) -> CGFloat {
+            let p = TitlebarStrip<EmptyView>.leading, s0 = 2 * TitlebarStrip<EmptyView>.spacing + 1, packed = host.wanted
+            let r = (q * (lead + w + 2 * s0 - 2 * p) + 2 * (end - packed)) / (q + 2)
+            return Swift.max(Swift.min(r, end - packed), min)
         }
 
         /// Where a pane's row of controls `width` wide goes (see `rowSpan`): spread, from the
@@ -574,16 +591,29 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         var content = AnyView(EmptyView()) { didSet { show() } }
         /// The width the controls may take, offered to them (see `TitlebarFit`); nil for any.
         /// Set before their size is asked for: the new room is laid out at once.
+        /// A jump in it (a view switch, the sidebar) is laid out on the panes' spring, as the
+        /// controls glide (`Anchor.follow`): the frame takes its new place and width at once, and
+        /// the glide and this together keep each control on its own path, rather than all of them
+        /// travelling with the frame's edge.
         var room: CGFloat? {
-            didSet { if room.map({ ($0 * 2).rounded() }) != oldValue.map({ ($0 * 2).rounded() }) { show() } }
+            didSet {
+                guard room.map({ ($0 * 2).rounded() }) != oldValue.map({ ($0 * 2).rounded() }) else { return }
+                let jump = abs((room ?? 0) - (oldValue ?? 0)) > 12 && room != nil && oldValue != nil && window != nil
+                    && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                if jump { withAnimation(PaneSlide.animation) { row.room = room } } else { row.room = room }
+            }
         }
 
         /// Whether the controls spread across their room (see `Anchor.rowSpan`).
-        var spreads = false { didSet { if spreads != oldValue { show() } } }
-
-        private func show() {
-            rootView = AnyView(TitlebarRoom(width: room) { content }.environment(\.titlebarSpreads, spreads))
+        var spreads: Bool {
+            get { row.spreads }
+            set { if newValue != row.spreads { row.spreads = newValue } }
         }
+
+        /// The room and spreading as the controls are shown them, and what they tell of their row.
+        let row = TitlebarRowModel()
+
+        private func show() { rootView = AnyView(TitlebarHostedRow(row: row) { content }) }
 
         var wanted: CGFloat {
             measure.rootView = AnyView(TitlebarRoom(width: nil) { content })     // else its smallest form
@@ -683,28 +713,59 @@ struct TitlebarFit<Content: View>: View {
     /// How many steps down there are.
     let steps: Int
     @ViewBuilder let content: (Int) -> Content
-    @Environment(\.titlebarSpreads) private var spreads
+    @Environment(\.titlebarRow) private var row
 
     var body: some View {
+        let spreads = row?.spreads == true
         ViewThatFits(in: .horizontal) {
             ForEach(0...steps, id: \.self) { step in
-                TitlebarRow(spreads: spreads) { content(step) }
+                TitlebarRow(spreads: spreads, model: row) { content(step) }
                     .fixedSize(horizontal: !spreads, vertical: true)
             }
         }
     }
 }
 
+/// What a host's controls are shown (`room`, whether they `spread`), and what their row tells
+/// of itself: how many gaps between groups it spreads over (`slots`).
+final class TitlebarRowModel: ObservableObject {
+    @Published var room: CGFloat?
+    @Published var spreads = false
+    var slots = 0
+}
+
+/// A host's controls in their room, the row model passed down to `TitlebarFit`.
+private struct TitlebarHostedRow<Content: View>: View {
+    @ObservedObject var row: TitlebarRowModel
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        TitlebarRoom(width: row.room) { content }.environment(\.titlebarRow, row)
+    }
+}
+
 /// A row of title bar controls, `TitlebarStrip.spacing` apart. Spreading, it takes all the
-/// width it is offered, the room over shared evenly between its gaps, a lone control at its
-/// end (its ideal width, which `TitlebarFit` fits by, stays the packed one).
+/// width it is offered, the room over shared evenly between its groups (a divider stays midway
+/// between two), a lone control at its end. Its ideal width, which `TitlebarFit` fits by, stays
+/// the packed one.
 private struct TitlebarRow: Layout {
     let spreads: Bool
+    let model: TitlebarRowModel?
 
     private func packed(_ subviews: Subviews) -> (sizes: [CGSize], width: CGFloat) {
         let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
         let gaps = CGFloat(max(subviews.count - 1, 0)) * TitlebarStrip<EmptyView>.spacing
         return (sizes, sizes.reduce(gaps) { $0 + $1.width })
+    }
+
+    /// Each gap's group gap (the gaps on either side of a divider make one), and how many.
+    private func slots(_ subviews: Subviews) -> (of: [Int], count: Int) {
+        var of: [Int] = [], slot = -1
+        for i in subviews.indices.dropLast() {
+            if !subviews[i][TitlebarSeparator.self] { slot += 1 }
+            of.append(max(slot, 0))
+        }
+        return (of, slot + 1)
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
@@ -715,24 +776,29 @@ private struct TitlebarRow: Layout {
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let (sizes, width) = packed(subviews)
+        let (sizes, width) = packed(subviews), (of, count) = slots(subviews)
+        model?.slots = count
         let over = spreads ? max(bounds.width - width, 0) : 0
-        let extra = subviews.count > 1 ? over / CGFloat(subviews.count - 1) : 0
+        let perSlot = count > 0 ? over / CGFloat(count) : 0
         var x = bounds.minX + (subviews.count == 1 ? over : 0)
-        for (view, size) in zip(subviews, sizes) {
+        for (i, (view, size)) in zip(subviews, sizes).enumerated() {
             view.place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(size))
-            x += size.width + TitlebarStrip<EmptyView>.spacing + extra
+            guard i < of.count else { break }
+            x += size.width + TitlebarStrip<EmptyView>.spacing + perSlot / CGFloat(of.filter { $0 == of[i] }.count)
         }
     }
 }
 
-private struct TitlebarSpreadsKey: EnvironmentKey { static let defaultValue = false }
+/// Marks a divider between groups in a `TitlebarRow`.
+private struct TitlebarSeparator: LayoutValueKey { static let defaultValue = false }
+
+private struct TitlebarRowKey: EnvironmentKey { static let defaultValue: TitlebarRowModel? = nil }
 
 extension EnvironmentValues {
-    /// Whether a title bar row spreads across the room it is offered (`TitlebarRow`).
-    var titlebarSpreads: Bool {
-        get { self[TitlebarSpreadsKey.self] }
-        set { self[TitlebarSpreadsKey.self] = newValue }
+    /// The row model of the host the controls are in (`TitlebarRow`).
+    fileprivate var titlebarRow: TitlebarRowModel? {
+        get { self[TitlebarRowKey.self] }
+        set { self[TitlebarRowKey.self] = newValue }
     }
 }
 
@@ -794,6 +860,8 @@ protocol TitlebarLayer: NSView {
 struct TitlebarStrip<Content: View>: View {
     /// Space between two groups of controls.
     static var spacing: CGFloat { 10 }
+    /// Room before the first control.
+    static var leading: CGFloat { 8 }
     /// The title bar's height, toolbar included (see `TitlebarHeight`).
     let height: CGFloat
     @ViewBuilder let content: Content
@@ -801,7 +869,7 @@ struct TitlebarStrip<Content: View>: View {
     var body: some View {
         TitlebarHost {
             HStack(spacing: Self.spacing) { content }
-                .padding(.leading, 8)
+                .padding(.leading, Self.leading)
                 .padding(.trailing, 10)
         }
             .frame(maxWidth: .infinity)
@@ -1077,7 +1145,7 @@ struct TitlebarInk: ViewModifier {
 
 /// The gap between two groups of title bar controls, each on its own pill.
 struct TitlebarDivider: View {
-    var body: some View { Color.clear.frame(width: 1, height: 18) }
+    var body: some View { Color.clear.frame(width: 1, height: 18).layoutValue(key: TitlebarSeparator.self, value: true) }
 }
 
 /// The title bar's buttons: a highlight under the pointer and while pressed, as the system's
