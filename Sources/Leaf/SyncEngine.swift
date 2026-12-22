@@ -301,6 +301,7 @@ final class SyncEngine: ObservableObject {
         var outputWait: TimeInterval?          // build output held back by `outputInterval`
 
         // All that needs no network, in one step: agreements, pulls and conflicts.
+        let unsent = live.unsent
         let compared = update(root, link) { s in
             guard s.moves.isEmpty else { again = true; return }      // moved since: the next sync compares
             func theirs(_ p: String) -> Data? { R[p] == nil ? nil : try? Data(contentsOf: remoteDir.appendingPathComponent(p)) }
@@ -309,7 +310,7 @@ final class SyncEngine: ObservableObject {
             /// The file here as it is now, with Overleaf's changes too; nil if both changed the same lines.
             func merged(_ p: String) -> Data? {
                 Self.merge(mine: try? Data(contentsOf: root.appendingPathComponent(p)), base: s.copy(of: p, root: root), theirs: theirs(p),
-                           fit: live.unsent.contains(p))
+                           fit: unsent.contains(p))
             }
             // Paths waiting for your choice stay exactly as they are until you make it.
             let held = Set(s.conflicts.map(\.path))
