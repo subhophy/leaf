@@ -104,7 +104,7 @@ struct OverleafWebBackend: SyncBackend {
 
     /// All that an upload needs is fetched before the file is looked at again, so that hardly any time
     /// is left between the look and the upload.
-    func upload(relativePath: String, data: Data, over seen: Data?) async throws {
+    func upload(relativePath: String, data: Data, over seen: Seen) async throws {
         let folder = try await rootFolder(), csrf = try await csrfToken()
         let name = (relativePath as NSString).lastPathComponent
         var fields = [("name", name)]
@@ -115,23 +115,24 @@ struct OverleafWebBackend: SyncBackend {
                                    file: (name, "application/octet-stream", data), csrf: csrf,
                                    failure: "Overleaf did not accept \(relativePath)")
         }
-        guard let seen else { return try await send() }
+        guard case .exactly(let old) = seen else { return try await send() }
         try await withRealtime { project, emit in
-            guard try await holds(seen, at: relativePath, in: rootFolder(of: project).tree, emit) else { throw SyncError.changedMeanwhile }
+            guard try await holds(old, at: relativePath, in: rootFolder(of: project).tree, emit) else { throw SyncError.changedMeanwhile }
             try await send()
         }
     }
 
-    /// Whether the file at `path` of a joined project's `tree` still holds `seen`: a doc by its live
-    /// text, any other file by its `version`.
-    private func holds(_ seen: Data, at path: String, in tree: [String: Any], _ emit: Emit) async throws -> Bool {
+    /// Whether `path` in a joined project's `tree` still holds `old`: a doc by its live text, any other
+    /// file by its `version`, and with `old` nil, nothing at all.
+    private func holds(_ old: Data?, at path: String, in tree: [String: Any], _ emit: Emit) async throws -> Bool {
         func named(_ name: Substring, _ list: Any?) -> [String: Any]? { (list as? [[String: Any]])?.first { $0["name"] as? String == String(name) } }
         let parts = path.split(separator: "/")
         var folder: [String: Any]? = tree
         for name in parts.dropLast() { folder = named(name, folder?["folders"]) }
-        guard let name = parts.last, let folder else { return false }
-        if let id = named(name, folder["docs"])?["_id"] as? String { return Data(try await liveText(id, path, emit).utf8) == seen }
-        guard let file = named(name, folder["fileRefs"]) else { return false }
+        let name = parts.last ?? "", doc = named(name, folder?["docs"]), file = named(name, folder?["fileRefs"])
+        guard let old else { return doc == nil && file == nil && named(name, folder?["folders"]) == nil }
+        if let id = doc?["_id"] as? String { return Data(try await liveText(id, path, emit).utf8) == old }
+        guard let file else { return false }
         return Self.version(file) == Self.cacheLock.withLock { Self.fileVersions[projectId]?[path] }
     }
 

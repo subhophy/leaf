@@ -15,9 +15,16 @@ protocol SyncBackend: Sendable {
     func downloadSnapshot(into dir: URL) async throws
 
     /// Create or overwrite one file. `relativePath` uses "/" separators, e.g. "chapters/intro.tex".
-    /// If `seen` is given, the file is overwritten only while it still holds that: looked at again just
-    /// before, so that an edit someone made there meanwhile isn't lost (`SyncError.changedMeanwhile`).
-    func upload(relativePath: String, data: Data, over seen: Data?) async throws
+    /// Looked at again just before, what is there must still be `seen`, so that an edit someone made
+    /// there meanwhile isn't lost (`SyncError.changedMeanwhile`).
+    func upload(relativePath: String, data: Data, over seen: Seen) async throws
+}
+
+/// What an upload may replace.
+enum Seen {
+    case anything
+    /// Only what the sync read there; nil if there was no such file.
+    case exactly(Data?)
 }
 
 enum SyncError: LocalizedError {
@@ -60,10 +67,10 @@ struct FolderBackend: SyncBackend {
         try FileManager.default.copy(Snapshot.listFiles(remoteRoot), from: remoteRoot, to: dir)
     }
 
-    func upload(relativePath: String, data: Data, over seen: Data?) async throws {
+    func upload(relativePath: String, data: Data, over seen: Seen) async throws {
         try await reach()
         let file = remoteRoot.appendingPathComponent(relativePath)
-        if let seen, (try? Data(contentsOf: file)) != seen { throw SyncError.changedMeanwhile }
+        if case .exactly(let old) = seen, (try? Data(contentsOf: file)) != old { throw SyncError.changedMeanwhile }
         try data.write(creatingFolderTo: file)
     }
 }

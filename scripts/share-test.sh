@@ -9,7 +9,8 @@
 # one types on: Leaf must ask, and here gets the answer to keep its own. `arrived` starts from what a
 # quit leaves right after an upload arrived and before Leaf noted it, with an edit made since: that
 # is no conflict. `coauthor` puts someone who edits the mirror itself, every second or so, in the
-# second copy's place: Leaf must notice what changed there between its reading and its sending.
+# second copy's place: Leaf must notice what changed there between its reading and its sending,
+# and ask; here it gets the answer to merge both.
 # The apps need bundle ids of their own, so that your Leaf's settings and sign-in are left alone.
 set -e
 SECONDS_EACH=${3:-60}
@@ -100,7 +101,7 @@ if os.path.exists(f"{work}/at-kill.tex"):
     want["A"] = set(re.findall(r"^% A-\d+\.$", read("at-kill.tex"), re.M))
 if mode == "coauthor": want["X"] = {f"% X-{i}." for i in range(1, int(read("coauthor.count")) + 1)}
 asked = sum(r.get("answered", 0) for r in runs.values())
-bad = 0 if want.get("A") and (asked if mode == "overlap" else want.get("X" if mode == "coauthor" else "B") and not asked) else 1
+bad = 0 if want.get("A") and (asked if mode in ("overlap", "coauthor") else want.get("B") and not asked) else 1
 for n, lines in want.items():
     for where, text in places.items():
         got = collections.Counter(re.findall(rf"^% {n}-\d+\.$", text, re.M))
