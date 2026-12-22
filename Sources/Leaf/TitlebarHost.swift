@@ -16,12 +16,12 @@ import SwiftUI
 /// This view itself takes no clicks: the area around the controls still moves the window.
 ///
 /// Where the controls go (`TitlebarPlacement`): the window's row over the last pane (or the first,
-/// `overFirst`), at its end; just after the window's title, on its line; or
-/// centred over the first pane under this view it fits in, never across the edge between two
+/// `overFirst`), at its end; just after the window's title, on its line and its pill; beside that
+/// pill, on their own; or centred over the first pane under this view it fits in, never across the edge between two
 /// panes (the view switcher, so it moves with the sidebar and the divider).
 ///
-/// The bar is one line, shared as a toolbar's is, by priority: the title and what follows it
-/// first, then the trailing controls (up to the title, within their pane), then the
+/// The bar is one line, shared as a toolbar's is, by priority: the title, what follows it and
+/// what stands beside them first, then the trailing controls (up to those, within their pane), then the
 /// centrepiece (between the two). Each row is offered the room it has left (`room`), and a row
 /// that is short of room steps down to a smaller form (`TitlebarFit`): its least needed controls
 /// go into a » menu, and the centrepiece leaves the bar. So nothing overlaps,
@@ -257,9 +257,32 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             let after = others.filter { $0.placement == .afterTitle && $0.frame.width > 0 }
                 .map { o in title.map { $0 + TitlebarTitle.gap + o.frame.width } ?? o.frame.maxX }
             let lead = (buttons + [title.map { $0 + TitlebarBacking.pad }].compactMap { $0 } + after).max() ?? parent.bounds.minX
+            let beside = others.filter { $0.placement == .besideTitle && $0.resting.width > 0 }
+                .reduce(0) { $0 + TitlebarStrip<EmptyView>.spacing + $1.resting.width }
             let trail = placement == .centre
                 ? others.filter { $0.placement == .trailing && $0.resting.width > 0 }.map(\.resting.minX).min() : nil
-            return (lead, trail)
+            return (lead + beside, trail)
+        }
+
+        /// Where what is placed by the title must end: with the title's pane, or before the trailing
+        /// controls at their smallest if they are over the same one (`full` as in `fit`); less the
+        /// room of what stands `beside` the title, whether or not it finds enough.
+        private func titleEnd(full: NSRect, in parent: NSView, beside: Bool) -> CGFloat? {
+            let panes = panes(in: parent, full: full), gap = TitlebarStrip<EmptyView>.spacing
+            let layers = parent.subviews.compactMap { $0 as? TitlebarLayer }
+            guard let pane = panes.first else { return nil }
+            let row = layers.first { $0.placement == .trailing && ($0.overFirst || panes.count == 1) }
+            return pane.maxX - (row?.least ?? 0) - gap - (beside ? layers.filter { $0.placement == .besideTitle && $0.wanted > 0 }
+                .reduce(0) { $0 + gap + $1.wanted } : 0)
+        }
+
+        /// Shortens a title too long for the bar (`TitlebarTitle.limit`), once what follows it has
+        /// stepped down as far as it goes; never to less than a few letters.
+        private func limitTitle(full: NSRect, in parent: NSView) {
+            guard let window, let start = title?.text.minX, let end = titleEnd(full: full, in: parent, beside: true) else { return }
+            let after = parent.subviews.compactMap { $0 as? TitlebarLayer }.filter { $0.placement == .afterTitle && $0.least > 0 }
+                .map { TitlebarTitle.gap + $0.least }.max() ?? TitlebarBacking.pad
+            TitlebarTitle.of(window).limit = max((end - after - start).rounded(.down), 48)
         }
 
         /// The room these controls have in the title bar (`full` is this view's rect there), and
@@ -270,12 +293,12 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             let gap = TitlebarStrip<EmptyView>.spacing
             let (lead, trail) = obstacles(in: parent)
             switch placement {
-            case .afterTitle:
-                guard let title = title?.text.maxX, let pane = panes(in: parent, full: full).first else { return (nil, x) }
-                // Within the title's pane, up to the trailing controls at their smallest if they share it.
-                let row = parent.subviews.compactMap { $0 as? TitlebarLayer }.first { $0.placement == .trailing }
-                let shares = row.map { $0.overFirst || panes(in: parent, full: full).count == 1 } == true
-                return (max(pane.maxX - (shares ? row?.least ?? 0 : 0) - gap - title - TitlebarTitle.gap, 0), x)
+            case .afterTitle, .besideTitle:
+                guard let title = title?.text.maxX, let end = titleEnd(full: full, in: parent, beside: placement == .afterTitle) else {
+                    return placement == .afterTitle ? (nil, x) : (host.room ?? 0, host.frame.minX)
+                }
+                if placement == .besideTitle { return (max(end - lead - gap, 0), lead + gap) }
+                return (max(end - title - TitlebarTitle.gap, 0), x)
             case .trailing:
                 let span = rowSpan(full, lead: lead + gap, in: parent)
                 host.spreads = span.spreads
@@ -373,6 +396,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         /// layout, where the host can't be asked its size (it answers zero); and again a turn
         /// later, from the host itself.
         func place(taking size: CGSize) {
+            host.taken = nil
             guard host.shown == nil else { return }          // (gliding: they are drawn at a size of the glide's)
             host.incoming = size
             place()
@@ -399,15 +423,17 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             if parent === self, placement == .afterTitle { host.removeFromSuperview(); return }
             if host.superview !== parent || !isOnTop(in: parent) { lift(in: parent) }
             let full = parent === self ? bounds : parent.convert(convert(bounds, to: nil), from: nil)
+            if parent !== self, placement != .centre { limitTitle(full: full, in: parent) }
             // The room first (it can change their size), where it is limited: in the title bar.
             if parent !== self { host.room = fit(0, width: 0, full: full, in: parent).room } else { host.room = nil; host.spreads = false }
-            let size = host.incoming ?? host.fittingSize
+            let size = host.incoming ?? host.size
             // (In full screen, where the controls stay here, as in the title bar: by their panes.)
             let x = switch placement {
             case .trailing:                                 // (packed: in full screen they have no room set)
                 (host.overFirst ? panes(in: self, full: bounds)[0].maxX : bounds.maxX) - size.width
             case .centre: centre(size.width, among: panes(in: self, full: bounds), from: bounds.minX, to: bounds.maxX).x
             case .afterTitle: bounds.minX
+            case .besideTitle: panes(in: self, full: bounds)[0].minX + TitlebarStrip<EmptyView>.spacing     // (no title there)
             }
             let mine = NSRect(x: x, y: bounds.midY - size.height / 2,
                               width: size.width, height: size.height)
@@ -430,13 +456,14 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
                     }
                 }
                 if placement == .trailing { r.origin.x = row(r.width, full: full, in: parent) }
-                if placement == .centre { r.origin.x = fit(r.minX, width: r.width, full: full, in: parent).x }
+                if placement == .centre || placement == .besideTitle { r.origin.x = fit(r.minX, width: r.width, full: full, in: parent).x }
             }
             // On whole device pixels, as the system's own buttons are (a half point on Retina).
             let rounded = parent.backingAlignedRect(r, options: .alignAllEdgesNearest)
             host.resting = rounded
-            // (What follows the title is carried with it, `TitlebarTitle`.)
-            let shown = placement == .afterTitle ? rounded : parent.backingAlignedRect(follow(rounded), options: .alignAllEdgesNearest)
+            // (What follows the title, or stands beside it, is carried with it, `TitlebarTitle`.)
+            let carried = placement.followsTitle && parent !== self
+            let shown = carried ? rounded : parent.backingAlignedRect(follow(rounded), options: .alignAllEdgesNearest)
             // A frame that moves each frame in the title bar has AppKit lay its title out again
             // each time (the title stepped back and forth by 11 pt), so while they glide the frame
             // stays put. Controls that keep their width are carried by their layer, from their
@@ -448,7 +475,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             let moved = host.frame != frame, resized = host.frame.width != frame.width
             if moved { host.frame = frame }
             host.shown = glides ? shown : nil
-            if placement == .afterTitle, parent !== self, let w = window { TitlebarTitle.of(w).carry(host) }
+            if carried, let w = window { TitlebarTitle.of(w).carry(host) }
             else { host.slideContent(!slides ? 0 : placement == .centre ? shown.midX - rounded.midX : shown.maxX - rounded.maxX) }
             // The frame takes effect in this frame's drawing, the row's new span only at SwiftUI's
             // next update: lay it out now, so both are drawn together.
@@ -457,7 +484,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             if let w = window { NotificationCenter.default.post(name: .titlebarPaperMoved, object: w) }
             host.pointerMoved()                                           // moved under the pointer
             // (What follows the title moves with it, which all hear of: only its width is news.)
-            if placement == .trailing || (placement == .afterTitle && resized), let w = window {
+            if placement == .trailing || (placement.followsTitle && resized), let w = window {
                 NotificationCenter.default.post(name: .titlebarControlsMoved, object: w)
             }
         }
@@ -467,12 +494,21 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         var placement = TitlebarPlacement.trailing, overFirst = false
         /// The controls' new size while this is still laying them out (`Anchor.place(taking:)`).
         var incoming: CGSize?
+        /// The controls' size in their room, asked of SwiftUI only once until they, their room or
+        /// their own size change (`Anchor.place(taking:)`), not in every frame of a glide.
+        var size: CGSize {
+            if let taken { return taken }
+            let size = fittingSize
+            taken = size
+            return size
+        }
+        var taken: CGSize?
         /// The controls, shown in `room`.
-        var content = AnyView(EmptyView()) { didSet { row.wanted = nil; row.least = nil; show() } }
+        var content = AnyView(EmptyView()) { didSet { taken = nil; row.wanted = nil; row.least = nil; show() } }
         /// The width the controls may take, offered to them (see `TitlebarFit`); nil for any.
         /// Set before their size is asked for: the new room is laid out at once.
         var room: CGFloat? {
-            didSet { if room.map({ ($0 * 2).rounded() }) != oldValue.map({ ($0 * 2).rounded() }) { row.room = room } }
+            didSet { if room.map({ ($0 * 2).rounded() }) != oldValue.map({ ($0 * 2).rounded() }) { taken = nil; row.room = room } }
         }
         /// Where the controls rest, in the title bar.
         var resting = NSRect.zero
@@ -491,7 +527,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         /// Whether the controls spread across their room (see `Anchor.rowSpan`).
         var spreads: Bool {
             get { row.spreads }
-            set { if newValue != row.spreads { row.spreads = newValue } }
+            set { if newValue != row.spreads { taken = nil; row.spreads = newValue } }
         }
 
         /// The room and spreading as the controls are shown them, and what they tell of their row.
@@ -577,7 +613,11 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
 }
 
 /// Where `TitlebarHost` puts its controls.
-enum TitlebarPlacement { case trailing, centre, afterTitle }
+enum TitlebarPlacement {
+    case trailing, centre, afterTitle, besideTitle
+    /// Placed by the window's title, and moved with it (`TitlebarTitle.carry`).
+    var followsTitle: Bool { self == .afterTitle || self == .besideTitle }
+}
 
 /// Offers its content `width` (none: any), and takes the size the content takes in it. Tells `row`
 /// the width it would take with any, and with none.
@@ -1139,7 +1179,8 @@ struct TitlebarHover: ViewModifier {
     /// the next thing on its pill.
     static var room: CGFloat { (size.width - glyph.width) / 2 }
 
-    var pressed = false
+    let pressed: Bool, minWidth: CGFloat
+    init(pressed: Bool = false, minWidth: CGFloat = TitlebarHover.size.width) { (self.pressed, self.minWidth) = (pressed, minWidth) }
     @EnvironmentObject private var pointer: TitlebarPointer
     @Environment(\.isEnabled) private var isEnabled
     @State private var cell = CGRect.zero
@@ -1147,7 +1188,7 @@ struct TitlebarHover: ViewModifier {
     func body(content: Content) -> some View {
         let lit = isEnabled && pointer.location.map { cell.contains($0) } == true
         content
-            .frame(minWidth: Self.size.width, minHeight: Self.size.height)
+            .frame(minWidth: minWidth, minHeight: Self.size.height)
             .contentShape(Capsule())
             .environment(\.titlebarGrow, pressed ? 0.94 : lit ? 1.06 : 1)
             .background(GeometryReader { g in
