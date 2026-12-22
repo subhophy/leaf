@@ -291,6 +291,7 @@ final class SyncEngine: ObservableObject {
             }
             // Paths waiting for your choice stay exactly as they are until you make it.
             let held = Set(s.conflicts.map(\.path))
+            var gone: [String: [String]] = [:], came: [String: [String]] = [:]      // on Overleaf, by hash
             for p in Set(L.keys).union(R.keys).union(s.base.keys).sorted() where !held.contains(p) {
                 let b = s.base[p], l = L[p], r = R[p]
                 if l == r {
@@ -322,7 +323,11 @@ final class SyncEngine: ObservableObject {
                     if l == nil && b != nil {
                         log(root, "restored \(p) from Overleaf: Leaf doesn't delete files there")
                         notes.append("“\(p)” came back from Overleaf: Leaf doesn't delete files there. Delete it on Overleaf in the browser.")
+                    } else if let l, r == nil {
+                        gone[l, default: []].append(p)
+                        log(root, "moved \(p) to the Trash: it is gone on Overleaf")
                     } else {
+                        if l == nil, let r { came[r, default: []].append(p) }
                         log(root, "pulled \(p)")
                     }
                 } else if output || r == b {              // only local changed, or Leaf's own output
@@ -344,6 +349,13 @@ final class SyncEngine: ObservableObject {
                     log(root, "conflict on \(p): changed here and on Overleaf; waiting for your choice")
                 }
             }
+            // The one file gone and the one that came with the same contents: it was renamed or moved there,
+            // so whoever has it open goes on in it under its new name.
+            let renamed = gone.compactMap { hash, old -> FileMove? in
+                guard old.count == 1, let new = came[hash], new.count == 1 else { return nil }
+                return FileMove(from: old[0], to: new[0])
+            }
+            if !renamed.isEmpty { renamed.record(root) }
         }
         if pulls > 0 { onRemoteChange?() }
         if found > 0 { onConflict?() }
