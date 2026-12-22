@@ -44,6 +44,7 @@ final class OverleafLogin: NSObject, WKNavigationDelegate, WKUIDelegate {
                           backing: .buffered, defer: false)
         super.init()
 
+        cover.sizingOptions = []                        // the window sets the cover's size, never the reverse
         let content = NSView()
         for v in [web, cover] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
@@ -56,7 +57,8 @@ final class OverleafLogin: NSObject, WKNavigationDelegate, WKUIDelegate {
                 v.bottomAnchor.constraint(equalTo: content.bottomAnchor),
             ])
         }
-        window.title = "Sign in to Overleaf"
+        window.title = "Sign in to Overleaf"            // for the Window menu; the cover's header shows it
+        window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.contentView = content
         window.isReleasedWhenClosed = false
@@ -187,7 +189,7 @@ struct SignInCover: View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 40, height: 40)
-                Text("Sign in to Overleaf").font(.system(size: 20, weight: .light))
+                Text("Sign in to Overleaf").font(.title2)
             }
             .frame(height: Self.header - 28)                // below the title bar's 28 pt
             .padding(.top, 28)
