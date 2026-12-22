@@ -382,6 +382,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         /// layout, where the host can't be asked its size (it answers zero); and again a turn
         /// later, from the host itself.
         func place(taking size: CGSize) {
+            host.taken = nil
             guard host.shown == nil else { return }          // (gliding: they are drawn at a size of the glide's)
             host.incoming = size
             place()
@@ -410,7 +411,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             let full = parent === self ? bounds : parent.convert(convert(bounds, to: nil), from: nil)
             // The room first (it can change their size), where it is limited: in the title bar.
             if parent !== self { host.room = fit(0, width: 0, full: full, in: parent).room } else { host.room = nil; host.spreads = false }
-            let size = host.incoming ?? host.fittingSize
+            let size = host.incoming ?? host.size
             // (In full screen, where the controls stay here, as in the title bar: by their panes.)
             let x = switch placement {
             case .trailing:                                 // (packed: in full screen they have no room set)
@@ -478,12 +479,21 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         var placement = TitlebarPlacement.trailing, overFirst = false
         /// The controls' new size while this is still laying them out (`Anchor.place(taking:)`).
         var incoming: CGSize?
+        /// The controls' size in their room, asked of SwiftUI only once until they, their room or
+        /// their own size change (`Anchor.place(taking:)`), not in every frame of a glide.
+        var size: CGSize {
+            if let taken { return taken }
+            let size = fittingSize
+            taken = size
+            return size
+        }
+        var taken: CGSize?
         /// The controls, shown in `room`.
-        var content = AnyView(EmptyView()) { didSet { row.wanted = nil; row.least = nil; show() } }
+        var content = AnyView(EmptyView()) { didSet { taken = nil; row.wanted = nil; row.least = nil; show() } }
         /// The width the controls may take, offered to them (see `TitlebarFit`); nil for any.
         /// Set before their size is asked for: the new room is laid out at once.
         var room: CGFloat? {
-            didSet { if room.map({ ($0 * 2).rounded() }) != oldValue.map({ ($0 * 2).rounded() }) { row.room = room } }
+            didSet { if room.map({ ($0 * 2).rounded() }) != oldValue.map({ ($0 * 2).rounded() }) { taken = nil; row.room = room } }
         }
         /// Where the controls rest, in the title bar.
         var resting = NSRect.zero
@@ -502,7 +512,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         /// Whether the controls spread across their room (see `Anchor.rowSpan`).
         var spreads: Bool {
             get { row.spreads }
-            set { if newValue != row.spreads { row.spreads = newValue } }
+            set { if newValue != row.spreads { taken = nil; row.spreads = newValue } }
         }
 
         /// The room and spreading as the controls are shown them, and what they tell of their row.
