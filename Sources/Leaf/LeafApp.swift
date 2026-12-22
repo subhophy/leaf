@@ -108,6 +108,7 @@ struct LeafCommands: Commands {
             Button("New Project…") { ProjectStore.newProject(from: store) }.keyboardShortcut("n")
             Button("New File…") { store?.newFile() }.keyboardShortcut("n", modifiers: [.command, .option])
                 .disabled(store == nil)
+            Button("Add Files…") { store?.addFiles() }.disabled(store?.root == nil)
             Divider()
             Button("Open Project…") { ProjectStore.chooseFolder(from: store) }.keyboardShortcut("o")
             Menu("Open Recent") {

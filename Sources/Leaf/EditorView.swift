@@ -1180,7 +1180,9 @@ struct EditorView: NSViewRepresentable {
         tv.suggestion.table = tv.completer.table
         tv.suggestion.color = palette.text.withAlphaComponent(0.4)
         let c = context.coordinator
-        let newText = revision != c.revision || document != c.document
+        // The same text under another name: the open file was moved. (Another file is always new text.)
+        if revision == c.revision, document != c.document { c.document = document }
+        let newText = revision != c.revision
         tv.isEditable = document != nil                  // with no file open, typing would go nowhere
         if newText {   // another file, or new text (a pull…)
             let sameFile = document == c.document

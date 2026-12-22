@@ -142,6 +142,7 @@ You sign in in Leaf's own window, on Overleaf's page, with your email and passwo
 allows its sign‑in only in a real browser, so just Google's page opens in a small browser window of Leaf's
 own, which closes by itself when you're done and remembers this Mac until you disconnect. Leaf keeps only the session cookie. It uploads only changed files, never polls in the background, and stops on rate limits.
 Leaf never deletes on Overleaf: a file deleted here comes back, and you delete it on Overleaf in the browser.
+A file moved to another folder in the sidebar moves on Overleaf too.
 
 ### How sync decides
 
@@ -192,6 +193,11 @@ Each app has its own settings and its own Overleaf sign‑in.
 | ⌥⌘1 – ⌥⌘4 | Editor and PDF · editor · PDF · separate windows |
 | ⌘, | Settings: the look, and the view a project first opens in |
 
+Drop files or folders on the sidebar to copy them into the project: onto a folder, or anything listed in it,
+to put them there, and anywhere else for the project's main folder. Drag a file within the sidebar, or
+right‑click it and choose *Move To*, to move it; Leaf offers to update the `\input`, `\includegraphics` and
+`\bibliography` lines that name it.
+
 A picture or a PDF in the sidebar (the built PDF too) opens in the editor's place, fitted to the room
 it has. Right‑click a `.tex` file in the sidebar to make it the main file, or the title bar's file name
 for *Show in Finder* and *Copy Path*. Each project keeps the view you last chose in its window; the engine is under
@@ -227,8 +233,8 @@ let more of the desktop through, so they look best over a calm wallpaper in the 
 | Typesetting, PDF | `Compiler.swift`, `TypesetCache.swift`, `TeXLog.swift`, `IssueMarks.swift`, `IssueViews.swift`, `IssueFix.swift`, `PDFPreview.swift`, `PDFWindow.swift`, `PDFPresentation.swift`, `Shell.swift` |
 | Source ⇄ PDF | `SyncTeX.swift`, `LayoutAlign.swift`, `LayoutPage.swift`, `PDFStreamOrder.swift` (benchmark: `scripts/syncbench`) |
 | To-dos, macros | `Todos.swift`, `TodoViews.swift`, `Promote.swift`, `PromoteCard.swift` |
-| Project state | `ProjectStore.swift`, `FileNode.swift` (file tree, folder watching, `.leaf/` files), `FileLock.swift` (turns between copies of Leaf; test: `scripts/share-test.sh`) |
-| Sync | `SyncEngine.swift`, `SyncState.swift`, `Conflicts.swift`, `TextMerge.swift`, `SyncBackend.swift`, `OverleafWebBackend.swift`, `SyncViews.swift` |
+| Project state | `ProjectStore.swift`, `FileNode.swift` (file tree, folder watching, `.leaf/` files), `Arrival.swift` (files dropped in), `FileMoves.swift` (moved files and the names that follow), `FileLock.swift` (turns between copies of Leaf; test: `scripts/share-test.sh`) |
+| Sync | `SyncEngine.swift`, `SyncState.swift`, `Snapshot.swift`, `Conflicts.swift`, `TextMerge.swift`, `SyncBackend.swift`, `OverleafWebBackend.swift`, `SyncViews.swift` |
 | Overleaf sign‑in | `OverleafLogin.swift`, `BrowserLogin.swift`, `OverleafProjectsView.swift`, `OverleafSession.swift` |
 
 ## License

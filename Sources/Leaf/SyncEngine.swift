@@ -1,40 +1,5 @@
-import CryptoKit
 import Foundation
 import Network
-
-/// File hashes of a project tree, keyed by "/"-separated relative path.
-enum Snapshot {
-    typealias Manifest = [String: String]   // path → SHA-256 hex
-
-    static func listFiles(_ root: URL) -> [String] {
-        let keys: [URLResourceKey] = [.isRegularFileKey, .isDirectoryKey]
-        guard let e = FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys,
-                                                     options: [.skipsHiddenFiles]) else { return [] }
-        var out: [String] = []
-        let prefix = root.standardizedFileURL.path + "/"           // the usual spelling: no syscalls
-        for case let url as URL in e {
-            let values = try? url.resourceValues(forKeys: Set(keys))
-            if FileNode.isHidden(url) { if values?.isDirectory == true { e.skipDescendants() }; continue }
-            guard values?.isRegularFile == true else { continue }
-            let p = url.standardizedFileURL.path
-            guard let rel = p.hasPrefix(prefix) ? String(p.dropFirst(prefix.count)) : url.path(inside: root)
-            else { continue }
-            if rel.contains(SyncEngine.conflictMarker) { continue }   // copies made by older Leaf builds
-            out.append(rel)
-        }
-        return out.sorted()
-    }
-
-    static func manifest(_ root: URL) -> Manifest {
-        var m: Manifest = [:]
-        for rel in listFiles(root) {
-            if let d = try? Data(contentsOf: root.appendingPathComponent(rel)) { m[rel] = hash(d) }
-        }
-        return m
-    }
-
-    static func hash(_ d: Data) -> String { SHA256.hash(data: d).map { String(format: "%02x", $0) }.joined() }
-}
 
 /// Offline-first, backend-agnostic sync using a three-way comparison.
 ///
@@ -63,10 +28,6 @@ enum Snapshot {
 /// goes on from there, in whichever copy syncs next.
 @MainActor
 final class SyncEngine: ObservableObject {
-    /// Older builds saved Overleaf's side of a conflict as `name.overleaf-conflict.ext`; such
-    /// leftover copies are still never uploaded.
-    nonisolated static let conflictMarker = ".overleaf-conflict."
-
     enum State: Equatable {
         case notConfigured
         case signedOut             // linked, but without a session Overleaf accepts
@@ -236,10 +197,32 @@ final class SyncEngine: ObservableObject {
             try await backend.downloadSnapshot(into: remoteDir)
         } catch SyncError.offline {
             log(root, "offline: could not reach Overleaf")
-            state = .offline(await Self.pendingCount(root, saved.base)); return   // the network monitor will retry
+            state = .offline(await Self.pendingCount(root, saved)); return   // the network monitor will retry
         } catch {
             log(root, "download failed: \(error.localizedDescription)")
             show(error); retryLater(error); return
+        }
+
+        // Files moved here move there first, so that what is compared is in the same places. A move
+        // cut off after it was done finds the file at its new place already.
+        while let move = SyncState.load(root, link: link).moves.first {
+            func there(_ p: String) -> Bool { remoteDir.appendingPathComponent(p).isFolderOnDisk != nil }
+            do {
+                let due = there(move.from) && !there(move.to)
+                if due { try await backend.move(move); try fm.move(move, in: remoteDir) }
+                guard epoch == self.epoch else { return }
+                guard update(root, link, { if $0.moves.first == move { $0.finishMove(due || !there(move.from), root: root) } }) else { return }
+                log(root, due ? "moved \(move.from) to \(move.to)" : "no move of \(move.from) needed on Overleaf")
+            } catch SyncError.refused(let why) {           // the comparison then brings the file back to where it is there
+                guard epoch == self.epoch, update(root, link, { if $0.moves.first == move { $0.finishMove(true, root: root) } }) else { return }
+                log(root, "could not move \(move.from): \(why)")
+                notes.append("“\(move.from)” couldn't be moved on Overleaf: \(why)")
+            } catch {
+                guard epoch == self.epoch else { return }
+                log(root, "could not move \(move.from): \(error.localizedDescription)")
+                if case SyncError.offline = error { state = .offline(await Self.pendingCount(root, saved)); return }
+                show(error); retryLater(error); return
+            }
         }
 
         let outputs = BuildOutputs.paths(root)
@@ -258,6 +241,7 @@ final class SyncEngine: ObservableObject {
 
         // All that needs no network, in one step: agreements, pulls and conflicts.
         let compared = update(root, link) { s in
+            guard s.moves.isEmpty else { again = true; return }      // moved since: the next sync compares
             func theirs(_ p: String) -> Data? { R[p] == nil ? nil : try? Data(contentsOf: remoteDir.appendingPathComponent(p)) }
             for (p, hash) in s.sending where R[p] == hash { s.agree(on: theirs(p), at: p, root: root) }   // it did arrive
             s.sending = [:]
@@ -289,7 +273,7 @@ final class SyncEngine: ObservableObject {
                         log(root, "left \(p) for the next sync: it changed here while this one ran, or can't be read"); continue
                     }
                     do {
-                        if r == nil { try fm.discard(local) }
+                        if r == nil { try fm.discard(local); fm.removeEmptyFolders(from: local.deletingLastPathComponent(), below: root) }
                         else { try Data(contentsOf: remoteDir.appendingPathComponent(p)).write(creatingFolderTo: local) }
                     } catch {                             // the base stays, so the next sync tries again
                         log(root, "could not write \(p): \(error.localizedDescription)")
@@ -330,6 +314,7 @@ final class SyncEngine: ObservableObject {
         var stop: SyncError?, failure: Error?
         for p in uploads where stop == nil {
             guard epoch == self.epoch else { return }
+            guard root.appendingPathComponent(p).isFolderOnDisk == false else { continue }   // taken away meanwhile
             do {
                 // The file as it is now, which may be newer than when this sync read it.
                 // What Overleaf then holds is exactly this, so that is what both sides share.
@@ -346,7 +331,7 @@ final class SyncEngine: ObservableObject {
                 failure = SyncError.changedMeanwhile           // the next sync has both changes in view
             } catch SyncError.offline {
                 guard epoch == self.epoch else { return }
-                state = .offline(await Self.pendingCount(root, saved.base)); return
+                state = .offline(await Self.pendingCount(root, saved)); return
             } catch {                                          // its base stays, so it is sent again
                 log(root, "upload of \(p) failed: \(error.localizedDescription)")
                 notes.append(error.localizedDescription)
@@ -376,6 +361,31 @@ final class SyncEngine: ObservableObject {
         guard let new = SyncState.update(root, link: link, change) else { return false }
         if root == self.root, link == self.link { saved = new }
         return true
+    }
+
+    /// Whether the online copy holds the file `path`, or files in the folder `path`, as far as is
+    /// known here. Such a file, taken away here, would come back. (Build output wouldn't.)
+    func isOnline(_ path: String) -> Bool {
+        guard let root, let link else { return false }
+        return SyncState.load(root, link: link).isOnline(path, but: BuildOutputs.paths(root))
+    }
+
+    /// Move files or folders of the project, here now and online with the next sync, which `noteSaved` starts.
+    func move(_ moves: [FileMove], in root: URL) throws {
+        var failure: Error?
+        func go(_ s: inout SyncState) {
+            for m in moves where failure == nil {
+                do {
+                    let online = s.isOnline(m.from)
+                    try FileManager.default.move(m, in: root)
+                    [m].record(root)
+                    if online { s.moves.append(m) }
+                } catch { failure = error }
+            }
+        }
+        if let link, root == self.root, let new = SyncState.update(root, link: link, go) { saved = new }
+        else { LeafFolder.exclusively(root) { var none = SyncState(); go(&none) } }
+        if let failure { throw failure }
     }
 
     // MARK: Conflicts
@@ -414,9 +424,12 @@ final class SyncEngine: ObservableObject {
     }
 
     /// Files whose content differs from the last sync. Missing build output isn't waiting for anything.
-    nonisolated static func pendingCount(_ root: URL, _ base: Snapshot.Manifest) async -> Int {
+    /// A move waiting counts as one.
+    nonisolated static func pendingCount(_ root: URL, _ state: SyncState) async -> Int {
         let L = await manifest(root), outputs = BuildOutputs.paths(root)
-        return Set(L.keys).union(base.keys).filter { L[$0] != base[$0] && (L[$0] != nil || !outputs.contains($0)) }.count
+        let base = Dictionary(state.base.map { (state.moves.moved($0.key), $0.value) }, uniquingKeysWith: { a, _ in a })
+        return state.moves.count
+            + Set(L.keys).union(base.keys).filter { L[$0] != base[$0] && (L[$0] != nil || !outputs.contains($0)) }.count
     }
 
     private var refreshGeneration = 0
@@ -426,9 +439,9 @@ final class SyncEngine: ObservableObject {
         if busy { return }                                  // the running sync sets the state
         if !conflicts.isEmpty { state = .conflict(conflicts.map(\.path)); return }
         refreshGeneration += 1
-        let generation = refreshGeneration, base = saved.base
+        let generation = refreshGeneration, saved = self.saved
         Task { [weak self] in
-            let n = await Self.pendingCount(root, base)
+            let n = await Self.pendingCount(root, saved)
             guard let self, generation == self.refreshGeneration else { return }   // a newer refresh won
             if !self.conflicts.isEmpty { return }
             if self.busy { return }
