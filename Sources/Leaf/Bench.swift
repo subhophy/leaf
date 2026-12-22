@@ -1023,6 +1023,8 @@ final class Bench: NSObject {
     /// time, with pauses such as a writer makes, for `-LeafShareSeconds`; then it lets the last saves
     /// and syncs settle.
     private func share(_ tv: NSTextView, as name: String) async {
+        // The first sync finds both sides the same; typing before it would be a change on both.
+        _ = await poll(timeout: 30) { ProjectStore.current?.sync.lastSynced }
         let end = Date().addingTimeInterval(max(10, UserDefaults.standard.double(forKey: "LeafShareSeconds")))
         var typed = 0, slowest = 0.0
         while Date() < end {

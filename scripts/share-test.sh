@@ -36,7 +36,12 @@ kill)
     [ -e "$WORK/project/.leaf/sending.json" ] || { echo "no upload to interrupt"; exit 1; }
     kill -9 $FIRST; cp "$WORK/project/main.tex" "$WORK/at-kill.tex" ;;
 esac
-wait $FIRST 2>/dev/null || true; wait $SECOND || true
+# Each copy quits once its results are written; one that asks about a conflict stays, so end it.
+finish() {   # process, results
+    while kill -0 "$1" 2>/dev/null && [ ! -e "$2" ]; do sleep 1; done
+    sleep 3; kill "$1" 2>/dev/null || true; wait "$1" 2>/dev/null || true
+}
+finish $FIRST "$WORK/A.json"; finish $SECOND "$WORK/B.json"
 /usr/bin/python3 - "$WORK" <<'PY' || { echo "FAILED; kept $WORK"; exit 1; }
 import collections, json, os, re, sys
 work = sys.argv[1]
