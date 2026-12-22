@@ -14,7 +14,8 @@ import Foundation
 ///              plus "relativePath" for files in sub-folders; same name overwrites
 ///   tree     : the editor's real-time channel (socket.io 0.9 over xhr-polling) answers
 ///              "joinProject" with the project, whose rootFolder[0]._id is the root folder id
-///   delete   : needs the file's entity id (also in that tree); not supported yet.
+///   move     : POST /project/{id}/{doc|file|folder}/{entity id}/move  {"folder_id":…}, ids from that tree
+///   folder   : POST /project/{id}/folder  {"name":…,"parent_folder_id":…}  → {"_id":…}
 ///
 /// The root folder id can be set in Sync Settings; otherwise it is read from the real-time
 /// channel once per launch.
@@ -33,8 +34,16 @@ struct OverleafWebBackend: SyncBackend {
         cfg.urlCache = nil                          // every download must be Overleaf's current state
         cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
         cfg.timeoutIntervalForRequest = 45          // above socket.io's 20 s long poll
-        return URLSession(configuration: cfg)
+        return URLSession(configuration: cfg, delegate: Redirects(), delegateQueue: nil)
     }()
+
+    /// A redirect that leaves Overleaf is followed as a plain request, without the session cookie.
+    private final class Redirects: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest) async -> URLRequest? {
+            request.url.map { OverleafSession.isOverleaf($0) ? request : URLRequest(url: $0) }
+        }
+    }
 
     /// A request carrying the session cookie, plus any `extraCookies` (the real-time channel's
     /// load-balancer affinity cookies).
@@ -63,11 +72,15 @@ struct OverleafWebBackend: SyncBackend {
             throw SyncError.authExpired
         }
         if http.statusCode == 429 { throw SyncError.rateLimited }
+        if http.statusCode == 404, r.url?.path.hasPrefix("/project/") == true {
+            throw SyncError.refused("Overleaf can't find this project. It may have been deleted there, or belong to another account.")
+        }
+        if http.statusCode >= 500 { throw SyncError.remote("Overleaf is having trouble (HTTP \(http.statusCode)). Leaf will try again.") }
         guard (200..<300).contains(http.statusCode) else {
             let detail = String(decoding: data.prefix(200), as: UTF8.self)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             let shown = detail.hasPrefix("<") || detail.isEmpty ? "" : ": \(detail)"
-            throw SyncError.remote("Overleaf returned HTTP \(http.statusCode) for \(r.httpMethod ?? "GET") \(r.url?.path ?? "?")\(shown)")
+            throw SyncError.refused("Overleaf returned HTTP \(http.statusCode) for \(r.httpMethod ?? "GET") \(r.url?.path ?? "?")\(shown)")
         }
         return (data, http)
     }
@@ -90,25 +103,89 @@ struct OverleafWebBackend: SyncBackend {
         }
     }
 
-    func upload(relativePath: String, data: Data) async throws {
-        let folder = try await rootFolder()
+    /// All that an upload needs is fetched before the file is looked at again, so that hardly any time
+    /// is left between the look and the upload.
+    func upload(relativePath: String, data: Data, over seen: Seen) async throws {
+        let folder = try await rootFolder(), csrf = try await csrfToken()
         let name = (relativePath as NSString).lastPathComponent
         var fields = [("name", name)]
         if relativePath.contains("/") { fields.append(("relativePath", relativePath)) }
         // The editor's uploader answers {"success":true,"entity_id":…}.
-        _ = try await postForm("/project/\(projectId)/upload?folder_id=\(folder)", fields: fields,
-                               file: (name, "application/octet-stream", data),
-                               failure: "Overleaf did not accept \(relativePath)")
+        func send() async throws {
+            _ = try await postForm("/project/\(projectId)/upload?folder_id=\(folder)", fields: fields,
+                                   file: (name, "application/octet-stream", data), csrf: csrf,
+                                   failure: "Overleaf did not accept \(relativePath)")
+        }
+        guard case .exactly(let old) = seen else { return try await send() }
+        try await withRealtime { project, emit in
+            guard try await holds(old, at: relativePath, in: rootFolder(of: project).tree, emit) else { throw SyncError.changedMeanwhile }
+            try await send()
+        }
     }
+
+    func move(_ move: FileMove) async throws {
+        let tree: [String: Any]? = try await withRealtime { project, _ in try rootFolder(of: project).tree }
+
+        let from = move.from.split(separator: "/"), to = move.to.split(separator: "/")
+        let holder = from.dropLast().reduce(tree) { named($1, $0?["folders"]) }
+        let kinds = [("doc", "docs"), ("file", "fileRefs"), ("folder", "folders")]
+        guard let within = holder, let name = from.last, name == to.last,
+              let (kind, id) = kinds.lazy.compactMap({ kind, list in (named(name, within[list])?["_id"] as? String).map { (kind, $0) } }).first
+        else { throw SyncError.refused("Overleaf has no “\(move.from)”") }
+
+        let csrf = try await csrfToken()
+        var folder: [String: Any]? = tree, target = tree?["_id"] as? String
+        for name in to.dropLast() {
+            folder = named(name, folder?["folders"])
+            if let there = folder?["_id"] as? String { target = there; continue }
+            let made = try await postJSON("/project/\(projectId)/folder", ["name": String(name), "parent_folder_id": target ?? ""], csrf: csrf)
+            target = (try? JSONSerialization.jsonObject(with: made) as? [String: Any])?["_id"] as? String
+        }
+        guard let place = target else { throw SyncError.refused("Overleaf did not make the folder for “\(move.to)”") }
+        _ = try await postJSON("/project/\(projectId)/\(kind)/\(id)/move", ["folder_id": place], csrf: csrf)
+        Self.cacheLock.withLock {                    // the moved files' versions go with them, for `holds`
+            Self.fileVersions[projectId] = Self.fileVersions[projectId].map { versions in
+                Dictionary(versions.map { (move.moved($0.key) ?? $0.key, $0.value) }, uniquingKeysWith: { _, new in new })
+            }
+        }
+    }
+
+    /// Whether `path` in a joined project's `tree` still holds `old`: a doc by its live text, any other
+    /// file by its `version`, and with `old` nil, nothing at all.
+    private func holds(_ old: Data?, at path: String, in tree: [String: Any], _ emit: Emit) async throws -> Bool {
+        let parts = path.split(separator: "/")
+        var folder: [String: Any]? = tree
+        for name in parts.dropLast() { folder = named(name, folder?["folders"]) }
+        let name = parts.last ?? "", doc = named(name, folder?["docs"]), file = named(name, folder?["fileRefs"])
+        guard let old else { return doc == nil && file == nil && named(name, folder?["folders"]) == nil }
+        if let id = doc?["_id"] as? String { return Data(try await liveText(id, path, emit).utf8) == old }
+        guard let file else { return false }
+        return Self.version(file) == Self.cacheLock.withLock { Self.fileVersions[projectId]?[path] }
+    }
+
+    /// What tells one upload of a file that isn't a doc from the next: its entity id and its hash.
+    private static func version(_ file: [String: Any]) -> String { "\(file["_id"] ?? "") \(file["hash"] ?? "")" }
+
+    /// The entry called `name` in one of the lists of a folder in the tree.
+    private func named(_ name: Substring, _ list: Any?) -> [String: Any]? { (list as? [[String: Any]])?.first { $0["name"] as? String == String(name) } }
 
     // MARK: Helpers
 
+    /// POST `body` as JSON, as the editor's file tree does.
+    private func postJSON(_ path: String, _ body: [String: String], csrf: String) async throws -> Data {
+        var r = request(path, method: "POST")
+        r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        r.setValue("application/json", forHTTPHeaderField: "Accept")
+        r.setValue(csrf, forHTTPHeaderField: "X-Csrf-Token")
+        r.httpBody = try JSONSerialization.data(withJSONObject: body)
+        return try await send(r)
+    }
+
     /// POST a multipart form as Overleaf's own uploader sends it: `fields`, then one file as
-    /// "qqfile", with the CSRF token of `csrfPage` (the project's page by default). Overleaf
-    /// answers JSON with "success": true; anything else throws `failure` with the answer's start.
+    /// "qqfile", with a `csrfToken`. Overleaf answers JSON with
+    /// "success": true; anything else throws `failure` with the answer's start.
     private func postForm(_ path: String, fields: [(String, String)], file: (name: String, type: String, data: Data),
-                          csrfPage: String? = nil, failure: String) async throws -> [String: Any] {
-        let csrf = try await csrfToken(page: csrfPage)
+                          csrf: String, failure: String) async throws -> [String: Any] {
         let boundary = "LeafBoundary-\(UUID().uuidString)"
         var body = Data()
         func append(_ s: String) { body.append(Data(s.utf8)) }
@@ -148,6 +225,8 @@ struct OverleafWebBackend: SyncBackend {
 
     private static let cacheLock = NSLock()
     private static var rootFolderCache: [String: String] = [:]
+    /// Each project's files that aren't docs, by path, with their `version` at the last download.
+    private static var fileVersions: [String: [String: String]] = [:]
 
     /// The project's root folder id: from Sync Settings, else from the real-time channel.
     func rootFolder() async throws -> String {
@@ -175,31 +254,40 @@ struct OverleafWebBackend: SyncBackend {
     func liveDocs() async throws -> [String: String] {
         try await withRealtime { project, emit in
             let root = try rootFolder(of: project).tree
-            var docs: [(path: String, id: String)] = []
+            var docs: [(path: String, id: String)] = [], versions: [String: String] = [:]
             func walk(_ folder: [String: Any], _ prefix: String) {
                 for d in folder["docs"] as? [[String: Any]] ?? [] {
                     if let id = d["_id"] as? String, let name = d["name"] as? String { docs.append((prefix + name, id)) }
+                }
+                for f in folder["fileRefs"] as? [[String: Any]] ?? [] {
+                    if let name = f["name"] as? String { versions[prefix + name] = Self.version(f) }
                 }
                 for f in folder["folders"] as? [[String: Any]] ?? [] {
                     if let name = f["name"] as? String { walk(f, prefix + name + "/") }
                 }
             }
             walk(root, "")
+            Self.cacheLock.withLock { Self.fileVersions[projectId] = versions }
             var out: [String: String] = [:]
             for d in docs {
-                // ack: [err, snapshot, version, updates, ranges, type]. Announcing history-ot
-                // support is required: without it the server refuses documents in that form.
-                let r = try await emit("joinDoc", [d.id, ["supportsHistoryOT": true]])
-                if let err = r.first, !(err is NSNull) {
-                    throw SyncError.remote("Overleaf would not open \(d.path) for reading: \(err)")
-                }
-                guard r.count > 1, let text = Self.docText(r[1]) else {
-                    throw SyncError.remote("Overleaf sent \(d.path) in an unexpected form")
-                }
-                out[d.path] = text
+                out[d.path] = try await liveText(d.id, d.path, emit)
             }
             return out
         }
+    }
+
+    /// The current text of the doc `id`, which is at `path`.
+    private func liveText(_ id: String, _ path: String, _ emit: Emit) async throws -> String {
+        // ack: [err, snapshot, version, updates, ranges, type]. Announcing history-ot
+        // support is required: without it the server refuses documents in that form.
+        let r = try await emit("joinDoc", [id, ["supportsHistoryOT": true]])
+        if let err = r.first, !(err is NSNull) {
+            throw SyncError.remote("Overleaf would not open \(path) for reading: \(err)")
+        }
+        guard r.count > 1, let text = Self.docText(r[1]) else {
+            throw SyncError.remote("Overleaf sent \(path) in an unexpected form")
+        }
+        return text
     }
 
     /// A joinDoc snapshot as the file's text. Overleaf sends one of two forms, chosen per project:
@@ -236,6 +324,9 @@ struct OverleafWebBackend: SyncBackend {
         return String(bytes: bytes, encoding: .utf8) ?? s
     }
 
+    /// Emits an event with its arguments, and answers with its ack.
+    typealias Emit = (String, [Any]) async throws -> [Any]
+
     /// Join the project the way the editor does (socket.io 0.9, xhr-polling), run `body` with
     /// the project object and a function that emits an event and waits for its ack, then
     /// disconnect.
@@ -247,7 +338,7 @@ struct OverleafWebBackend: SyncBackend {
     /// The server says 5:::{"name":"connectionAccepted"} and, given projectId in the handshake,
     /// 5:::{"name":"joinProjectResponse","args":[{"project":{…}}]}. Servers that do not join on
     /// their own are sent "joinProject" and answer with the ack [err, project, …].
-    func withRealtime<T>(_ body: ([String: Any], (String, [Any]) async throws -> [Any]) async throws -> T)
+    func withRealtime<T>(_ body: ([String: Any], Emit) async throws -> T)
         async throws -> T {
         var affinity: [String: String] = [:]                 // load-balancer cookies the channel hands out
         func req(_ path: String, method: String = "GET", body: String? = nil) -> URLRequest {
@@ -417,7 +508,7 @@ extension OverleafWebBackend {
         let file = name.replacingOccurrences(of: "\"", with: "'") + ".zip"
         let json = try await b.postForm("/project/new/upload", fields: [("name", file)],
                                         file: (file, "application/zip", try Data(contentsOf: zip)),
-                                        csrfPage: "/project", failure: "Overleaf did not create the project")
+                                        csrf: try await b.csrfToken(page: "/project"), failure: "Overleaf did not create the project")
         guard let id = json["project_id"] as? String, !id.isEmpty else {
             throw SyncError.remote("Overleaf did not create the project: it named no project.")
         }

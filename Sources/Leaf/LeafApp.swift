@@ -18,6 +18,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// brings a window back).
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // Text that waits for a choice has no place on disk yet: ask before it is lost.
+        for store in Projects.stores where !store.saveNow(quietly: true) {
+            store.focus()
+            if store.overlap != nil { store.showConflicts = true; return .terminateCancel }
+            guard store.giveUpText(canCancel: true) else { return .terminateCancel }
+        }
         Projects.quitting = true             // the windows still open are the ones to reopen next time
         return .terminateNow
     }
@@ -69,7 +75,7 @@ struct ProjectWindow: View {
             .onChange(of: url) { _, new in if let new { Projects.show(new, in: store) } }
             .onChange(of: store.root) { _, new in if let new, url != new { url = new } }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.willResignActiveNotification)) { _ in
-                store.saveNow()
+                store.saveNow(quietly: true)
             }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
                 store.saveNow()
@@ -102,6 +108,7 @@ struct LeafCommands: Commands {
             Button("New Project…") { ProjectStore.newProject(from: store) }.keyboardShortcut("n")
             Button("New File…") { store?.newFile() }.keyboardShortcut("n", modifiers: [.command, .option])
                 .disabled(store == nil)
+            Button("Add Files…") { store?.addFiles() }.disabled(store?.root == nil)
             Divider()
             Button("Open Project…") { ProjectStore.chooseFolder(from: store) }.keyboardShortcut("o")
             Menu("Open Recent") {
@@ -200,6 +207,11 @@ struct LeafCommands: Commands {
                 .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
             Button("Unfold All") { NSApp.sendAction(#selector(LeafTextView.unfoldAll(_:)), to: nil, from: nil) }
                 .keyboardShortcut(.rightArrow, modifiers: [.command, .option, .shift])
+        }
+        CommandGroup(replacing: .help) {
+            Link("Leaf Help", destination: URL(string: "https://github.com/subhophy/leaf/blob/main/docs/guide.md")!)
+                .keyboardShortcut("?")
+            Link("Report a Problem…", destination: URL(string: "https://github.com/subhophy/leaf/issues")!)
         }
         CommandMenu("Typeset") {
             Button("Typeset") { store?.compile() }.keyboardShortcut("b").disabled(store?.mainFile == nil)

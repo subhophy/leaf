@@ -11,12 +11,14 @@ struct ShellResult {
 
 enum Shell {
     /// GUI apps launched from Finder do not inherit the login shell's PATH,
-    /// so we add the usual MacTeX / Homebrew locations explicitly.
+    /// so we add the usual places of MacTeX, Homebrew, MacPorts and TinyTeX explicitly.
     static let searchPath: String = {
         let extra = [
             "/Library/TeX/texbin",
             "/opt/homebrew/bin",
             "/usr/local/bin",
+            "/opt/local/bin",
+            NSHomeDirectory() + "/Library/TinyTeX/bin/universal-darwin",
             "/usr/bin", "/bin", "/usr/sbin", "/sbin",
         ]
         let inherited = ProcessInfo.processInfo.environment["PATH"]?

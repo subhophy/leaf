@@ -1,36 +1,24 @@
 import SwiftUI
 
-/// A file changed both here and on Overleaf since the last sync, waiting for you to choose.
+/// A file changed on two sides, waiting for you to choose. Mostly here and on Overleaf since the
+/// last sync; such a one is kept in `.leaf/conflicts.json` until resolved, and Leaf neither uploads
+/// nor pulls the path till then. Or in the editor and on disk, by another program, a pull or
+/// another copy of Leaf, on the same lines; the editor's text then stays unsaved till you choose.
 ///
-/// Your side is not stored: it is whatever the file holds when the conflict is shown (the
-/// editor's text if the file is open), so edits made in the meantime are never left out.
-/// Kept in `.leaf/conflicts.json` until resolved; Leaf neither uploads nor pulls the path till then.
+/// Your side is not stored: it is whatever the file (or the editor) holds when the conflict is
+/// shown, so edits made in the meantime are never left out.
 struct SyncConflict: Codable, Identifiable, Equatable {
+    enum Side { case overleaf, disk }
+    /// Where the other version is.
+    var side = Side.overleaf
+    private enum CodingKeys: CodingKey { case path, base, theirs }
+
     var path: String
     /// The last version both sides had, if Leaf kept a copy of it. Needed to merge.
     var base: Data?
-    /// Overleaf's version; nil when Overleaf deleted the file.
+    /// The other version; nil when Overleaf deleted the file.
     var theirs: Data?
     var id: String { path }
-}
-
-/// Three-way merge of text, as `git merge-file` does it: `diff3 -m mine base theirs`.
-enum Merge3 {
-    /// The merged text, or nil when both sides changed the same lines.
-    static func merge(mine: String, base: String, theirs: String) async -> String? {
-        if mine == base || mine == theirs { return theirs }
-        if theirs == base { return mine }
-        let fm = FileManager.default
-        let dir = fm.scratchFolder("merge")
-        defer { try? fm.removeItem(at: dir) }
-        let m = dir.appendingPathComponent("mine"), b = dir.appendingPathComponent("base"),
-            t = dir.appendingPathComponent("theirs")
-        guard (try? mine.write(to: m, atomically: true, encoding: .utf8)) != nil,
-              (try? base.write(to: b, atomically: true, encoding: .utf8)) != nil,
-              (try? theirs.write(to: t, atomically: true, encoding: .utf8)) != nil else { return nil }
-        let r = await Shell.run("diff3", ["-m", m.path, b.path, t.path], cwd: dir)
-        return r.status == 0 ? r.stdout : nil       // 1 = overlapping changes, 2 = trouble
-    }
 }
 
 /// One row of a line diff between your version and Overleaf's.
@@ -117,13 +105,15 @@ struct ConflictReview {
         var merged: String?
         let note: String
         if mine == nil {
-            note = "You deleted this file here, and Overleaf changed it. Keep Mine deletes it on Overleaf too."
+            note = "You deleted this file here, and Overleaf changed it. Leaf doesn't delete files on Overleaf, so either way it comes back here."
         } else if c.theirs == nil {
             note = "Overleaf deleted this file, and you changed it here. Use Overleaf's deletes it here too."
         } else if let baseText = b ?? nil {
-            merged = await Merge3.merge(mine: mineText, base: baseText, theirs: theirsText)
+            merged = await Task.detached(priority: .userInitiated) {
+                Merge3.merge(mine: mineText, base: baseText, theirs: theirsText)
+            }.value
             note = merged != nil
-                ? "Your changes and Overleaf's touch different lines, so Merge Both keeps all of them."
+                ? "Your changes and the others touch different lines, so Merge Both keeps all of them."
                 : "Both versions changed the same lines, so they can't be merged automatically. Choose one; "
                   + "you can select and copy lines from the other above first."
         } else {
@@ -140,15 +130,18 @@ struct ConflictSheet: View {
     @ObservedObject var sync: SyncEngine
     @Environment(\.dismiss) private var dismiss
     @State private var review: ConflictReview?
+    /// Counts the choices that came too late (see `choose`): each has the conflict looked at afresh.
+    @State private var late = 0
 
-    private var current: SyncConflict? { sync.conflicts.first }
+    private var current: SyncConflict? { store.overlap ?? sync.conflicts.first }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let c = current {
+                let onDisk = c.side == .disk
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("\((c.path as NSString).lastPathComponent) changed here and on Overleaf")
+                        Text("\((c.path as NSString).lastPathComponent) changed \(onDisk ? "in the editor and on disk" : "here and on Overleaf")")
                             .font(.title3.weight(.medium))
                         Text(verbatim: c.path).font(.callout).foregroundStyle(.secondary)
                     }
@@ -159,7 +152,7 @@ struct ConflictSheet: View {
                 }
                 HStack(spacing: 16) {
                     legend("Only in yours", Self.mineTint)
-                    legend("Only in Overleaf's", Self.theirsTint)
+                    legend(onDisk ? "Only on disk" : "Only in Overleaf's", Self.theirsTint)
                 }
                 .font(.callout)
 
@@ -180,11 +173,12 @@ struct ConflictSheet: View {
                     .fixedSize(horizontal: false, vertical: true)
 
                 HStack {
-                    Button("Decide Later") { dismiss() }.keyboardShortcut(.cancelAction)
+                    // The editor's text has no place on disk until you choose.
+                    if !onDisk { Button("Decide Later") { dismiss() }.keyboardShortcut(.cancelAction) }
                     Spacer()
                     Group {
                         Button("Keep Mine") { choose(review?.mine) }
-                        Button("Use Overleaf's") { choose(c.theirs) }
+                        Button(onDisk ? "Use the One on Disk" : "Use Overleaf's") { choose(c.theirs) }
                     }
                     .disabled(review?.conflict != c)
                     Button("Merge Both") { choose(review?.merged.map { Data($0.utf8) }) }
@@ -195,19 +189,22 @@ struct ConflictSheet: View {
         }
         .padding(20)
         .frame(minWidth: 760, idealWidth: 860, minHeight: 520, idealHeight: 620)
-        .task(id: current) {
+        .interactiveDismissDisabled(current?.side == .disk)
+        .task(id: Shown(conflict: current, late: late)) {
             guard let c = current else { dismiss(); return }
             let r = await ConflictReview.make(c, mine: store.currentContents(of: c))
             guard c == current else { return }
-            if r.identical { store.resolve(c, keeping: c.theirs); return }   // the two already agree
             review = r
+            if r.identical { choose(c.theirs) }              // the two already agree
         }
     }
 
+    private struct Shown: Equatable { let conflict: SyncConflict?; let late: Int }
+
     private func choose(_ content: Data?) {
-        guard let c = current, review?.conflict == c else { return }
+        guard let c = current, let shown = review, shown.conflict == c else { return }
         review = nil
-        store.resolve(c, keeping: content)
+        if !store.resolve(c, keeping: content, over: shown.mine) { late += 1 }
     }
 
     static let mineTint = Color.orange.opacity(0.22)

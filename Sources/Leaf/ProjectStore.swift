@@ -35,7 +35,10 @@ final class ProjectStore: ObservableObject {
         }
     }
     @Published private(set) var pdfURL: URL?
-    @Published private(set) var pdfRevision = 0
+    @Published private(set) var pdfRevision = 0 { didSet { pdfDate = pdfURL?.modificationDate } }
+    /// When the PDF on show was typeset.
+    private var pdfDate: Date?
+    private var pdfCheck: Task<Void, Never>?
     @Published private(set) var isCompiling = false
     @Published private(set) var issues: [CompileIssue] = []
     /// An issue for the editor to go to, with its card (see `reveal`).
@@ -61,6 +64,10 @@ final class ProjectStore: ObservableObject {
     @Published var statusMessage: String?
     @Published var showOverleafPicker = false
     @Published var showConflicts = false
+    /// The open file changed on disk on the lines you changed here: what `takeInDisk` leaves to you.
+    @Published private(set) var overlap: SyncConflict?
+    /// Shows new text of a file in the editor, in place (see `EditorView`); false if it isn't there.
+    var showInEditor: ((URL, String) -> Bool)?
     /// The document's outline, read as you type.
     let outline = Outline()
 
@@ -79,6 +86,8 @@ final class ProjectStore: ObservableObject {
 
     /// The open file's contents as last read from or written to disk.
     private var savedText = ""
+    /// The last save failed, and you know.
+    private var saveFailed = false
     private var autosaveTask: Task<Void, Never>?
     /// The check of cached pictures that follows a typeset (`FigureCache.check`).
     private var figureCheck: Task<Void, Never>?
@@ -86,7 +95,7 @@ final class ProjectStore: ObservableObject {
 
     var engine: TeXEngine {
         get { TeXEngine(rawValue: config.engine) ?? .pdflatex }
-        set { config.engine = newValue.rawValue; saveConfig() }
+        set { configure { $0.engine = newValue.rawValue } }
     }
 
     /// The first window's store, for scripted runs (`Bench`).
@@ -104,7 +113,7 @@ final class ProjectStore: ObservableObject {
     init() {
         if Self.current == nil { Self.current = self }
         sync.onRemoteChange = { [weak self] in self?.applyRemoteChange() }
-        sync.willSync = { [weak self] in self?.saveNow() }
+        sync.willSync = { [weak self] in self?.saveNow(quietly: true) }
         sync.onConflict = { [weak self] in self?.showConflicts = true }
         outline.todosRead = { [weak self] in self?.todos = $0 }
     }
@@ -148,11 +157,12 @@ final class ProjectStore: ObservableObject {
     /// The window is closing: save, and stop watching and syncing the folder.
     func close() {
         closePDFWindow()
-        saveNow()
+        if !saveNow(quietly: true) { _ = giveUpText(canCancel: false) }
         autosaveTask?.cancel()
         figureCheck?.cancel()
         watcher = nil
         names.open(nil)
+        pdfCheck?.cancel()
         sync.close()
         Projects.didClose(self)
     }
@@ -175,11 +185,7 @@ final class ProjectStore: ObservableObject {
     /// gets its own window, use `Projects.open`.
     func open(_ url: URL) {
         saveNow()
-        selection = nil                                   // nothing of the previous project stays open
-        show(nil)
-        load("")
-        savedText = ""
-        dirty = false
+        closeFile()                                       // nothing of the previous project stays open
         look.project = Projects.key(url)
         root = url
         Projects.didOpen(self, url)
@@ -194,7 +200,7 @@ final class ProjectStore: ObservableObject {
         issues = []
         if let mainFile { select(mainFile) }
         sync.open(root: url)
-        watcher = DirectoryWatcher(url: url) { [weak self] in self?.refreshTree(); self?.names.filesChanged() }
+        watcher = DirectoryWatcher(url: url) { [weak self] in self?.folderChanged($0) }
     }
 
     /// Download an Overleaf project into `parent/<name>`, link it for sync and open it.
@@ -220,11 +226,11 @@ final class ProjectStore: ObservableObject {
             try? FileManager.default.removeItem(at: dest)
             throw error
         }
-        var cfg = ProjectConfig()
-        cfg.kind = .overleaf
-        cfg.overleafProjectId = project.id
-        cfg.save(root: dest)
-        SyncEngine.markInSync(root: dest, link: cfg.link!)
+        let cfg = ProjectConfig.update(root: dest) {
+            $0.kind = .overleaf
+            $0.overleafProjectId = project.id
+        }
+        SyncState.markInSync(root: dest, link: cfg.link!)
         Projects.open(dest, from: self)
     }
 
@@ -303,6 +309,228 @@ final class ProjectStore: ObservableObject {
         sync.noteSaved()
     }
 
+    // MARK: Adding and removing files
+
+    /// File ▸ Add Files…: copy files or folders into `folder` (the project's own by default).
+    func addFiles(to folder: URL? = nil) {
+        guard let folder = folder ?? root else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Add"
+        panel.message = "Choose files or folders to copy into “\(folder.lastPathComponent)”"
+        if panel.runModal() == .OK { add(panel.urls, to: folder) }
+    }
+
+    /// Copy `items` into `folder` of the project (see `Arrival`), as one step to undo.
+    func add(_ items: [URL], to folder: URL) {
+        guard let root, saveNow() else { return }
+        Task {
+            do {
+                let arrival = try await Task.detached(priority: .userInitiated) { try Arrival(items, for: folder) }.value
+                defer { arrival.discard() }
+                guard self.root == root else { return }
+                var replacing = false
+                if !arrival.clashes.isEmpty {
+                    guard let answer = askToReplace(arrival.clashes) else { return }
+                    replacing = answer
+                }
+                let placed = try LeafFolder.exclusively(root) { try arrival.place(replacing: replacing) }
+                if !placed.isEmpty {
+                    refreshTree()
+                    sync.noteSaved()
+                    let editor = window?.contentView?.firstSubview(LeafTextView.self)
+                    editor?.breakUndoCoalescing()                 // typing before and after stay steps of their own
+                    // Once Undo itself is done, as taking back may have something to say.
+                    editor?.undoManager?.registerUndo(withTarget: self) { store in Task { @MainActor in store.takeBack(placed) } }
+                    editor?.undoManager?.setActionName(items.count == 1 ? "Add “\(items[0].lastPathComponent)”" : "Add \(items.count) Items")
+                }
+                if !arrival.leftOut.isEmpty {
+                    focus()
+                    alert("\(Self.list(arrival.leftOut)) \(arrival.leftOut.count == 1 ? "wasn't" : "weren't") added.",
+                          "Leaf doesn't show or sync the files TeX makes itself, or files whose names start with a dot.")
+                }
+            } catch {
+                focus()
+                alert("Couldn't add \(Self.list(items.map(\.lastPathComponent))).", error.localizedDescription)
+            }
+        }
+    }
+
+    /// Whether to replace `files` with those being added (true) or add only the others (false); nil: neither.
+    private func askToReplace(_ files: [URL]) -> Bool? {
+        focus()
+        let ask = NSAlert(), one = files.count == 1
+        ask.messageText = "\(Self.list(files.map(\.lastPathComponent))) \(one ? "is" : "are") already in the project."
+        ask.informativeText = "The \(one ? "file" : "files") being added \(one ? "has" : "have") other contents. "
+            + "If you replace \(one ? "it" : "them"), the \(one ? "one" : "ones") in the project \(one ? "goes" : "go") to the Trash."
+        ask.addButton(withTitle: "Replace")
+        ask.addButton(withTitle: "Cancel")
+        ask.addButton(withTitle: one ? "Skip This File" : "Skip These Files")
+        switch ask.runModal() {
+        case .alertFirstButtonReturn: return true
+        case .alertThirdButtonReturn: return false
+        default: return nil
+        }
+    }
+
+    /// Undo an `add`: what it added goes to the Trash, what it replaced comes back.
+    private func takeBack(_ placed: [Arrival.Placed]) {
+        remove(placed.filter(\.isNew).map(\.url))
+        guard let root else { return }
+        do { try LeafFolder.exclusively(root) { for p in placed where !p.isNew { try p.takeBack() } } }
+        catch { alert("Couldn't bring back every file that was replaced.", error.localizedDescription) }
+        refreshTree()
+        sync.noteSaved()
+    }
+
+    /// Move files or folders of the project to the Trash. One that is on Overleaf too stays: Leaf
+    /// doesn't delete there, so it would only come back.
+    func remove(_ urls: [URL]) {
+        guard let root, saveNow() else { return }
+        let online = urls.filter { relativePath($0).map(sync.isOnline) ?? false }
+        let going = urls.filter { !online.contains($0) && $0.isFolderOnDisk != nil }
+        func goes(_ file: URL?) -> Bool { file.map { f in going.contains { Projects.key(f) == Projects.key($0) || f.path(inside: $0) != nil } } ?? false }
+        do {
+            let closes = goes(selection), endsMain = goes(mainFile)
+            try LeafFolder.exclusively(root) { for url in going { try FileManager.default.discard(url) } }
+            if endsMain {
+                mainFile = Compiler.detectMainFile(in: root)
+                configure { $0.mainFile = nil }
+            }
+            if closes {
+                closeFile()
+                if let mainFile { select(mainFile) }
+            }
+        } catch {
+            alert("Couldn't move everything to the Trash.", error.localizedDescription)
+        }
+        refreshTree()
+        sync.noteSaved()
+        if !online.isEmpty { explainOnline(online) }
+    }
+
+    private func explainOnline(_ urls: [URL]) {
+        let one = urls.count == 1, say = NSAlert()
+        say.messageText = "\(Self.list(urls.map(\.lastPathComponent))) \(one ? "is" : "are") on Overleaf too."
+        say.informativeText = "Leaf never deletes files on Overleaf. Delete \(one ? "it" : "them") there, and the next sync removes \(one ? "it" : "them") here."
+        say.addButton(withTitle: "OK")
+        let page = config.overleafProjectId.flatMap { URL(string: "https://www.overleaf.com/project/\($0)") }
+        if page != nil { say.addButton(withTitle: "Open Overleaf") }
+        if say.runModal() == .alertSecondButtonReturn, let page { NSWorkspace.shared.open(page) }
+    }
+
+    // MARK: Moving files
+
+    /// Whether `url` can go into `folder`: it isn't there already, and isn't that folder or one it is in.
+    func canMove(_ url: URL, into folder: URL) -> Bool {
+        let from = Projects.key(url), to = Projects.key(folder)
+        return relativePath(url) != nil && Projects.key(url.deletingLastPathComponent()) != to && from != to && !to.hasPrefix(from + "/")
+    }
+
+    /// Move files or folders of the project into `folder`, here and on Overleaf. If the sources name any
+    /// of them, asks whether to change those names too, unless `updating` says.
+    func move(_ urls: [URL], into folder: URL, updating: Bool? = nil) {
+        guard let root, saveNow() else { return }
+        let to = relativePath(folder).map { $0 + "/" } ?? ""
+        let moves = urls.filter { canMove($0, into: folder) }.compactMap { url in
+            relativePath(url).map { FileMove(from: $0, to: to + url.lastPathComponent) }
+        }
+        guard !moves.isEmpty else { return }
+        if let taken = moves.first(where: { root.appendingPathComponent($0.to).isFolderOnDisk != nil }) {
+            return alert("“\(folder.lastPathComponent)” already has something named “\((taken.to as NSString).lastPathComponent)”.", "Nothing was moved.")
+        }
+        if sync.conflicts.contains(where: { c in moves.contains { $0.moved(c.path) != nil } }) {
+            return alert("Choose a version first.", "A file you are moving was changed here and on Overleaf. Once you have chosen what to keep, it can move.")
+        }
+        let main = mainFile.flatMap(relativePath), open = selection.flatMap(relativePath), text = self.text
+        Task {
+            let edits = await Task.detached(priority: .userInitiated) { () -> [TodoEdit] in
+                let files = Snapshot.listFiles(root)
+                var sources: [String: String] = [:]
+                for f in files where ["tex", "ltx", "sty", "cls"].contains((f as NSString).pathExtension.lowercased()) {
+                    sources[f] = f == open ? text : String(textFile: root.appendingPathComponent(f))
+                }
+                return FileReferences.edits(for: moves, in: sources, files: Set(files), main: main)
+                    .map { TodoEdit(file: $0.file, range: $0.range, old: $0.old, new: $0.new) }
+            }.value
+            guard self.root == root, let update = edits.isEmpty ? false : updating ?? askToUpdate(edits, for: moves) else { return }
+            do { try sync.move(moves, in: root) } catch {
+                alert("Couldn't move \(Self.list(moves.map { ($0.from as NSString).lastPathComponent })).", error.localizedDescription)
+                followMoves()
+                return refreshTree()
+            }
+            followMoves()
+            if let main, let new = moves.lazy.compactMap({ $0.moved(main) }).first { setMainFile(root.appendingPathComponent(new)) }
+            let editor = window?.contentView?.firstSubview(LeafTextView.self)
+            editor?.breakUndoCoalescing()
+            editor?.undoManager?.registerUndo(withTarget: self) { store in Task { @MainActor in store.moveBack(moves, updating: update) } }
+            editor?.undoManager?.setActionName("Move \(Self.list(moves.map { ($0.from as NSString).lastPathComponent }))")
+            if update { make(edits, name: "Update File Names", retypeset: false) }
+            refreshTree()
+            sync.noteSaved()
+        }
+    }
+
+    private func moveBack(_ moves: [FileMove], updating: Bool) {
+        guard let root else { return }
+        for (folder, list) in Dictionary(grouping: moves, by: { ($0.from as NSString).deletingLastPathComponent }) {
+            move(list.map { root.appendingPathComponent($0.to) }, into: folder.isEmpty ? root : root.appendingPathComponent(folder), updating: updating)
+        }
+    }
+
+    /// Whether to change the names in the sources with the move; nil: don't move.
+    private func askToUpdate(_ edits: [TodoEdit], for moves: [FileMove]) -> Bool? {
+        let ask = NSAlert(), one = edits.count == 1
+        ask.messageText = one ? "One place in the project names what you are moving." : "\(edits.count) places in the project name what you are moving."
+        ask.informativeText = "Leaf can change \(one ? "it" : "them") to the new location, for example “\(edits[0].old ?? "")” to “\(edits[0].new)”. "
+            + "Otherwise LaTeX won't find the \(moves.count == 1 ? "file" : "files")."
+        ask.addButton(withTitle: "Move and Update")
+        ask.addButton(withTitle: "Cancel")
+        ask.addButton(withTitle: "Move Only")
+        switch ask.runModal() {
+        case .alertFirstButtonReturn: return true
+        case .alertThirdButtonReturn: return false
+        default: return nil
+        }
+    }
+
+    /// The open file is no longer where it was: if it was moved, by any copy of Leaf, go with it.
+    private func followMoves() {
+        func follow(_ url: URL?) -> URL? {
+            guard let root, let url, url.isFolderOnDisk == nil, let path = relativePath(url) else { return nil }
+            let new = root.appendingPathComponent([FileMove].recent(root).moved(path))
+            return new.isFolderOnDisk == false ? new : nil
+        }
+        if let new = follow(mainFile) { mainFile = new }
+        if let new = follow(selection) { selection = new }
+        if let new = follow(shownFile) { show(new) }
+    }
+
+    /// Ask for the name of a new folder in the project's own and move `urls` into it.
+    func moveToNewFolder(_ urls: [URL]) {
+        guard let root else { return }
+        let ask = NSAlert(), field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+        ask.messageText = "New Folder"
+        ask.informativeText = "\(Self.list(urls.map(\.lastPathComponent))) \(urls.count == 1 ? "moves" : "move") into it."
+        field.placeholderString = "figures"
+        ask.accessoryView = field
+        ask.addButton(withTitle: "Move")
+        ask.addButton(withTitle: "Cancel")
+        ask.window.initialFirstResponder = field
+        let name: () -> String = { field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard ask.runModal() == .alertFirstButtonReturn, !name().isEmpty else { return }
+        guard name().staysInside, !name().hasPrefix("."), !FileNode.isHidden(URL(fileURLWithPath: name())) else {
+            return alert("“\(name())” can't be a folder's name here.", "Leaf wouldn't show or sync it.")
+        }
+        move(urls, into: root.appendingPathComponent(name()))
+    }
+
+    /// “a.png”, or “a.png” and 3 more.
+    private static func list(_ names: [String]) -> String {
+        "“\(names.first ?? "")”" + (names.count > 1 ? " and \(names.count - 1) more" : "")
+    }
+
     /// Whether the open folder can be put on Overleaf as a new project (it isn't linked to one).
     var canPutOnOverleaf: Bool {
         root != nil && !(config.kind == .overleaf && !(config.overleafProjectId ?? "").isEmpty)
@@ -327,7 +555,6 @@ final class ProjectStore: ObservableObject {
         guard ask.runModal() == .alertFirstButtonReturn else { return }
 
         statusMessage = "Creating “\(name)” on Overleaf…"
-        let start = config
         Task {
             let fm = FileManager.default
             let tmp = fm.scratchFolder("new")
@@ -338,18 +565,18 @@ final class ProjectStore: ObservableObject {
                 let (stage, zip) = try await Self.zipSources(files, of: root, named: name, in: tmp)
                 let id = try await OverleafWebBackend.createProject(name: name, zip: zip, cookie: cookie)
 
-                var cfg = start
-                cfg.kind = .overleaf
-                cfg.overleafProjectId = id
-                cfg.rootFolderId = nil
-                cfg.save(root: root)
+                let cfg = ProjectConfig.update(root: root) {
+                    $0.kind = .overleaf
+                    $0.overleafProjectId = id
+                    $0.rootFolderId = nil
+                }
                 // The last shared state is what was sent, limited to what Overleaf kept. If that
                 // can't be read now, nothing is shared yet: the first sync then only adds or asks.
                 let remote = tmp.appendingPathComponent("remote")
                 try fm.createDirectory(at: remote, withIntermediateDirectories: true)
                 let kept: Set<String> = (try? await cfg.makeBackend()?.downloadSnapshot(into: remote)) != nil
                     ? Set(Snapshot.listFiles(remote)) : []
-                SyncEngine.markInSync(root: root, link: cfg.link!, source: stage, only: kept)
+                SyncState.markInSync(root: root, link: cfg.link!, source: stage, only: kept)
                 guard self.root == root else { return }           // another project was opened meanwhile
                 config = cfg
                 sync.reconfigure()                                // relinks the engine and syncs
@@ -383,11 +610,23 @@ final class ProjectStore: ObservableObject {
         a.runModal()
     }
 
-    /// Rescan the folder (the watcher calls this on every write in it, builds included). The
-    /// tree is published only when it really changed, so saves and typesets don't redraw the window.
+    private var scan: Task<Void, Never>?, scanAgain = false
+
+    /// Rescan the folder, off the main thread (the watcher calls this on every write in it, builds
+    /// included; calls during a scan make one more). The tree is published only when it really
+    /// changed, so saves and typesets don't redraw the window.
     func refreshTree() {
-        let t = root.map { FileNode.scan($0).children ?? [] } ?? []
-        if t != tree { tree = t }
+        scanAgain = true
+        if scan == nil {
+            scan = Task { [weak self] in
+                while let root = self?.root, self?.scanAgain == true {
+                    self?.scanAgain = false
+                    let t = await Task.detached(priority: .userInitiated) { FileNode.scan(root).children ?? [] }.value
+                    if let self, root == self.root, t != tree { tree = t }
+                }
+                self?.scan = nil
+            }
+        }
         refreshOutline()                      // a file it reads in may have changed
         if let file = shownFile {
             let date = file.modificationDate
@@ -408,6 +647,21 @@ final class ProjectStore: ObservableObject {
         jumpToLine = item.line
     }
 
+    /// Leave the open file, without saving it.
+    private func closeFile() {
+        show(nil)
+        open(nil, "")
+    }
+
+    /// Give the editor `file` (nil: none), which reads `s`.
+    private func open(_ file: URL?, _ s: String) {
+        selection = file
+        text = s
+        textRevision += 1                                 // even for the same text: it is another file's
+        savedText = s
+        dirty = false
+    }
+
     func select(_ url: URL) {
         guard url.isFolderOnDisk == false else { return }
         guard Self.isTextFile(url) else { return show(url) }
@@ -416,16 +670,19 @@ final class ProjectStore: ObservableObject {
         // must not reload it: that used to reset the caret and scroll position while you typed.
         // The same file however it is named (a symlinked folder, SyncTeX's resolved paths).
         if let selection, Projects.key(url) == Projects.key(selection) { return }
-        saveNow()
-        selection = url
-        let s = String(textFile: url) ?? ""
-        load(s)
-        savedText = s
-        dirty = false
+        guard saveNow() else { return }                   // your text here has nowhere else to be yet
+        guard let s = String(textFile: url) ?? (url.isFolderOnDisk == nil ? "" : nil) else {
+            return alert("Couldn't open “\(url.lastPathComponent)”.",
+                         "Leaf can't read it. The file may still be in iCloud, or closed to your account.")
+        }
+        open(url, s)
     }
 
-    /// The editor reports each edit here, so no work may scale with the document (no string compares).
-    func edited(_ s: String) {
+    /// The editor reports each edit here, yours and those `showInEditor` makes, so no work may scale
+    /// with the document (no string compares). One made in an earlier `revision` than the text here, as
+    /// another file opens, is that text's no longer: the editor is about to show the new one.
+    func edited(_ s: String, revision: Int) {
+        guard revision == textRevision else { return }
         text = s
         if !dirty { dirty = true }
         scheduleAutosave()
@@ -468,17 +725,18 @@ final class ProjectStore: ObservableObject {
     func setMainFile(_ url: URL) {
         guard let root else { return }
         mainFile = url
-        config.mainFile = url.path(inside: root)
-        saveConfig()
+        configure { $0.mainFile = url.path(inside: root) }
     }
 
-    private func saveConfig() {
-        if let root { config.save(root: root) }
+    /// Change the project's settings.
+    private func configure(_ change: (inout ProjectConfig) -> Void) {
+        guard let root else { return change(&config) }
+        config = ProjectConfig.update(root: root, change)
     }
 
-    /// Save a new link (Sync Settings) and sync with it.
-    func persistConfig() {
-        saveConfig()
+    /// Change what the project syncs with (Sync Settings) and sync with it.
+    func relink(_ change: (inout ProjectConfig) -> Void) {
+        configure(change)
         sync.reconfigure()
     }
 
@@ -489,44 +747,120 @@ final class ProjectStore: ObservableObject {
         autosaveTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(1.5))
             guard !Task.isCancelled else { return }
-            self?.saveNow()
+            self?.saveNow(quietly: true)
         }
     }
 
-    func saveNow() {
-        guard dirty, let url = selection else { return }
+    /// Write the editor's text to its file, with what others wrote there meanwhile (`takeInDisk`).
+    /// False if some of it is still only in the editor. Leaf then goes on trying; a save you
+    /// didn't ask for (`quietly`) says so only the first time.
+    @discardableResult
+    func saveNow(quietly: Bool = false) -> Bool {
+        guard dirty, let root else { return true }
+        followMoves()                                     // never write a file anew where it was moved from
+        guard let url = selection else { return true }
         do {
-            try text.write(to: url, atomically: true, encoding: .utf8)
-            savedText = text
-            dirty = false
-            sync.noteSaved()
+            try LeafFolder.exclusively(root) {
+                guard try takeInDisk(), dirty else { return }
+                let copy = String(decoding: Data(text.utf8), as: UTF8.self)       // not the text view's own, slow to compare
+                try copy.write(textFile: url)
+                savedText = copy
+                dirty = false
+            }
+            saveFailed = false
+            if !dirty { sync.noteSaved() }
         } catch {
-            NSAlert(error: error).runModal()
+            let known = saveFailed
+            saveFailed = true
+            scheduleAutosave()
+            if !(quietly && known) { NSAlert(error: error).runModal() }
+        }
+        return !dirty
+    }
+
+    /// The window or Leaf is closing with text that `saveNow` couldn't save: save a copy of it
+    /// elsewhere, or drop it, as you choose. False if you'd rather go back.
+    func giveUpText(canCancel: Bool) -> Bool {
+        guard let name = selection?.lastPathComponent else { return true }
+        let ask = NSAlert()
+        ask.messageText = "Your last changes to “\(name)” aren't saved."
+        ask.informativeText = "Leaf couldn't save them in the file itself. Save a copy of your text somewhere else, or it is lost."
+        ask.addButton(withTitle: "Save a Copy…")
+        ask.addButton(withTitle: "Don't Save").hasDestructiveAction = true
+        if canCancel { ask.addButton(withTitle: "Cancel") }
+        while true {
+            switch ask.runModal() {
+            case .alertFirstButtonReturn:
+                let panel = NSSavePanel()
+                panel.nameFieldStringValue = name
+                panel.canCreateDirectories = true
+                guard panel.runModal() == .OK, let copy = panel.url else { continue }
+                do { try Data(text.utf8).write(to: copy, options: .atomic) }
+                catch { NSAlert(error: error).runModal(); continue }
+            case .alertSecondButtonReturn: break
+            default: return false
+            }
+            dirty = false
+            return true
         }
     }
 
-    /// After a sync brought files down from Overleaf: show the open file's new contents and
-    /// typeset again so the PDF matches.
-    ///
-    /// If you typed while the sync ran, the editor holds edits made on the old version. Then
-    /// nothing is replaced: it becomes a conflict (base = what was last on disk, yours = the
-    /// editor, Overleaf's = the file just pulled) and the conflict sheet asks which to keep,
-    /// offering a merge when the two changed different lines.
+    /// Take what others (another copy of Leaf, a sync, any program) wrote to the open file into the
+    /// editor, together with what you typed since Leaf last read or wrote it. False when both
+    /// changed the same lines: then nothing changes, on disk or here, until you choose (`overlap`).
+    /// A file that is there but can't be read is an error: taken for missing, it would be written over.
+    @discardableResult
+    private func takeInDisk() throws -> Bool {
+        let file = selection.flatMap { $0.isFolderOnDisk == nil ? nil : $0 }
+        let disk = file.flatMap { String(textFile: $0) }
+        if let file, disk == nil { throw CocoaError(.fileReadUnknown, userInfo: [NSFilePathErrorKey: file.path]) }
+        guard let path = file.flatMap(relativePath), let disk, disk != savedText else {
+            if overlap != nil { overlap = nil }              // published: only when it changes
+            return true
+        }
+        guard let merged = dirty ? Merge3.merge(mine: text, base: savedText, theirs: disk) : disk else {
+            overlap = SyncConflict(side: .disk, path: path, base: Data(savedText.utf8), theirs: Data(disk.utf8))
+            showConflicts = true
+            return false
+        }
+        if overlap != nil { overlap = nil }
+        replaceText(merged, saved: disk)
+        return true
+    }
+
+    /// Show `new` for the open file, whose contents on disk are `disk`.
+    private func replaceText(_ new: String, saved disk: String) {
+        if new != text, let selection {
+            _ = showInEditor?(selection, new)
+            load(new)                                      // unless the editor shows it now
+        }
+        savedText = disk
+        dirty = new != disk
+        if dirty { scheduleAutosave() } else { autosaveTask?.cancel() }
+    }
+
+    /// Files in the folder changed, by Leaf or anyone else, in `folders`.
+    private func folderChanged(_ folders: [String]) {
+        followMoves()
+        refreshTree()
+        names.filesChanged()
+        _ = try? takeInDisk()
+        showTypesetPDF()
+        guard folders.contains(where: { !$0.contains("/\(Compiler.buildDirName)/") }) else { return }
+        let settings = root.map(ProjectConfig.load) ?? config
+        if settings != config {                             // another copy of Leaf changed them
+            let link = config.link
+            config = settings
+            if settings.link != link { sync.reconfigure() }
+        }
+        sync.folderChanged(sources: folders.contains { !$0.contains("/.leaf/") })
+    }
+
+    /// Sync brought files down from Overleaf: show them, in the PDF too.
     private func applyRemoteChange() {
         refreshTree()
-        defer { retypesetIfShown() }
-        guard let url = selection, let path = relativePath(url),
-              let theirs = try? String(contentsOf: url, encoding: .utf8), theirs != savedText else { return }
-        let mine = text, base = savedText
-        savedText = theirs                                  // what the file on disk now holds
-        if !dirty || mine == base || mine == theirs {       // nothing of yours to lose
-            if text != theirs { load(theirs) }
-            dirty = false
-            autosaveTask?.cancel()
-            sync.note("reloaded \(url.lastPathComponent) in the editor")
-            return
-        }
-        sync.raise(SyncConflict(path: path, base: Data(base.utf8), theirs: Data(theirs.utf8)))
+        _ = try? takeInDisk()
+        retypesetIfShown()
     }
 
     // MARK: Conflicts
@@ -538,38 +872,93 @@ final class ProjectStore: ObservableObject {
 
     private func isOpen(_ path: String) -> Bool { selection.flatMap { relativePath($0) } == path }
 
-    /// Your side of a conflict right now: the editor's text if the file is open, else the file.
+    /// Your side of a conflict right now: the editor's text, saved first unless that is what the
+    /// conflict is about.
     func currentContents(of c: SyncConflict) -> Data? {
-        guard let root else { return nil }
-        if isOpen(c.path) { return Data(text.utf8) }
-        return try? Data(contentsOf: root.appendingPathComponent(c.path))
+        if c.side == .disk { return Data(text.utf8) }
+        saveNow()
+        return root.flatMap { try? Data(contentsOf: $0.appendingPathComponent(c.path)) }
     }
 
-    /// Keep `content` (yours, Overleaf's or the merge; nil = deleted) and show it in the editor.
-    func resolve(_ c: SyncConflict, keeping content: Data?) {
-        let open = isOpen(c.path)
-        if open { autosaveTask?.cancel() }
-        sync.resolve(c, with: content)
-        if open {
-            let s = content.flatMap { String(data: $0, encoding: .utf8) } ?? ""
-            if text != s { load(s) }
-            savedText = s
-            dirty = false
-            if content == nil { selection = nil }
+    /// Keep `content` (yours, the other version or the merge; nil = deleted) and show it in the
+    /// editor. False, with nothing done, if your side is no longer `mine`, as the choice showed it.
+    func resolve(_ c: SyncConflict, keeping content: Data?, over mine: Data?) -> Bool {
+        if c.side == .disk {
+            guard c == overlap, let content, let theirs = c.theirs else { return false }
+            overlap = nil
+            replaceText(String(decoding: content, as: UTF8.self), saved: String(decoding: theirs, as: UTF8.self))
+            saveNow()                                      // which takes in anything written since
+            return true
+        }
+        saveNow()
+        guard sync.resolve(c, with: content, over: mine) else { return false }
+        if isOpen(c.path) {
+            if content == nil { open(nil, "") } else { _ = try? takeInDisk() }
         }
         refreshTree()
         retypesetIfShown()
+        return true
+    }
+
+    /// A PDF that another copy of Leaf typeset in this folder shows here too, once it is done.
+    private func showTypesetPDF() {
+        pdfCheck?.cancel()
+        guard let root, !isCompiling, let pdf = typesetPDF, pdf.modificationDate != pdfDate else { return }
+        pdfCheck = Task {
+            guard let done = await FileLock.wait("build", root: root) else { return }
+            done.release()
+            guard !Task.isCancelled, !isCompiling, pdf.modificationDate != pdfDate else { return }
+            pdfURL = pdf
+            pdfRevision += 1
+            placePins()
+        }
     }
 
     /// The files changed under a PDF on show: typeset again, so it matches them.
     private func retypesetIfShown() {
-        if pdfURL != nil, !isCompiling { compile() }
+        if pdfURL != nil, !isCompiling, Compiler.missingTool(for: engine) == nil { compile(asked: false) }
+    }
+
+    /// A `latexmkrc` you chose to typeset without; you are asked again when Leaf next starts.
+    private var declinedRecipe: String?
+
+    private func askToTrust(_ recipe: String) {
+        let ask = NSAlert()
+        ask.messageText = "Use this project's latexmkrc?"
+        ask.informativeText = "This file sets how the project is typeset, and can run any program on your Mac. "
+            + "Use it only if you trust everyone who can edit the project. Leaf asks again if it changes."
+        ask.addButton(withTitle: "Typeset Without It")
+        ask.addButton(withTitle: "Use It")
+        if ask.runModal() == .alertSecondButtonReturn { ProjectRecipe.trust(recipe) } else { declinedRecipe = recipe }
+    }
+
+    /// Typesetting needs `tool`, which isn't on this Mac: say what to install.
+    private func askForTeX(_ tool: String) {
+        let ask = NSAlert()
+        if Shell.which("tex") == nil {
+            ask.messageText = "Typesetting needs TeX, which isn't on this Mac."
+            ask.informativeText = "MacTeX is free and has everything. Once it is installed, typeset again. "
+                + "Writing and syncing with Overleaf work without it."
+        } else {
+            ask.messageText = "Your TeX installation has no \(tool)."
+            ask.informativeText = (tool == "latexmk" ? "To add it, run “sudo tlmgr install latexmk” in Terminal. " : "")
+                + "The full MacTeX includes it."
+        }
+        ask.addButton(withTitle: "Get MacTeX…")
+        ask.addButton(withTitle: "Not Now")
+        if ask.runModal() == .alertFirstButtonReturn { NSWorkspace.shared.open(URL(string: "https://tug.org/mactex/")!) }
     }
 
     // MARK: Compile
 
-    func compile() {
+    /// Typeset. One you didn't ask for never stops to ask you anything.
+    func compile(asked: Bool = true) {
         guard let root, let main = mainFile, !isCompiling else { return }
+        if let tool = Compiler.missingTool(for: engine) { return askForTeX(tool) }
+        if asked, let recipe = ProjectRecipe.untrusted(root), recipe != declinedRecipe {
+            askToTrust(recipe)
+            guard !isCompiling else { return }             // one that started while you were asked
+        }
         saveNow()
         isCompiling = true
         figureCheck?.cancel()
@@ -582,14 +971,14 @@ final class ProjectStore: ObservableObject {
             names.typesetDone(main: main.lastPathComponent)
             log = out.log
             if let pdf = out.pdf { pdfURL = pdf; pdfRevision += 1; placePins(); checkNoteMargins(main: main, root: root, engine: engine) }
-            if out.pdf == nil && out.issues.isEmpty { showLog = true }   // e.g. latexmk missing
+            if out.pdf == nil && out.issues.isEmpty { showLog = true }   // nothing else says why
             if let pdf = out.pdf, !out.issues.contains(where: { $0.severity == .error }) { keepCopy(of: pdf) }
             // Once you pause, make sure no cached picture is out of date, and show any that was.
             figureCheck = Task {
                 try? await Task.sleep(for: .seconds(3))
                 guard !Task.isCancelled, await FigureCache.check(main: main, root: root, engine: engine),
                       !Task.isCancelled else { return }
-                compile()
+                compile(asked: false)
             }
         }
     }
@@ -597,7 +986,7 @@ final class ProjectStore: ObservableObject {
     /// The page around todonotes' notes, measured once per preamble (see `NoteMargins`), and the
     /// issue it raised after the last typeset, with its fix.
     private var noteMargins: (key: String, margins: NoteMargins?)?
-    private var noteFit: (issue: CompileIssue, fix: IssueFix)?
+    private var noteFit: (issue: CompileIssue, width: Double)?
 
     /// After a typeset that shows todonotes' notes: whether they fit the margin, as an issue with
     /// its fix when they don't. todonotes' own warning (notes under 2 cm) gives way to it.
@@ -617,9 +1006,9 @@ final class ProjectStore: ObservableObject {
             guard let margins, revision == pdfRevision else { return }
             var found = issues.filter { !$0.message.hasPrefix("todonotes: The length marginparwidth") }
             if let width = margins.fitted, let fix = NoteMargins.fix(width, in: text) {
-                let issue = CompileIssue(severity: .warning, file: use.file, line: LineIndex(text as NSString).line(at: use.optionsAt),
+                let issue = CompileIssue(severity: .warning, file: use.file, line: fix.number,       // where its card can make it
                                          message: margins.message(fitted: width))
-                noteFit = (issue, fix)
+                noteFit = (issue, width)
                 found.append(issue)
             }
             issues = CompileIssue.Severity.allCases.flatMap { s in found.filter { $0.severity == s } }
@@ -630,7 +1019,9 @@ final class ProjectStore: ObservableObject {
     /// `$`, `{` or `}` that TeX, run on a copy of the project, confirms. Only an open card asks,
     /// and closing it stops the search.
     func fixes(for issue: CompileIssue, in line: IssueLine) async -> [IssueFix] {
-        if let noteFit, noteFit.issue.id == issue.id { return [noteFit.fix] }
+        if let noteFit, noteFit.issue.id == issue.id {         // for the file as it reads now, perhaps edited since
+            return (contents(of: issue.file) as String?).flatMap { NoteMargins.fix(noteFit.width, in: $0) }.map { [$0] } ?? []
+        }
         guard let root, let main = mainFile, let rel = main.path(inside: root), issue.severity != .layout else { return [] }
         await names.ready()
         // Worked out on the lines around the issue, then numbered as in the file.
@@ -676,10 +1067,10 @@ final class ProjectStore: ObservableObject {
         defer { try? fm.removeItem(at: copy) }
         let file = copy.appendingPathComponent(issue.file)
         guard (try? fm.copyItem(at: root, to: copy)) != nil,
-              var lines = (try? String(contentsOf: file, encoding: .utf8))?.components(separatedBy: "\n"),
+              var lines = String(textFile: file)?.components(separatedBy: "\n"),
               lines.indices.contains(fix.number - 1) else { return false }
         lines[fix.number - 1] = fix.line
-        guard (try? lines.joined(separator: "\n").write(to: file, atomically: true, encoding: .utf8)) != nil,
+        guard (try? lines.joined(separator: "\n").write(textFile: file)) != nil,
               !Task.isCancelled else { return false }
         // An error after the fix may be new: one that TeX, thrown off by the mistake, never reached.
         let after = await Compiler.errors(main: copy.appendingPathComponent(main), root: copy, engine: engine)
@@ -1028,7 +1419,7 @@ final class ProjectStore: ObservableObject {
             let changed = NSMutableString(string: current as String)
             guard filled.allSatisfy({ NSMaxRange($0.range) <= changed.length && changed.substring(with: $0.range) == $0.old }) else { continue }
             for e in filled.sorted(by: { $0.range.location > $1.range.location }) { changed.replaceCharacters(in: e.range, with: e.new) }
-            if (try? (changed as String).write(to: root.appendingPathComponent(file), atomically: true, encoding: .utf8)) != nil { wroteOthers = true }
+            if (try? (changed as String).write(textFile: root.appendingPathComponent(file))) != nil { wroteOthers = true }
         }
         if wroteOthers {
             sync.noteSaved()

@@ -155,7 +155,7 @@ final class MacroPromotion: ObservableObject {
 
     /// Write `replacement` over `url` if it still reads `current`, undoably.
     private static func swap(_ url: URL, from current: String, to replacement: String, undo: UndoManager?) {
-        guard String(textFile: url) == current, (try? Data(replacement.utf8).write(creatingFolderTo: url)) != nil,
+        guard String(textFile: url) == current, (try? replacement.write(textFile: url)) != nil,
               let undo else { return }
         undo.registerUndo(withTarget: undo) { u in
             MainActor.assumeIsolated { swap(url, from: replacement, to: current, undo: u) }

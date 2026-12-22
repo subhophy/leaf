@@ -119,4 +119,15 @@ extension String {
         else { return nil }
         self = s
     }
+
+    /// Write to a text file in one step, in the encoding it has: Latin-1 stays Latin-1 (as its
+    /// `\inputenc` expects) while the text fits it. A link's target is written, not the link. A
+    /// file that is there but can't be read is never replaced.
+    func write(textFile url: URL) throws {
+        let file = url.resolvingSymlinksInPath()
+        var bytes = Data(utf8)
+        if file.isFolderOnDisk != nil, String(data: try Data(contentsOf: file), encoding: .utf8) == nil,
+           let latin = data(using: .isoLatin1) { bytes = latin }
+        try bytes.write(to: file, options: .atomic)
+    }
 }
