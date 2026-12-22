@@ -31,6 +31,7 @@ final class Bench: NSObject {
         // Launch: from process start until the window shows the editor with its file.
         guard let tv = await poll(timeout: 30, { self.textView() }) else { return finish("no editor") }
         results["launch_to_editor_ms"] = Self.processAge() * 1000
+        if let name = UserDefaults.standard.string(forKey: "LeafShare") { return await share(tv, as: name) }
         results["contrast"] = Self.contrastTable()
         let t0 = CACurrentMediaTime()
         guard let pdf = await poll(timeout: Self.typesetTimeout, { self.pdfView().flatMap { $0.document == nil ? nil : $0 } })
@@ -1012,6 +1013,37 @@ final class Bench: NSObject {
             await check("after autosave, \(name)", allowed: 0)
         }
         return ["problems": problems, "steps": steps]
+    }
+
+    // MARK: Shared folder
+
+    /// `-LeafShare <name>` instead of the timed phases: several copies of Leaf, each with a name of
+    /// its own, write into one open file at once (`scripts/share-test.sh` runs them and checks that
+    /// nothing was lost). Under the line `% begin <name>` this copy types numbered lines a key at a
+    /// time, with pauses such as a writer makes, for `-LeafShareSeconds`; then it lets the last saves
+    /// and syncs settle.
+    private func share(_ tv: NSTextView, as name: String) async {
+        let end = Date().addingTimeInterval(max(10, UserDefaults.standard.double(forKey: "LeafShareSeconds")))
+        var typed = 0, slowest = 0.0
+        while Date() < end {
+            let begin = (tv.string as NSString).range(of: "% begin \(name)\n")
+            guard begin.location != NSNotFound else { return finish("no line for \(name)") }
+            tv.setSelectedRange(NSRange(location: NSMaxRange(begin), length: 0))
+            typed += 1
+            for key in "% \(name)-\(typed).\n" {
+                let t0 = CACurrentMediaTime()
+                tv.insertText(String(key), replacementRange: tv.selectedRange())     // at the caret, wherever it is by now
+                slowest = max(slowest, CACurrentMediaTime() - t0)
+                try? await Task.sleep(for: .milliseconds(Int.random(in: 20...90)))
+            }
+            try? await Task.sleep(for: .milliseconds(Int.random(in: 100...2500)))
+        }
+        try? await Task.sleep(for: .seconds(25))
+        results["typed"] = typed
+        results["slowest_key_ms"] = slowest * 1000
+        results["text"] = tv.string
+        results["conflicts"] = ProjectStore.current?.sync.conflicts.count ?? 0
+        finish(nil)
     }
 
     // MARK: Soak
