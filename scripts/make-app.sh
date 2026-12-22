@@ -49,7 +49,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 PLIST
 if [ -n "${DIST:-}" ]; then
     codesign --force --sign - "$APP"
-    ditto -c -k --keepParent "$APP" build/Leaf.zip
+    # Without extended attributes, which any unzip but the Finder's turns into files that break the signature.
+    ditto -c -k --norsrc --noextattr --keepParent "$APP" build/Leaf.zip
     echo "Built build/Leaf.zip, version $VERSION (Apple silicon and Intel, ad hoc signed)"
     exit
 fi

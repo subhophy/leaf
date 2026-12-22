@@ -959,7 +959,7 @@ final class ProjectStore: ObservableObject {
             issues = out.issues
             names.typesetDone(main: main.lastPathComponent)
             log = out.log
-            if let pdf = out.pdf { pdfURL = pdf; pdfRevision += 1; placePins() }
+            if let pdf = out.pdf { pdfURL = pdf; pdfRevision += 1; placePins(); checkNoteMargins(main: main, root: root, engine: engine) }
             if out.pdf == nil && out.issues.isEmpty { showLog = true }   // nothing else says why
             if let pdf = out.pdf, !out.issues.contains(where: { $0.severity == .error }) { keepCopy(of: pdf) }
             // Once you pause, make sure no cached picture is out of date, and show any that was.
@@ -972,10 +972,43 @@ final class ProjectStore: ObservableObject {
         }
     }
 
+    /// The page around todonotes' notes, measured once per preamble (see `NoteMargins`), and the
+    /// issue it raised after the last typeset, with its fix.
+    private var noteMargins: (key: String, margins: NoteMargins?)?
+    private var noteFit: (issue: CompileIssue, fix: IssueFix)?
+
+    /// After a typeset that shows todonotes' notes: whether they fit the margin, as an issue with
+    /// its fix when they don't. todonotes' own warning (notes under 2 cm) gives way to it.
+    private func checkNoteMargins(main: URL, root: URL, engine: TeXEngine) {
+        noteFit = nil
+        guard todos.setup.shows(.todonotes), let use = todos.setup.uses[.todonotes], let text = contents(of: use.file) as String?,
+              let rel = relativePath(main) else { return }
+        func preamble(_ s: String) -> Substring { s.range(of: "\\begin{document}").map { s[..<$0.lowerBound] } ?? s[...] }
+        let key = [engine.rawValue, String(preamble((contents(of: rel) as String?) ?? "")), String(preamble(text))].joined(separator: "\n")
+        let revision = pdfRevision
+        Task {
+            let margins: NoteMargins?
+            if let noteMargins, noteMargins.key == key { margins = noteMargins.margins } else {
+                margins = await Compiler.noteMargins(main: main, root: root, engine: engine)
+                noteMargins = (key, margins)
+            }
+            guard let margins, revision == pdfRevision else { return }
+            var found = issues.filter { !$0.message.hasPrefix("todonotes: The length marginparwidth") }
+            if let width = margins.fitted, let fix = NoteMargins.fix(width, in: text) {
+                let issue = CompileIssue(severity: .warning, file: use.file, line: LineIndex(text as NSString).line(at: use.optionsAt),
+                                         message: margins.message(fitted: width))
+                noteFit = (issue, fix)
+                found.append(issue)
+            }
+            issues = CompileIssue.Severity.allCases.flatMap { s in found.filter { $0.severity == s } }
+        }
+    }
+
     /// Fixes for an issue, for its card: the right name for a misspelt one, else the edits of a
     /// `$`, `{` or `}` that TeX, run on a copy of the project, confirms. Only an open card asks,
     /// and closing it stops the search.
     func fixes(for issue: CompileIssue, in line: IssueLine) async -> [IssueFix] {
+        if let noteFit, noteFit.issue.id == issue.id { return [noteFit.fix] }
         guard let root, let main = mainFile, let rel = main.path(inside: root), issue.severity != .layout else { return [] }
         await names.ready()
         // Worked out on the lines around the issue, then numbered as in the file.
