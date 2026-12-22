@@ -45,12 +45,14 @@ import AppKit
     }
     private weak var found: NSTextField?
 
-    /// The whole text's width, measured once per title.
+    /// The whole text's width, measured once per title and font (AppKit gives a new field its font later).
     private func width(of field: NSTextField) -> CGFloat {
-        if measured?.text != field.stringValue { measured = (field.stringValue, field.attributedStringValue.size().width) }
+        if measured?.text != field.stringValue || measured?.font != field.font {
+            measured = (field.stringValue, field.font, field.attributedStringValue.size().width)
+        }
         return measured?.width ?? 0
     }
-    private var measured: (text: String, width: CGFloat)?
+    private var measured: (text: String, font: NSFont?, width: CGFloat)?
 
     /// The control before the title, and its middle where it rests or will, in the title bar's coordinates.
     func leading() -> CGFloat? {
