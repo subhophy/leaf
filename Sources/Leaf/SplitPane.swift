@@ -41,9 +41,24 @@ final class LeafSplitView: NSSplitView {
     /// Nothing is drawn in the gap: the pane colour fills it.
     override func drawDivider(in rect: NSRect) {}
 
+    /// Nor at the sidebar's edge: the window's sidebar split view (the system's, around this
+    /// one) draws a faint line there, a layer in its divider view. Only that layer is hidden;
+    /// the divider still takes its drags.
+    private func hideSidebarLine() {
+        var up = superview
+        while let v = up {
+            if let split = v as? NSSplitView {
+                for divider in split.subviews where NSStringFromClass(type(of: divider)) == "NSSplitDividerView" {
+                    for line in divider.layer?.sublayers ?? [] where !line.isHidden { line.isHidden = true }
+                }
+            }
+            up = v.superview
+        }
+    }
+
     /// How wide the highlight is, centred on the boundary (the trailing pane's edge), half over
     /// each side.
-    static let glowWidth: CGFloat = 6
+    static let glowWidth: CGFloat = 4
     /// The highlight: a layer above the panes, so it takes no room and nothing moves for it.
     private lazy var glow: CALayer = {
         let l = CALayer()
@@ -62,6 +77,13 @@ final class LeafSplitView: NSSplitView {
         resizes.observe(NSSplitView.didResizeSubviewsNotification, object: self, queue: nil) { [weak self] _ in
             self?.placeGlow()                     // at once, so it moves with the edge
         }
+        // The sidebar's split view lays out its divider (and the line) as it tiles, after this
+        // is in the window, and again as the sidebar comes and goes.
+        resizes.observe(NSSplitView.didResizeSubviewsNotification, object: nil, queue: nil) { [weak self] note in
+            guard let self, let split = note.object as? NSSplitView, split !== self, self.isDescendant(of: split) else { return }
+            self.hideSidebarLine()
+        }
+        DispatchQueue.main.async { [weak self] in self?.hideSidebarLine() }
     }
 
     /// The highlight on the trailing pane's edge, solid over its whole height; hidden at rest and
