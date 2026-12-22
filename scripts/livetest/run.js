@@ -1,17 +1,17 @@
 // Editing live with simulated coauthors must lose nothing, and Undo must take back only one's own.
-//   node scripts/livetest/run.js <Leaf.app>[,<second.app>] <seconds> <coauthors> [kick] [undo] [port]
+//   node scripts/livetest/run.js <Leaf.app>[,<second.app>] <seconds> <coauthors> [kick] [refuse] [undo] [port]
 // Leaf types lines (`-LeafShare`, see Bench.swift) while the coauthors type words a letter at a time into the same
 // lines; at the end editor, file and server must agree, with every line and word there once. `kick` cuts every
-// connection now and then; `undo` ends with undoing all that Leaf typed. LAG, DROP and KEEP go to server.js.
+// connection now and then; `refuse` has the server refuse three edits in a row, which hands the file to sync for a while; `undo` ends with undoing all that Leaf typed. LAG, DROP and KEEP go to server.js.
 // The apps need bundle ids of their own that aren't signed in, so that your Leaf's settings and sign-in are left alone.
 const { spawn, execFileSync: X } = require('child_process'),
   fs = require('fs'),
   path = require('path'),
   os = require('os')
-const [apps, secs, N, ...f] = process.argv.slice(2),
-  kick = f.includes('kick'),
-  undo = f.includes('undo'),
-  port = +(f.find((x) => +x) || 4600)
+const [apps, secs, N, ...flags] = process.argv.slice(2),
+  kick = flags.includes('kick'),
+  undo = flags.includes('undo'),
+  port = +(flags.find((x) => +x) || 4600)
 const W = fs.mkdtempSync('/tmp/leaf-live.'),
   P = W + '/project',
   sleep = (t) => new Promise((k) => setTimeout(k, t)),
@@ -129,6 +129,7 @@ const run = (app, name) => {
       await sleep(Math.random() * 1200)
     }
   }
+  if (flags.includes('refuse')) setTimeout(() => ctl({ refuse: 3 }), secs * 400)
   const kicks = kick ? setInterval(() => ctl({ kick: 1 }).catch(() => {}), 9000) : 0
   await Promise.all([...Array(+N)].map((_, i) => writer(i + 1)))
   clearInterval(kicks)
