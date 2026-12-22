@@ -92,6 +92,7 @@ final class SyncEngine: ObservableObject {
 
     init() {
         live.needsSync = { [weak self] in self?.syncSoon() }
+        live.isSyncing = { [weak self] in self?.busy == true }
         live.log = { [weak self] line in if let self, let root = self.root { self.log(root, line) } }
         live.rebased = { [weak self] in
             guard let self, let root = self.root, let link = self.link, !self.busy else { return }
@@ -234,7 +235,7 @@ final class SyncEngine: ObservableObject {
         // Another copy of Leaf is syncing this folder: take a turn after it.
         guard let turn = FileLock("sync", root: root) else { scheduleSync(after: 3); return }
         defer { turn.release() }
-        let liveFiles = LiveFiles.held(root)                   // one can go live only between syncs
+        let liveFiles = LiveFiles.held(root).union(live.held)   // one can go live only between syncs
         lastStart = started
         willSync?()
         debounce?.cancel()                                     // what it waited to send goes now
@@ -257,7 +258,7 @@ final class SyncEngine: ObservableObject {
             if let first = missing.first { log(root, "fetched the whole project: \(missing.count) file(s) not the same here, \(first) first") }
         } catch SyncError.offline {
             log(root, "offline: could not reach Overleaf")
-            state = .offline(await Self.pendingCount(root, saved)); return   // the network monitor will retry
+            state = .offline(await Self.pendingCount(root, saved, live.held)); return   // the network monitor will retry
         } catch {
             log(root, "download failed: \(error.localizedDescription)")
             show(error); retryLater(error); return
@@ -280,7 +281,7 @@ final class SyncEngine: ObservableObject {
             } catch {
                 guard epoch == self.epoch else { return }
                 log(root, "could not move \(move.from): \(error.localizedDescription)")
-                if case SyncError.offline = error { state = .offline(await Self.pendingCount(root, saved)); return }
+                if case SyncError.offline = error { state = .offline(await Self.pendingCount(root, saved, live.held)); return }
                 show(error); retryLater(error); return
             }
         }
@@ -407,7 +408,7 @@ final class SyncEngine: ObservableObject {
                 failure = SyncError.changedMeanwhile           // the next sync has both changes in view
             } catch SyncError.offline {
                 guard epoch == self.epoch else { return }
-                state = .offline(await Self.pendingCount(root, saved)); return
+                state = .offline(await Self.pendingCount(root, saved, live.held)); return
             } catch {                                          // its base stays, so it is sent again
                 log(root, "upload of \(p) failed: \(error.localizedDescription)")
                 failure = error
@@ -512,11 +513,11 @@ final class SyncEngine: ObservableObject {
 
     /// Files whose content differs from the last sync. Missing build output isn't waiting for anything.
     /// A move waiting counts as one. Files edited live aren't counted.
-    nonisolated static func pendingCount(_ root: URL, _ state: SyncState) async -> Int {
+    nonisolated static func pendingCount(_ root: URL, _ state: SyncState, _ held: Set<String>) async -> Int {
         let L = await manifest(root), outputs = BuildOutputs.paths(root)
         let base = Dictionary(state.base.map { (state.moves.moved($0.key), $0.value) }, uniquingKeysWith: { a, _ in a })
         let differ = Set(L.keys).union(base.keys).filter { L[$0] != base[$0] && (L[$0] != nil || !outputs.contains($0)) }
-        let live = differ.isEmpty ? [] : LiveFiles.held(root)
+        let live = differ.isEmpty ? [] : LiveFiles.held(root).union(held)
         return state.moves.count + differ.filter { live.isEmpty || !live.contains(LiveFiles.lock($0)) }.count
     }
 
@@ -527,9 +528,9 @@ final class SyncEngine: ObservableObject {
         if busy { return }                                  // the running sync sets the state
         if !conflicts.isEmpty { state = .conflict(conflicts.map(\.path)); return }
         refreshGeneration += 1
-        let generation = refreshGeneration, saved = self.saved
+        let generation = refreshGeneration, saved = self.saved, held = live.held
         Task { [weak self] in
-            let n = await Self.pendingCount(root, saved)
+            let n = await Self.pendingCount(root, saved, held)
             guard let self, generation == self.refreshGeneration else { return }   // a newer refresh won
             if !self.conflicts.isEmpty { return }
             if self.busy { return }

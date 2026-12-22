@@ -62,6 +62,8 @@ final class LiveSession: ObservableObject {
     weak var host: LiveHost?
     /// Something changed on Overleaf that a sync should fetch, or here that one should send.
     var needsSync: (() -> Void)?
+    /// Whether a sync is under way here. The sync's lock tells too, but not in a folder that can't be locked.
+    var isSyncing: (() -> Bool)?
     /// The base of the open file is newer.
     var rebased: (() -> Void)?
     var log: ((String) -> Void)?
@@ -98,6 +100,8 @@ final class LiveSession: ObservableObject {
     private var flushing: Task<Void, Never>?, settling: Task<Void, Never>?, trying: Task<Void, Never>?, pointing: Task<Void, Never>?
     /// The caret as last told to the others.
     private var told: (row: Int, column: Int)?
+    /// The locks held here. In a folder that can't be locked, only this tells.
+    private(set) var held: Set<String> = []
     /// Files left with a change on its way: told once it is made.
     private var leaving: [String: (_ made: Bool) -> Void] = [:]
 
@@ -286,7 +290,7 @@ final class LiveSession: ObservableObject {
             pending = (id, [])
             guard let doc = try await join(id, path, channel).doc, isCurrent(), let host else { return false }
             guard doc.isPlain else { return false }                               // the newer document form goes by sync
-            if host.isComposing { return true }
+            if host.isComposing || isSyncing?() == true { return true }
             host.saveLive()                                                       // which also takes in what others wrote on disk
             let known = SyncState.load(link.root, link: link.link)
             guard host.isSaved, known.moves.isEmpty, !known.conflicts.contains(where: { $0.path == path }),
@@ -295,6 +299,7 @@ final class LiveSession: ObservableObject {
             // The same lines changed on both sides: a sync asks which to keep.
             guard let both = Merge3.merge(mine: mine, base: base, theirs: doc.text), !both.contains("\r") else { needsSync?(); return false }
             guard let edits = doc.edits(to: both) else { return false }           // the sync says what is wrong with it
+            held.insert(LiveFiles.lock(path))
             open = Open(path, hold, LiveText(doc, edits: TextOp(edits, in: Array(doc.text.utf16))))
             let old = Array(mine.utf16)
             host.take(TextOp(LineEdit.between(mine, both).map { $0.trimmed(in: old) }, in: old))
@@ -376,18 +381,23 @@ final class LiveSession: ObservableObject {
             let isSaved = host?.isSaved == true
             let done = { (made: Bool) in
                 if made, isSaved { Self.agree(on: sent, at: open.path, link) }
-                open.hold.release()
+                self.release(open)
                 self.needsSync?()
             }
             leaving[open.text.id] = done
             Task {
-                try? await Task.sleep(for: .seconds(5))
+                try? await Task.sleep(for: .seconds(60))               // or until the connection ends
                 if open.hold.isHeld { self.leaving.removeValue(forKey: open.text.id)?(false) }
             }
         } else {
-            open.hold.release()
+            release(open)
             if !settled { needsSync?() }
         }
+    }
+
+    private func release(_ open: Open) {
+        held.remove(LiveFiles.lock(open.path))
+        open.hold.release()
     }
 
     // MARK: Sending
