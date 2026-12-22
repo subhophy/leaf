@@ -153,14 +153,14 @@ MainActor.assumeIsolated {
             shown.replaceCharacters(in: p.range, with: p.new)
         }
     }
-    func type(_ s: String, at place: Int, over n: Int = 0) {
+    @MainActor func type(_ s: String, at place: Int, over n: Int = 0) {
         let old = shown.substring(with: NSRange(location: place, length: n))
         manager.beginUndoGrouping()
         history.made(TextOp(at: place, old: old, new: s), at: place, old: n, new: s)
         manager.endUndoGrouping()
         shown.replaceCharacters(in: NSRange(location: place, length: n), with: s)
     }
-    func theirs(_ op: TextOp) { history.moved(by: op); op.apply(to: shown) }
+    @MainActor func theirs(_ op: TextOp) { history.moved(by: op); op.apply(to: shown) }
     for (i, c) in "red ".enumerated() { type(String(c), at: 4 + i) }
     history.close()
     type("ONE", at: 0, over: 3)

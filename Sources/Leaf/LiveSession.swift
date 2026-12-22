@@ -162,8 +162,7 @@ final class LiveSession: ObservableObject {
             failures += 1
             // Out of reach, Leaf waits with the file held; but if only this connection can't be made, sync takes over.
             if unjoined > 3 { if case SyncError.offline = why {} else { leave() } }
-            var wait = min(60, pow(2, Double(failures - 1)))
-            if case SyncError.rateLimited = why { wait = 60 }
+            let wait = if case SyncError.rateLimited = why { 60.0 } else { min(60, pow(2, Double(failures - 1))) }
             pause = Task { try? await Task.sleep(for: .seconds(wait)) }
             await pause?.value
         }
@@ -171,8 +170,11 @@ final class LiveSession: ObservableObject {
 
     private var pause: Task<Void, Never>?
 
-    /// The network is back, or the Mac awake: don't wait any longer to connect again.
-    func hurry() { pause?.cancel() }
+    /// The network is back, or the Mac awake: don't wait any longer to connect again, nor for a dead connection to say so.
+    func hurry() {
+        pause?.cancel()
+        if let channel { Task { await channel.check() } }
+    }
 
     private func dropped() {
         channel = nil

@@ -89,7 +89,7 @@ struct TextOp: Equatable {
 
     /// Whether each deletion finds in `text` what it deletes, and nothing reaches past the end.
     func fits(_ text: NSString) -> Bool {
-        let copy = parts.count > 1 ? text.mutableCopy() as! NSMutableString : nil          // later parts are on what earlier ones leave
+        let copy = parts.count > 1 ? NSMutableString(string: text as String) : nil          // later parts are on what earlier ones leave
         for p in parts {
             let now = copy ?? text
             guard p.at >= 0, (p.inserts ? p.at : p.end) <= now.length,

@@ -35,6 +35,8 @@ actor OverleafChannel {
     private var ended: Error?
     private var waiting: [CheckedContinuation<Void, Never>] = []
     private var polling: Task<Void, Never>?
+    /// When the server last answered; it does so at least every 20 s or so, unless the connection is gone.
+    private var answered = Date()
 
     /// `heard` is told every event, in order.
     init(_ backend: OverleafWebBackend, heard: ((Event) -> Void)? = nil) {
@@ -51,6 +53,12 @@ actor OverleafChannel {
         polling = Task { await self.listen() }
         try await wait(until: { joined != nil }, "send the project's file tree")
         return joined!
+    }
+
+    /// End the connection if the server has been silent for too long, as after the Mac slept: waiting for
+    /// the request under way to fail takes longer.
+    func check() async {
+        if joined != nil, Date().timeIntervalSince(answered) > 30 { await close() }
     }
 
     /// Leave. What waits for an answer is told so.
@@ -157,6 +165,7 @@ actor OverleafChannel {
         while ended == nil {
             do {
                 let batch = try await call(request(channel))
+                answered = Date()
                 for p in Self.packets(batch) { try await take(p) }
                 wake()
             } catch { end(error) }
