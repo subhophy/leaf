@@ -1,5 +1,6 @@
-// Checks what Leaf does to the files in a project folder (saving, scanning, discarding), and what it takes for Overleaf.
-//   swiftc -o /tmp/filecheck scripts/filecheck/main.swift Sources/Leaf/{TeXText,FileNode,FileLock,OverleafSession,Snapshot,Arrival,FileMoves}.swift && /tmp/filecheck
+// Checks what Leaf does to the files in a project folder (saving, scanning, discarding), what it takes for Overleaf,
+// and how it fits several people's changes to one text together.
+//   swiftc -o /tmp/filecheck scripts/filecheck/main.swift Sources/Leaf/{TeXText,FileNode,FileLock,OverleafSession,Snapshot,Arrival,FileMoves,TextMerge,TextOp,EditHistory}.swift && /tmp/filecheck
 import Foundation
 
 let fm = FileManager.default
@@ -113,6 +114,67 @@ func overleaf(_ url: String) -> Bool { OverleafSession.isOverleaf(URL(string: ur
 check("Overleaf is Overleaf", overleaf("https://www.overleaf.com/project") && overleaf("https://overleaf.com") && overleaf("https://WWW.Overleaf.com/"))
 check("look-alikes are not", !overleaf("https://evil-overleaf.com/project") && !overleaf("https://overleaf.com.evil.org") && !overleaf("http://www.overleaf.com"))
 check("nor are their cookies", OverleafSession.isOverleaf(host: ".overleaf.com") && !OverleafSession.isOverleaf(host: ".evil-overleaf.com"))
+
+// Changes to one text by two people (see `TextOp`). In either order they lead to the same text.
+func text(_ s: String, _ ops: TextOp...) -> String {
+    let t = NSMutableString(string: s)
+    for op in ops { op.apply(to: t) }
+    return t as String
+}
+func randomOp(_ s: String) -> TextOp {
+    let now = NSMutableString(string: s)
+    var op = TextOp()
+    for _ in 0..<Int.random(in: 1...3) {
+        let at = Int.random(in: 0...now.length), old = now.substring(with: NSRange(location: at, length: Int.random(in: 0...min(4, now.length - at))))
+        let next = TextOp(at: at, old: old, new: ["", "x", "yz", "\n"].randomElement()!)
+        next.apply(to: now)
+        op.append(next)
+    }
+    return op
+}
+var converge = true, invert = true
+for _ in 0..<20_000 {
+    let s = String("abcdefghij".prefix(Int.random(in: 0...10))), a = randomOp(s), b = randomOp(s), (a2, b2) = TextOp.transform(a, b)
+    converge = converge && text(s, a, b2) == text(s, b, a2)
+    invert = invert && text(s, a, a.inverse) == s
+}
+check("two people's changes lead to one text", converge)
+check("a change can be taken back", invert)
+
+// Undo takes back your own typing, wherever others have moved it, and leaves theirs.
+MainActor.assumeIsolated {
+    let manager = UndoManager(), shown = NSMutableString(string: "one two")
+    manager.groupsByEvent = false
+    var history: EditHistory!
+    history = EditHistory({ manager }) { op in
+        for p in op.parts {                                   // as the editor does: one report for each part
+            let old = shown.substring(with: p.range)
+            history.made(TextOp(at: p.at, old: old, new: p.new), at: p.at, old: p.range.length, new: p.new)
+            shown.replaceCharacters(in: p.range, with: p.new)
+        }
+    }
+    func type(_ s: String, at place: Int, over n: Int = 0) {
+        let old = shown.substring(with: NSRange(location: place, length: n))
+        manager.beginUndoGrouping()
+        history.made(TextOp(at: place, old: old, new: s), at: place, old: n, new: s)
+        manager.endUndoGrouping()
+        shown.replaceCharacters(in: NSRange(location: place, length: n), with: s)
+    }
+    func theirs(_ op: TextOp) { history.moved(by: op); op.apply(to: shown) }
+    for (i, c) in "red ".enumerated() { type(String(c), at: 4 + i) }
+    history.close()
+    type("ONE", at: 0, over: 3)
+    theirs(TextOp(at: 0, old: "", new: "Zero. "))
+    theirs(TextOp(at: shown.range(of: "red").location + 1, old: "", new: "__"))
+    check("both sides' typing is there", shown as String == "Zero. ONE r__ed two")
+    manager.undo()
+    check("Undo takes back the last step, moved", shown as String == "Zero. one r__ed two")
+    theirs(TextOp(at: 0, old: "Zero. ", new: ""))
+    manager.undo()
+    check("and the typing before it, not theirs inside it", shown as String == "one __two")
+    manager.redo(); manager.redo()
+    check("Redo brings both back", shown as String == "ONE red __two" || shown as String == "ONE r__ed two" || shown as String == "ONE __red two")
+}
 
 print(failures == 0 ? "all passed" : "\(failures) failed")
 exit(failures == 0 ? 0 : 1)

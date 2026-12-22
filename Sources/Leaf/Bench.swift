@@ -1121,7 +1121,7 @@ final class Bench: NSObject {
     /// its own, write into one open file at once (`scripts/share-test.sh` runs them and checks that
     /// nothing was lost). Under the line `% begin <name>` this copy types numbered lines a key at a
     /// time, with pauses such as a writer makes, for `-LeafShareSeconds`; then it lets the last saves
-    /// and syncs settle.
+    /// and syncs settle. With `-LeafShareUndo YES` it ends by undoing all of it, and nobody else's.
     private func share(_ tv: NSTextView, as name: String) async {
         // The first sync finds both sides the same; typing before it would be a change on both.
         _ = await poll(timeout: 30) { ProjectStore.current?.sync.lastSynced }
@@ -1156,6 +1156,11 @@ final class Bench: NSObject {
         results["answered"] = answered
         results["slowest_key_ms"] = slowest * 1000
         results["text"] = tv.string
+        if UserDefaults.standard.bool(forKey: "LeafShareUndo") {
+            while tv.undoManager?.canUndo == true { tv.undoManager?.undo() }
+            try? await Task.sleep(for: .seconds(5))
+            results["undone"] = tv.string
+        }
         results["conflicts"] = ProjectStore.current?.sync.conflicts.count ?? 0
         results["typeset_errors"] = ProjectStore.current?.issues.filter { $0.severity == .error }.count ?? 0
         results["pdf"] = ProjectStore.current?.pdfURL != nil
