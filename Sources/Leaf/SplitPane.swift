@@ -41,6 +41,21 @@ final class LeafSplitView: NSSplitView {
     /// Nothing is drawn in the gap: the pane colour fills it.
     override func drawDivider(in rect: NSRect) {}
 
+    /// Nor at the sidebar's edge: the window's sidebar split view (the system's, around this
+    /// one) draws a faint line there, a layer in its divider view. Only that layer is hidden;
+    /// the divider still takes its drags. Again at each layout, as the sidebar comes and goes.
+    private func hideSidebarLine() {
+        var up = superview
+        while let v = up {
+            if let split = v as? NSSplitView {
+                for divider in split.subviews where NSStringFromClass(type(of: divider)) == "NSSplitDividerView" {
+                    for line in divider.layer?.sublayers ?? [] where !line.isHidden { line.isHidden = true }
+                }
+            }
+            up = v.superview
+        }
+    }
+
     /// How wide the highlight is, centred on the boundary (the trailing pane's edge), half over
     /// each side.
     static let glowWidth: CGFloat = 4
@@ -158,6 +173,7 @@ final class LeafSplitView: NSSplitView {
 
     override func layout() {
         super.layout()
+        hideSidebarLine()
         if let x = slide?.position(in: self) {
             if let first = arrangedSubviews.first, abs(first.frame.width - x) > 0.5 { setPosition(x, ofDividerAt: 0) }
         } else if let share = heldShare, Date() < holdUntil, !arrangedSubviews.contains(where: \.isHidden) {
