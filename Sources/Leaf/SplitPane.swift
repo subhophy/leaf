@@ -119,9 +119,11 @@ final class LeafSplitView: NSSplitView {
     }
     /// Whether the sidebar beside it shows once the window settles (nil: none).
     var sidebarShown: Bool?
-    /// Where the window's title starts, from the panes' start, as the window last rested with
-    /// the sidebar shown and hidden (see `TitlebarHost`).
-    var titleStarts: [Bool: CGFloat] = [:]
+    /// Where AppKit rests a window's title (the same in every window): `inset` past the panes'
+    /// start, beside the sidebar; at `floor`, past the window buttons, with the panes starting
+    /// at the window's edge. Noted as the title bar is placed at rest (see `TitlebarHost`).
+    struct Title { var inset: CGFloat?, floor: CGFloat? }
+    static var title = Title()
 
     /// The panes that show once the window settles, by index, and where, in this view's
     /// coordinates as they are now; nil while they rest. As a slide ends, or the sidebar beside

@@ -231,21 +231,33 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         }
 
         /// How far the title, starting at `x` now, moves before the window settles, as the sidebar
-        /// comes or goes (0 at rest). AppKit moves it its own way, in steps and not with the panes:
-        /// it goes to where it rested from the panes' start the last time the sidebar was as it
-        /// will be (`LeafSplitView.titleStarts`, noted here at rest), else along with the panes.
+        /// comes or goes (0 at rest). AppKit moves it its own way, in steps, and not with the
+        /// panes: it rests a fixed way from where the panes start, but never before a fixed place
+        /// past the window buttons, where it rests with the sidebar hidden (`LeafSplitView.Title`,
+        /// noted here whenever the title and the panes have held still).
         private func titleMove(_ x: CGFloat, in parent: NSView) -> CGFloat {
             if leafSplit?.window !== window {
                 leafSplit = window?.contentView.flatMap { Self.splitViews(in: $0) }?.compactMap { $0 as? LeafSplitView }.first
             }
             guard let split = leafSplit else { return 0 }
-            let now = parent.convert(split.bounds, from: split).minX, side = split.sidebarShown ?? false
+            let now = parent.convert(split.bounds, from: split).minX
             guard let start = split.settled()?.first.map({ parent.convert($0.rect, from: split).minX }) else {
-                split.titleStarts[side] = x - now
+                defer { titleSample = (x, now) }
+                guard let last = titleSample, abs(last.x - x) < 0.5, abs(last.panes - now) < 0.5 else { return 0 }
+                if now - parent.bounds.minX < 1 { LeafSplitView.title.floor = x } else { LeafSplitView.title.inset = x - now }
                 return 0
             }
-            return split.titleStarts[side].map { start + $0 - x } ?? start - now
+            titleSample = nil
+            let buttons = window?.standardWindowButton(.zoomButton).map { parent.convert($0.bounds, from: $0).maxX } ?? parent.bounds.minX
+            let t = LeafSplitView.title
+            // (What isn't known yet, from what is: the same way past the window buttons as past the panes' start.)
+            guard let inset = t.inset ?? t.floor.map({ $0 - buttons }), let floor = t.floor ?? t.inset.map({ buttons + $0 })
+            else { return start - now }
+            return max(start + inset, floor) - x
         }
+
+        /// The title's start and the panes', when last placed at rest (see `titleMove`).
+        private var titleSample: (x: CGFloat, panes: CGFloat)?
 
         /// The window's panes (found once, again only when they leave it).
         private weak var leafSplit: LeafSplitView?
