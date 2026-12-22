@@ -1135,11 +1135,12 @@ final class Bench: NSObject {
                 try? await Task.sleep(for: .seconds(1))
                 continue
             }
-            let begin = (tv.string as NSString).range(of: "% begin \(name)\n")
-            guard begin.location != NSNotFound else { return finish("no line for \(name)") }
             // Sync every few lines, as Sync Now does: left to itself it waits for a pause of 10 s.
             if typed % 4 == 3 { Task { await ProjectStore.current?.sync.sync() } }
             if typed % 6 == 5 { ProjectStore.current?.compile() }            // into the build folder they share
+            // Only now: a typeset saves first, which may take in lines above.
+            let begin = (tv.string as NSString).range(of: "% begin \(name)\n")
+            guard begin.location != NSNotFound else { return finish("no line for \(name)") }
             tv.setSelectedRange(NSRange(location: NSMaxRange(begin), length: 0))
             typed += 1
             for key in "% \(name)-\(typed).\n" {
