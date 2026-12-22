@@ -14,7 +14,8 @@ import Foundation
 ///              plus "relativePath" for files in sub-folders; same name overwrites
 ///   tree     : the editor's real-time channel (socket.io 0.9 over xhr-polling) answers
 ///              "joinProject" with the project, whose rootFolder[0]._id is the root folder id
-///   delete   : needs the file's entity id (also in that tree); not supported yet.
+///   move     : POST /project/{id}/{doc|file|folder}/{entity id}/move  {"folder_id":…}, ids from that tree
+///   folder   : POST /project/{id}/folder  {"name":…,"parent_folder_id":…}  → {"_id":…}
 ///
 /// The root folder id can be set in Sync Settings; otherwise it is read from the real-time
 /// channel once per launch.
@@ -72,14 +73,14 @@ struct OverleafWebBackend: SyncBackend {
         }
         if http.statusCode == 429 { throw SyncError.rateLimited }
         if http.statusCode == 404, r.url?.path.hasPrefix("/project/") == true {
-            throw SyncError.remote("Overleaf can't find this project. It may have been deleted there, or belong to another account.")
+            throw SyncError.refused("Overleaf can't find this project. It may have been deleted there, or belong to another account.")
         }
         if http.statusCode >= 500 { throw SyncError.remote("Overleaf is having trouble (HTTP \(http.statusCode)). Leaf will try again.") }
         guard (200..<300).contains(http.statusCode) else {
             let detail = String(decoding: data.prefix(200), as: UTF8.self)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             let shown = detail.hasPrefix("<") || detail.isEmpty ? "" : ": \(detail)"
-            throw SyncError.remote("Overleaf returned HTTP \(http.statusCode) for \(r.httpMethod ?? "GET") \(r.url?.path ?? "?")\(shown)")
+            throw SyncError.refused("Overleaf returned HTTP \(http.statusCode) for \(r.httpMethod ?? "GET") \(r.url?.path ?? "?")\(shown)")
         }
         return (data, http)
     }
@@ -113,7 +114,41 @@ struct OverleafWebBackend: SyncBackend {
                                failure: "Overleaf did not accept \(relativePath)")
     }
 
+    func move(_ move: FileMove) async throws {
+        let tree: [String: Any]? = try await withRealtime { project, _ in try rootFolder(of: project).tree }
+        func folders(_ f: [String: Any]) -> [[String: Any]] { f["folders"] as? [[String: Any]] ?? [] }
+        func named(_ name: Substring, _ list: Any?) -> [String: Any]? { (list as? [[String: Any]])?.first { $0["name"] as? String == String(name) } }
+
+        let from = move.from.split(separator: "/"), to = move.to.split(separator: "/")
+        let holder = from.dropLast().reduce(tree) { f, name in f.flatMap { named(name, folders($0)) } }
+        let kinds = [("doc", "docs"), ("file", "fileRefs"), ("folder", "folders")]
+        guard let within = holder, let name = from.last, name == to.last,
+              let (kind, id) = kinds.lazy.compactMap({ kind, list in (named(name, within[list])?["_id"] as? String).map { (kind, $0) } }).first
+        else { throw SyncError.refused("Overleaf has no “\(move.from)”") }
+
+        let csrf = try await csrfToken()
+        var folder: [String: Any]? = tree, target = tree?["_id"] as? String
+        for name in to.dropLast() {
+            folder = folder.flatMap { named(name, folders($0)) }
+            if let there = folder?["_id"] as? String { target = there; continue }
+            let made = try await postJSON("/project/\(projectId)/folder", ["name": String(name), "parent_folder_id": target ?? ""], csrf: csrf)
+            target = (try? JSONSerialization.jsonObject(with: made) as? [String: Any])?["_id"] as? String
+        }
+        guard let place = target else { throw SyncError.refused("Overleaf did not make the folder for “\(move.to)”") }
+        _ = try await postJSON("/project/\(projectId)/\(kind)/\(id)/move", ["folder_id": place], csrf: csrf)
+    }
+
     // MARK: Helpers
+
+    /// POST `body` as JSON, as the editor's file tree does.
+    private func postJSON(_ path: String, _ body: [String: String], csrf: String) async throws -> Data {
+        var r = request(path, method: "POST")
+        r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        r.setValue("application/json", forHTTPHeaderField: "Accept")
+        r.setValue(csrf, forHTTPHeaderField: "X-Csrf-Token")
+        r.httpBody = try JSONSerialization.data(withJSONObject: body)
+        return try await send(r)
+    }
 
     /// POST a multipart form as Overleaf's own uploader sends it: `fields`, then one file as
     /// "qqfile", with the CSRF token of `csrfPage` (the project's page by default). Overleaf

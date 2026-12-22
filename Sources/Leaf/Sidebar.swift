@@ -129,6 +129,8 @@ private final class SidebarSource: NSObject, NSOutlineViewDataSource, NSOutlineV
         view.menu = NSMenu()
         view.menu?.delegate = self
         view.registerForDraggedTypes([.fileURL])
+        view.setDraggingSourceOperationMask([.move, .copy], forLocal: true)
+        view.setDraggingSourceOperationMask(.copy, forLocal: false)
         view.draggingDestinationFeedbackStyle = .none           // the rows of `target` light up instead
         view.dragLeft = { [weak self] in self?.target = nil }
     }
@@ -266,7 +268,12 @@ private final class SidebarSource: NSObject, NSOutlineViewDataSource, NSOutlineV
         (item as? SidebarRow)?.children[index] ?? sections[index]
     }
 
-    // MARK: Dropping files
+    // MARK: Dragging files
+
+    /// A file's row can be dragged: to another folder here, which moves it, or out of Leaf.
+    func outlineView(_ ov: NSOutlineView, pasteboardWriterForItem item: Any) -> NSPasteboardWriting? {
+        if case .file(let node) = (item as? SidebarRow)?.kind { node.url as NSURL } else { nil }
+    }
 
     /// The files' header or folder that a drag over the sidebar would drop into. Its row lights up,
     /// with all that is listed in it.
@@ -294,22 +301,32 @@ private final class SidebarSource: NSObject, NSOutlineViewDataSource, NSOutlineV
 
     func outlineView(_ ov: NSOutlineView, validateDrop info: NSDraggingInfo, proposedItem: Any?, proposedChildIndex: Int) -> NSDragOperation {
         let at = ov.row(at: ov.convert(info.draggingLocation, from: nil))
-        let row = folder(at: at < 0 ? nil : ov.item(atRow: at) as? SidebarRow)
+        let row = folder(at: at < 0 ? nil : ov.item(atRow: at) as? SidebarRow), moves = info.draggingSource as? NSOutlineView === ov
+        if moves, let store = last?.store, let folder = url(of: row), !dragged(info).allSatisfy({ store.canMove($0, into: folder) }) {
+            target = nil
+            return []
+        }
         target = row
         ov.setDropItem(row, dropChildIndex: NSOutlineViewDropOnItemIndex)
-        return .copy
+        return moves ? .move : .copy
+    }
+
+    /// The folder of a row that can be a target.
+    private func url(of row: SidebarRow) -> URL? {
+        if case .file(let node) = row.kind { node.url } else { last?.store.root }
+    }
+
+    private func dragged(_ info: NSDraggingInfo) -> [URL] {
+        info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
     }
 
     func outlineView(_ ov: NSOutlineView, acceptDrop info: NSDraggingInfo, item: Any?, childIndex: Int) -> Bool {
         let row = target ?? files
         target = nil
-        guard let store = last?.store, let root = store.root,
-              let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
-              !urls.isEmpty else { return false }
-        var folder = root
-        if case .file(let node) = row.kind { folder = node.url }
+        let urls = dragged(info)
+        guard let store = last?.store, let folder = url(of: row), !urls.isEmpty else { return false }
         ov.expandItem(row)                          // so what comes is in view
-        store.add(urls, to: folder)
+        if info.draggingSource as? NSOutlineView === ov { store.move(urls, into: folder) } else { store.add(urls, to: folder) }
         return true
     }
 
@@ -401,7 +418,22 @@ private final class SidebarSource: NSObject, NSOutlineViewDataSource, NSOutlineV
         menu.addItem(MenuAction("Add Files…") { store.addFiles(to: folder) })
         menu.addItem(.separator())
         menu.addItem(MenuAction("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) })
+        let move = NSMenuItem(title: "Move To", action: nil, keyEquivalent: "")
+        move.submenu = NSMenu()
+        for (name, place) in folders where store.canMove(url, into: place) { move.submenu?.addItem(MenuAction(name) { store.move([url], into: place) }) }
+        if move.submenu?.items.isEmpty == false { move.submenu?.addItem(.separator()) }
+        move.submenu?.addItem(MenuAction("New Folder…") { store.moveToNewFolder([url]) })
+        menu.addItem(move)
         menu.addItem(MenuAction("Move to Trash") { store.remove([url]) })
+    }
+
+    /// The project's folders, its own first, each named by its path.
+    private var folders: [(name: String, url: URL)] {
+        guard let last, let root = last.store.root else { return [] }
+        func inside(_ nodes: [FileNode], _ path: String) -> [(name: String, url: URL)] {
+            nodes.filter(\.isDirectory).flatMap { [(path + $0.name, $0.url)] + inside($0.children ?? [], path + $0.name + "/") }
+        }
+        return [(root.lastPathComponent, root)] + inside(last.tree, "")
     }
 
     /// On the To Do header, with several authors: everyone's to-dos, or one author's.

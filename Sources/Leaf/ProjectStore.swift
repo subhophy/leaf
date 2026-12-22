@@ -420,6 +420,112 @@ final class ProjectStore: ObservableObject {
         if say.runModal() == .alertSecondButtonReturn, let page { NSWorkspace.shared.open(page) }
     }
 
+    // MARK: Moving files
+
+    /// Whether `url` can go into `folder`: it isn't there already, and isn't that folder or one it is in.
+    func canMove(_ url: URL, into folder: URL) -> Bool {
+        let from = Projects.key(url), to = Projects.key(folder)
+        return relativePath(url) != nil && Projects.key(url.deletingLastPathComponent()) != to && from != to && !to.hasPrefix(from + "/")
+    }
+
+    /// Move files or folders of the project into `folder`, here and on Overleaf. If the sources name any
+    /// of them, asks whether to change those names too, unless `updating` says.
+    func move(_ urls: [URL], into folder: URL, updating: Bool? = nil) {
+        guard let root, saveNow() else { return }
+        let to = relativePath(folder).map { $0 + "/" } ?? ""
+        let moves = urls.filter { canMove($0, into: folder) }.compactMap { url in
+            relativePath(url).map { FileMove(from: $0, to: to + url.lastPathComponent) }
+        }
+        guard !moves.isEmpty else { return }
+        if let taken = moves.first(where: { root.appendingPathComponent($0.to).isFolderOnDisk != nil }) {
+            return alert("“\(folder.lastPathComponent)” already has something named “\((taken.to as NSString).lastPathComponent)”.", "Nothing was moved.")
+        }
+        if sync.conflicts.contains(where: { c in moves.contains { $0.moved(c.path) != nil } }) {
+            return alert("Choose a version first.", "A file you are moving was changed here and on Overleaf. Once you have chosen what to keep, it can move.")
+        }
+        let main = mainFile.flatMap(relativePath), open = selection.flatMap(relativePath), text = self.text
+        Task {
+            let edits = await Task.detached(priority: .userInitiated) { () -> [TodoEdit] in
+                let files = Snapshot.listFiles(root)
+                var sources: [String: String] = [:]
+                for f in files where ["tex", "ltx", "sty", "cls"].contains((f as NSString).pathExtension.lowercased()) {
+                    sources[f] = f == open ? text : String(textFile: root.appendingPathComponent(f))
+                }
+                return FileReferences.edits(for: moves, in: sources, files: Set(files), main: main)
+                    .map { TodoEdit(file: $0.file, range: $0.range, old: $0.old, new: $0.new) }
+            }.value
+            guard self.root == root, let update = edits.isEmpty ? false : updating ?? askToUpdate(edits, for: moves) else { return }
+            do { try sync.move(moves, in: root) } catch {
+                alert("Couldn't move \(Self.list(moves.map { ($0.from as NSString).lastPathComponent })).", error.localizedDescription)
+                followMoves()
+                return refreshTree()
+            }
+            followMoves()
+            if let main, let new = moves.lazy.compactMap({ $0.moved(main) }).first { setMainFile(root.appendingPathComponent(new)) }
+            let editor = window?.contentView?.firstSubview(LeafTextView.self)
+            editor?.breakUndoCoalescing()
+            editor?.undoManager?.registerUndo(withTarget: self) { store in Task { @MainActor in store.moveBack(moves, updating: update) } }
+            editor?.undoManager?.setActionName("Move \(Self.list(moves.map { ($0.from as NSString).lastPathComponent }))")
+            if update { make(edits, name: "Update File Names", retypeset: false) }
+            refreshTree()
+            sync.noteSaved()
+        }
+    }
+
+    private func moveBack(_ moves: [FileMove], updating: Bool) {
+        guard let root else { return }
+        for (folder, list) in Dictionary(grouping: moves, by: { ($0.from as NSString).deletingLastPathComponent }) {
+            move(list.map { root.appendingPathComponent($0.to) }, into: folder.isEmpty ? root : root.appendingPathComponent(folder), updating: updating)
+        }
+    }
+
+    /// Whether to change the names in the sources with the move; nil: don't move.
+    private func askToUpdate(_ edits: [TodoEdit], for moves: [FileMove]) -> Bool? {
+        let ask = NSAlert(), one = edits.count == 1
+        ask.messageText = one ? "One place in the project names what you are moving." : "\(edits.count) places in the project name what you are moving."
+        ask.informativeText = "Leaf can change \(one ? "it" : "them") to the new location, for example “\(edits[0].old ?? "")” to “\(edits[0].new)”. "
+            + "Otherwise LaTeX won't find the \(moves.count == 1 ? "file" : "files")."
+        ask.addButton(withTitle: "Move and Update")
+        ask.addButton(withTitle: "Cancel")
+        ask.addButton(withTitle: "Move Only")
+        switch ask.runModal() {
+        case .alertFirstButtonReturn: return true
+        case .alertThirdButtonReturn: return false
+        default: return nil
+        }
+    }
+
+    /// The open file is no longer where it was: if it was moved, by any copy of Leaf, go with it.
+    private func followMoves() {
+        func follow(_ url: URL?) -> URL? {
+            guard let root, let url, url.isFolderOnDisk == nil, let path = relativePath(url) else { return nil }
+            let new = root.appendingPathComponent([FileMove].recent(root).moved(path))
+            return new.isFolderOnDisk == false ? new : nil
+        }
+        if let new = follow(mainFile) { mainFile = new }
+        if let new = follow(selection) { selection = new }
+        if let new = follow(shownFile) { show(new) }
+    }
+
+    /// Ask for the name of a new folder in the project's own and move `urls` into it.
+    func moveToNewFolder(_ urls: [URL]) {
+        guard let root else { return }
+        let ask = NSAlert(), field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+        ask.messageText = "New Folder"
+        ask.informativeText = "\(Self.list(urls.map(\.lastPathComponent))) \(urls.count == 1 ? "moves" : "move") into it."
+        field.placeholderString = "figures"
+        ask.accessoryView = field
+        ask.addButton(withTitle: "Move")
+        ask.addButton(withTitle: "Cancel")
+        ask.window.initialFirstResponder = field
+        let name: () -> String = { field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard ask.runModal() == .alertFirstButtonReturn, !name().isEmpty else { return }
+        guard name().staysInside, !name().hasPrefix("."), !FileNode.isHidden(URL(fileURLWithPath: name())) else {
+            return alert("“\(name())” can't be a folder's name here.", "Leaf wouldn't show or sync it.")
+        }
+        move(urls, into: root.appendingPathComponent(name()))
+    }
+
     /// “a.png”, or “a.png” and 3 more.
     private static func list(_ names: [String]) -> String {
         "“\(names.first ?? "")”" + (names.count > 1 ? " and \(names.count - 1) more" : "")
@@ -543,10 +649,16 @@ final class ProjectStore: ObservableObject {
 
     /// Leave the open file, without saving it.
     private func closeFile() {
-        selection = nil
         show(nil)
-        load("")
-        savedText = ""
+        open(nil, "")
+    }
+
+    /// Give the editor `file` (nil: none), which reads `s`.
+    private func open(_ file: URL?, _ s: String) {
+        selection = file
+        text = s
+        textRevision += 1                                 // even for the same text: it is another file's
+        savedText = s
         dirty = false
     }
 
@@ -563,10 +675,7 @@ final class ProjectStore: ObservableObject {
             return alert("Couldn't open “\(url.lastPathComponent)”.",
                          "Leaf can't read it. The file may still be in iCloud, or closed to your account.")
         }
-        selection = url
-        load(s)
-        savedText = s
-        dirty = false
+        open(url, s)
     }
 
     /// The editor reports each edit here, yours and those `showInEditor` makes, so no work may scale
@@ -645,7 +754,9 @@ final class ProjectStore: ObservableObject {
     /// didn't ask for (`quietly`) says so only the first time.
     @discardableResult
     func saveNow(quietly: Bool = false) -> Bool {
-        guard dirty, let url = selection, let root else { return true }
+        guard dirty, let root else { return true }
+        followMoves()                                     // never write a file anew where it was moved from
+        guard let url = selection else { return true }
         do {
             try LeafFolder.exclusively(root) {
                 guard takeInDisk(), dirty else { return }
@@ -722,6 +833,7 @@ final class ProjectStore: ObservableObject {
 
     /// Files in the folder changed, by Leaf or anyone else, in `folders`.
     private func folderChanged(_ folders: [String]) {
+        followMoves()
         refreshTree()
         names.filesChanged()
         takeInDisk()
@@ -773,7 +885,7 @@ final class ProjectStore: ObservableObject {
         saveNow()
         guard sync.resolve(c, with: content, over: mine) else { return false }
         if isOpen(c.path) {
-            if content == nil { selection = nil; load(""); savedText = "" } else { takeInDisk() }
+            if content == nil { open(nil, "") } else { takeInDisk() }
         }
         refreshTree()
         retypesetIfShown()

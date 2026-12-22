@@ -1179,7 +1179,9 @@ struct EditorView: NSViewRepresentable {
         tv.suggestion.table = tv.completer.table
         tv.suggestion.color = palette.text.withAlphaComponent(0.4)
         let c = context.coordinator
-        let newText = revision != c.revision || document != c.document
+        // The same text under another name: the open file was moved. (Another file is always new text.)
+        if revision == c.revision, document != c.document { c.document = document }
+        let newText = revision != c.revision
         if newText {   // another file, or new text (a pull…)
             let sameFile = document == c.document
             // A file left for another keeps its place and caret, to come back to.

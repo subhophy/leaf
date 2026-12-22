@@ -1,5 +1,5 @@
 // Checks what Leaf does to the files in a project folder (saving, scanning, discarding), and what it takes for Overleaf.
-//   swiftc -o /tmp/filecheck scripts/filecheck/main.swift Sources/Leaf/{TeXText,FileNode,FileLock,OverleafSession,Snapshot,Arrival}.swift && /tmp/filecheck
+//   swiftc -o /tmp/filecheck scripts/filecheck/main.swift Sources/Leaf/{TeXText,FileNode,FileLock,OverleafSession,Snapshot,Arrival,FileMoves}.swift && /tmp/filecheck
 import Foundation
 
 let fm = FileManager.default
@@ -87,6 +87,25 @@ check("a folder can't go inside itself", (try? Arrival([at("arrivals")], for: pa
 try! fm.createSymbolicLink(at: desk.appendingPathComponent("latest.pdf"), withDestinationURL: desk.appendingPathComponent("figures/a.pdf"))
 _ = try! arrive(["latest.pdf"])
 check("a link arrives as the file it leads to", Snapshot.listFiles(paper).contains("latest.pdf"))
+
+// Names of moved files in the sources.
+func renamed(_ text: String, _ moves: [(String, String)], main: String = "main.tex", files: Set<String> = ["main.tex", "a.pdf", "figures/b.png", "chapters/one.tex", "refs.bib", "code/run.py"]) -> String {
+    let out = NSMutableString(string: text)
+    for e in FileReferences.edits(for: moves.map { FileMove(from: $0.0, to: $0.1) }, in: [main: text], files: files, main: main).reversed() {
+        out.replaceCharacters(in: e.range, with: e.new)
+    }
+    return out as String
+}
+check("a picture's name follows, without an ending as before",
+      renamed("\\includegraphics[width=2cm]{a} \\includegraphics{a.pdf}", [("a.pdf", "figures/a.pdf")]) == "\\includegraphics[width=2cm]{figures/a} \\includegraphics{figures/a.pdf}")
+check("a folder's files follow", renamed("\\input{chapters/one}", [("chapters", "text/chapters")]) == "\\input{text/chapters/one}")
+check("one of several names", renamed("\\bibliography{other, refs}", [("refs.bib", "bib/refs.bib")]) == "\\bibliography{other, bib/refs}")
+check("comments and other commands stay", renamed("% \\input{a.pdf}\n\\textbf{a.pdf} \\usepackage{amsmath}", [("a.pdf", "x/a.pdf")]) == "% \\input{a.pdf}\n\\textbf{a.pdf} \\usepackage{amsmath}")
+check("a name found through \\graphicspath stays", renamed("\\graphicspath{{figures/}}\\includegraphics{a}", [("a.pdf", "figures/a.pdf")]) == "\\graphicspath{{figures/}}\\includegraphics{a}")
+check("and is written out once it isn't", renamed("\\graphicspath{{figures/}}\\includegraphics{b}", [("figures/b.png", "old/b.png")]) == "\\graphicspath{{figures/}}\\includegraphics{old/b}")
+check("the language of a listing isn't a file", renamed("\\inputminted{python}{code/run.py}", [("code/run.py", "run.py")]) == "\\inputminted{python}{run.py}")
+check("names count from the main file's folder too", renamed("\\input{one}", [("tex/one.tex", "one.tex")], main: "tex/main.tex", files: ["tex/main.tex", "tex/one.tex"]) == "\\input{../one}")
+check("moves follow each other", [FileMove(from: "a", to: "b/a"), FileMove(from: "b", to: "c/b")].moved("a/x.tex") == "c/b/a/x.tex" && [FileMove(from: "a", to: "b")].moved("ab") == "ab")
 
 // Paths from a project's own `.leaf/` can't lead out of it; only Overleaf's own hosts are Overleaf.
 check("paths stay inside", "a/b.tex".staysInside && "a..b/c".staysInside && !"../a".staysInside && !"a/../../b".staysInside && !"/a".staysInside)

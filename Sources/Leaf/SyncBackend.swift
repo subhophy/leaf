@@ -2,8 +2,8 @@ import Foundation
 
 /// Anything that can hold the "online" copy of a project.
 ///
-/// The engine only needs two primitives: fetch a full snapshot, and upload one file. It never
-/// deletes remotely: a file deleted here comes back from the remote copy.
+/// The engine only needs three primitives: fetch a full snapshot, upload one file, and move one. It
+/// never deletes remotely: a file deleted here comes back from the remote copy.
 /// Swap implementations without touching the offline logic:
 ///   • `FolderBackend`        — mirrors to another folder; for testing the engine offline.
 ///   • `OverleafWebBackend`   — unofficial, uses your browser session (works on the free plan).
@@ -16,6 +16,9 @@ protocol SyncBackend: Sendable {
 
     /// Create or overwrite one file. `relativePath` uses "/" separators, e.g. "chapters/intro.tex".
     func upload(relativePath: String, data: Data) async throws
+
+    /// Move a file or folder that is there to a place where nothing is, making the folders it needs.
+    func move(_ move: FileMove) async throws
 }
 
 enum SyncError: LocalizedError {
@@ -23,13 +26,15 @@ enum SyncError: LocalizedError {
     case authExpired
     case rateLimited
     case remote(String)
+    /// The request itself was turned down: asking again wouldn't help.
+    case refused(String)
 
     var errorDescription: String? {
         switch self {
         case .offline: return "No connection to Overleaf."
         case .authExpired: return "Your Overleaf session has expired. Sign in again in Sync Settings."
         case .rateLimited: return "Overleaf is rate-limiting requests. Sync paused; try Sync Now later."
-        case .remote(let msg): return msg
+        case .remote(let msg), .refused(let msg): return msg
         }
     }
 }
@@ -58,5 +63,10 @@ struct FolderBackend: SyncBackend {
     func upload(relativePath: String, data: Data) async throws {
         try await reach()
         try data.write(creatingFolderTo: remoteRoot.appendingPathComponent(relativePath))
+    }
+
+    func move(_ move: FileMove) async throws {
+        try await reach()
+        try FileManager.default.move(move, in: remoteRoot)
     }
 }

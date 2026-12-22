@@ -150,6 +150,22 @@ extension FileManager {
         return trashed as URL?
     }
 
+    /// Remove `folder`, and those it is in as far as `root`, while nothing is left in them.
+    func removeEmptyFolders(from folder: URL, below root: URL) {
+        var folder = folder
+        while folder.path(inside: root) != nil, let left = try? contentsOfDirectory(atPath: folder.path),
+              left.allSatisfy({ $0 == ".DS_Store" }), (try? removeItem(at: folder)) != nil {
+            folder.deleteLastPathComponent()
+        }
+    }
+
+    /// Move a file or folder of `root`, making the folders it needs.
+    func move(_ move: FileMove, in root: URL) throws {
+        let place = root.appendingPathComponent(move.to)
+        try createDirectory(at: place.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try moveItem(at: root.appendingPathComponent(move.from), to: place)
+    }
+
     /// Copy the files `paths` (relative, "/"-separated) of `source` to the same places in `destination`.
     func copy(_ paths: [String], from source: URL, to destination: URL) throws {
         for p in paths {
