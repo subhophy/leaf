@@ -7,10 +7,11 @@ import Foundation
 /// endpoints and may change them; using them may go against Overleaf's terms.
 ///
 ///   read     : text docs by their live text via joinDoc, which answers in either of Overleaf's two
-///              document forms, see `docText`. The tree gives other files' git hashes; only if one
+///              document forms, see `OverleafDoc`. The tree gives other files' git hashes; only if one
 ///              isn't the same here: GET /project/{id}/download/zip  → whole project as .zip
 ///   csrf     : GET  /project/{id}  → <meta name="ol-csrfToken" content="…">, once per session
-///   upload   : POST /project/{id}/upload?folder_id={rootFolderId}  multipart field "qqfile",
+///   edit     : a text doc that is there is changed by "applyOtUpdate", as typing in the editor is
+///   upload   : any other file, and a new one: POST /project/{id}/upload?folder_id={rootFolderId}  multipart field "qqfile",
 ///              plus "relativePath" for files in sub-folders; same name overwrites
 ///   tree     : the editor's real-time channel (socket.io 0.9 over xhr-polling) answers
 ///              "joinProject" with the project, whose rootFolder[0]._id is the root folder id
@@ -123,7 +124,8 @@ struct OverleafWebBackend: SyncBackend {
     }
 
     /// All that an upload needs is fetched before the file is looked at again, so that hardly any time
-    /// is left between the look and the upload.
+    /// is left between the look and the upload. A text document there is edited, not uploaded over, so
+    /// what others type in that time stays too.
     func upload(relativePath: String, data: Data, over seen: Seen, merging: Merging) async throws {
         let folder = try await rootFolder()
         _ = try await csrfToken()
@@ -131,20 +133,36 @@ struct OverleafWebBackend: SyncBackend {
         var fields = [("name", name)]
         if relativePath.contains("/") { fields.append(("relativePath", relativePath)) }
         // The editor's uploader answers {"success":true,"entity_id":…}.
-        func send(_ data: Data) async throws {
+        func send() async throws {
             _ = try await postForm("/project/\(projectId)/upload?folder_id=\(folder)", fields: fields,
                                    file: (name, "application/octet-stream", data),
                                    failure: "Overleaf did not accept \(relativePath)")
         }
-        guard case .exactly(let old) = seen else { return try await send(data) }
-        try await withRealtime { project, emit in
-            let now = try await changed(from: old, at: relativePath, in: rootFolder(of: project).tree, emit)
-            if let now { try await send(merging(now)) } else { try await send(data) }
+        guard case .exactly(let old) = seen else { return try await send() }
+        try await withRealtime { project, emit, applied in
+            guard let old, let doc = try await doc(at: relativePath, in: rootFolder(of: project).tree, emit) else {
+                guard try holds(old, at: relativePath, in: rootFolder(of: project).tree) else { throw SyncError.changedMeanwhile }
+                return try await send()
+            }
+            let now = Data(doc.text.utf8), new = now == old ? data : try await merging(now)
+            guard let text = String(data: new, encoding: .utf8) else {
+                throw SyncError.refused("“\(relativePath)” is no longer text in UTF-8, so Leaf can't send it to Overleaf's document.")
+            }
+            guard let op = doc.operation(to: text) else {
+                throw SyncError.refused("Overleaf can't take in a character you added to “\(relativePath)”, such as 𝔸 or an emoji. Write it as a command, and the file goes up.")
+            }
+            guard !op.isEmpty else { return }
+            // The ack only says that it is queued.
+            let ack = try await emit([("applyOtUpdate", [doc.id, ["doc": doc.id, "op": op, "v": doc.version] as [String: Any]])])[0]
+            if let error = ack.first, !(error is NSNull) {
+                throw SyncError.refused("Overleaf did not accept the changes to “\(relativePath)”: \((error as? [String: Any])?["message"] ?? error)")
+            }
+            try await applied(doc.id)
         }
     }
 
     func move(_ move: FileMove) async throws {
-        let tree: [String: Any]? = try await withRealtime { project, _ in try rootFolder(of: project).tree }
+        let tree: [String: Any]? = try await withRealtime { project, _, _ in try rootFolder(of: project).tree }
 
         let from = move.from.split(separator: "/"), to = move.to.split(separator: "/")
         let holder = from.dropLast().reduce(tree) { named($1, $0?["folders"]) }
@@ -162,28 +180,31 @@ struct OverleafWebBackend: SyncBackend {
         }
         guard let place = target else { throw SyncError.refused("Overleaf did not make the folder for “\(move.to)”") }
         _ = try await postJSON("/project/\(projectId)/\(kind)/\(id)/move", ["folder_id": place])
-        Self.cacheLock.withLock {                    // the moved files' versions go with them, for `changed`
+        Self.cacheLock.withLock {                    // the moved files' versions go with them, for `holds`
             Self.fileVersions[projectId] = Self.fileVersions[projectId].map { versions in
                 Dictionary(versions.map { (move.moved($0.key) ?? $0.key, $0.value) }, uniquingKeysWith: { _, new in new })
             }
         }
     }
 
-    /// The text of the doc at `path`, if it isn't `old` (nil: no file) any more; nil if all is as it was.
-    /// A file that isn't a doc is as it was if it is the one of the last download. Any other change throws.
-    private func changed(from old: Data?, at path: String, in tree: [String: Any], _ emit: Emit) async throws -> Data? {
+    /// The text document at `path` as it is now, if there is one.
+    private func doc(at path: String, in tree: [String: Any], _ emit: Emit) async throws -> OverleafDoc? {
+        guard let entry = entry(at: path, "docs", in: tree), let id = entry["_id"] as? String else { return nil }
+        return try await liveDocs([(path, id)], emit)[0]
+    }
+
+    /// Whether what is at `path`, no text document, is as it was: the file of the last download, or with `old` nil, nothing.
+    private func holds(_ old: Data?, at path: String, in tree: [String: Any]) throws -> Bool {
+        guard old != nil else { return ["docs", "fileRefs", "folders"].allSatisfy { entry(at: path, $0, in: tree) == nil } }
+        guard let file = entry(at: path, "fileRefs", in: tree) else { return false }
+        return Self.version(file) == Self.cacheLock.withLock { Self.fileVersions[projectId]?[path] }
+    }
+
+    /// What is at `path` in the tree, among the folder's "docs", "fileRefs" or "folders".
+    private func entry(at path: String, _ list: String, in tree: [String: Any]) -> [String: Any]? {
         let parts = path.split(separator: "/")
-        var folder: [String: Any]? = tree
-        for name in parts.dropLast() { folder = named(name, folder?["folders"]) }
-        let name = parts.last ?? "", doc = named(name, folder?["docs"]), file = named(name, folder?["fileRefs"])
-        if let old, let id = doc?["_id"] as? String {
-            let now = Data(try await liveTexts([(path, id)], emit)[0].utf8)
-            return now == old ? nil : now
-        }
-        let same = old == nil ? doc == nil && file == nil && named(name, folder?["folders"]) == nil
-            : file.map(Self.version) == Self.cacheLock.withLock { Self.fileVersions[projectId]?[path] } && file != nil
-        guard same else { throw SyncError.changedMeanwhile }
-        return nil
+        let folder = parts.dropLast().reduce(tree as [String: Any]?) { named($1, $0?["folders"]) }
+        return parts.last.flatMap { named($0, folder?[list]) }
     }
 
     /// What tells one upload of a file that isn't a doc from the next: its entity id and its hash.
@@ -268,7 +289,7 @@ struct OverleafWebBackend: SyncBackend {
     func rootFolder() async throws -> String {
         if let id = rootFolderId?.trimmingCharacters(in: .whitespaces), !id.isEmpty { return id }
         if let id = Self.cacheLock.withLock({ Self.rootFolderCache[projectId] }) { return id }
-        return try await withRealtime { project, _ in try rootFolder(of: project).id }
+        return try await withRealtime { project, _, _ in try rootFolder(of: project).id }
     }
 
     /// The root folder of a joined project's file tree, with its id remembered for uploads.
@@ -289,7 +310,7 @@ struct OverleafWebBackend: SyncBackend {
     /// minutes later or when the last editor leaves. Reading through joinDoc gets those edits
     /// too, so Leaf neither misses them nor uploads over them.
     private func live() async throws -> (docs: [String: String], files: [String: String]) {
-        try await withRealtime { project, emit in
+        try await withRealtime { project, emit, _ in
             let root = try rootFolder(of: project).tree
             var docs: [(path: String, id: String)] = [], versions: [String: String] = [:], files: [String: String] = [:]
             func walk(_ folder: [String: Any], _ prefix: String) {
@@ -307,76 +328,45 @@ struct OverleafWebBackend: SyncBackend {
             }
             walk(root, "")
             Self.cacheLock.withLock { Self.fileVersions[projectId] = versions }
-            let texts = try await liveTexts(docs, emit)
+            let texts = try await liveDocs(docs, emit).map(\.text)
             return (Dictionary(zip(docs.map(\.path), texts), uniquingKeysWith: { _, new in new }), files)
         }
     }
 
-    /// The current texts of docs, asked for all at once.
-    private func liveTexts(_ docs: [(path: String, id: String)], _ emit: Emit) async throws -> [String] {
-        // ack: [err, snapshot, version, updates, ranges, type]. Announcing history-ot
-        // support is required: without it the server refuses documents in that form.
+    /// Documents as they are now, asked for all at once.
+    private func liveDocs(_ docs: [(path: String, id: String)], _ emit: Emit) async throws -> [OverleafDoc] {
+        // Announcing history-ot support is required: without it the server refuses documents in that form.
         let acks = try await emit(docs.map { ("joinDoc", [$0.id, ["supportsHistoryOT": true]]) })
-        return try zip(docs, acks).map { doc, r in
-            if let err = r.first, !(err is NSNull) {
+        return try zip(docs, acks).map { doc, ack in
+            if let err = ack.first, !(err is NSNull) {
                 throw SyncError.remote("Overleaf would not open \(doc.path) for reading: \(err)")
             }
-            guard r.count > 1, let text = Self.docText(r[1]) else {
+            guard let live = OverleafDoc(id: doc.id, ack: ack) else {
                 throw SyncError.remote("Overleaf sent \(doc.path) in an unexpected form")
             }
-            return text
+            return live
         }
-    }
-
-    /// A joinDoc snapshot as the file's text. Overleaf sends one of two forms, chosen per project:
-    ///   • ShareJS text: an array of lines, each as its UTF-8 bytes (see `decodeSocketLine`);
-    ///   • history-ot:   an object {content, comments, trackedChanges}. `content` is the whole text,
-    ///                   but it still holds text under tracked deletion, listed in trackedChanges as
-    ///                   {range: {pos, length}, tracking: {type: "delete"}} with UTF-16 offsets.
-    ///                   That text is cut out, so both forms give what Overleaf compiles.
-    static func docText(_ snapshot: Any) -> String? {
-        if let lines = snapshot as? [String] { return lines.map(decodeSocketLine).joined(separator: "\n") }
-        guard let doc = snapshot as? [String: Any], let content = doc["content"] as? String else { return nil }
-        let deleted: [NSRange] = (doc["trackedChanges"] as? [[String: Any]] ?? []).compactMap { change in
-            guard (change["tracking"] as? [String: Any])?["type"] as? String == "delete",
-                  let range = change["range"] as? [String: Any],
-                  let pos = range["pos"] as? Int, let length = range["length"] as? Int else { return nil }
-            return NSRange(location: pos, length: length)
-        }
-        let text = NSMutableString(string: content)
-        for r in deleted.sorted(by: { $0.location > $1.location }) where NSMaxRange(r) <= text.length {
-            text.deleteCharacters(in: r)
-        }
-        return text as String
-    }
-
-    /// The real-time server sends each ShareJS line as its UTF-8 bytes, one per character
-    /// (`unescape(encodeURIComponent(line))`); undo that.
-    static func decodeSocketLine(_ s: String) -> String {
-        var bytes: [UInt8] = []
-        bytes.reserveCapacity(s.unicodeScalars.count)
-        for u in s.unicodeScalars {
-            guard u.value < 256 else { return s }          // not encoded that way after all
-            bytes.append(UInt8(u.value))
-        }
-        return String(bytes: bytes, encoding: .utf8) ?? s
     }
 
     /// Emits events, each with its arguments, and answers with their acks.
     typealias Emit = ([(String, [Any])]) async throws -> [[Any]]
+    /// Waits until the server has made the edit sent to a document, by its id.
+    typealias Applied = (String) async throws -> Void
 
     /// Join the project the way the editor does (socket.io 0.9, xhr-polling), run `body` with
-    /// the project object and a function that emits an event and waits for its ack, then
-    /// disconnect.
+    /// the project object, a function that emits events and waits for their acks, and one that waits
+    /// for an edit to be made, then disconnect.
     ///
     /// handshake  GET  /socket.io/1/?projectId=…&t=…           → "sid:heartbeat:close:transports"
     /// poll       GET  /socket.io/1/xhr-polling/{sid}?…        → packets "type:id:endpoint:data",
     ///                 several framed as U+FFFD len U+FFFD packet …
-    /// emit       POST the same URL, body 5:N+::{"name":…,"args":[…]}  → ack packet 6:::N+[…]
+    /// emit       POST the same URL, body 5:N+::{"name":…,"args":[…]}  → ack packet 6:::N+[…], or 6:::N
+    /// edit       emit "applyOtUpdate" [doc id, {doc, op, v}]  → "otUpdateApplied" {doc, v} once it is made
+    ///                 (someone else's edit has an "op" too), or "otUpdateError"
     /// The server says 5:::{"name":"connectionAccepted"} and, given projectId in the handshake,
     /// 5:::{"name":"joinProjectResponse","args":[{"project":{…}}]}. Servers that do not join on
     /// their own are sent "joinProject" and answer with the ack [err, project, …].
-    func withRealtime<T>(_ body: ([String: Any], Emit) async throws -> T)
+    func withRealtime<T>(_ body: ([String: Any], Emit, Applied) async throws -> T)
         async throws -> T {
         var affinity: [String: String] = [:]                 // load-balancer cookies the channel hands out
         func req(_ path: String, method: String = "GET", body: String? = nil) -> URLRequest {
@@ -406,20 +396,23 @@ struct OverleafWebBackend: SyncBackend {
         }
         let channel = "/socket.io/1/xhr-polling/\(sid)?projectId=\(projectId)"
 
-        var accepted = false
+        var accepted = false, quiet = false                  // quiet: the last poll brought no event
         var project: [String: Any]?
         var acks: [Int: [Any]] = [:]
+        var made: Set<String> = []                           // docs whose edit from here the server has made
         var nextId = 1
 
         /// One long poll (≤ ~20 s); records what arrived.
         func poll() async throws {
             let batch = try await call(req(channel + "&t=\(stamp())"))
+            quiet = true
             for packet in Self.packets(batch) {
                 let parts = packet.split(separator: ":", maxSplits: 3, omittingEmptySubsequences: false)
                 guard let type = parts.first else { continue }
                 let data = parts.count == 4 ? String(parts[3]) : ""
                 switch type {
                 case "5":
+                    quiet = false
                     guard let ev = try? JSONSerialization.jsonObject(with: Data(data.utf8)) as? [String: Any],
                           let name = ev["name"] as? String else { continue }
                     let args = ev["args"] as? [Any] ?? []
@@ -427,7 +420,11 @@ struct OverleafWebBackend: SyncBackend {
                     case "connectionAccepted": accepted = true
                     case "joinProjectResponse":
                         if let p = (args.first as? [String: Any])?["project"] as? [String: Any] { project = p }
-                    case "connectionRejected", "otUpdateError":
+                    case "otUpdateApplied":
+                        if let edit = args.first as? [String: Any], edit["op"] == nil, let doc = edit["doc"] as? String { made.insert(doc) }
+                    case "otUpdateError":
+                        throw SyncError.remote("Overleaf could not make a change: \(args.first ?? "?")")
+                    case "connectionRejected":
                         let why = ((args.first as? [String: Any])?["message"] as? String) ?? "\(args)"
                         if why.lowercased().contains("auth") || why.lowercased().contains("login") { throw SyncError.authExpired }
                         if why.lowercased().contains("rate-limit") { throw SyncError.rateLimited }
@@ -436,10 +433,9 @@ struct OverleafWebBackend: SyncBackend {
                     }
                 case "6":                                      // ack "N+[…]"
                     let digits = data.prefix { $0.isNumber }
-                    guard let id = Int(digits), data.dropFirst(digits.count).hasPrefix("+"),
-                          let arr = try? JSONSerialization.jsonObject(with: Data(data.dropFirst(digits.count + 1).utf8)) as? [Any]
-                    else { continue }
-                    acks[id] = arr
+                    guard let id = Int(digits) else { continue }
+                    let answer = Data(data.dropFirst(digits.count + 1).utf8)                    // none: nothing to say
+                    acks[id] = (try? JSONSerialization.jsonObject(with: answer) as? [Any]) ?? []
                 case "2":                                      // heartbeat: answer it
                     _ = try? await call(req(channel + "&t=\(stamp())", method: "POST", body: "2::"))
                 case "7":
@@ -448,6 +444,15 @@ struct OverleafWebBackend: SyncBackend {
                     throw SyncError.remote("Overleaf's real-time server closed the connection")
                 default: continue
                 }
+            }
+        }
+
+        /// Polls until `done`, for a minute at most: others' edits may come in any number meanwhile.
+        func poll(until done: () -> Bool, _ what: String) async throws {
+            let end = Date().addingTimeInterval(60)
+            while !done() {
+                guard Date() < end else { throw SyncError.remote("Overleaf's real-time server did not \(what)") }
+                try await poll()
             }
         }
 
@@ -466,35 +471,26 @@ struct OverleafWebBackend: SyncBackend {
                 for _ in 0..<6 { next() }
                 while try await group.next() != nil { next() }
             }
-            // The acks come in any order, over as many polls as they need; six in a row without one are too many.
-            var idle = 0, missing = ids.filter { acks[$0] == nil }
-            while !missing.isEmpty {
-                guard idle < 6 else { throw SyncError.remote("Overleaf's real-time server did not answer \(events[missing[0] - ids.lowerBound].0)") }
-                try await poll()
-                let left = missing.filter { acks[$0] == nil }
-                idle = left.count < missing.count ? 0 : idle + 1
-                missing = left
-            }
+            for id in ids { try await poll(until: { acks[id] != nil }, "answer \(events[id - ids.lowerBound].0)") }
             return ids.map { acks.removeValue(forKey: $0) ?? [] }
         }
 
+        func applied(_ doc: String) async throws {
+            try await poll(until: { made.contains(doc) }, "confirm a change")
+            made.remove(doc)
+        }
+
         func join() async throws -> [String: Any] {
-            var pollsSinceAccepted = 0
-            for _ in 0..<8 {
-                try await poll()
-                if let project { return project }
-                if accepted { pollsSinceAccepted += 1 }
-                if accepted && pollsSinceAccepted >= 2 {       // it did not join on its own
-                    let r = try await emit([("joinProject", [["project_id": projectId]])])[0]
-                    if r.count > 1, let p = r[1] as? [String: Any] { return p }
-                    throw SyncError.remote("Overleaf refused to open the project: \(r.first.map { "\($0)" } ?? "?")")
-                }
-            }
-            throw SyncError.remote("Overleaf's real-time server did not send the project's file tree")
+            try await poll(until: { project != nil || (accepted && quiet) }, "send the project's file tree")
+            if let project { return project }
+            // It did not join on its own.
+            let r = try await emit([("joinProject", [["project_id": projectId]])])[0]
+            if r.count > 1, let p = r[1] as? [String: Any] { return p }
+            throw SyncError.remote("Overleaf refused to open the project: \(r.first.map { "\($0)" } ?? "?")")
         }
 
         let outcome: Result<T, Error>
-        do { outcome = .success(try await body(try await join(), emit)) } catch { outcome = .failure(error) }
+        do { outcome = .success(try await body(try await join(), emit, applied)) } catch { outcome = .failure(error) }
         _ = try? await call(req(channel + "&t=\(stamp())", method: "POST", body: "0::"))   // disconnect
         return try outcome.get()
     }
