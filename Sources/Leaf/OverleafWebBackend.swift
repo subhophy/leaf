@@ -587,8 +587,10 @@ extension OverleafWebBackend {
     /// Create a project from a zip, as the dashboard's "Upload Project" does:
     /// POST /project/new/upload, multipart "name" + "qqfile" → {"success":true,"project_id":…}.
     /// Overleaf unpacks the zip into the root folder (descending into a lone top-level folder)
-    /// and picks the main document itself. Returns the new project's id.
-    static func createProject(name: String, zip: URL, cookie: String) async throws -> String {
+    /// and picks the main document itself. It names the project after that document's \title, so
+    /// POST /project/{id}/rename {"newProjectName":…} follows. Returns the new project's id, and its name,
+    /// which is Overleaf's choice if it refuses this one.
+    static func createProject(name: String, zip: URL, cookie: String) async throws -> (id: String, name: String) {
         let b = OverleafWebBackend(projectId: "", sessionCookie: cookie, rootFolderId: nil)
         let file = name.replacingOccurrences(of: "\"", with: "'") + ".zip"
         let json = try await b.postForm("/project/new/upload", fields: [("name", file)],
@@ -597,7 +599,12 @@ extension OverleafWebBackend {
         guard let id = json["project_id"] as? String, !id.isEmpty else {
             throw SyncError.remote("Overleaf did not create the project: it named no project.")
         }
-        return id
+        do {
+            _ = try await b.postJSON("/project/\(id)/rename", ["newProjectName": name])
+            return (id, name)
+        } catch {                                                  // the project is there all the same
+            return (id, (try? await listProjects(cookie: cookie))?.first { $0.id == id }?.name ?? name)
+        }
     }
 
     private static func parseProjects(_ data: Data) -> [OverleafProject]? {

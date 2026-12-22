@@ -68,6 +68,10 @@ final class SyncEngine: ObservableObject {
     private var busy = false
     /// A sync was asked for while one ran; run once more when it ends, so no request is lost.
     private var again = false
+    /// What kept the last sync from sending everything; shown for as long as something waits to go up.
+    private var trouble: State?
+    /// Notes from outside a sync, which the next one leaves in place.
+    private var toldBefore: [String] = []
     /// Bumped by `open`: a sync started before a relink or another project was opened must not
     /// write its results into the new state.
     private var epoch = 0
@@ -104,6 +108,7 @@ final class SyncEngine: ObservableObject {
         epoch += 1
         connect(root)
         backoff = 0
+        trouble = nil
         refreshState()
         if !conflicts.isEmpty { onConflict?() }
         Task { await sync() }
@@ -186,7 +191,14 @@ final class SyncEngine: ObservableObject {
 
     /// Show the failure that ended a sync.
     private func show(_ error: Error) {
-        if case SyncError.authExpired = error { state = .signedOut } else { state = .error(error.localizedDescription) }
+        let shown = Self.trouble(error)
+        trouble = shown
+        state = shown
+    }
+
+    private static func trouble(_ error: Error) -> State {
+        if case SyncError.authExpired = error { return .signedOut }
+        return .error(error.localizedDescription)
     }
 
     // MARK: Sync
@@ -215,7 +227,9 @@ final class SyncEngine: ObservableObject {
             log(root, "linked to a different online copy: starting afresh (nothing is deleted on a first sync)")
         }
         state = .syncing
-        notes = []
+        notes = toldBefore
+        toldBefore = []
+        trouble = nil
 
         let fm = FileManager.default
         let remoteDir = fm.scratchFolder("sync")
@@ -414,6 +428,7 @@ final class SyncEngine: ObservableObject {
                 log(root, "upload of \(p) failed: \(error.localizedDescription)")
                 notes.append(error.localizedDescription)
                 failure = error
+                trouble = trouble ?? Self.trouble(error)
                 switch error {                                 // stop uploading at once
                 case SyncError.rateLimited, SyncError.authExpired: stop = error as? SyncError
                 default: break
@@ -570,7 +585,7 @@ final class SyncEngine: ObservableObject {
             if !self.conflicts.isEmpty { return }
             if self.busy { return }
             if !self.isOnline { self.state = .offline(n) }
-            else { self.state = n == 0 ? .idle : .pending(n) }
+            else { self.state = n == 0 ? .idle : self.trouble ?? .pending(n) }
         }
     }
 
@@ -578,6 +593,7 @@ final class SyncEngine: ObservableObject {
     func note(_ line: String) {
         if let root { log(root, line) }
         notes.append(line)
+        toldBefore.append(line)
     }
 
     /// One line per sync event in .leaf/sync.log (never credentials), so failures can be diagnosed.

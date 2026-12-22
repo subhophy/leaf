@@ -6,7 +6,7 @@
 # and Overleaf sign-in, to keep beside Leaf.
 set -e
 cd "$(dirname "$0")/.."
-VERSION=0.5
+VERSION=0.4
 if [ -n "${EXPERIMENTAL:-}" ]; then
     NAME="Leaf Experimental" ID=local.leaf.experimental ICON=AppIcon-Experimental
 else
