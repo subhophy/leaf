@@ -109,8 +109,9 @@ enum Contrast {
     /// The tone of the system's blurred material behind a see-through pane, over a desktop in the
     /// theme's own tone (measured: sRGB 226 over white, 39 over black).
     static func material(dark: Bool) -> Double { dark ? 39 / 255 : 226 / 255 }
-    /// The least OKLCH chroma a see-through pane's tint keeps (see `veil`).
-    static let minimumTint = 0.025
+    /// The OKLCH chroma a pane's tint is raised toward as it gets more see-through (see `veil`).
+    /// Light panes take less, as more would cost them lightness and turn them, and the code, heavy.
+    static func seeThroughTint(dark: Bool) -> Double { dark ? 0.055 : 0.04 }
 
     /// The colour a see-through pane lays over the blurred material, at `alpha`, so the pane shows
     /// the theme's tint at every transparency rather than fading toward grey as it gets clearer.
@@ -119,15 +120,15 @@ enum Contrast {
     /// paper, or darken black material to a deep ground) it keeps the paper's hue and chroma and
     /// comes as near its lightness as it can, giving up chroma only if no lightness will do.
     ///
-    /// No tinted pane turns grey: the paper's chroma is first raised to `minimumTint` (the palest
-    /// papers, barely tinted on solid paper, read as grey once the desktop shows through); a
-    /// neutral paper (Paper) stays neutral, as it is when opaque. So every level shows the
-    /// scheme's own paper, and the levels differ in how much of the desktop shows through.
+    /// No tinted pane turns grey: the more of the desktop shows through, the further the paper's
+    /// chroma is raised toward `seeThroughTint` (the palest papers read as grey otherwise), at most
+    /// to twice its own, so a barely tinted paper stays so and a neutral one stays neutral. So every
+    /// level shows the scheme's own paper, and the levels differ in how much of the desktop shows.
     static func veil(_ paper: NSColor, alpha: Double, dark: Bool) -> NSColor {
         guard alpha < 1 else { return paper }
         let d = material(dark: dark)
         let (L0, C, h) = oklch(paper)
-        let C0 = C > tinted ? max(C, minimumTint) : 0           // no tinted pane turns grey
+        let C0 = C + (1 - alpha) * max(0, min(2 * C, seeThroughTint(dark: dark)) - C)
         let lo = (1 - alpha) * d, hi = lo + alpha              // what the pane can show, per channel
         let toward: Double = oklch(d, d, d).0 > L0 ? 1 : -1     // the material's side of the paper
         for k in 0...20 {
@@ -215,8 +216,6 @@ enum Contrast {
     static func oklch(_ c: NSColor) -> (L: Double, C: Double, h: Double) {
         let s = srgb(c); let (L, C, h) = oklch(s.r, s.g, s.b); return (L, C, h)
     }
-    /// Below this OKLCH chroma a colour reads as grey and has no hue to speak of.
-    static let tinted = 0.005
 
     /// The hue (radians) in `band` (degrees) farthest from every one of `hues` (radians): one that
     /// can't be mistaken for any of them.

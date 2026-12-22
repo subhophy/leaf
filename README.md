@@ -190,17 +190,17 @@ Typeset ▸ Engine.
 Every scheme is soft and pastel. Each dark theme is its light twin at night, on a deep jewel-toned background
 in the spirit of Ubuntu's aubergine terminal, and the code colors stay the same. Code colors are vivid and easy to
 tell apart, and the see-through backgrounds keep each scheme's own tint.
-**Classic** uses the plain colors most code editors start with, softened, with PDF pages on grey.
-**Paper** looks like a sheet of white or charcoal paper with a faint grain; its light version uses the code
-colors of the Tomorrow theme. The other six schemes each grow
+**Classic** uses the plain colors most code editors start with, with PDF pages on grey.
+**Paper** looks like a sheet of white or charcoal paper with a faint grain, with blue, violet and green code.
+The other six schemes each grow
 out of a small palette, in a light and a dark version:
 
-- **Seaside:** sky blue, navy, sea green and orange
-- **Coral:** shell pink, rosewood, coral and teal
-- **Picnic:** butter, cocoa, tomato red and leaf green
-- **Fern:** pale green, pine, indigo and ochre
-- **Blossom:** blush pink, plum, violet and apricot
-- **Lavender:** lilac, violet, sky blue and gold
+- **Seaside:** sky blue, navy, violet and sea green
+- **Coral:** shell pink, rosewood, coral, leaf green and blue
+- **Picnic:** butter, cocoa, tomato, berry and leaf green
+- **Fern:** pale green, pine, indigo and raspberry
+- **Blossom:** blush pink, plum, violet and leaf green
+- **Lavender:** lilac, violet, raspberry and green
 
 Commands, environments and maths each get their own color; braces and comments stay quieter, so the LaTeX
 reads at a glance without shouting. Text is easy to read on opaque and frosted windows, and dark themes avoid
