@@ -94,9 +94,10 @@ private struct SyncBadgeContent: View {
             Text(label).font(Font(TitlebarHover.statusFont))
         }
         .menuStyle(.button)
-        .buttonStyle(.plain)            // no bezel room around the text: the badge pads it evenly
+        .buttonStyle(.borderless)       // a control of its own, which a click on the dot presses (plain has none)
         .menuIndicator(.hidden)
         .fixedSize()
+        .padding(.horizontal, -3)       // less the bezel's room around the text: the badge pads it evenly
     }
 
     /// How many files wait to go up.
