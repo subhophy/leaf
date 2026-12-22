@@ -66,7 +66,21 @@ extension EditorPalette {
     /// The most chroma (OKLCH) a signal colour takes: vivid, short of neon.
     static let signalChroma = 0.18
 
+    /// The palette's signal colours, worked out once for each palette's colours: they are asked for
+    /// several times each time a window draws itself again.
     var signals: Signals {
+        let key = [command, environment, math, background, comment]
+        return Self.signalsLock.withLock {
+            if let made = Self.madeSignals[key] { return made }
+            let made = makeSignals()
+            Self.madeSignals[key] = made
+            return made
+        }
+    }
+    private static let signalsLock = NSLock()
+    private static var madeSignals: [[NSColor]: Signals] = [:]
+
+    private func makeSignals() -> Signals {
         let (L, C, h) = Contrast.oklch(command)
         func color(_ L: Double, _ C: Double, _ h: Double) -> NSColor {
             let v = Contrast.fromOKLCH(L, C, h)

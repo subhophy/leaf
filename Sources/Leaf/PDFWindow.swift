@@ -37,13 +37,16 @@ private struct PDFWindowContent: View {
         let look = settings.look
         PDFPane(store: store, controls: store.windowPDF, colors: settings.prefs.colors,
                 ground: look.palette.pdfGround,
-                onCommandClick: { store.inverseSearch(pageIndex: $0, x: $1, y: $2); store.focus() }) {
-            // The same title bar controls as the PDF beside the editor.
-            TitlebarStrip(height: bar) { PDFTitlebarControls(pdf: store.windowPDF).environmentObject(store) }
-        }
+                onCommandClick: { store.inverseSearch(pageIndex: $0, x: $1, y: $2); store.focus() })
             .modifier(StatusNotice(store: store))
             .modifier(WindowEdge(look: look))
             .overlay(alignment: .top) { TitlebarDragBand(height: bar) }
+            // The same title bar controls as the PDF beside the editor.
+            .overlay(alignment: .top) {
+                if !focus {
+                    TitlebarStrip(height: bar) { PDFTitlebarControls(pdf: store.windowPDF).environmentObject(store) }
+                }
+            }
             // The view switcher too, the one control in both windows: either window can join
             // the panes again.
             .overlay(alignment: .top) {

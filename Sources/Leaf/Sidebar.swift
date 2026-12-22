@@ -408,6 +408,18 @@ private enum RowContent {
     case note(String)
 }
 
+private extension RowContent {
+    /// Whether the row shows something at its end, which moves with the sidebar's edge.
+    var reachesEnd: Bool {
+        switch self {
+        case .header: false
+        case .file(_, _, let isMain): isMain
+        case .heading(_, _, let file), .item(_, _, let file): file != nil
+        case .todo, .note: true
+        }
+    }
+}
+
 /// A row's contents, drawn by SwiftUI, in the editor's colours (`SidebarInk`).
 private struct RowView: View {
     static let notePadding: CGFloat = 6
@@ -416,6 +428,8 @@ private struct RowView: View {
     let content: RowContent
     let indent: CGFloat
     let ink: SidebarInk?
+    /// Told, as the row is laid out, the width it takes to show in full.
+    var measured: (CGFloat) -> Void = { _ in }
     @Environment(\.controlActiveState) private var active
 
     private var primary: AnyShapeStyle { ink.map { AnyShapeStyle($0.primary) } ?? AnyShapeStyle(.primary) }
@@ -471,10 +485,22 @@ private struct RowView: View {
 
     private func line(_ alignment: VerticalAlignment = .firstTextBaseline,
                       @ViewBuilder _ parts: () -> some View) -> some View {
-        HStack(alignment: alignment, spacing: 6, content: parts)
+        Measured(told: measured) { HStack(alignment: alignment, spacing: 6, content: parts).padding(.leading, indent) }
             .lineLimit(1)
-            .padding(.leading, indent)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+
+    /// Its content as it is, telling the width that has with all the room it wants.
+    private struct Measured: Layout {
+        let told: (CGFloat) -> Void
+        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+            subviews.first?.sizeThatFits(proposal) ?? .zero
+        }
+        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+            guard let row = subviews.first else { return }
+            told(row.sizeThatFits(.unspecified).width)
+            row.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+        }
     }
 
     /// The file that starts here, at the row's end.
@@ -490,10 +516,11 @@ private struct RowView: View {
 private final class SidebarCell: NSTableCellView {
     static let id = NSUserInterfaceItemIdentifier("SidebarCell")
 
+    private var content = RowContent.header(""), indent: CGFloat = 0
     private let host = NSHostingView(rootView: RowView(content: .header(""), indent: 0, ink: nil))
-    var ink: SidebarInk? {
-        didSet { if ink != oldValue { host.rootView = RowView(content: host.rootView.content, indent: host.rootView.indent, ink: ink) } }
-    }
+    var ink: SidebarInk? { didSet { if ink != oldValue { draw() } } }
+    /// The width the row takes to show in full, once laid out.
+    private var full: CGFloat = .infinity
     /// Never shown: holds a note's row open, as a hosting view can't say how tall it is at a width.
     private let sizer = NSTextField(wrappingLabelWithString: "")
     private var fitsNote: [NSLayoutConstraint] = []
@@ -502,21 +529,15 @@ private final class SidebarCell: NSTableCellView {
         super.init(frame: .zero)
         identifier = Self.id
         host.sizingOptions = []                     // the row sets the size
+        host.autoresizingMask = []
         sizer.font = .preferredFont(forTextStyle: .callout)
         sizer.isHidden = true
-        for v in [host, sizer] {
-            v.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(v)
-        }
-        NSLayoutConstraint.activate([
-            host.leadingAnchor.constraint(equalTo: leadingAnchor),
-            host.trailingAnchor.constraint(equalTo: trailingAnchor),
-            host.topAnchor.constraint(equalTo: topAnchor),
-            host.bottomAnchor.constraint(equalTo: bottomAnchor),
-            sizer.leadingAnchor.constraint(equalTo: leadingAnchor),
-            sizer.trailingAnchor.constraint(equalTo: trailingAnchor),
-        ])
-        fitsNote = [sizer.topAnchor.constraint(equalTo: topAnchor, constant: RowView.notePadding),
+        sizer.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(host)
+        addSubview(sizer)
+        fitsNote = [sizer.leadingAnchor.constraint(equalTo: leadingAnchor),
+                    sizer.trailingAnchor.constraint(equalTo: trailingAnchor),
+                    sizer.topAnchor.constraint(equalTo: topAnchor, constant: RowView.notePadding),
                     sizer.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -RowView.notePadding)]
     }
 
@@ -525,8 +546,26 @@ private final class SidebarCell: NSTableCellView {
     /// The contents are only looked at: clicks go to the row, so the outline view handles them.
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+    override func setFrameSize(_ size: NSSize) { super.setFrameSize(size); fill() }
+
+    /// The contents fill the cell. But a row that shows in full, with nothing at its end, looks the
+    /// same at any width with room for it, so as the sidebar's edge is dragged it is left as it is
+    /// (laying every row out again took a good part of each frame).
+    private func fill() {
+        let same = !content.reachesEnd && min(host.frame.width, bounds.width) >= full && host.frame.height == bounds.height
+        if !same, host.frame != bounds { host.frame = bounds }
+    }
+
+    private func draw() {
+        host.rootView = RowView(content: content, indent: indent, ink: ink) { [weak self] in self?.full = $0 }
+    }
+
     func show(_ content: RowContent, indent: CGFloat = 0) {
-        host.rootView = RowView(content: content, indent: indent, ink: ink)
+        self.content = content
+        self.indent = indent
+        full = .infinity
+        draw()
+        fill()
         if case .note(let text) = content {
             sizer.stringValue = text
             NSLayoutConstraint.activate(fitsNote)
