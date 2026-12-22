@@ -328,7 +328,8 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         private func centred(over pane: NSRect, from: CGFloat, to: CGFloat) -> CGFloat? {
             guard let w = host.row.centred else { return nil }
             let x = pane.midX - w / 2 - TitlebarStrip<EmptyView>.leading
-            return Swift.max(Swift.min(x, to - host.wanted), from)
+            // (Whole points, so that rounding to pixels never leaves the row short and a step down.)
+            return Swift.max(Swift.min(x, to - host.wanted.rounded(.up)), from)
         }
 
         /// Where a pane's row of controls `width` wide goes (see `rowSpan`): spread, from the
