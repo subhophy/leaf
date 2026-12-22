@@ -415,7 +415,10 @@ private final class SidebarSource: NSObject, NSOutlineViewDataSource, NSOutlineV
         if url.pathExtension == "tex", url != last?.main { menu.addItem(MenuAction("Set as Main File") { store.setMainFile(url) }) }
         let folder = node.isDirectory ? url : url.deletingLastPathComponent()
         menu.addItem(MenuAction("New File…") { store.newFile(in: folder) })
-        menu.addItem(MenuAction("Add Files…") { store.addFiles(to: folder) })
+        menu.addItem(MenuAction("Add Files…") { [view] in
+            view.expandItem(row)                    // so what comes is in view
+            store.addFiles(to: folder)
+        })
         menu.addItem(.separator())
         menu.addItem(MenuAction("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) })
         let move = NSMenuItem(title: "Move To", action: nil, keyEquivalent: "")
@@ -464,9 +467,27 @@ final class MenuAction: NSMenuItem {
     @objc private func fire() { run() }
 }
 
-/// The outline view, telling when a drag leaves it or ends.
+/// The outline view, telling when a drag leaves it or ends, and scrolling while one is held near an end
+/// of the list (the system's own margin is behind the title bar, out of a drag's reach).
 private final class SidebarOutline: NSOutlineView {
     var dragLeft: () -> Void = {}
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        scroll(near: convert(sender.draggingLocation, from: nil).y)
+        return super.draggingUpdated(sender)
+    }
+
+    private func scroll(near y: CGFloat) {
+        guard let scroll = enclosingScrollView else { return }
+        let clip = scroll.contentView, insets = scroll.contentInsets, margin: CGFloat = 32
+        let top = clip.bounds.minY + insets.top + margin, bottom = clip.bounds.maxY - insets.bottom - margin
+        let past = min(0, y - top) + max(0, y - bottom)          // the further past the margin, the faster
+        guard past != 0 else { return }
+        let to = clip.constrainBoundsRect(clip.bounds.offsetBy(dx: 0, dy: max(-margin, min(past, margin)) / 2))
+        clip.scroll(to: to.origin)
+        scroll.reflectScrolledClipView(clip)
+    }
+
     override func draggingExited(_ sender: NSDraggingInfo?) { super.draggingExited(sender); dragLeft() }
     override func draggingEnded(_ sender: NSDraggingInfo) { super.draggingEnded(sender); dragLeft() }
 }
