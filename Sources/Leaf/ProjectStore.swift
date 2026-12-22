@@ -565,11 +565,11 @@ final class ProjectStore: ObservableObject {
                 // Overleaf descends into the zip's lone top-level folder, so the project gets
                 // exactly this folder's layout (even when that is itself a single folder).
                 let (stage, zip) = try await Self.zipSources(files, of: root, named: name, in: tmp)
-                let id = try await OverleafWebBackend.createProject(name: name, zip: zip, cookie: cookie)
+                let made = try await OverleafWebBackend.createProject(name: name, zip: zip, cookie: cookie)
 
                 func link(_ config: inout ProjectConfig) {
                     config.kind = .overleaf
-                    config.overleafProjectId = id
+                    config.overleafProjectId = made.id
                     config.rootFolderId = nil
                 }
                 var linked = ProjectConfig.load(root: root)
@@ -586,8 +586,8 @@ final class ProjectStore: ObservableObject {
                 guard self.root == root else { return }           // another project was opened meanwhile
                 config = cfg
                 sync.reconfigure()                                // relinks the engine and syncs
-                sync.note("created the Overleaf project “\(name)” from this folder")
-                flash("“\(name)” is now on Overleaf")
+                sync.note("created the Overleaf project “\(made.name)” from this folder")
+                flash("“\(name)” is now on Overleaf" + (made.name == name ? "" : " as “\(made.name)”"))
             } catch {
                 statusMessage = nil
                 alert("Couldn't create the project on Overleaf.", error.localizedDescription)
