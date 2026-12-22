@@ -45,6 +45,7 @@ final class OverleafLogin: NSObject, WKNavigationDelegate, WKUIDelegate {
         super.init()
 
         cover.sizingOptions = []                        // the window sets the cover's size, never the reverse
+        cover.safeAreaRegions = []                      // the header places itself below the title bar
         let content = NSView()
         for v in [web, cover] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
