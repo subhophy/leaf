@@ -78,6 +78,8 @@ final class OverleafLogin: NSObject, WKNavigationDelegate, WKUIDelegate {
     private func show(_ state: SignInCover.State) {
         cover.rootView = SignInCover(state: state, cancel: { [weak self] in self?.backToPage() })
         cover.isHidden = state == .page
+        // A page that may ask for a password is shown with its site's name above it.
+        window.titleVisibility = state == .page ? .visible : .hidden
     }
 
     /// Stops what Leaf was doing and shows Overleaf's login page, to sign in another way.
@@ -109,7 +111,7 @@ final class OverleafLogin: NSObject, WKNavigationDelegate, WKUIDelegate {
         show(.working("Continue in the \(browser.name) window. It closes by itself when you're done."))
         browserStep = Task { [weak self, window] in
             let back = await BrowserLogin.roundTrip(to: url, over: SignInCover.popupFrame(in: window.frame)) {
-                $0.host?.hasSuffix("overleaf.com") == true
+                OverleafSession.isOverleaf($0)
             }
             guard let self, !Task.isCancelled else { return }
             self.browserStep = nil
@@ -124,9 +126,13 @@ final class OverleafLogin: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
     }
 
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        window.title = "Sign in to Overleaf" + (webView.url?.host.map { " · " + $0 } ?? "")
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard browserStep == nil, let url = webView.url else { return }
-        let onOverleaf = url.host?.hasSuffix("overleaf.com") == true
+        let onOverleaf = OverleafSession.isOverleaf(url)
         if onOverleaf, url.path.hasPrefix("/project") { takeSession(); return }
         if let provider, onOverleaf, url.path.hasPrefix("/login") {
             self.provider = nil                     // once
@@ -149,7 +155,7 @@ final class OverleafLogin: NSObject, WKNavigationDelegate, WKUIDelegate {
     private func takeSession() {
         web.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self] cookies in
             guard let c = cookies.first(where: { $0.name == OverleafSession.cookieName
-                                                 && $0.domain.hasSuffix("overleaf.com") }) else { return }
+                                                 && OverleafSession.isOverleaf(host: $0.domain) }) else { return }
             OverleafSession.save(c.value)
             Task { @MainActor in self?.finish(true) }
         }

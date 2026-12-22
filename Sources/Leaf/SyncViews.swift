@@ -100,7 +100,6 @@ struct SyncSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var kind: ProjectConfig.Kind = .none
     @State private var projectRef = ""
-    @State private var mirror = ""
     @State private var cookie = ""
     @State private var rootFolderId = ""
     @ObservedObject private var account = OverleafAccount.shared
@@ -111,12 +110,10 @@ struct SyncSettingsView: View {
             Picker("Online copy", selection: $kind) {
                 Text("None (local only)").tag(ProjectConfig.Kind.none)
                 Text("Overleaf").tag(ProjectConfig.Kind.overleaf)
-                Text("Another folder (testing)").tag(ProjectConfig.Kind.folder)
             }
             .pickerStyle(.radioGroup)
 
-            switch kind {
-            case .overleaf:
+            if kind == .overleaf {
                 TextField("Overleaf project URL or id", text: $projectRef)
                 HStack {
                     SignInButtons { _ in }
@@ -132,10 +129,6 @@ struct SyncSettingsView: View {
                      + "never in the background.")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-            case .folder:
-                TextField("Folder path, e.g. ~/Desktop/mirror", text: $mirror)
-            case .none:
-                EmptyView()
             }
 
             HStack {
@@ -149,7 +142,6 @@ struct SyncSettingsView: View {
                     store.relink {
                         $0.kind = kind
                         $0.overleafProjectId = projectRef.isEmpty ? nil : ProjectConfig.projectId(from: projectRef)
-                        $0.mirrorFolder = mirror.isEmpty ? nil : mirror
                         $0.rootFolderId = rootFolderId.isEmpty ? nil : rootFolderId
                     }
                     dismiss()
@@ -160,9 +152,8 @@ struct SyncSettingsView: View {
         .padding(22)
         .frame(width: 440)
         .onAppear {
-            kind = store.config.kind
+            kind = store.config.kind == .overleaf ? .overleaf : .none
             projectRef = store.config.overleafProjectId ?? ""
-            mirror = store.config.mirrorFolder ?? ""
             rootFolderId = store.config.rootFolderId ?? ""
         }
     }

@@ -71,7 +71,7 @@ enum Compiler {
         var result: ShellResult
         if let pass { result = pass } else {
             _ = await FigureCache.extract(main: main, root: root)       // so latexmk's passes reuse them
-            let setup = flags + [
+            let setup = ProjectRecipe.flags(root) + flags + [
                 "-outdir=\(buildDirName)",
                 // Run bibtex from the project folder, not from inside the build folder, so that
                 // relative paths such as \bibliography{../references} resolve as on Overleaf.
@@ -159,6 +159,35 @@ enum Compiler {
     }
 }
 
+/// The project's own `latexmkrc`, which latexmk runs as a program: it can do anything you can on this
+/// Mac, and may come from a coauthor or a download. So it is left out until you have said yes to it,
+/// and again whenever it changes.
+enum ProjectRecipe {
+    private static let key = "trustedLatexmkrc"
+
+    /// What latexmk would run, as a hash; nil if the project has none.
+    private static func hash(_ root: URL) -> String? {
+        let found = [".latexmkrc", "latexmkrc"].compactMap { try? Data(contentsOf: root.appendingPathComponent($0)) }
+        return found.isEmpty ? nil : Snapshot.hash(Data(found.joined()))
+    }
+
+    /// The recipe still waiting for your yes, if there is one.
+    static func untrusted(_ root: URL) -> String? {
+        hash(root).flatMap { (UserDefaults.standard.stringArray(forKey: key) ?? []).contains($0) ? nil : $0 }
+    }
+
+    static func trust(_ recipe: String) {
+        UserDefaults.standard.set((UserDefaults.standard.stringArray(forKey: key) ?? []) + [recipe], forKey: key)
+    }
+
+    /// What tells latexmk to leave out an untrusted recipe: read no recipes but your own.
+    static func flags(_ root: URL) -> [String] {
+        guard untrusted(root) != nil else { return [] }
+        let own = [".config/latexmk/latexmkrc", ".latexmkrc"].map { NSHomeDirectory() + "/" + $0 }
+        return ["-norc"] + (own.first { FileManager.default.fileExists(atPath: $0) }.map { ["-r", $0] } ?? [])
+    }
+}
+
 /// Files Leaf itself writes into the project folder: the typeset PDF beside the main .tex, as
 /// other TeX editors keep it. Their paths are listed in `.leaf/outputs.json`.
 ///
@@ -167,7 +196,7 @@ enum Compiler {
 enum BuildOutputs {
     private static let file = "outputs.json"
 
-    static func paths(_ root: URL) -> Set<String> { Set(LeafFolder.load([String].self, file, root: root) ?? []) }
+    static func paths(_ root: URL) -> Set<String> { Set((LeafFolder.load([String].self, file, root: root) ?? []).filter(\.staysInside)) }
 
     /// Treat `rel` as build output from now on.
     static func claim(_ rel: String, root: URL) {

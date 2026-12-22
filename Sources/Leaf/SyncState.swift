@@ -25,9 +25,12 @@ struct SyncState: Equatable {
     /// The state as it is on disk; empty if it belongs to another link.
     static func load(_ root: URL, link: String) -> SyncState {
         guard belongs(root, to: link) else { return SyncState() }
-        return SyncState(base: LeafFolder.load(Snapshot.Manifest.self, baseFile, root: root) ?? [:],
-                         conflicts: LeafFolder.load([SyncConflict].self, conflictsFile, root: root) ?? [],
-                         sending: LeafFolder.load(Snapshot.Manifest.self, sendingFile, root: root) ?? [:])
+        func hashes(_ file: String) -> Snapshot.Manifest {
+            (LeafFolder.load(Snapshot.Manifest.self, file, root: root) ?? [:]).filter(\.key.staysInside)
+        }
+        return SyncState(base: hashes(baseFile),
+                         conflicts: (LeafFolder.load([SyncConflict].self, conflictsFile, root: root) ?? []).filter(\.path.staysInside),
+                         sending: hashes(sendingFile))
     }
 
     /// Change the state on disk, and files of the project with it, while no other copy of Leaf does.

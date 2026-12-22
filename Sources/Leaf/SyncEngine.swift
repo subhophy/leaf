@@ -457,9 +457,10 @@ struct ProjectConfig: Codable, Equatable {
         }
     }
 
-    /// The folder a `.folder` project mirrors to, if one is set.
+    /// The folder a `.folder` project mirrors to, if one is set. For tests only: these settings come
+    /// with the project, and a folder someone sends you must not get to name others on your Mac.
     private var mirrorURL: URL? {
-        guard let f = mirrorFolder, !f.isEmpty else { return nil }
+        guard Projects.scripted, let f = mirrorFolder, !f.isEmpty else { return nil }
         return URL(fileURLWithPath: (f as NSString).expandingTildeInPath)
     }
 

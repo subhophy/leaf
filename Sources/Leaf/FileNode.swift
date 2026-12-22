@@ -117,6 +117,12 @@ extension URL {
     }
 }
 
+extension String {
+    /// Whether this relative path stays in the folder it is relative to. Leaf's files in `.leaf/` come
+    /// with the project, from whoever made it: a path in them that leads out of it is not followed.
+    var staysInside: Bool { !hasPrefix("/") && !split(separator: "/").contains("..") }
+}
+
 extension Data {
     /// Write to `url` in one step (never half written), making its folder first if need be.
     func write(creatingFolderTo url: URL) throws {

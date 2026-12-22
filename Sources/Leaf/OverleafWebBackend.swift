@@ -33,8 +33,16 @@ struct OverleafWebBackend: SyncBackend {
         cfg.urlCache = nil                          // every download must be Overleaf's current state
         cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
         cfg.timeoutIntervalForRequest = 45          // above socket.io's 20 s long poll
-        return URLSession(configuration: cfg)
+        return URLSession(configuration: cfg, delegate: Redirects(), delegateQueue: nil)
     }()
+
+    /// A redirect that leaves Overleaf is followed as a plain request, without the session cookie.
+    private final class Redirects: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest) async -> URLRequest? {
+            request.url.map { OverleafSession.isOverleaf($0) ? request : URLRequest(url: $0) }
+        }
+    }
 
     /// A request carrying the session cookie, plus any `extraCookies` (the real-time channel's
     /// load-balancer affinity cookies).

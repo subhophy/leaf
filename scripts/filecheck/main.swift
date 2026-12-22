@@ -1,5 +1,5 @@
-// Checks what Leaf does to the files in a project folder: saving, scanning, discarding.
-//   swiftc -o /tmp/filecheck scripts/filecheck/main.swift Sources/Leaf/{TeXText,FileNode,FileLock}.swift && /tmp/filecheck
+// Checks what Leaf does to the files in a project folder (saving, scanning, discarding), and what it takes for Overleaf.
+//   swiftc -o /tmp/filecheck scripts/filecheck/main.swift Sources/Leaf/{TeXText,FileNode,FileLock,OverleafSession}.swift && /tmp/filecheck
 import Foundation
 
 let fm = FileManager.default
@@ -57,6 +57,13 @@ check("other programs' files are not", !hiddenInFinder("tools/server.log") && !h
 put("gone.tex")
 try! fm.discard(at("gone.tex"))
 check("a discarded file leaves the project", at("gone.tex").isFolderOnDisk == nil)
+
+// Paths from a project's own `.leaf/` can't lead out of it; only Overleaf's own hosts are Overleaf.
+check("paths stay inside", "a/b.tex".staysInside && "a..b/c".staysInside && !"../a".staysInside && !"a/../../b".staysInside && !"/a".staysInside)
+func overleaf(_ url: String) -> Bool { OverleafSession.isOverleaf(URL(string: url)!) }
+check("Overleaf is Overleaf", overleaf("https://www.overleaf.com/project") && overleaf("https://overleaf.com") && overleaf("https://WWW.Overleaf.com/"))
+check("look-alikes are not", !overleaf("https://evil-overleaf.com/project") && !overleaf("https://overleaf.com.evil.org") && !overleaf("http://www.overleaf.com"))
+check("nor are their cookies", OverleafSession.isOverleaf(host: ".overleaf.com") && !OverleafSession.isOverleaf(host: ".evil-overleaf.com"))
 
 print(failures == 0 ? "all passed" : "\(failures) failed")
 exit(failures == 0 ? 0 : 1)

@@ -675,7 +675,20 @@ final class ProjectStore: ObservableObject {
 
     /// The files changed under a PDF on show: typeset again, so it matches them.
     private func retypesetIfShown() {
-        if pdfURL != nil, !isCompiling, Compiler.missingTool(for: engine) == nil { compile() }
+        if pdfURL != nil, !isCompiling, Compiler.missingTool(for: engine) == nil { compile(asked: false) }
+    }
+
+    /// A `latexmkrc` you chose to typeset without; you are asked again when Leaf next starts.
+    private var declinedRecipe: String?
+
+    private func askToTrust(_ recipe: String) {
+        let ask = NSAlert()
+        ask.messageText = "Use this project's latexmkrc?"
+        ask.informativeText = "This file sets how the project is typeset, and can run any program on your Mac. "
+            + "Use it only if you trust everyone who can edit the project. Leaf asks again if it changes."
+        ask.addButton(withTitle: "Typeset Without It")
+        ask.addButton(withTitle: "Use It")
+        if ask.runModal() == .alertSecondButtonReturn { ProjectRecipe.trust(recipe) } else { declinedRecipe = recipe }
     }
 
     /// Typesetting needs `tool`, which isn't on this Mac: say what to install.
@@ -697,9 +710,11 @@ final class ProjectStore: ObservableObject {
 
     // MARK: Compile
 
-    func compile() {
+    /// Typeset. One you didn't ask for never stops to ask you anything.
+    func compile(asked: Bool = true) {
         guard let root, let main = mainFile, !isCompiling else { return }
         if let tool = Compiler.missingTool(for: engine) { return askForTeX(tool) }
+        if asked, let recipe = ProjectRecipe.untrusted(root), recipe != declinedRecipe { askToTrust(recipe) }
         saveNow()
         isCompiling = true
         figureCheck?.cancel()
@@ -719,7 +734,7 @@ final class ProjectStore: ObservableObject {
                 try? await Task.sleep(for: .seconds(3))
                 guard !Task.isCancelled, await FigureCache.check(main: main, root: root, engine: engine),
                       !Task.isCancelled else { return }
-                compile()
+                compile(asked: false)
             }
         }
     }
