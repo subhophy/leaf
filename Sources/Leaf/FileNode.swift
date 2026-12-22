@@ -81,7 +81,8 @@ struct FileNode: Identifiable, Hashable {
             }
             .map { item in
                 let isLink = (try? item.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true
-                return scan(item, at: isLink ? item.resolvingSymlinksInPath().path : path + "/" + item.lastPathComponent,
+                // Named from `url`, as every path in the project is: listed through a link, `item` isn't.
+                return scan(url.appendingPathComponent(item.lastPathComponent), at: isLink ? item.resolvingSymlinksInPath().path : path + "/" + item.lastPathComponent,
                             within: folders + [path], documents: documents)
             }
             .sorted { a, b in
