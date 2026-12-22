@@ -103,7 +103,20 @@ final class LeafSplitView: NSSplitView {
     weak var slide: PaneSlide? { didSet { needsLayout = true } }
     /// The sidebar beside it coming or going on its own, no pane changing (with one, see
     /// `PaneSlide`): the room the panes end with, the left one's share of it, and until when.
-    var sidebarMove: (end: CGFloat, share: CGFloat, until: Date)?
+    private(set) var sidebarMove: (end: CGFloat, share: CGFloat, until: Date)?
+
+    /// The sidebar beside it starts to come or go on its own: the panes end with the room `end`,
+    /// `share` of it on the left. Once it has, whatever is placed by them goes by their frames
+    /// again (`titlebarControlsMoved`), should those differ.
+    func sidebarMoves(end: CGFloat, share: CGFloat) {
+        let until = Date().addingTimeInterval(PaneSlide.duration + 0.3)
+        sidebarMove = (end, share, until)
+        DispatchQueue.main.asyncAfter(deadline: .now() + until.timeIntervalSinceNow) { [weak self] in
+            guard let self, self.sidebarMove?.until == until else { return }
+            self.sidebarMove = nil
+            if let w = self.window { NotificationCenter.default.post(name: .titlebarControlsMoved, object: w) }
+        }
+    }
     /// Whether the sidebar beside it shows once the window settles (nil: none).
     var sidebarShown: Bool?
     /// Where the window's title starts, from the panes' start, as the window last rested with
@@ -121,11 +134,11 @@ final class LeafSplitView: NSSplitView {
     }
 
     /// The panes `showing` (left, right) in the room `end` they end with, `share` of it on the
-    /// left when both show: against the edge of the split view around this one, the window's,
-    /// which stays put while the sidebar comes or goes at the other side.
+    /// left when both show: against the window's edge, which stays put while the sidebar comes
+    /// or goes at the other side (the views between may slide along meanwhile).
     func panes(ending end: CGFloat, share: CGFloat, showing: [Bool]) -> [(index: Int, rect: CGRect)] {
-        let outer = PaneSlide.outer(of: self)
-        let h = bounds.height, x0 = (outer.map { convert($0.bounds, from: $0).maxX } ?? bounds.maxX) - end
+        let edge = window?.contentView.map { convert($0.bounds, from: $0).maxX } ?? bounds.maxX
+        let h = bounds.height, x0 = edge - end
         guard showing == [true, true] else {
             return showing.indices.filter { showing[$0] }.map { ($0, CGRect(x: x0, y: 0, width: end, height: h)) }
         }
@@ -274,7 +287,7 @@ struct SplitPane<Left: View, Right: View>: NSViewRepresentable {
         if context.coordinator.slide == nil, was != nil, was != sidebar, let end = PaneSlide.room(of: split, ending: sidebar) {
             let both = split.arrangedSubviews.allSatisfy { !$0.isHidden }, room = split.bounds.width - split.dividerThickness
             let share = both && room > 1 ? split.arrangedSubviews[0].frame.width / room : 0.5
-            split.sidebarMove = (end, share, Date().addingTimeInterval(PaneSlide.duration + 0.3))
+            split.sidebarMoves(end: end, share: share)
         }
     }
 
@@ -498,7 +511,7 @@ final class PaneView: NSView {
     }
 
     /// The split view around `split` (the window's, with the sidebar).
-    static func outer(of split: NSView) -> NSSplitView? {
+    private static func outer(of split: NSView) -> NSSplitView? {
         var v = split.superview
         while let s = v, !(s is NSSplitView) { v = s.superview }
         return v as? NSSplitView
