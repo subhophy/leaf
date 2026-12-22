@@ -94,6 +94,7 @@ final class LeafTextView: NSTextView {
         texStorage.addLayoutManager(layout)
         layout.addTextContainer(container)
         super.init(frame: NSRect(origin: .zero, size: size), textContainer: container)
+        texStorage.willReplace = { [weak self] range, old, new in self?.willReplace(range, old, by: new) }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -107,6 +108,7 @@ final class LeafTextView: NSTextView {
         if !smoothsFonts { NSGraphicsContext.current?.cgContext.setShouldSmoothFonts(false) }
         super.draw(dirtyRect)
         suggestion.draw(in: dirtyRect)
+        drawCoauthors()
     }
 
     /// Every redraw of the text reaches a point beyond what was invalidated, on whole points.
@@ -117,6 +119,66 @@ final class LeafTextView: NSTextView {
     override func setNeedsDisplay(_ rect: NSRect, avoidAdditionalLayout flag: Bool) {
         super.setNeedsDisplay(NSIntegralRect(rect.insetBy(dx: -1, dy: -1)), avoidAdditionalLayout: flag)
     }
+
+    // MARK: Changes and Undo
+
+    /// Who is changing the text: you; someone else writing the file on this Mac; or a coauthor on Overleaf.
+    enum Writer { case you, disk, coauthor }
+    private var writer = Writer.you
+    /// Told of each change but a coauthor's.
+    var onChange: ((TextOp) -> Void)?
+    /// Undo takes back what you did, and only that.
+    private(set) lazy var history = EditHistory({ [weak self] in self?.undoManager }) { [weak self] op in self?.takeBack(op) }
+
+    /// Every change of characters passes through here, right before it is made.
+    private func willReplace(_ range: NSRange, _ old: String, by new: String) {
+        let change = TextOp(at: range.location, old: old, new: new)
+        guard !change.isEmpty else { return }
+        if writer == .you { history.made(change, at: range.location, old: range.length, new: new) } else { history.moved(by: change) }
+        if writer != .coauthor { onChange?(change) }
+    }
+
+    override func breakUndoCoalescing() {
+        super.breakUndoCoalescing()
+        history.close()
+    }
+
+    private func make(_ op: TextOp) {
+        guard let storage = textStorage, let first = op.parts.first else { return }
+        _ = shouldChangeText(in: first.range, replacementString: first.new)          // the find bar wants to know before
+        // Each by itself, so that marks and folds between them stay; many at once are laid out together.
+        let together = op.parts.count > 20
+        if together { storage.beginEditing() }
+        for p in op.parts { storage.replaceCharacters(in: p.range, with: p.new) }
+        if together { storage.endEditing() }
+        didChangeText()
+    }
+
+    /// Make someone else's change. The caret, the selection and your place in the text stay where they are in it.
+    func take(_ op: TextOp, by writer: Writer) {
+        guard !op.isEmpty else { return }
+        let place = place(), caret = selectedRange()
+        self.writer = writer
+        make(op)
+        self.writer = .you
+        let start = op.moved(caret.location), end = max(start, op.moved(NSMaxRange(caret)))
+        let moved = NSRange(location: start, length: end - start)
+        if selectedRange() != moved { setSelectedRange(moved) }
+        if let place { restore(.init(index: op.moved(place.index), offset: place.offset)) }
+    }
+
+    private func takeBack(_ op: TextOp) {
+        make(op)
+        guard let last = op.parts.last else { return }
+        let caret = NSRange(location: last.inserts ? last.end : last.at, length: 0)
+        setSelectedRange(caret)
+        scrollRangeToVisible(caret)
+    }
+
+    /// The coauthors' carets here (see `CoauthorCaret`), and where they were last drawn.
+    var coauthors: [CoauthorCaret] = [] { didSet { if coauthors != oldValue { redrawCoauthors() } } }
+    var shownCarets: [NSRect] = []
+    var caretsDue: Task<Void, Never>?, namesFade: Task<Void, Never>?
 
     // MARK: Margins and line numbers
 
@@ -330,6 +392,7 @@ final class LeafTextView: NSTextView {
         suggestion.clear()
         if !issueMarks.isEmpty { issueMarks = issueMarks.compactMap { $0.moved(by: edited, delta: delta) } }
         if !todoMarks.isEmpty { todoMarks = todoMarks.compactMap { $0.moved(by: edited, delta: delta) } }
+        if !coauthors.isEmpty { coauthors = coauthors.map { $0.moved(by: edited, delta: delta) } }
         lineIndex.edit(edited, delta: delta, in: nsString)
         parsed = parsed.moved(by: edited, delta: delta)
         blocks = nil
@@ -851,7 +914,11 @@ final class LeafTextView: NSTextView {
     /// New text, with the caret at its start, where a file opens (setting `string` alone leaves
     /// the caret at the end, where typing would land out of sight).
     func load(_ text: String) {
+        let told = texStorage.willReplace
+        texStorage.willReplace = nil                          // another text, not a change to this one
         string = text
+        texStorage.willReplace = told
+        history.close()
         setSelectedRange(NSRange(location: 0, length: 0))
     }
 
@@ -948,8 +1015,10 @@ final class LeafTextView: NSTextView {
     @discardableResult
     func replace(_ range: NSRange, with text: String, actionName: String) -> Bool {
         guard shouldChangeText(in: range, replacementString: text) else { return false }
+        history.close()
         textStorage?.replaceCharacters(in: range, with: text)
         didChangeText()
+        history.close()
         undoManager?.setActionName(actionName)
         return true
     }
@@ -1052,9 +1121,8 @@ struct EditorView: NSViewRepresentable {
     var document: URL?
     /// Told the text after each edit, and the `revision` it was made in.
     var onEdit: (String, Int) -> Void
-    /// Hands over a way to show new text of the open file at once (see `Coordinator.take`), so that
-    /// no key typed meanwhile can land in the old text.
-    var connect: (@escaping (URL, String) -> Bool) -> Void
+    /// Hands over the editor's end of what changes the open file from elsewhere, or follows its changes.
+    var connect: (Coordinator) -> Void
     /// 1-based line to scroll to and select; reset to nil once handled.
     @Binding var jumpToLine: Int?
     var palette: EditorPalette
@@ -1114,7 +1182,7 @@ struct EditorView: NSViewRepresentable {
         tv.delegate = context.coordinator
         tv.isRichText = false
         tv.importsGraphics = false
-        tv.allowsUndo = true
+        tv.allowsUndo = false                            // `EditHistory` instead
         tv.isAutomaticQuoteSubstitutionEnabled = false
         tv.isAutomaticDashSubstitutionEnabled = false
         tv.isAutomaticTextReplacementEnabled = false
@@ -1146,11 +1214,9 @@ struct EditorView: NSViewRepresentable {
         context.coordinator.revision = revision
         context.coordinator.document = document
         context.coordinator.applyAppearance(to: tv, scroll: scroll)
-        connect { [weak tv, weak coordinator = context.coordinator] file, text in
-            guard let tv, let coordinator, coordinator.document == file else { return false }
-            coordinator.take(text, in: tv)
-            return true
-        }
+        context.coordinator.textView = tv
+        connect(context.coordinator)
+        tv.onChange = { [weak coordinator = context.coordinator] in coordinator?.onChange?($0) }
         return scroll
     }
 
@@ -1203,6 +1269,7 @@ struct EditorView: NSViewRepresentable {
                 tv.scroll(.zero)
                 scroll.flashScrollers()                // show where you are in the new file
             }
+            DispatchQueue.main.async { c.onLoad?() }
         }
         context.coordinator.applyAppearance(to: tv, scroll: scroll)
         tv.completer.style = .init(font: c.highlighter.theme.font, background: palette.background,
@@ -1248,6 +1315,9 @@ struct EditorView: NSViewRepresentable {
 
     final class Coordinator: NSObject, NSTextViewDelegate, NSTextStorageDelegate {
         var parent: EditorView
+        weak var textView: LeafTextView?
+        /// Told of each change made here, of a new text shown, and of the caret.
+        var onChange: ((TextOp) -> Void)?, onLoad: (() -> Void)?, onCaret: (() -> Void)?
         let highlighter = SyntaxHighlighter()
         private var appliedKey = ""
         /// The store's text revision the view shows, and the file it belongs to.
@@ -1284,6 +1354,7 @@ struct EditorView: NSViewRepresentable {
         func textViewDidChangeSelection(_ note: Notification) {
             guard let tv = note.object as? NSTextView else { return }
             parent.onCaret?(tv.selectedRange().location)
+            onCaret?()
         }
 
         func textDidChange(_ note: Notification) {
@@ -1295,24 +1366,13 @@ struct EditorView: NSViewRepresentable {
             parent.onEdit(tv.string, revision)
         }
 
-        /// New text for the open file from elsewhere (another program, a pull, a merge). Only the lines
-        /// that differ are replaced, so the caret, your place and Undo carry on around them.
-        func take(_ text: String, in tv: LeafTextView) {
-            let edits = LineEdit.between(tv.string, text)
-            guard !edits.isEmpty, let storage = tv.textStorage else { return }
-            let place = tv.place(), caret = tv.selectedRange()
-            tv.breakUndoCoalescing()
-            guard tv.shouldChangeText(inRanges: edits.map { NSValue(range: NSRange($0.old)) }, replacementStrings: edits.map(\.new))
-            else { return }
-            storage.beginEditing()
-            for e in edits.reversed() { storage.replaceCharacters(in: NSRange(e.old), with: e.new) }
-            storage.endEditing()
-            tv.didChangeText()
-            tv.undoManager?.setActionName("Changes on Disk")
-            tv.breakUndoCoalescing()
-            let start = LineEdit.moved(caret.location, by: edits), end = LineEdit.moved(NSMaxRange(caret), by: edits)
-            tv.setSelectedRange(NSRange(location: start, length: max(0, end - start)))
-            if let place { tv.restore(.init(index: LineEdit.moved(place.index, by: edits), offset: place.offset)) }
+        /// New text for the open file from elsewhere (another program, a pull, a merge). Only what differs is
+        /// replaced, so the caret, your place and Undo carry on around it. False if `file` isn't shown.
+        func take(_ text: String, for file: URL) -> Bool {
+            guard document == file, let tv = textView else { return false }
+            let old = Array(tv.string.utf16)
+            tv.take(TextOp(LineEdit.between(tv.string, text).map { $0.trimmed(in: old) }, in: old), by: .disk)
+            return true
         }
 
         /// Re-theme only when theme, font or size actually changed, keeping your place: a new

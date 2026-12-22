@@ -25,7 +25,8 @@ import Network
 /// Several copies of Leaf may have the folder open and sync it. One syncs at a time (`FileLock`),
 /// from its download to its last upload, starting from the state on disk as the last sync left it
 /// (`SyncState`). What it sends and receives is recorded as it goes, so a sync cut off anywhere
-/// goes on from there, in whichever copy syncs next.
+/// goes on from there, in whichever copy syncs next. A file edited live (`LiveSession`), by any
+/// copy, is no sync's business.
 @MainActor
 final class SyncEngine: ObservableObject {
     enum State: Equatable {
@@ -51,6 +52,9 @@ final class SyncEngine: ObservableObject {
     var onConflict: (() -> Void)?
     /// Called first thing in `sync()` so the editor can flush unsaved text to disk.
     var willSync: (() -> Void)?
+
+    /// Live editing of the open file.
+    let live = LiveSession()
 
     private(set) var root: URL?
     private var backend: SyncBackend?
@@ -87,12 +91,20 @@ final class SyncEngine: ObservableObject {
     private var waitingSince: Date?
 
     init() {
+        live.needsSync = { [weak self] in self?.syncSoon() }
+        live.log = { [weak self] line in if let self, let root = self.root { self.log(root, line) } }
+        live.rebased = { [weak self] in
+            guard let self, let root = self.root, let link = self.link, !self.busy else { return }
+            self.saved = SyncState.load(root, link: link)
+            self.refreshState()
+        }
         monitor.pathUpdateHandler = { [weak self] path in
             Task { @MainActor in
                 guard let self else { return }
                 let online = path.status == .satisfied
                 let cameBack = online && !self.isOnline
                 self.isOnline = online
+                if cameBack { self.live.hurry() }
                 if cameBack { await self.sync() } else { self.refreshState() }
             }
         }
@@ -105,6 +117,7 @@ final class SyncEngine: ObservableObject {
         self.root = root
         epoch += 1
         connect(root)
+        live.connect(root, link, backend)
         backoff = 0
         trouble = nil
         refreshState()
@@ -127,6 +140,7 @@ final class SyncEngine: ObservableObject {
 
     /// The window is closing: no more syncs, and a sync under way keeps its results to itself.
     func close() {
+        live.disconnect()
         epoch += 1
         debounce?.cancel()
         root = nil
@@ -136,12 +150,16 @@ final class SyncEngine: ObservableObject {
 
     deinit { monitor.cancel() }
 
-    /// Called after every save. No background polling: a sync runs 2 s after the last save, or 10 s after
-    /// the first one while you type on; when the network returns, on open, when you come back to Leaf, and
-    /// when you press Sync Now.
+    /// Called after every save, but for a file edited live. A sync runs 2 s after the last save, or 10 s after
+    /// the first one while you type on; as soon after a change that `live` hears of on Overleaf; when the network
+    /// returns, on open, when you come back to Leaf, and when you press Sync Now.
     func noteSaved() {
         if case .idle = state { state = .pending(1) }          // until they are counted
         refreshState()
+        syncSoon()
+    }
+
+    private func syncSoon() {
         let since = waitingSince ?? Date()
         waitingSince = since
         scheduleSync(after: min(2, since.addingTimeInterval(10).timeIntervalSinceNow))
@@ -149,6 +167,7 @@ final class SyncEngine: ObservableObject {
 
     /// You are back from another app, perhaps from Overleaf in the browser: fetch what changed there.
     func cameToFront() {
+        live.hurry()
         if !busy, link != nil, Date() > lastStart.addingTimeInterval(15) { scheduleSync(after: 0) }
     }
 
@@ -215,6 +234,7 @@ final class SyncEngine: ObservableObject {
         // Another copy of Leaf is syncing this folder: take a turn after it.
         guard let turn = FileLock("sync", root: root) else { scheduleSync(after: 3); return }
         defer { turn.release() }
+        let liveFiles = LiveFiles.held(root)                   // one can go live only between syncs
         lastStart = started
         willSync?()
         debounce?.cancel()                                     // what it waited to send goes now
@@ -291,7 +311,8 @@ final class SyncEngine: ObservableObject {
             }
             // Paths waiting for your choice stay exactly as they are until you make it.
             let held = Set(s.conflicts.map(\.path))
-            for p in Set(L.keys).union(R.keys).union(s.base.keys).sorted() where !held.contains(p) {
+            func isHeld(_ p: String) -> Bool { held.contains(p) || !liveFiles.isEmpty && liveFiles.contains(LiveFiles.lock(p)) }
+            for p in Set(L.keys).union(R.keys).union(s.base.keys).sorted() where !isHeld(p) {
                 let b = s.base[p], l = L[p], r = R[p]
                 if l == r {
                     if b != r || backfill { s.agree(on: theirs(p), at: p, root: root) }
@@ -389,9 +410,8 @@ final class SyncEngine: ObservableObject {
                 state = .offline(await Self.pendingCount(root, saved)); return
             } catch {                                          // its base stays, so it is sent again
                 log(root, "upload of \(p) failed: \(error.localizedDescription)")
-                notes.append(error.localizedDescription)
                 failure = error
-                trouble = trouble ?? Self.trouble(error)
+                if trouble == nil { trouble = Self.trouble(error) } else { notes.append(error.localizedDescription) }
                 switch error {                                 // stop uploading at once
                 case SyncError.rateLimited, SyncError.authExpired: stop = error as? SyncError
                 default: break
@@ -409,6 +429,10 @@ final class SyncEngine: ObservableObject {
         if let failure { retryLater(failure) } else if let outputWait, waitingSince == nil { scheduleSync(after: outputWait) }
         if let stop { show(stop) }
         else if !conflicts.isEmpty { state = .conflict(conflicts.map(\.path)) }      // else shown as the sync ends
+        if failure == nil {                                    // now the open file may be the same on both sides
+            live.connect(root, link, backend)
+            Task { live.start() }                              // once this sync has let go of the folder
+        }
     }
 
     /// `mine` with the changes from `base` to `theirs` too; nil if both changed the same lines, or one isn't text.
@@ -487,12 +511,13 @@ final class SyncEngine: ObservableObject {
     }
 
     /// Files whose content differs from the last sync. Missing build output isn't waiting for anything.
-    /// A move waiting counts as one.
+    /// A move waiting counts as one. Files edited live aren't counted.
     nonisolated static func pendingCount(_ root: URL, _ state: SyncState) async -> Int {
         let L = await manifest(root), outputs = BuildOutputs.paths(root)
         let base = Dictionary(state.base.map { (state.moves.moved($0.key), $0.value) }, uniquingKeysWith: { a, _ in a })
-        return state.moves.count
-            + Set(L.keys).union(base.keys).filter { L[$0] != base[$0] && (L[$0] != nil || !outputs.contains($0)) }.count
+        let differ = Set(L.keys).union(base.keys).filter { L[$0] != base[$0] && (L[$0] != nil || !outputs.contains($0)) }
+        let live = differ.isEmpty ? [] : LiveFiles.held(root)
+        return state.moves.count + differ.filter { live.isEmpty || !live.contains(LiveFiles.lock($0)) }.count
     }
 
     private var refreshGeneration = 0
@@ -591,7 +616,10 @@ struct ProjectConfig: Codable, Equatable {
         case .overleaf:
             guard let id = overleafProjectId, !id.isEmpty,
                   let cookie = OverleafSession.load() else { return nil }
-            return OverleafWebBackend(projectId: id, sessionCookie: cookie, rootFolderId: rootFolderId)
+            var overleaf = OverleafWebBackend(projectId: id, sessionCookie: cookie, rootFolderId: rootFolderId)
+            // `-LeafOverleafHost <url>`: a stand-in for Overleaf, in scripted runs only.
+            if Projects.scripted, let host = UserDefaults.standard.url(forKey: "LeafOverleafHost") { overleaf.host = host }
+            return overleaf
         }
     }
 

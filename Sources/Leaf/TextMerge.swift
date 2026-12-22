@@ -90,30 +90,35 @@ struct LineEdit: Equatable {
         return LineEdit(old: (old.lowerBound + start)..<(old.upperBound - end), new: String(decoding: b[start..<(b.count - end)], as: UTF16.self))
     }
 
-    /// The same edit character by character, in the text `text`.
+    /// The same edit word by word, in the text `text`; what is no letter or digit counts alone, as does
+    /// a character outside Unicode's first plane.
     func split(in text: [UInt16]) -> [LineEdit] {
-        func characters(_ s: String.UnicodeScalarView) -> (ids: [Int], starts: [Int]) {
-            (s.map { Int($0.value) }, s.reduce(into: [0]) { $0.append($0.last! + UTF16.width($1)) })
+        var numbers: [String: Int] = [:]
+        func words(_ s: String) -> (ids: [Int], starts: [Int]) {
+            var ids: [Int] = [], starts = [0], word = ""
+            func end() {
+                guard !word.isEmpty else { return }
+                let number = numbers[word] ?? numbers.count
+                numbers[word] = number
+                ids.append(number)
+                starts.append(starts.last! + word.utf16.count)
+                word = ""
+            }
+            for c in s.unicodeScalars {
+                let joins = c.value < 0x10000 && c.properties.isAlphabetic || (48...57).contains(c.value)
+                if !joins { end() }
+                word.unicodeScalars.append(c)
+                if !joins { end() }
+            }
+            end()
+            return (ids, starts)
         }
-        let a = characters(String(decoding: text[old], as: UTF16.self).unicodeScalars), b = characters(new.unicodeScalars)
+        let a = words(String(decoding: text[old], as: UTF16.self)), b = words(new)
         let units = Array(new.utf16)
         return Self.changes(a.ids, b.ids, limit: 1000).map { change in
             LineEdit(old: (old.lowerBound + a.starts[change.old.lowerBound])..<(old.lowerBound + a.starts[change.old.upperBound]),
                      new: String(decoding: units[b.starts[change.new.lowerBound]..<b.starts[change.new.upperBound]], as: UTF16.self))
         }
-    }
-
-    /// Where offset `i` of the old text is once `edits` are made: it moves with the text round it,
-    /// and in a replaced line it stays as far in as the new text goes.
-    static func moved(_ i: Int, by edits: [LineEdit]) -> Int {
-        var shift = 0
-        for e in edits {
-            if i < e.old.lowerBound || (i == e.old.lowerBound && !e.old.isEmpty) { break }
-            let length = e.new.utf16.count
-            if i < e.old.upperBound { return e.old.lowerBound + shift + min(i - e.old.lowerBound, length) }
-            shift += length - e.old.count
-        }
-        return i + shift
     }
 }
 

@@ -42,6 +42,7 @@
 }
 
 - (void)replaceCharactersInRange:(NSRange)range withString:(NSString *)str {
+    if (_willReplace) _willReplace(range, [_backing.string substringWithRange:range], str);
     [self beginEditing];
     [_backing replaceCharactersInRange:range withString:str];
     [self edited:NSTextStorageEditedCharacters range:range changeInLength:(NSInteger)str.length - (NSInteger)range.length];

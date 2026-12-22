@@ -7,7 +7,7 @@ struct SyncBadge: View {
     var onOpenSettings: () -> Void
 
     var body: some View {
-        SyncBadgeContent(sync: store.sync, unsaved: store.dirty, onOpenSettings: onOpenSettings,
+        SyncBadgeContent(sync: store.sync, live: store.sync.live, unsaved: store.dirty, onOpenSettings: onOpenSettings,
                          onResolve: { store.showConflicts = true },
                          onPutOnOverleaf: store.canPutOnOverleaf ? { store.putOnOverleaf() } : nil)
     }
@@ -15,6 +15,7 @@ struct SyncBadge: View {
 
 private struct SyncBadgeContent: View {
     @ObservedObject var sync: SyncEngine
+    @ObservedObject var live: LiveSession
     /// The open file has edits not saved yet: "Edited", as saved ones are until they are sent.
     var unsaved: Bool
     var onOpenSettings: () -> Void
@@ -22,13 +23,13 @@ private struct SyncBadgeContent: View {
     var onPutOnOverleaf: (() -> Void)?
 
     private enum Status: String {
-        case synced = "Synced", edited = "Edited", syncing = "Syncing", offline = "Offline"
+        case live = "Live", synced = "Synced", edited = "Edited", syncing = "Syncing", offline = "Offline"
         case signedOut = "Signed out", conflict = "Conflict", error = "Sync error", local = "Local"
 
         var color: Color {
             switch self {
             case .local: return .secondary
-            case .synced: return .green
+            case .live, .synced: return .green
             case .edited, .syncing: return .blue
             case .offline, .signedOut: return .orange
             case .conflict, .error: return .red
@@ -43,9 +44,10 @@ private struct SyncBadgeContent: View {
     }
 
     private var status: Status {
+        if case .live = live.state, sync.state == .idle || sync.state == .syncing { return .live }
         switch sync.state {
         case .notConfigured: return .local
-        case .idle: return unsaved ? .edited : .synced
+        case .idle: return unsaved || live.isWaiting ? .edited : .synced
         case .pending: return .edited
         case .syncing: return .syncing
         case .signedOut: return .signedOut
@@ -89,7 +91,8 @@ private struct SyncBadgeContent: View {
             Divider()
             if let onPutOnOverleaf { Button("Put on Overleaf…", action: onPutOnOverleaf) }
             Button("Sync Settings…", action: onOpenSettings)
-            if waiting > 0 || sync.lastSynced != nil { Divider() }
+            if waiting > 0 || sync.lastSynced != nil || !live.coauthors.isEmpty { Divider() }
+            if !live.coauthors.isEmpty { Text("Also here: \(others)") }
             if waiting > 0 { Text("\(waiting) file\(waiting == 1 ? "" : "s") waiting to sync") }
             if let d = sync.lastSynced { Text("Last synced \(d.formatted(date: .omitted, time: .shortened))") }
             ForEach(sync.notes, id: \.self) { Text($0) }
@@ -103,6 +106,11 @@ private struct SyncBadgeContent: View {
         .padding(.horizontal, -3)       // less the bezel's room around the text: the badge pads it evenly
     }
 
+    /// Who else has the project open.
+    private var others: String {
+        Set(live.coauthors.map { $0.name.isEmpty ? "someone" : $0.name }).sorted().joined(separator: ", ")
+    }
+
     /// How many files wait to go up.
     private var waiting: Int {
         switch sync.state {
@@ -112,6 +120,7 @@ private struct SyncBadgeContent: View {
     }
 
     private var help: String {
+        if status == .live { return "What you type goes to Overleaf at once, and what others type there appears here." }
         switch sync.state {
         case .conflict(let p):
             return "Edited both here and on Overleaf: \(p.joined(separator: ", ")). "
@@ -131,6 +140,7 @@ struct SyncSettingsView: View {
     @State private var projectRef = ""
     @State private var cookie = ""
     @State private var rootFolderId = ""
+    @AppStorage(LiveSession.setting) private var isLive = true
     @ObservedObject private var account = OverleafAccount.shared
 
     var body: some View {
@@ -148,14 +158,15 @@ struct SyncSettingsView: View {
                     SignInButtons { _ in }
                     if account.connected { Label("Signed in", systemImage: "checkmark").foregroundStyle(.secondary) }
                 }
+                Toggle("Edit live with others", isOn: $isLive)
                 DisclosureGroup("Advanced") {
                     SecureField("Paste overleaf_session2 cookie instead", text: $cookie)
                     TextField("Root folder id (blank = find automatically)", text: $rootFolderId)
                 }
                 Text("Unofficial: this talks to Overleaf the way its own web editor does. Overleaf does not "
                      + "support it, may change it, and its usage policy may not allow it. Only the session "
-                     + "cookie is kept, in a private file on this Mac. Sync runs after saves, on reconnect, and on Sync Now; "
-                     + "never in the background.")
+                     + "cookie is kept, in a private file on this Mac. While a project is open, Leaf "
+                     + "stays connected to edit live with others; turned off, it only syncs after saves.")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }

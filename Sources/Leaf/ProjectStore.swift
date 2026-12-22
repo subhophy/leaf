@@ -10,7 +10,12 @@ final class ProjectStore: ObservableObject {
     @Published var root: URL?
     @Published var tree: [FileNode] = []
     /// The text file in the editor.
-    @Published var selection: URL? { didSet { refreshOutline() } }
+    @Published var selection: URL? {
+        didSet {
+            refreshOutline()
+            if selection != oldValue { sync.live.fileChanged() }
+        }
+    }
     /// A file the editor doesn't edit (an image, a PDF), shown in its place until a text file is
     /// chosen again; the editor keeps its text, caret and undo beneath it.
     @Published private(set) var shownFile: URL?
@@ -66,8 +71,8 @@ final class ProjectStore: ObservableObject {
     @Published var showConflicts = false
     /// The open file changed on disk on the lines you changed here: what `takeInDisk` leaves to you.
     @Published private(set) var overlap: SyncConflict?
-    /// Shows new text of a file in the editor, in place (see `EditorView`); false if it isn't there.
-    var showInEditor: ((URL, String) -> Bool)?
+    /// The editor, which shows the open file.
+    private weak var editor: EditorView.Coordinator?
     /// The document's outline, read as you type.
     let outline = Outline()
 
@@ -117,6 +122,7 @@ final class ProjectStore: ObservableObject {
         sync.onRemoteChange = { [weak self] in self?.applyRemoteChange() }
         sync.willSync = { [weak self] in self?.saveNow(quietly: true) }
         sync.onConflict = { [weak self] in self?.showConflicts = true }
+        sync.live.host = self
         outline.todosRead = { [weak self] in self?.todos = $0 }
     }
 
@@ -684,7 +690,23 @@ final class ProjectStore: ObservableObject {
         open(url, s)
     }
 
-    /// The editor reports each edit here, yours and those `showInEditor` makes, so no work may scale
+    /// The editor's view is there: from now on it and the store's text change together.
+    func connect(_ editor: EditorView.Coordinator) {
+        let live = sync.live
+        self.editor = editor
+        editor.onChange = { [weak live] in live?.edited($0) }
+        editor.onLoad = { [weak live] in live?.fileChanged() }
+        editor.onCaret = { [weak live, weak editor] in
+            live?.caretMoved {
+                guard let tv = editor?.textView else { return nil }
+                let caret = tv.selectedRange().location, line = tv.lines().line(at: caret) - 1
+                return (line, caret - tv.lines().starts[line])
+            }
+        }
+        DispatchQueue.main.async { live.start() }
+    }
+
+    /// The editor reports each edit here, yours and those others make, so no work may scale
     /// with the document (no string compares). One made in an earlier `revision` than the text here, as
     /// another file opens, is that text's no longer: the editor is about to show the new one.
     func edited(_ s: String, revision: Int) {
@@ -698,6 +720,7 @@ final class ProjectStore: ObservableObject {
     /// Replace the open file's text from outside the editor. The same text again is no change.
     private func load(_ s: String) {
         guard s != text else { return }
+        sync.live.leave()                                 // it followed the text that goes
         text = s
         textRevision += 1
     }
@@ -777,7 +800,7 @@ final class ProjectStore: ObservableObject {
                 dirty = false
             }
             saveFailed = false
-            if !dirty { sync.noteSaved() }
+            if !dirty { if relativePath(url).map(sync.live.has) == true { sync.live.rebase() } else { sync.noteSaved() } }
         } catch {
             let known = saveFailed
             saveFailed = true
@@ -840,7 +863,7 @@ final class ProjectStore: ObservableObject {
     /// Show `new` for the open file, whose contents on disk are `disk`.
     private func replaceText(_ new: String, saved disk: String) {
         if new != text, let selection {
-            _ = showInEditor?(selection, new)
+            _ = editor?.take(new, for: selection)
             load(new)                                      // unless the editor shows it now
         }
         savedText = disk
@@ -1436,4 +1459,21 @@ final class ProjectStore: ObservableObject {
             if retypeset, todoEdits == nil { retypesetIfShown() }
         }
     }
+}
+
+// MARK: Live editing
+
+extension ProjectStore: LiveHost {
+    private var liveView: LeafTextView? {
+        guard let editor, let selection, editor.document == selection, editor.revision == textRevision else { return nil }
+        return editor.textView
+    }
+
+    var livePath: String? { liveView == nil ? nil : selection.flatMap(relativePath) }
+    var liveText: String { liveView?.string ?? text }
+    var isComposing: Bool { liveView?.hasMarkedText() == true }
+    var isSaved: Bool { !dirty }
+    func take(_ op: TextOp) { liveView?.take(op, by: .coauthor) }
+    func saveLive() { saveNow(quietly: true) }
+    func show(_ carets: [Coauthor]) { editor?.textView?.show(carets) }
 }
