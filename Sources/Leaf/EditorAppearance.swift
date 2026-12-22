@@ -148,17 +148,18 @@ enum EditorBackground: String, CaseIterable, Identifiable {
         }
     }
 
-    /// The blurred desktops (sRGB) the colours are tuned to stay legible over: none when opaque,
-    /// any desktop (black and white) when frosted. Light and Clear let so much through that no
-    /// colours hold over every desktop, so there they are tuned for a desktop in the theme's own
-    /// tone (dark behind a dark theme, light behind a light one), as the blurred material shows
-    /// it (`Contrast.material`), and keep their design; how well
-    /// they read then depends on what is behind the window, which is the user's to choose.
+    /// The blurred backdrops (sRGB) the colours are tuned to stay legible over: none when opaque,
+    /// the material over any desktop, black to white, when frosted (`Contrast.materialRange`).
+    /// Light and Clear let so much through that no colours hold over every desktop, so there they
+    /// are tuned for the material over a desktop in the theme's own tone (`Contrast.material`) and
+    /// keep their design; how well they read then depends on what is behind the window, which is
+    /// the user's to choose.
     func desktops(dark: Bool) -> [Contrast.RGB] {
         func grey(_ d: Double) -> Contrast.RGB { (d, d, d) }
+        let range = Contrast.materialRange(dark: dark)
         switch self {
         case .opaque: return []
-        case .frosted: return [grey(0), grey(1)]
+        case .frosted: return [grey(range.lowerBound), grey(range.upperBound)]
         case .light, .clear: return [grey(Contrast.material(dark: dark))]
         }
     }
