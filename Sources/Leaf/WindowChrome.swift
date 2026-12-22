@@ -57,7 +57,7 @@ struct TitlebarBacking: NSViewRepresentable {
 
         /// The title's ink in its pill's tone (the system makes a new field with each title).
         private func inkTitle() {
-            guard let w = window, let field = TitleMenu.titleField(in: w), (field.appearance != nil) != onPaper else { return }
+            guard let w = window, let field = TitlebarTitle.of(w).field, (field.appearance != nil) != onPaper else { return }
             field.appearance = onPaper ? NSAppearance(named: .aqua) : nil
             field.needsDisplay = true
         }
@@ -71,12 +71,14 @@ struct TitlebarBacking: NSViewRepresentable {
             keyState.watch(w)                     // in the title bar SwiftUI takes it as inactive
             // What it backs moves with the sidebar and the toolbar; the hosts announce each move.
             for name in [NSWindow.didResizeNotification, NSWindow.didEnterFullScreenNotification,
-                         NSWindow.didExitFullScreenNotification, .titlebarControlsMoved, .titlebarPaperMoved] {
-                observers.observe(name, object: w) { [weak self] _ in self?.place() }
+                         NSWindow.didExitFullScreenNotification, .titlebarTitleMoved, .titlebarControlsMoved, .titlebarPaperMoved] {
+                observers.observe(name, object: w) { [weak self] _ in self?.needsLayout = true }
             }
             place()
         }
 
+        // Once a frame, however much moved (see `TitlebarHost.Anchor`).
+        override func layout() { super.layout(); place() }
 
         /// A control's height, centred in the bar, from the ink of the first thing it backs to
         /// the ink of the last, with the room an icon has in its control on either side. What it
@@ -86,24 +88,29 @@ struct TitlebarBacking: NSViewRepresentable {
             guard let w = window, let bar = w.standardWindowButton(.closeButton)?.superview else { return }
             func local(_ v: NSView) -> NSRect { bar.convert(v.bounds, from: v) }
             let icon = TitlebarBacking.pad
-            let field = TitleMenu.titleField(in: w), documentIcon = w.standardWindowButton(.documentIconButton)
+            let title = TitlebarTitle.of(w), at = title.place(), field = at?.field, documentIcon = w.standardWindowButton(.documentIconButton)
             watchTitle([field, documentIcon].compactMap { $0 })
+            // The title's views where they rest or will, ahead of where the system has them now.
             var ink: [NSRect] = []
-            if let t = field {
+            if let at {
                 // The text sits inside the field by its alignment insets.
-                let i = t.alignmentRectInsets
-                let text = NSRect(x: i.left, y: 0, width: max(0, t.bounds.width - i.left - i.right), height: t.bounds.height)
-                var r = bar.convert(text, from: t)
-                r.size.width = min(t.attributedStringValue.size().width, local(t).maxX - r.minX)
-                ink.append(r)
-            }
-            if let d = documentIcon, !d.isHiddenOrHasHiddenAncestor, d.alphaValue > 0, d.bounds.width > 0 {
-                ink.append(local(d))
+                let i = at.field.alignmentRectInsets
+                ink.append(NSRect(x: at.text.minX + i.left, y: at.text.minY,
+                                  width: min(at.text.width, at.room - i.left), height: at.text.height))
+                if let d = documentIcon, !d.isHiddenOrHasHiddenAncestor, d.alphaValue > 0, d.bounds.width > 0 {
+                    ink.append(local(d).offsetBy(dx: at.ahead, dy: 0))
+                }
             }
             ink += bar.subviews.compactMap { $0 as? any TitlebarLayer }
                 .filter { $0.placement == .afterTitle && $0.frame.width > 0 }
-                .map { $0.frame.insetBy(dx: TitlebarHover.textInset, dy: 0) }
-            backLeading(in: bar, of: w)
+                .map { after in
+                    // Beside the title, where it goes as this is laid out too.
+                    var r = after.frame
+                    if let at { r.origin.x = bar.backingAlignedRect(r.offsetBy(dx: at.text.maxX + TitlebarTitle.gap - r.minX, dy: 0),
+                                                                    options: .alignAllEdgesNearest).minX }
+                    return r.insetBy(dx: TitlebarHover.textInset, dy: 0)
+                }
+            backLeading(title, in: bar)
             guard let minX = ink.map(\.minX).min().map({ $0 - icon }),
                   let maxX = ink.map(\.maxX).max().map({ $0 + icon }) else {
                 pill.isHidden = true; return
@@ -113,20 +120,22 @@ struct TitlebarBacking: NSViewRepresentable {
             pill.frame = bar.backingAlignedRect(NSRect(x: minX, y: bar.bounds.midY - h / 2, width: maxX - minX, height: h),
                                                 options: .alignAllEdgesNearest)
             pill.isHidden = false
-            keepClear(of: bar, in: w)
+            title.carry(pill)
+            if title.rests { keepClear(of: bar, in: w) }      // (on the way, the two are not where they will be)
             inkTitle()
         }
 
         /// The pill under the control before the title, as high as the others, on its centre.
-        private func backLeading(in bar: NSView, of w: NSWindow) {
-            guard let mark = Mark.views.allObjects.first(where: { $0.window === w && !$0.isHiddenOrHasHiddenAncestor }) else {
+        private func backLeading(_ title: TitlebarTitle, in bar: NSView) {
+            guard let x = title.leading() else {
                 leading.isHidden = true; return
             }
             if leading.superview !== bar { bar.addSubview(leading, positioned: .below, relativeTo: nil) }
-            let r = bar.convert(mark.bounds, from: mark), size = TitlebarHover.size
-            leading.frame = bar.backingAlignedRect(NSRect(x: r.midX - size.width / 2, y: bar.bounds.midY - size.height / 2,
+            let size = TitlebarHover.size
+            leading.frame = bar.backingAlignedRect(NSRect(x: x - size.width / 2, y: bar.bounds.midY - size.height / 2,
                                                           width: size.width, height: size.height), options: .alignAllEdgesNearest)
             leading.isHidden = false
+            title.carry(leading)
         }
 
         /// Gives each control before the title the room after it that keeps one gap between its
@@ -140,7 +149,7 @@ struct TitlebarBacking: NSViewRepresentable {
                 let short = end + gap - pill.frame.minX
                 if abs(short) > 0.5 {
                     let after = max(0, room.after + short)
-                    DispatchQueue.main.async { if room.after != after { room.after = after } }
+                    DispatchQueue.main.async { if room.after != after { room.after = after; Room.last = after } }
                 }
             }
         }
@@ -150,13 +159,18 @@ struct TitlebarBacking: NSViewRepresentable {
             guard views.map(ObjectIdentifier.init) != titleViews.map(ObjectIdentifier.init) else { return }
             titleViews = views
             // After the change, never inside the system's own layout of the title.
-            let replace = { [weak self] in DispatchQueue.main.async { self?.place() } }
+            let replace = { [weak self] in DispatchQueue.main.async { self?.needsLayout = true } }
             titleChanges = views.flatMap { v in [
                 v.observe(\.frame) { _, _ in replace() },
                 v.observe(\.isHidden) { _, _ in replace() },
                 v.observe(\.alphaValue) { _, _ in replace() },
             ] }
         }
+    }
+
+    /// The control before the title in `window`, if it shows one.
+    static func mark(in window: NSWindow) -> NSView? {
+        Mark.views.allObjects.first { $0.window === window && !$0.isHiddenOrHasHiddenAncestor }
     }
 
     /// How far the pill reaches past the ink it backs: the room an icon has in its control.
@@ -168,7 +182,9 @@ struct TitlebarBacking: NSViewRepresentable {
     /// follows the title's pill as it grows (the document icon shows beside the name when you
     /// point at it or click it) and shrinks.
     @MainActor final class Room: ObservableObject {
-        @Published var after: CGFloat = 0
+        @Published var after = Room.last
+        /// What a window that shows such a control again starts with, so its title needs no second move.
+        fileprivate static var last: CGFloat = 0
     }
 
     /// Marks the control a `Room` is for, to measure its pill.
@@ -597,15 +613,18 @@ final class TitlebarHaze: NSView {
         observers.removeAll()
         guard let w = window else { return }
         // Pills move with the sidebar and the views; pages move under them.
-        for name in [Notification.Name.titlebarControlsMoved, .titlebarPaperMoved] {
-            observers.observe(name, object: w) { [weak self] _ in self?.update() }
+        for name in [Notification.Name.titlebarTitleMoved, .titlebarControlsMoved, .titlebarPaperMoved] {
+            observers.observe(name, object: w) { [weak self] _ in self?.needsLayout = true }
         }
     }
+
+    // Once a frame, however much moved (see `TitlebarHost.Anchor`).
+    override func layout() { super.layout(); update() }
 
     func set(covered: CGFloat, paper: NSColor?) {
         self.covered = covered
         self.paper = paper
-        update()
+        needsLayout = true
     }
 
     /// A page under the bar: where it is (window coordinates, whole) and, once found, its
@@ -617,7 +636,7 @@ final class TitlebarHaze: NSView {
     /// Haze the pages only.
     func limit(to sheets: [Sheet]) {
         self.sheets = sheets
-        update()
+        needsLayout = true
     }
 
     private func update() {

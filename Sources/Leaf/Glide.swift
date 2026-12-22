@@ -1,0 +1,73 @@
+import AppKit
+
+/// Places across the window that glide after where they should be. They are there while that moves
+/// along with the window, a pane or a divider; but when it jumps, they follow on the panes' own
+/// spring (`PaneSlide`), from where and as fast as they are, so a new jump mid-way bends their
+/// path rather than breaking it. Time on it goes by when each frame shows, not by when it was made
+/// (which varies with what else the frame did), and at most a frame's worth a frame, so a busy
+/// frame slows the glide rather than skipping it. None under Reduce Motion.
+@MainActor final class Glide {
+    /// Asks for the next frame of a glide: whoever places by it then calls `follow` again.
+    private let onFrame: @MainActor () -> Void
+    private var goals: [CGFloat] = [], springs: [Spring] = [], time: CFTimeInterval?
+    private var ticker: Ticker?
+    /// When the frame being made will show, as the ticker says; nil until its first.
+    private var frameTime: CFTimeInterval?
+    init(onFrame: @escaping @MainActor () -> Void) { self.onFrame = onFrame }
+
+    /// Where the places are now on their way to `goals`: there, or gliding (which starts only if
+    /// `glides`, for a goal that moves by more than `jump` at once), with the frames of `view`'s screen.
+    func follow(_ goals: [CGFloat], on view: NSView, glides: Bool = true, jump: CGFloat = 12) -> [CGFloat] {
+        defer { self.goals = goals }
+        if ticker == nil {
+            guard glides, zip(goals, self.goals).contains(where: { abs($0 - $1) > jump }),
+                  !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return goals }
+            springs = self.goals.map { Spring(x: $0) }
+            let t = Ticker()
+            t.onFrame = { [weak self] link in
+                self?.frameTime = link.targetTimestamp
+                self?.onFrame()
+            }
+            t.start(on: view)
+            ticker = t
+        }
+        let dt = frameTime.map { now in CGFloat(min(now - (time ?? now), 1.0 / 30)) } ?? 0
+        time = frameTime
+        springs = zip(springs, goals).map { $0.step(to: $1, dt) }
+        if zip(springs, goals).allSatisfy({ $0.rests(at: $1) }) { stop(); return goals }
+        return springs.map(\.x)
+    }
+
+    func stop() {
+        ticker?.stop()
+        ticker = nil
+        time = nil
+        frameTime = nil
+    }
+
+    /// A critically damped spring at `x`, moving at `speed`, solved exactly over each step.
+    private struct Spring {
+        var x: CGFloat, speed: CGFloat = 0
+        func step(to goal: CGFloat, _ dt: CGFloat) -> Spring {
+            let w = PaneSlide.omega, k = exp(-w * dt), off = x - goal, push = speed + w * off
+            return Spring(x: goal + (off + push * dt) * k, speed: (speed - w * push * dt) * k)
+        }
+        func rests(at goal: CGFloat) -> Bool { abs(x - goal) < 0.25 && abs(speed) < 4 }
+    }
+}
+
+extension NSView {
+    /// Draws what is in this view `dx` from its place, by its layer alone (clicks still go to its
+    /// place). By the layer's sublayers: AppKit sets the layer's own transform back whenever it
+    /// lays the title bar out, which dropped what glides there to its place mid-way; it leaves the
+    /// sublayers' alone.
+    func slideContent(_ dx: CGFloat) {
+        guard dx != 0 || layer != nil else { return }
+        wantsLayer = true
+        guard let layer, layer.sublayerTransform.m41 != dx else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.sublayerTransform = CATransform3DMakeTranslation(dx, 0, 0)
+        CATransaction.commit()
+    }
+}

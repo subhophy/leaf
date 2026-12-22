@@ -1,5 +1,6 @@
 import AppKit
 import Darwin
+import IOKit
 import PDFKit
 import QuartzCore
 import SwiftUI
@@ -51,18 +52,23 @@ final class Bench: NSObject {
         results["memory_mb_after_launch"] = Self.footprintMB()
         results["top_edges"] = await phase("top_edges") { await self.topEdges(tv, pdf) }
 
-        // Scroll each pane at a steady 15 pt per frame, bouncing between its ends.
-        results["scroll_editor"] = await phase("scroll_editor") {
-            await self.scroll(tv.enclosingScrollView, in: window, seconds: 6)
+        // Scroll each pane, bouncing between its ends: at a steady reading pace (15 pt a frame) and
+        // as fast as a fling (90 pt); and the same as a trackpad does it: scroll-wheel events to
+        // the view, so they take AppKit's own path from there (responsive scrolling, PDFKit's
+        // tiling) as your scrolls do.
+        for (pace, step) in [("", 15), ("_fast", 90)] as [(String, Int)] {
+            for (pane, view) in [("editor", tv), ("pdf", pdf)] as [(String, NSView)] {
+                let sv = view.enclosingScrollView ?? pdf.documentView?.enclosingScrollView
+                results["scroll_\(pane)\(pace)"] = await phase("scroll_\(pane)\(pace)") {
+                    await self.scroll(sv, by: CGFloat(step), in: window, seconds: 5)
+                }
+                results["wheel_\(pane)\(pace)"] = await phase("wheel_\(pane)\(pace)") {
+                    await self.wheel(sv ?? view, by: Int32(step), in: window, seconds: 5)
+                }
+            }
         }
-        results["scroll_pdf"] = await phase("scroll_pdf") {
-            await self.scroll(pdf.documentView?.enclosingScrollView, in: window, seconds: 6)
-        }
-        // The same, as a trackpad does it: scroll-wheel events to the view, so they take AppKit's
-        // own path from there (responsive scrolling, PDFKit's tiling) as your scrolls do.
-        results["wheel_editor"] = await phase("wheel_editor") { await self.wheel(tv, in: window, seconds: 6) }
-        results["wheel_pdf"] = await phase("wheel_pdf") { await self.wheel(pdf, in: window, seconds: 6) }
         results["divider"] = await phase("divider") { await self.dragDivider(tv, in: window) }
+        results["motion"] = await phase("motion") { await self.motion(tv, in: window) }
         results["views"] = await phase("views") { await self.views(tv, in: window) }
         results["arrows"] = await phase("arrows") { await self.arrows(tv, in: window) }
         results["typing"] = await phase("typing") { await self.type(into: tv, keystrokes: 300) }
@@ -85,6 +91,7 @@ final class Bench: NSObject {
     private var phases: [String: [Double]] = [:]
     /// `-LeafBenchPhases typing,scroll_editor` runs only the phases named (all when absent).
     private let only = UserDefaults.standard.string(forKey: "LeafBenchPhases").map { Set($0.split(separator: ",").map(String.init)) }
+    private let moves = UserDefaults.standard.string(forKey: "LeafBenchMoves").map { $0.split(separator: ",").map(String.init) }
     private func phase<T>(_ name: String, _ body: () async -> T) async -> T? {
         if let only, !only.contains(name) { return nil }
         let t0 = Date().timeIntervalSince1970
@@ -108,8 +115,8 @@ final class Bench: NSObject {
 
     /// The settings a run changes as it zooms and switches themes and backgrounds.
     private static let touched = [EditorDefaults.theme, EditorDefaults.background, EditorDefaults.fontSize,
-                                  EditorDefaults.layout, "sidebarShown",                    // the wrap probe switches them
-                                  "NSSplitView Subview Frames LeafEditorPDFSplit"]          // the divider phase moves it
+                                  EditorDefaults.layout, "sidebarShown",                    // the wrap probe and `motion` switch them
+                                  "NSSplitView Subview Frames LeafEditorPDFSplit"]          // the divider and motion phases move it
     private static var restorePoint: URL {
         // Named for the app, so a run cut short is put right by the same app only.
         FileManager.default.temporaryDirectory.appendingPathComponent("leaf-bench-restore-\(Bundle.main.bundleIdentifier ?? "leaf").plist")
@@ -344,10 +351,10 @@ final class Bench: NSObject {
         return ["cpu_percent": 100 * (Self.cpuSeconds() - c0) / (CACurrentMediaTime() - t0)]
     }
 
-    private func scroll(_ sv: NSScrollView?, in window: NSWindow, seconds: Double) async -> [String: Any] {
+    private func scroll(_ sv: NSScrollView?, by pace: CGFloat = 15, in window: NSWindow, seconds: Double) async -> [String: Any] {
         guard let sv, let doc = sv.documentView else { return ["error": "no scroll view"] }
         let clip = sv.contentView
-        var step: CGFloat = 15
+        var step = pace
         return await frames(in: window, seconds: seconds) {
             let maxY = max(0, doc.frame.height - clip.bounds.height)
             var y = clip.bounds.origin.y + step
@@ -357,14 +364,13 @@ final class Bench: NSObject {
         }
     }
 
-    /// Scroll-wheel events of 15 points, one per frame, over the middle of the visible part of
+    /// Scroll-wheel events of `pace` points, one per frame, over the middle of the visible part of
     /// `view`, turning back at either end of the document.
-    private func wheel(_ view: NSView, in window: NSWindow, seconds: Double) async -> [String: Any] {
-        guard let sv = (view as? NSScrollView) ?? view.enclosingScrollView
-                ?? (view as? PDFView)?.documentView?.enclosingScrollView else { return ["error": "no scroll view"] }
+    private func wheel(_ view: NSView, by pace: Int32, in window: NSWindow, seconds: Double) async -> [String: Any] {
+        guard let sv = (view as? NSScrollView) ?? view.enclosingScrollView else { return ["error": "no scroll view"] }
         let mid = window.convertPoint(toScreen: view.convert(NSPoint(x: view.visibleRect.midX, y: view.visibleRect.midY), to: nil))
         let location = CGPoint(x: mid.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - mid.y)   // CG: top-left origin
-        var delta: Int32 = -15, lastY = CGFloat.nan, moved = 0
+        var delta = -pace, lastY = CGFloat.nan, moved = 0
         var r = await frames(in: window, seconds: seconds) {
             let y = sv.contentView.bounds.minY
             if y == lastY { delta = -delta } else { moved += 1 }   // at an end: go back the other way
@@ -388,12 +394,7 @@ final class Bench: NSObject {
         guard let split = sequence(first: tv as NSView, next: \.superview).first(where: { $0 is NSSplitView }) as? NSSplitView,
               let sv = tv.enclosingScrollView, let first = split.arrangedSubviews.first else { return ["error": "no split view"] }
         var p = split.convert(NSPoint(x: first.frame.maxX + split.dividerThickness / 2, y: split.bounds.midY), to: nil)
-        func post(_ type: NSEvent.EventType) {
-            guard let e = NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                             windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
-                                             pressure: type == .leftMouseUp ? 0 : 1) else { return }
-            NSApp.postEvent(e, atStart: false)
-        }
+        func post(_ type: NSEvent.EventType) { Self.postMouse(type, at: p, in: window) }
         // Where the line at the top when the drag began is now, against the top of the visible
         // area, from the layout itself (the editor's own `place()` reports what it means to keep).
         let anchor = (tv as? LeafTextView)?.place()?.index ?? 0
@@ -574,12 +575,7 @@ final class Bench: NSObject {
         if let split = sequence(first: tv as NSView, next: \.superview).first(where: { $0 is NSSplitView }) as? NSSplitView,
            let first = split.arrangedSubviews.first {
             var p = split.convert(NSPoint(x: first.frame.maxX + split.dividerThickness / 2, y: split.bounds.midY), to: nil)
-            func post(_ type: NSEvent.EventType) {
-                guard let e = NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                                 windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
-                                                 pressure: type == .leftMouseUp ? 0 : 1) else { return }
-                NSApp.postEvent(e, atStart: false)
-            }
+            func post(_ type: NSEvent.EventType) { Self.postMouse(type, at: p, in: window) }
             r["divider"] = await watch { n in
                 switch n {
                 case 0: post(.leftMouseDown); return true
@@ -599,6 +595,120 @@ final class Bench: NSObject {
         }
         store.look.layout = original
         return r
+    }
+
+    /// Each of the twelve changes of view once (an Euler circuit through the four views).
+    private static let circuit: [PaneLayout] = [.split, .editor, .split, .pdf, .split, .windows, .editor, .pdf, .editor, .windows,
+                                                .pdf, .windows, .split]
+
+    /// How smoothly the panes move, three times over: every change of view, the sidebar hidden and
+    /// shown, then the divider and the sidebar's edge dragged out and back, 4 pt a frame. Each is
+    /// watched frame by frame to its end: `dropped` frames, the longest wait for one, and the main
+    /// thread's work per frame (all of it, drawing included: the time its run loop is awake).
+    /// And how evenly everything moves (`paths`, points across the window unless said): for each
+    /// element that moves, where it starts and ends, how far it went the wrong way (`back`) and
+    /// the largest change of its step from one frame to the next (`kink`; the panes' spring makes
+    /// that at most 0.12 of the way). `-LeafBenchMoves pdf,split,divider` makes only these moves.
+    private func motion(_ tv: NSTextView, in window: NSWindow) async -> [String: Any] {
+        guard let store = ProjectStore.current else { return ["error": "no project"] }
+        let splits = sequence(first: tv as NSView, next: \.superview).compactMap { $0 as? NSSplitView }
+        guard let panes = splits.first, let outer = splits.last, outer !== panes else { return ["error": "no split views"] }
+        var r: [String: [[String: Any]]] = [:]
+        let pdf: LeafPDFView? = Self.find(in: panes.arrangedSubviews.last) { _ in true }
+
+        /// Where everything that moves is now; `page` is the PDF's page to follow.
+        func places(_ page: PDFPage?) -> [String: Double] {
+            var at: [String: Double] = [:]
+            // As drawn: what glides in the title bar is moved by its layers (`slideContent`).
+            func x(_ v: NSView, _ x: CGFloat) -> Double {
+                let slid = sequence(first: v, next: \.superview).reduce(CGFloat(0)) { $0 + ($1.layer?.sublayerTransform.m41 ?? 0) }
+                return Double(v.convert(NSPoint(x: x, y: 0), to: nil).x + slid)
+            }
+            if let side = outer.arrangedSubviews.first, side !== panes { at["sidebar edge"] = side.isHidden ? 0 : x(side, side.bounds.maxX) }
+            let shown = panes.arrangedSubviews.map { !$0.isHidden }
+            if shown[0] { at["text"] = x(tv, tv.textContainerOrigin.x) }
+            if shown == [true, true] { at["divider"] = x(panes.arrangedSubviews[1], 0) }
+            if shown[1], let pdf, let page {
+                let f = pdf.convert(pdf.convert(page.bounds(for: pdf.displayBox), from: page), to: nil)
+                at["page left"] = Double(f.minX); at["page right"] = Double(f.maxX); at["page top (y)"] = Double(f.maxY)
+            }
+            if let title = TitleMenu.titleField(in: window) { at["title"] = x(title, 0) }
+            let button: TitlebarBacking.MarkView? = Self.find(in: window.contentView?.superview) { _ in true }
+            if let button { at["sidebar button"] = x(button, button.bounds.midX) }
+            for case let bar as TitlebarLayer in window.standardWindowButton(.closeButton)?.superview?.subviews ?? [] where !bar.isHidden {
+                // Its controls, counted from its end (Typeset is always the last).
+                for (i, cell) in bar.cells.reversed().enumerated() { at["\(bar.placement) control -\(i + 1)"] = x(bar, cell.midX) }
+            }
+            return at
+        }
+        func path(_ all: [Double]) -> [String: Any]? {
+            guard let a = all.first, let b = all.last, let lo = all.min(), let hi = all.max(), hi - lo > 1 else { return nil }
+            let steps = zip(all.dropFirst(), all).map(-), way = b >= a ? 1.0 : -1.0
+            let kinks = zip(steps.dropFirst(), steps).map { abs($0 - $1) }
+            func round(_ x: Double) -> Double { (x * 10).rounded() / 10 }
+            return ["from": round(a), "to": round(b), "back": round(steps.reduce(0) { $0 + max(0, -$1 * way) }),
+                    "kink": round(kinks.max() ?? 0), "track": all.prefix(45).map(round)]
+        }
+
+        func watch(_ name: String, seconds: Double = 0.8, step: @escaping (Int) -> Bool) async {
+            window.orderFrontRegardless()
+            try? await Task.sleep(for: .milliseconds(600))                   // from a still window
+            var tracks: [String: [Double]] = [:], n = 0, moving = true
+            let page = pdf?.currentPage
+            var m = await frames(in: window) { elapsed in
+                for (k, x) in places(page) { tracks[k, default: []].append(x) }
+                if moving { moving = step(n); n += 1; return true }
+                return elapsed < seconds
+            }
+            m["paths"] = tracks.compactMapValues(path)
+            m["widths"] = (outer.arrangedSubviews + panes.arrangedSubviews).map { $0.isHidden ? 0 : $0.frame.width.rounded() }
+            r[name, default: []].append(m)
+        }
+        /// The first divider of `split`, dragged 4 pt a frame for `count` frames and back.
+        func drag(_ name: String, _ split: NSSplitView, by step: CGFloat = 4, count: Int = 30) async {
+            guard let first = split.arrangedSubviews.first else { return }
+            var p = split.convert(NSPoint(x: first.frame.maxX + split.dividerThickness / 2, y: split.bounds.midY), to: nil)
+            await watch(name) { n in
+                if n == 0 { Self.postMouse(.leftMouseDown, at: p, in: window); return true }
+                guard n <= 2 * count else { Self.postMouse(.leftMouseUp, at: p, in: window); return false }
+                p.x += n <= count ? step : -step
+                Self.postMouse(.leftMouseDragged, at: p, in: window)
+                return true
+            }
+        }
+
+        let original = store.look.layout
+        store.look.layout = .split
+        let all = Self.circuit.map(\.rawValue) + ["sidebar", "divider", "sidebar edge"]
+        for move in Array(repeating: moves ?? all, count: 3).joined() {
+            switch move {
+            case "sidebar":
+                for name in ["sidebar goes", "sidebar comes"] {
+                    await watch(name) { n in                         // a click on its button
+                        guard let button: TitlebarBacking.MarkView = Self.find(in: window.contentView?.superview, where: { _ in true })
+                        else { return false }
+                        let p = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+                        Self.postMouse(n == 0 ? .leftMouseDown : .leftMouseUp, at: p, in: window)
+                        return n == 0
+                    }
+                }
+            case "divider": await drag(move, panes)
+            case "sidebar edge": await drag(move, outer)
+            default:
+                guard let l = PaneLayout(rawValue: move), l != store.look.layout else { continue }
+                await watch("\(store.look.layout.rawValue)->\(move)") { _ in store.look.layout = l; return false }
+            }
+        }
+        store.look.layout = original
+        return r
+    }
+
+    /// A pointer event at `p` in `window`, queued as the window server queues them.
+    private static func postMouse(_ type: NSEvent.EventType, at p: NSPoint, in window: NSWindow) {
+        guard let e = NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                         windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                                         pressure: type == .leftMouseUp ? 0 : 1) else { return }
+        NSApp.postEvent(e, atStart: false)
     }
 
     /// Every change of view, from each view to each other one, with the sidebar shown and then
@@ -676,9 +786,6 @@ final class Bench: NSObject {
             if let item = Self.menuItem(title, in: NSApp.mainMenu) { item.menu?.performActionForItem(at: item.menu!.index(of: item)) }
             try? await Task.sleep(for: .milliseconds(800))
         }
-        // Each of the twelve changes once (an Euler circuit through the four views).
-        let circuit: [PaneLayout] = [.split, .editor, .split, .pdf, .split, .windows, .editor, .pdf, .editor, .windows,
-                                     .pdf, .windows, .split]
         /// The caret in the middle of the visible area (its line is kept), or at the file's start,
         /// out of view (the top line is kept).
         func placeCaret(inView: Bool) {
@@ -691,7 +798,7 @@ final class Bench: NSObject {
             await change(to: .split, label: label)
             placeCaret(inView: caretInView)
             shownAt = nil
-            for l in circuit { await change(to: l, label: label) }
+            for l in Self.circuit { await change(to: l, label: label) }
         }
         await setSidebar(true)
         store.look.layout = original
@@ -857,13 +964,6 @@ final class Bench: NSObject {
             await act("outline_last") { store.goTo(lastItem) }
             await act("outline_first") { store.goTo(firstItem) }
         }
-
-        // Views: each change animates the panes (and the sidebar, around PDF Only).
-        let layout = store.look.layout
-        for (k, l) in [PaneLayout.editor, .split, .pdf, .split].enumerated() {
-            await act("view_\(k + 1)_\(l.rawValue)", seconds: 1.2) { store.look.layout = l }
-        }
-        store.look.layout = layout
 
         // Find: the find bar with a common word, then the next match a few times.
         let findBoard = NSPasteboard(name: .find), yourFind = findBoard.string(forType: .string)
@@ -1150,44 +1250,47 @@ final class Bench: NSObject {
         return nil
     }
 
-    /// Runs `step` once per display frame, for `seconds` or `count` frames. Each frame records the
-    /// interval since the previous one and the main-thread time to apply the step and redraw
-    /// (layout, highlighting and drawing, done synchronously so the cost is attributed to it).
+    /// Runs `step` once per display frame, for `seconds` or `count` frames, and notes how the frames
+    /// came: the waits between them, those `dropped`, and the main thread's work for each (all of
+    /// it, layout and drawing included: the time its run loop was awake).
     private func frames(in window: NSWindow, seconds: Double, count: Int = .max,
                         step: @escaping () -> Void) async -> [String: Any] {
+        var n = 0
+        return await frames(in: window) { elapsed in
+            guard n < count, elapsed < seconds else { return false }
+            step()
+            n += 1
+            return true
+        }
+    }
+
+    /// The same for as long as `step`, given the time since the first frame, returns true.
+    private func frames(in window: NSWindow, step: @escaping (Double) -> Bool) async -> [String: Any] {
         let c0 = Self.cpuSeconds(), t0 = CACurrentMediaTime()
-        var intervals: [Double] = [], work: [Double] = []
+        var waits: [Double] = [], work: [Double] = [], gpu: [Double] = [], frame = 1000.0 / 60
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-            let ticker = Ticker()
+            let ticker = Ticker(), awake = AwakeTime()
             var last: CFTimeInterval?
             ticker.onFrame = { link in
-                if let last { intervals.append((link.timestamp - last) * 1000) }
-                last = link.timestamp
-                let w0 = CACurrentMediaTime()
-                step()
-                window.displayIfNeeded()
-                work.append((CACurrentMediaTime() - w0) * 1000)
-                if work.count >= count || CACurrentMediaTime() - t0 >= seconds {
-                    ticker.stop()
-                    done.resume()
-                }
+                let now = CACurrentMediaTime(), busy = awake.take()
+                frame = link.duration * 1000
+                if let last { waits.append((now - last) * 1000); work.append(busy * 1000) }
+                last = now
+                if let g = Self.gpuBusy() { gpu.append(g) }
+                if !step(now - t0) { ticker.stop(); awake.stop(); done.resume() }
             }
             ticker.start(on: window.contentView!)
         }
         let elapsed = CACurrentMediaTime() - t0
-        let frame = Self.percentile(intervals, 0.5)              // the display's frame time
-        let dropped = frame > 0 ? intervals.reduce(0) { $0 + max(0, Int(($1 / frame).rounded()) - 1) } : 0
+        func round(_ x: Double) -> Double { (x * 10).rounded() / 10 }
         return [
-            "frames": work.count,
-            "fps": Double(work.count) / elapsed,
-            "frame_ms_p50": frame,
-            "frame_ms_p95": Self.percentile(intervals, 0.95),
-            "frame_ms_max": intervals.max() ?? 0,
-            "dropped_frames": dropped,
-            "work_ms_p50": Self.percentile(work, 0.5),
-            "work_ms_p95": Self.percentile(work, 0.95),
-            "work_ms_max": work.max() ?? 0,
-            "cpu_percent": 100 * (Self.cpuSeconds() - c0) / elapsed,
+            "frames": waits.count, "fps": round(Double(waits.count) / elapsed), "frame_ms": round(frame),
+            "dropped": waits.reduce(0) { $0 + max(0, Int(($1 / frame).rounded()) - 1) },
+            "wait_ms_p95": round(Self.percentile(waits, 0.95)), "wait_ms_max": round(waits.max() ?? 0),
+            "work_ms_p50": round(Self.percentile(work, 0.5)), "work_ms_p95": round(Self.percentile(work, 0.95)),
+            "work_ms_max": round(work.max() ?? 0), "work_ms": work.prefix(60).map(round),
+            "cpu_percent": round(100 * (Self.cpuSeconds() - c0) / elapsed),
+            "gpu_percent": round(gpu.isEmpty ? -1 : gpu.reduce(0, +) / Double(gpu.count)),
         ]
     }
 
@@ -1245,6 +1348,16 @@ final class Bench: NSObject {
         return s(u.ru_utime) + s(u.ru_stime)
     }
 
+    /// How busy the GPU is, in percent, for every app (the driver's own figure); nil if it doesn't say.
+    private static func gpuBusy() -> Double? {
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOAccelerator"))
+        guard service != 0 else { return nil }
+        defer { IOObjectRelease(service) }
+        let stats = IORegistryEntryCreateCFProperty(service, "PerformanceStatistics" as CFString, kCFAllocatorDefault, 0)?
+            .takeRetainedValue() as? [String: Any]
+        return (stats?["Device Utilization %"] as? NSNumber)?.doubleValue
+    }
+
     /// Memory as Activity Monitor shows it (physical footprint), in MB.
     private static func footprintMB() -> Double {
         var info = task_vm_info_data_t()
@@ -1264,5 +1377,43 @@ final class Bench: NSObject {
         let start = kp.kp_proc.p_un.__p_starttime
         let started = Double(start.tv_sec) + Double(start.tv_usec) / 1e6
         return Date().timeIntervalSince1970 - started
+    }
+}
+
+/// How long the main thread's run loop is awake: everything the app does on it, Core Animation's
+/// commit (layout and drawing) included, which runs as the loop goes back to sleep.
+@MainActor private final class AwakeTime {
+    private var woke: CFTimeInterval? = CACurrentMediaTime()
+    private var total: CFTimeInterval = 0
+    private var observers: [CFRunLoopObserver] = []
+
+    init() {
+        observe(.afterWaiting, order: .min) { [weak self] in self?.woke = CACurrentMediaTime() }
+        observe(.beforeWaiting, order: .max) { [weak self] in
+            guard let self, let woke = self.woke else { return }
+            self.total += CACurrentMediaTime() - woke
+            self.woke = nil
+        }
+    }
+
+    private func observe(_ activity: CFRunLoopActivity, order: CFIndex, _ block: @escaping @MainActor () -> Void) {
+        guard let o = CFRunLoopObserverCreateWithHandler(nil, activity.rawValue, true, order, { _, _ in
+            MainActor.assumeIsolated { block() }
+        }) else { return }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), o, .commonModes)
+        observers.append(o)
+    }
+
+    /// The time awake since the last call.
+    func take() -> CFTimeInterval {
+        let now = CACurrentMediaTime(), t = total + (woke.map { now - $0 } ?? 0)
+        total = 0
+        if woke != nil { woke = now }
+        return t
+    }
+
+    func stop() {
+        observers.forEach { CFRunLoopRemoveObserver(CFRunLoopGetMain(), $0, .commonModes) }
+        observers = []
     }
 }
