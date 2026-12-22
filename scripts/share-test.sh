@@ -33,8 +33,9 @@ kill)
     for i in $(seq 1 $((SECONDS_EACH * 20))); do
         [ -e "$WORK/project/.leaf/sending.json" ] && lsof -p $FIRST 2>/dev/null | grep -q sync.lock && break; sleep 0.05
     done
-    [ -e "$WORK/project/.leaf/sending.json" ] || { echo "no upload to interrupt"; exit 1; }
-    kill -9 $FIRST; cp "$WORK/project/main.tex" "$WORK/at-kill.tex" ;;
+    kill -9 $FIRST
+    [ -e "$WORK/project/.leaf/sending.json" ] || { kill $SECOND; echo "no upload to interrupt; kept $WORK"; exit 1; }
+    cp "$WORK/project/main.tex" "$WORK/at-kill.tex" ;;
 esac
 # Each copy quits once its results are written; one that asks about a conflict stays, so end it.
 finish() {   # process, results

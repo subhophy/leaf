@@ -1130,6 +1130,8 @@ final class Bench: NSObject {
         while Date() < end {
             let begin = (tv.string as NSString).range(of: "% begin \(name)\n")
             guard begin.location != NSNotFound else { return finish("no line for \(name)") }
+            // Sync every few lines, as Sync Now does: left to itself it waits for a pause of 10 s.
+            if typed % 4 == 3 { Task { await ProjectStore.current?.sync.sync() } }
             tv.setSelectedRange(NSRange(location: NSMaxRange(begin), length: 0))
             typed += 1
             for key in "% \(name)-\(typed).\n" {
