@@ -1,8 +1,10 @@
 // Editing live with simulated coauthors must lose nothing, and Undo must take back only one's own.
-//   node scripts/livetest/run.js <Leaf.app>[,<second.app>] <seconds> <coauthors> [kick] [refuse] [undo] [port]
+//   node scripts/livetest/run.js <Leaf.app>[,<second.app>] <seconds> <coauthors> [kick] [refuse] [undo] [big] [port]
 // Leaf types lines (`-LeafShare`, see Bench.swift) while the coauthors type words a letter at a time into the same
 // lines; at the end editor, file and server must agree, with every line and word there once. `kick` cuts every
-// connection now and then; `refuse` has the server refuse three edits in a row, which hands the file to sync for a while; `undo` ends with undoing all that Leaf typed. LAG, DROP and KEEP go to server.js.
+// connection now and then; `refuse` has the server refuse three edits in a row, which hands
+// the file to sync for a while; `undo` ends with undoing all that Leaf typed; `big` adds 20,000 lines to the file.
+// LAG, DROP and KEEP go to server.js.
 // The apps need bundle ids of their own that aren't signed in, so that your Leaf's settings and sign-in are left alone.
 const { spawn, execFileSync: X } = require('child_process'),
   fs = require('fs'),
@@ -21,6 +23,8 @@ let text = '\\documentclass{article}\n\\begin{document}\n'
 for (let i = 1; i < 10; i++) text += `Paragraph ${i}.\n\n`
 text += '% begin A\n\nBetween the two.\n\n% begin B\n\n'
 for (let i = 1; i < 10; i++) text += `Paragraph 1${i}.\n\n`
+if (flags.includes('big'))
+  for (let i = 1; i <= 10000; i++) text += `Line ${i} of a long text, as in a book.\n${i % 5 ? '%' : ''}\n`
 text += '% notes\n% end\n\\end{document}\n'
 fs.writeFileSync(P + '/main.tex', text)
 fs.writeFileSync(
