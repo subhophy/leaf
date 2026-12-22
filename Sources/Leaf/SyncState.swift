@@ -18,8 +18,12 @@ struct SyncState: Equatable {
     var sending: Snapshot.Manifest = [:]
     /// Moves made here and not yet online. Until then `base` has the files where they are online.
     var moves: [FileMove] = []
+    /// Files you deleted here, and said yes to deleting online, that are still there; named as in `base`.
+    /// Only these are ever deleted online: any other file missing here comes back.
+    var deletions: Set<String> = []
 
     private static let baseFile = "base.json", conflictsFile = "conflicts.json", sendingFile = "sending.json", movesFile = "moves.json"
+    private static let deletionsFile = "deletions.json"
     private static let copies = "base", linkFile = "link"
 
     // MARK: Reading and changing
@@ -34,13 +38,15 @@ struct SyncState: Equatable {
                          conflicts: (LeafFolder.load([SyncConflict].self, conflictsFile, root: root) ?? []).filter(\.path.staysInside),
                          sending: hashes(sendingFile),
                          moves: (LeafFolder.load([FileMove].self, movesFile, root: root) ?? [])
-                             .filter { $0.from.staysInside && $0.to.staysInside })
+                             .filter { $0.from.staysInside && $0.to.staysInside },
+                         deletions: (LeafFolder.load(Set<String>.self, deletionsFile, root: root) ?? []).filter(\.staysInside))
     }
 
-    /// Whether the online copy holds the file `path` of this folder, or files in the folder `path`.
-    func isOnline(_ path: String, but outputs: Set<String> = []) -> Bool {
+    /// The files the online copy holds, or is being sent, that are the file `path` of this folder or in
+    /// the folder `path`; named as in `base`.
+    func online(_ path: String) -> Set<String> {
         let place = FileMove(from: path, to: path)
-        return (Array(base.keys) + sending.keys).map(moves.moved).contains { place.moved($0) != nil && !outputs.contains($0) }
+        return Set(base.keys).union(sending.keys).subtracting(deletions).filter { place.moved(moves.moved($0)) != nil }
     }
 
     /// The first move waiting is dealt with. What is known of its files follows them, unless both
@@ -53,6 +59,7 @@ struct SyncState: Equatable {
             let text = copy(of: p, root: root)
             base[new] = base.removeValue(forKey: p)
             sending[new] = sending.removeValue(forKey: p)
+            if deletions.remove(p) != nil { deletions.insert(new) }
             Self.storeCopy(text, of: new, root: root)
             Self.storeCopy(nil, of: p, root: root)
         }
@@ -79,6 +86,7 @@ struct SyncState: Equatable {
         if conflicts != old?.conflicts { save(conflicts, Self.conflictsFile, empty: conflicts.isEmpty) }
         if sending != old?.sending { save(sending, Self.sendingFile, empty: sending.isEmpty) }
         if moves != old?.moves { save(moves, Self.movesFile, empty: moves.isEmpty) }
+        if deletions != old?.deletions { save(deletions, Self.deletionsFile, empty: deletions.isEmpty) }
     }
 
     /// Both sides hold `data` at `p` (nil: neither has the file).

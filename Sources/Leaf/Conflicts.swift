@@ -105,7 +105,7 @@ struct ConflictReview {
         var merged: String?
         let note: String
         if mine == nil {
-            note = "You deleted this file here, and Overleaf changed it. Leaf doesn't delete files on Overleaf, so either way it comes back here."
+            note = "You deleted this file here, and it was changed on Overleaf since. Use Overleaf's brings it back; Delete It deletes it on Overleaf too, for everyone in the project."
         } else if c.theirs == nil {
             note = "Overleaf deleted this file, and you changed it here. Use Overleaf's deletes it here too."
         } else if let baseText = b ?? nil {
@@ -177,7 +177,7 @@ struct ConflictSheet: View {
                     if !onDisk { Button("Decide Later") { dismiss() }.keyboardShortcut(.cancelAction) }
                     Spacer()
                     Group {
-                        Button("Keep Mine") { choose(review?.mine) }
+                        Button(review != nil && review?.mine == nil ? "Delete It" : "Keep Mine") { choose(review?.mine) }
                         Button(onDisk ? "Use the One on Disk" : "Use Overleaf's") { choose(c.theirs) }
                     }
                     .disabled(review?.conflict != c)

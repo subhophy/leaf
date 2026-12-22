@@ -142,7 +142,8 @@ An existing folder can also be linked in *Sync Settings…*; Leaf then asks abou
 You sign in in Leaf's own window, on Overleaf's page, with your email and password or with Google. Google
 allows its sign‑in only in a real browser, so just Google's page opens in a small browser window of Leaf's
 own, which closes by itself when you're done and remembers this Mac until you disconnect. Leaf keeps only the session cookie. It uploads only changed files, never polls in the background, starts syncs at least 8 s apart, and waits longer when Overleaf asks it to.
-Leaf never deletes on Overleaf: a file deleted here comes back, and you delete it on Overleaf in the browser.
+Leaf deletes on Overleaf only what you delete in its sidebar and say yes to: right-click a file and choose *Delete…*.
+Your copy goes to the Trash. A file that goes missing any other way comes back from Overleaf.
 A file moved to another folder in the sidebar moves on Overleaf too.
 
 ### How sync decides
@@ -152,7 +153,9 @@ Let $B$ be the file hashes at the last sync, $L$ the local ones and $R$ Overleaf
 | Condition | Meaning | Action |
 |---|---|---|
 | $L(p)=R(p)$ | in sync | none |
-| $L(p)=B(p)\neq R(p)$, or $L(p)=\varnothing\neq R(p)$ | edited on Overleaf, or deleted here | download |
+| $L(p)=B(p)\neq R(p)$, or $L(p)=\varnothing\neq R(p)$ | edited on Overleaf, or missing here | download |
+| $L(p)=\varnothing$, $R(p)=B(p)$, and you deleted $p$ in Leaf | deleted here | delete on Overleaf |
+| $L(p)=\varnothing$, $R(p)\neq B(p)$, and you deleted $p$ in Leaf | deleted here, edited there since | ask |
 | $R(p)=B(p)\neq L(p)$ | edited here | upload |
 | otherwise | edited on both sides | merge; ask if both changed the same lines |
 

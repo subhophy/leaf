@@ -455,7 +455,7 @@ private final class SidebarSource: NSObject, NSOutlineViewDataSource, NSOutlineV
         if move.submenu?.items.isEmpty == false { move.submenu?.addItem(.separator()) }
         move.submenu?.addItem(MenuAction("New Folder…") { store.moveToNewFolder([url]) })
         menu.addItem(move)
-        menu.addItem(MenuAction("Move to Trash") { store.remove([url]) })
+        menu.addItem(MenuAction("Delete…") { store.delete([url]) })
     }
 
     /// The project's folders, its own first, each named by its path.
