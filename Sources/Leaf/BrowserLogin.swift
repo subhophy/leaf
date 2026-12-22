@@ -130,7 +130,8 @@ private final class DevTools {
         guard let popup, let session = try await attach(popup) else { return nil }
         _ = try await call("Target.closeTarget", ["targetId": blank])
         _ = try await call("Fetch.enable", ["patterns": [["urlPattern": "*", "resourceType": "Document"]]], session: session)
-        _ = try await call("Page.navigate", ["url": url.absoluteString], session: session)
+        // Not awaited: its reply comes only once the navigation commits, and Leaf pauses that below.
+        try await send("Page.navigate", ["url": url.absoluteString], session: session)
 
         while true {
             let event = try await nextEvent()
@@ -160,13 +161,18 @@ private final class DevTools {
         try await call("Target.attachToTarget", ["targetId": target, "flatten": true])["sessionId"] as? String
     }
 
-    /// Sends one command and waits for its reply; events that arrive meanwhile are kept.
-    private func call(_ method: String, _ params: [String: Any] = [:], session: String? = nil) async throws -> [String: Any] {
+    /// Sends one command without waiting for its reply (which is then skipped).
+    private func send(_ method: String, _ params: [String: Any] = [:], session: String? = nil) async throws {
         lastId += 1
         var message: [String: Any] = ["id": lastId, "method": method, "params": params]
         message["sessionId"] = session
         let data = try JSONSerialization.data(withJSONObject: message)
         try await socket.send(.string(String(decoding: data, as: UTF8.self)))
+    }
+
+    /// Sends one command and waits for its reply; events that arrive meanwhile are kept.
+    private func call(_ method: String, _ params: [String: Any] = [:], session: String? = nil) async throws -> [String: Any] {
+        try await send(method, params, session: session)
         while true {
             let json = try await receive()
             if json["id"] as? Int == lastId { return json["result"] as? [String: Any] ?? [:] }
