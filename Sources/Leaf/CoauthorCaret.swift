@@ -1,15 +1,16 @@
 import AppKit
 
 /// A coauthor's caret in the open file: a bar in their own colour, with their name over it for a moment
-/// after it moves.
+/// when it comes, or moves after a while.
 struct CoauthorCaret: Equatable {
     let who: Coauthor
     /// The character it stands before.
     var at: Int
-    var moved = Date()
+    /// When it last moved, and when its name was put up.
+    var moved = Date(), named = Date()
 
-    static let named: TimeInterval = 3
-    var showsName: Bool { Date().timeIntervalSince(moved) < Self.named }
+    static let naming: TimeInterval = 3, still: TimeInterval = 10
+    var showsName: Bool { Date().timeIntervalSince(named) < Self.naming }
 
     /// Where it is after an edit elsewhere in the text (see `IssueMark.moved`); one inside the old text goes to the end of the new.
     func moved(by edited: NSRange, delta: Int) -> CoauthorCaret {
@@ -35,7 +36,10 @@ extension LeafTextView {
             let end = line + 1 < index.count ? index.starts[line + 1] - 1 : nsString.length
             let at = min(start + max(p.column, 0), end)
             // One that only told of the same place again keeps its time.
-            return coauthors.first { $0.who == p && $0.at == at } ?? CoauthorCaret(who: p, at: at)
+            guard let last = coauthors.first(where: { $0.who.id == p.id }) else { return CoauthorCaret(who: p, at: at) }
+            if last.who == p, last.at == at { return last }
+            let now = Date(), wasStill = now.timeIntervalSince(last.moved) > CoauthorCaret.still
+            return CoauthorCaret(who: p, at: at, moved: now, named: wasStill ? now : last.named)
         }
     }
 
@@ -54,7 +58,7 @@ extension LeafTextView {
         namesFade?.cancel()
         guard coauthors.contains(where: \.showsName) else { return }
         namesFade = Task { [weak self] in                             // once the names' time is over
-            try? await Task.sleep(for: .seconds(CoauthorCaret.named + 0.1))
+            try? await Task.sleep(for: .seconds(CoauthorCaret.naming + 0.1))
             if !Task.isCancelled { self?.namesFade = nil; self?.redrawCoauthors() }
         }
     }

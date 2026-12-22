@@ -839,7 +839,7 @@ final class ProjectStore: ObservableObject {
 
     /// Take what others (another copy of Leaf, a sync, any program) wrote to the open file into the
     /// editor, together with what you typed since Leaf last read or wrote it. False when both
-    /// changed the same lines: then nothing changes, on disk or here, until you choose (`overlap`).
+    /// changed the same lines and nobody edits the file live: then nothing changes, on disk or here, until you choose (`overlap`).
     /// A file that is there but can't be read is an error: taken for missing, it would be written over.
     @discardableResult
     private func takeInDisk() throws -> Bool {
@@ -850,7 +850,8 @@ final class ProjectStore: ObservableObject {
             if overlap != nil { overlap = nil }              // published: only when it changes
             return true
         }
-        guard let merged = dirty ? Merge3.merge(mine: text, base: savedText, theirs: disk) : disk else {
+        guard let merged = !dirty ? disk : Merge3.merge(mine: text, base: savedText, theirs: disk)
+                ?? (sync.live.isLive(path) ? Merge3.fit(mine: text, base: savedText, theirs: disk) : nil) else {
             overlap = SyncConflict(side: .disk, path: path, base: Data(savedText.utf8), theirs: Data(disk.utf8))
             showConflicts = true
             return false

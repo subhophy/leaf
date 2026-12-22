@@ -102,6 +102,8 @@ final class LiveSession: ObservableObject {
     private var told: (row: Int, column: Int)?
     /// The locks held here. In a folder that can't be locked, only this tells.
     private(set) var held: Set<String> = []
+    /// Files left with edits not sent. Whatever sends them fits them in as live editing would have, without asking.
+    private(set) var unsent: Set<String> = []
     /// Files left with a change on its way: told once it is made.
     private var leaving: [String: (_ made: Bool) -> Void] = [:]
 
@@ -125,6 +127,7 @@ final class LiveSession: ObservableObject {
 
     func disconnect() {
         leave()
+        unsent = []
         connecting?.cancel()
         connecting = nil
         dropped()
@@ -161,11 +164,11 @@ final class LiveSession: ObservableObject {
             dropped()
             state = .connecting
             log?("live: \(why.localizedDescription)")
-            if case SyncError.authExpired = why { leave(); connecting = nil; state = .off; return }     // a sync that gets through starts anew
+            if case SyncError.authExpired = why { stop(); connecting = nil; state = .off; return }     // a sync that gets through starts anew
             if Date().timeIntervalSince(began) > 10 { failures = 0 }
             failures += 1
             // Out of reach, Leaf waits with the file held; but if only this connection can't be made, sync takes over.
-            if unjoined > 3 { if case SyncError.offline = why {} else { leave() } }
+            if unjoined > 3 { if case SyncError.offline = why {} else { stop() } }
             let wait = if case SyncError.rateLimited = why { 60.0 } else { min(60, pow(2, Double(failures - 1))) }
             pause = Task { try? await Task.sleep(for: .seconds(wait)) }
             await pause?.value
@@ -207,7 +210,7 @@ final class LiveSession: ObservableObject {
             // It may be anyone's fault. If ours, sending it again would hang up on everyone again: sync sorts it out.
             guard let open, open.text.sent != nil else { return }
             open.refused += 1
-            if open.refused > 1 { log?("live: Overleaf refuses the changes to \(open.path): \(first ?? "?")"); leave() }
+            if open.refused > 1 { log?("live: Overleaf refuses the changes to \(open.path): \(first ?? "?")"); stop() }
         case "clientTracking.clientUpdated":
             guard let c = first as? [String: Any], let id = c["id"] as? String, id != joined?.publicId else { return }
             place(Coauthor(id: id, name: c["name"] as? String ?? "", person: c["user_id"] as? String ?? id,
@@ -217,7 +220,7 @@ final class LiveSession: ObservableObject {
             showCarets()
         default:
             guard files.take(event) else { return }
-            if let open, files.id(of: open.path) != open.text.id { leave() }          // gone there, or under another name
+            if let open, files.id(of: open.path) != open.text.id { stop() }          // gone there, or under another name
             needsSync?()
         }
     }
@@ -296,10 +299,12 @@ final class LiveSession: ObservableObject {
             guard host.isSaved, known.moves.isEmpty, !known.conflicts.contains(where: { $0.path == path }),
                   let base = known.copy(of: path, root: link.root).flatMap({ String(data: $0, encoding: .utf8) }) else { return false }
             let mine = host.liveText
-            // The same lines changed on both sides: a sync asks which to keep.
-            guard let both = Merge3.merge(mine: mine, base: base, theirs: doc.text), !both.contains("\r") else { needsSync?(); return false }
+            // The same lines changed on both sides: a sync asks which to keep, unless they were being edited live.
+            guard let both = Merge3.merge(mine: mine, base: base, theirs: doc.text)
+                    ?? (unsent.contains(path) ? Merge3.fit(mine: mine, base: base, theirs: doc.text) : nil), !both.contains("\r") else { needsSync?(); return false }
             guard let edits = doc.edits(to: both) else { return false }           // the sync says what is wrong with it
             held.insert(LiveFiles.lock(path))
+            unsent.remove(path)
             open = Open(path, hold, LiveText(doc, edits: TextOp(edits, in: Array(doc.text.utf16))))
             let old = Array(mine.utf16)
             host.take(TextOp(LineEdit.between(mine, both).map { $0.trimmed(in: old) }, in: old))
@@ -358,10 +363,15 @@ final class LiveSession: ObservableObject {
             default: return await channel.close()                                  // the next connection resumes
             }
             log?("live: can't catch up with \(open.path), starting over")
-            host?.saveLive()
-            leave()
+            stop()
             start()
         }
+    }
+
+    /// Save the open file and stop editing it live.
+    private func stop() {
+        host?.saveLive()
+        leave()
     }
 
     /// Stop editing the open file live. It has been saved, unless it couldn't be: sync has it from here.
@@ -370,11 +380,13 @@ final class LiveSession: ObservableObject {
         settling?.cancel()
         trying?.cancel()
         guard let open, let link else { return }
+        rebase()
         self.open = nil
         pending = nil
         host?.show([])
         if channel != nil { state = .listening }
         let settled = open.text.isSettled
+        if !settled { unsent.insert(open.path) }
         if open.text.sent != nil, channel != nil, let sent = open.text.withSent {
             // A change is on its way: once it is there, it isn't waiting to be sent any more. Until then
             // the file stays held, or a sync could send it a second time.
@@ -408,7 +420,7 @@ final class LiveSession: ObservableObject {
         open.text.edited(op)
         // Overleaf can't take these as edits (see `OverleafDoc.edits`): the sync says so, or puts the line ends right.
         if op.parts.contains(where: { $0.inserts && $0.text.contains { $0 == 13 || UTF16.isSurrogate($0) } }) {
-            Task { if open === self.open { host?.saveLive(); leave(); needsSync?() } }
+            Task { if open === self.open { stop(); needsSync?() } }
             return
         }
         showState()
@@ -470,6 +482,10 @@ final class LiveSession: ObservableObject {
 
     /// Whether edits of the open file wait for the connection to come back.
     var isWaiting: Bool { channel == nil && open?.text.isSettled == false }
+
+    /// Whether the file is edited live, here or by another copy of Leaf: then edits of one line fit together
+    /// without asking, also those that come by way of the file on disk.
+    func isLive(_ path: String) -> Bool { has(path) || link.map { LiveFiles.held($0.root).contains(LiveFiles.lock(path)) } == true }
 
     /// Whether the file is edited live here, so that saving it makes no sync due.
     func has(_ path: String) -> Bool { open?.path == path }

@@ -141,6 +141,10 @@ for _ in 0..<20_000 {
 check("two people's changes lead to one text", converge)
 check("a change can be taken back", invert)
 
+check("edits of one line fit together", Merge3.merge(mine: "a big cat\n", base: "a cat\n", theirs: "a cat sat\n") == nil
+      && Merge3.fit(mine: "a big cat\n", base: "a cat\n", theirs: "a cat sat\n") == "a big cat sat\n")
+check("an edit both made is made once", Merge3.fit(mine: "one two three\n", base: "one\n", theirs: "one two three\n") == "one two three\n")
+
 // Undo takes back your own typing, wherever others have moved it, and leaves theirs.
 MainActor.assumeIsolated {
     let manager = UndoManager(), shown = NSMutableString(string: "one two")

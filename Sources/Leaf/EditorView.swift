@@ -127,6 +127,8 @@ final class LeafTextView: NSTextView {
     private var writer = Writer.you
     /// Told of each change but a coauthor's.
     var onChange: ((TextOp) -> Void)?
+    /// The window's, which AppKit would give only to a view that keeps its own Undo (`allowsUndo`).
+    override var undoManager: UndoManager? { window?.undoManager }
     /// Undo takes back what you did, and only that.
     private(set) lazy var history = EditHistory({ [weak self] in self?.undoManager }) { [weak self] op in self?.takeBack(op) }
 

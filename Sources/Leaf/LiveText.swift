@@ -95,8 +95,7 @@ struct LiveText {
     }
 
     private static func difference(_ a: String, _ b: String) -> TextOp {
-        let old = Array(a.utf16)
-        return TextOp(LineEdit.between(a, b).flatMap { $0.trimmed(in: old).split(in: old) }, in: old)
+        TextOp(LineEdit.byWord(a, b), in: Array(a.utf16))
     }
 
     /// The server's text once it has made `sent`.

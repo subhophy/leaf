@@ -308,7 +308,8 @@ final class SyncEngine: ObservableObject {
             s.sending = [:]
             /// The file here as it is now, with Overleaf's changes too; nil if both changed the same lines.
             func merged(_ p: String) -> Data? {
-                Self.merge(mine: try? Data(contentsOf: root.appendingPathComponent(p)), base: s.copy(of: p, root: root), theirs: theirs(p))
+                Self.merge(mine: try? Data(contentsOf: root.appendingPathComponent(p)), base: s.copy(of: p, root: root), theirs: theirs(p),
+                           fit: live.unsent.contains(p))
             }
             // Paths waiting for your choice stay exactly as they are until you make it.
             let held = Set(s.conflicts.map(\.path))
@@ -388,7 +389,7 @@ final class SyncEngine: ObservableObject {
                     var both: Data?
                     update(root, link) { s in
                         let local = root.appendingPathComponent(p)
-                        guard let merged = Self.merge(mine: try? Data(contentsOf: local), base: read, theirs: now),
+                        guard let merged = Self.merge(mine: try? Data(contentsOf: local), base: read, theirs: now, fit: self.live.unsent.contains(p)),
                               (try? merged.write(creatingFolderTo: local)) != nil else { return }
                         s.agree(on: now, at: p, root: root)
                         s.sending[p] = Snapshot.hash(merged)
@@ -436,10 +437,13 @@ final class SyncEngine: ObservableObject {
         }
     }
 
-    /// `mine` with the changes from `base` to `theirs` too; nil if both changed the same lines, or one isn't text.
-    nonisolated private static func merge(mine: Data?, base: Data?, theirs: Data?) -> Data? {
+    /// `mine` with the changes from `base` to `theirs` too; nil if one isn't text, or both changed the same lines,
+    /// unless they are to be fitted together (`LiveSession.unsent`).
+    nonisolated private static func merge(mine: Data?, base: Data?, theirs: Data?, fit: Bool) -> Data? {
         let texts = [mine, base, theirs].compactMap { $0.flatMap { String(data: $0, encoding: .utf8) } }
-        return texts.count < 3 ? nil : Merge3.merge(mine: texts[0], base: texts[1], theirs: texts[2]).map { Data($0.utf8) }
+        guard texts.count == 3 else { return nil }
+        let (mine, base, theirs) = (texts[0], texts[1], texts[2])
+        return (Merge3.merge(mine: mine, base: base, theirs: theirs) ?? (fit ? Merge3.fit(mine: mine, base: base, theirs: theirs) : nil)).map { Data($0.utf8) }
     }
 
     /// `SyncState.update`, keeping what it leaves as the state shown (unless the window has moved on).

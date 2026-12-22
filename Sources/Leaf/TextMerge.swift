@@ -79,6 +79,12 @@ struct LineEdit: Equatable {
         return whole
     }
 
+    /// The edits that turn `a` into `b`, by word.
+    static func byWord(_ a: String, _ b: String) -> [LineEdit] {
+        let old = Array(a.utf16)
+        return between(a, b).flatMap { $0.trimmed(in: old).split(in: old) }
+    }
+
     /// The same edit without what `old` and `new` start and end with alike, in the text `text`.
     func trimmed(in text: [UInt16]) -> LineEdit {
         let a = text[old], b = Array(new.utf16), most = min(a.count, b.count)
@@ -122,9 +128,9 @@ struct LineEdit: Equatable {
     }
 }
 
-/// Three-way merge of text, by line.
+/// Three-way merge of text.
 enum Merge3 {
-    /// `base` with the changes of both sides, or nil when they changed the same lines or lines next
+    /// By line: `base` with the changes of both sides, or nil when they changed the same lines or lines next
     /// to each other (as `diff3` and git judge it).
     static func merge(mine: String, base: String, theirs: String) -> String? {
         if mine == base || mine == theirs { return theirs }
@@ -139,5 +145,14 @@ enum Merge3 {
             merged.replaceCharacters(in: NSRange(e.old), with: e.new)
         }
         return merged as String
+    }
+
+    /// By word, as live editing fits changes together (see `TextOp`): what both changed in one line is all kept.
+    static func fit(mine: String, base: String, theirs: String) -> String {
+        let old = Array(base.utf16), here = LineEdit.byWord(base, mine)
+        let there = LineEdit.byWord(base, theirs).filter { !here.contains($0) }
+        let text = NSMutableString(string: mine)
+        TextOp.transform(TextOp(here, in: old), TextOp(there, in: old)).theirs.apply(to: text)
+        return text as String
     }
 }
