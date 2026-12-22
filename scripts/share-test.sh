@@ -57,7 +57,9 @@ PY
 elif [ "${4:-}" = coauthor ]; then
     /usr/bin/python3 - "$WORK" $((SECONDS_EACH - 20)) <<'PY' &
 import json, os, sys, time
-work, end, n = sys.argv[1], time.time() + float(sys.argv[2]), 0
+work, start = sys.argv[1], time.time()
+while not os.path.exists(f"{work}/project/.leaf/base.json") and time.time() < start + 60: time.sleep(0.2)   # both sides agree first
+end, n = time.time() + float(sys.argv[2]), 0
 while time.time() < end:
     time.sleep(1.3); n += 1
     text = open(f"{work}/mirror/main.tex", encoding="utf-8").read()
