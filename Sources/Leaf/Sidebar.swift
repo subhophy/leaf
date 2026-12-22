@@ -146,8 +146,10 @@ private final class SidebarSource: NSObject, NSOutlineViewDataSource, NSOutlineV
             if old.tree != new.tree || old.main != new.main {
                 let open = expandedFolders(in: files.children)
                 files.children = SidebarRow.files(new.tree)
-                view.reloadItem(files, reloadChildren: true)
-                expand(files.children, open)
+                keepingPlace {
+                    view.reloadItem(files, reloadChildren: true)
+                    expand(files.children, open)
+                }
             }
             if old.items != new.items || old.mainPath != new.mainPath {
                 items.children = outlineRows(new)
@@ -175,6 +177,17 @@ private final class SidebarSource: NSObject, NSOutlineViewDataSource, NSOutlineV
            let row = rowOfItem[id].map(view.row(forItem:)), row >= 0 {
             view.scrollRowToVisible(row)
         }
+    }
+
+    /// Replace rows without moving the list: the folders in them close and open again, and the shorter
+    /// list in between would leave it further up.
+    private func keepingPlace(_ change: () -> Void) {
+        guard let scroll = view.enclosingScrollView else { return change() }
+        let clip = scroll.contentView, place = clip.bounds
+        change()
+        view.tile()                                 // the list's height as it is now
+        clip.scroll(to: clip.constrainBoundsRect(place).origin)
+        scroll.reflectScrolledClipView(clip)
     }
 
     private func outlineRows(_ s: SidebarList) -> [SidebarRow] {
@@ -277,7 +290,22 @@ private final class SidebarSource: NSObject, NSOutlineViewDataSource, NSOutlineV
 
     /// The files' header or folder that a drag over the sidebar would drop into. Its row lights up,
     /// with all that is listed in it.
-    private var target: SidebarRow? { didSet { if target !== oldValue { markTarget() } } }
+    private var target: SidebarRow? {
+        didSet {
+            guard target !== oldValue else { return }
+            markTarget()
+            spring?.cancel()
+            spring = target.map { row in
+                Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(0.8))
+                    if !Task.isCancelled { self?.view.expandItem(row) }
+                }
+            }
+        }
+    }
+    /// Opens the folder a drag is held over, to reach those in it. (The outline view's own way stops
+    /// working once it has opened one, until the drag has been elsewhere.)
+    private var spring: Task<Void, Never>?
 
     /// Where a drop on `row` goes: a folder takes what is dropped on it or on a file in it, and the
     /// project's own folder all else, anywhere in the sidebar. So there is no small spot to hit.
