@@ -39,7 +39,7 @@ final class OverleafLogin: NSObject, WKNavigationDelegate, WKUIDelegate {
         let cfg = WKWebViewConfiguration()
         cfg.websiteDataStore = .nonPersistent()
         web = WKWebView(frame: .zero, configuration: cfg)
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 660),
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 730),
                           styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
         super.init()
@@ -174,7 +174,7 @@ struct SignInCover: View {
     @Environment(\.colorScheme) private var scheme
 
     /// Room the header and the way out keep around the pop-up.
-    private static let header: CGFloat = 104, footer: CGFloat = 52
+    private static let header: CGFloat = 128, footer: CGFloat = 52
 
     /// Where the browser's pop-up goes in a sign-in window with `frame` (screen coordinates):
     /// centred between the header and the way out. Wide and short: at 880 pt Google lays its

@@ -118,8 +118,10 @@ private final class DevTools {
               let blankSession = try await attach(blank) else { return nil }
         // A pop-up the way sites open "Sign in with…" windows; the paused navigation starts once
         // Fetch is on, so not one request is missed.
+        // Opened short at its place's top, then set to the full place below: it never covers
+        // what lies above that place, even before its bounds are set.
         let features = "popup,left=\(Int(frame.minX)),top=\(Int(BrowserLogin.top(of: frame))),"
-                     + "width=\(Int(frame.width)),height=\(Int(frame.height))"
+                     + "width=\(Int(frame.width)),height=\(Int(frame.height / 2))"
         _ = try await call("Runtime.evaluate", ["expression": "window.open('about:blank', '_blank', '\(features)'); 0",
                                                 "userGesture": true], session: blankSession)
         var popup: String?
