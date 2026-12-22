@@ -96,9 +96,12 @@ enum Contrast {
     static var cacheCount: Int { lock.lock(); defer { lock.unlock() }; return cache.count }
     private static let lock = NSLock()
 
-    /// The tone of the system's blurred material behind a see-through pane, over a desktop in the
-    /// theme's own tone (measured: white over white with `MaterialLift`, sRGB 39 over black).
-    static func material(dark: Bool) -> Double { dark ? 39 / 255 : 1 }
+    /// The tones (sRGB grey) the system's blurred material behind a see-through pane can take,
+    /// from over a black desktop to over a white one. Measured: dark material 38 to 82, light
+    /// material with `MaterialLift` 230 to 255 (white from mid-grey up).
+    static func materialRange(dark: Bool) -> ClosedRange<Double> { dark ? 38 / 255 ... 82 / 255 : 230 / 255 ... 1 }
+    /// The material's tone over a desktop in the theme's own tone (dark behind dark, light behind light).
+    static func material(dark: Bool) -> Double { dark ? materialRange(dark: dark).lowerBound : materialRange(dark: dark).upperBound }
     /// The OKLCH chroma a pane's tint is raised toward as it gets more see-through (see `veil`).
     /// Light panes take less, as more would cost them lightness and turn them, and the code, heavy.
     static func seeThroughTint(dark: Bool) -> Double { dark ? 0.055 : 0.04 }
