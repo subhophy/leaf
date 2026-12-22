@@ -335,6 +335,7 @@ final class SyncEngine: ObservableObject {
         if found > 0 { onConflict?() }
         guard compared else { return }                         // linked elsewhere meanwhile
 
+        uploads.sort { !outputs.contains($0) && outputs.contains($1) }       // your text never waits for a PDF
         var stop: SyncError?, failure: Error?, shown = pulls
         for p in uploads where stop == nil {
             guard epoch == self.epoch else { return }
@@ -387,9 +388,9 @@ final class SyncEngine: ObservableObject {
         guard epoch == self.epoch else { return }
         lastSynced = Date()
         if failure == nil { backoff = 0 }
-        log(root, String(format: "sync done in %.1f s: %d files on Overleaf, %d differ from here; pulled %d, uploaded %d, %d new conflict(s)",
-                         Date().timeIntervalSince(started), R.count,
-                         Set(L.keys).union(R.keys).filter { L[$0] != R[$0] }.count, pulls, sent, found))
+        log(root, String(format: "sync done in %.1f s: %d sources on Overleaf, %d differ from here; pulled %d, uploaded %d, %d new conflict(s)",
+                         Date().timeIntervalSince(started), Set(R.keys).subtracting(outputs).count,
+                         Set(L.keys).union(R.keys).subtracting(outputs).filter { L[$0] != R[$0] }.count, pulls, sent, found))
         if let failure { retryLater(failure) } else if let outputWait, waitingSince == nil { scheduleSync(after: outputWait) }
         if let stop { show(stop) }
         else if !conflicts.isEmpty { state = .conflict(conflicts.map(\.path)) }      // else shown as the sync ends
