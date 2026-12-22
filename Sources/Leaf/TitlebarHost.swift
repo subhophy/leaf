@@ -1179,7 +1179,8 @@ struct TitlebarHover: ViewModifier {
     /// the next thing on its pill.
     static var room: CGFloat { (size.width - glyph.width) / 2 }
 
-    var pressed = false
+    let pressed: Bool, minWidth: CGFloat
+    init(pressed: Bool = false, minWidth: CGFloat = TitlebarHover.size.width) { (self.pressed, self.minWidth) = (pressed, minWidth) }
     @EnvironmentObject private var pointer: TitlebarPointer
     @Environment(\.isEnabled) private var isEnabled
     @State private var cell = CGRect.zero
@@ -1187,7 +1188,7 @@ struct TitlebarHover: ViewModifier {
     func body(content: Content) -> some View {
         let lit = isEnabled && pointer.location.map { cell.contains($0) } == true
         content
-            .frame(minWidth: Self.size.width, minHeight: Self.size.height)
+            .frame(minWidth: minWidth, minHeight: Self.size.height)
             .contentShape(Capsule())
             .environment(\.titlebarGrow, pressed ? 0.94 : lit ? 1.06 : 1)
             .background(GeometryReader { g in
