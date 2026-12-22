@@ -600,16 +600,52 @@ final class Bench: NSObject {
     /// shown, then the divider and the sidebar's edge dragged out and back, 4 pt a frame. Each is
     /// watched frame by frame to its end: `dropped` frames, the longest wait for one, and the main
     /// thread's work per frame (all of it, drawing included: the time its run loop is awake).
+    /// And how evenly everything moves (`paths`, points across the window unless said): for each
+    /// element that moves, where it starts and ends, how far it went the wrong way (`back`) and
+    /// the largest change of its step from one frame to the next (`kink`; the panes' spring makes
+    /// that at most 0.12 of the way).
     private func motion(_ tv: NSTextView, in window: NSWindow) async -> [String: Any] {
         guard let store = ProjectStore.current else { return ["error": "no project"] }
         let splits = sequence(first: tv as NSView, next: \.superview).compactMap { $0 as? NSSplitView }
         guard let panes = splits.first, let outer = splits.last, outer !== panes else { return ["error": "no split views"] }
         var r: [String: [[String: Any]]] = [:]
+        let pdf: LeafPDFView? = Self.find(in: panes.arrangedSubviews.last) { _ in true }
+
+        /// Where everything that moves is now; `page` is the PDF's page to follow.
+        func places(_ page: PDFPage?) -> [String: Double] {
+            var at: [String: Double] = [:]
+            func x(_ v: NSView, _ x: CGFloat) -> Double { Double(v.convert(NSPoint(x: x, y: 0), to: nil).x) }
+            if let side = outer.arrangedSubviews.first, side !== panes { at["sidebar edge"] = side.isHidden ? 0 : x(side, side.bounds.maxX) }
+            let shown = panes.arrangedSubviews.map { !$0.isHidden }
+            if shown[0] { at["text"] = x(tv, tv.textContainerOrigin.x) }
+            if shown == [true, true] { at["divider"] = x(panes.arrangedSubviews[1], 0) }
+            if shown[1], let pdf, let page {
+                let f = pdf.convert(pdf.convert(page.bounds(for: pdf.displayBox), from: page), to: nil)
+                at["page left"] = Double(f.minX); at["page right"] = Double(f.maxX); at["page top (y)"] = Double(f.maxY)
+            }
+            if let title = TitleMenu.titleField(in: window) { at["title"] = x(title, 0) }
+            for case let bar as TitlebarLayer in window.standardWindowButton(.closeButton)?.superview?.subviews ?? [] where !bar.isHidden {
+                // Its controls, counted from its end (Typeset is always the last).
+                let glide = bar.layer?.sublayerTransform.m41 ?? 0
+                for (i, cell) in bar.cells.reversed().enumerated() { at["\(bar.placement) control -\(i + 1)"] = x(bar, cell.midX + glide) }
+            }
+            return at
+        }
+        func path(_ all: [Double]) -> [String: Any]? {
+            guard let a = all.first, let b = all.last, let lo = all.min(), let hi = all.max(), hi - lo > 1 else { return nil }
+            let steps = zip(all.dropFirst(), all).map(-), way = b >= a ? 1.0 : -1.0
+            let kinks = zip(steps.dropFirst(), steps).map { abs($0 - $1) }
+            func round(_ x: Double) -> Double { (x * 10).rounded() / 10 }
+            return ["from": round(a), "to": round(b), "back": round(steps.reduce(0) { $0 + max(0, -$1 * way) }),
+                    "kink": round(kinks.max() ?? 0), "track": all.prefix(45).map(round)]
+        }
 
         func watch(_ name: String, seconds: Double = 0.8, step: @escaping (Int) -> Bool) async {
             window.orderFrontRegardless()
             try? await Task.sleep(for: .milliseconds(600))                   // from a still window
             var waits: [Double] = [], work: [Double] = [], gpu: [Double] = [], frame = 1.0 / 60
+            var tracks: [String: [Double]] = [:]
+            let page = pdf?.currentPage
             await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
                 let ticker = Ticker(), awake = AwakeTime(), t0 = CACurrentMediaTime()
                 var last: CFTimeInterval?, n = 0, moving = true
@@ -619,6 +655,7 @@ final class Bench: NSObject {
                     if let last { waits.append(now - last); work.append(busy * 1000) }
                     last = now
                     if let g = Self.gpuBusy() { gpu.append(g) }
+                    for (k, x) in places(page) { tracks[k, default: []].append(x) }
                     if moving { moving = step(n); n += 1 }
                     else if now - t0 > seconds { ticker.stop(); awake.stop(); done.resume() }
                 }
@@ -632,6 +669,7 @@ final class Bench: NSObject {
                 "work_ms_max": round(work.max() ?? 0), "work_ms": work.prefix(60).map(round),
                 "gpu_percent": round(gpu.isEmpty ? -1 : gpu.reduce(0, +) / Double(gpu.count)),
                 "widths": (outer.arrangedSubviews + panes.arrangedSubviews).map { $0.isHidden ? 0 : round($0.frame.width) },
+                "paths": tracks.compactMapValues(path),
             ])
         }
         /// The first divider of `split`, dragged 4 pt a frame for `count` frames and back.

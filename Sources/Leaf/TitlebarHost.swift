@@ -883,6 +883,8 @@ protocol TitlebarLayer: NSView {
     var resting: NSRect { get }
     /// The controls' width with all the room they want.
     var wanted: CGFloat { get }
+    /// Each control's area in it.
+    var cells: [CGRect] { get }
 }
 
 /// A pane's controls in the title bar: `content`, in a row at the pane's trailing end, or
