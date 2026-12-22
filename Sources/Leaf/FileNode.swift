@@ -142,9 +142,12 @@ extension FileManager {
     }
 
     /// Remove a file of the project for good reason, but not for good: it goes to the Trash (where
-    /// a disk has none, it is deleted).
-    func discard(_ url: URL) throws {
-        if (try? trashItem(at: url, resultingItemURL: nil)) == nil { try removeItem(at: url) }
+    /// a disk has none, it is deleted). Returns where it is now.
+    @discardableResult
+    func discard(_ url: URL) throws -> URL? {
+        var trashed: NSURL?
+        if (try? trashItem(at: url, resultingItemURL: &trashed)) == nil { try removeItem(at: url) }
+        return trashed as URL?
     }
 
     /// Copy the files `paths` (relative, "/"-separated) of `source` to the same places in `destination`.

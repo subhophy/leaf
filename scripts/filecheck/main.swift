@@ -1,5 +1,5 @@
 // Checks what Leaf does to the files in a project folder (saving, scanning, discarding), and what it takes for Overleaf.
-//   swiftc -o /tmp/filecheck scripts/filecheck/main.swift Sources/Leaf/{TeXText,FileNode,FileLock,OverleafSession}.swift && /tmp/filecheck
+//   swiftc -o /tmp/filecheck scripts/filecheck/main.swift Sources/Leaf/{TeXText,FileNode,FileLock,OverleafSession,Snapshot,Arrival}.swift && /tmp/filecheck
 import Foundation
 
 let fm = FileManager.default
@@ -57,6 +57,36 @@ check("other programs' files are not", !hiddenInFinder("tools/server.log") && !h
 put("gone.tex")
 try! fm.discard(at("gone.tex"))
 check("a discarded file leaves the project", at("gone.tex").isFolderOnDisk == nil)
+
+// Arrivals: folders join, clashes wait for an answer, the original stays, and all of it can be taken back.
+let paper = at("arrivals/paper"), desk = at("arrivals/desk")
+func text(_ url: URL) -> String? { String(textFile: url) }
+func arrive(_ items: [String], replacing: Bool = false, into folder: URL? = nil) throws -> (Arrival, [Arrival.Placed]) {
+    let a = try Arrival(items.map { desk.appendingPathComponent($0) }, for: folder ?? paper)
+    defer { a.discard() }
+    return (a, try a.place(replacing: replacing))
+}
+put("arrivals/paper/main.tex", Data("mine".utf8)); put("arrivals/paper/figures/a.pdf", Data("old".utf8)); put("arrivals/paper/figures/same.pdf")
+put("arrivals/desk/figures/a.pdf", Data("new".utf8)); put("arrivals/desk/figures/same.pdf"); put("arrivals/desk/figures/deep/b.pdf")
+put("arrivals/desk/figures/.git/config"); put("arrivals/desk/figures/plot.aux"); put("arrivals/desk/paper.log"); put("arrivals/desk/.hidden")
+let (kept, first) = try! arrive(["figures"])
+let figures = paper.appendingPathComponent("figures")
+check("a file with other contents is a clash, an equal one isn't", kept.clashes.map(\.lastPathComponent) == ["a.pdf"])
+check("a clash is left alone until you say so", text(figures.appendingPathComponent("a.pdf")) == "old")
+check("a folder joins one of its name", first.map(\.url.lastPathComponent) == ["deep"] && Snapshot.listFiles(figures) == ["a.pdf", "deep/b.pdf", "same.pdf"])
+check("the original stays", text(desk.appendingPathComponent("figures/deep/b.pdf")) == "x")
+let (_, second) = try! arrive(["figures"], replacing: true)
+check("replaced when you say so", text(figures.appendingPathComponent("a.pdf")) == "new" && second.count == 1)
+for p in second + first { try! p.takeBack() }
+check("taken back, all is as before", text(figures.appendingPathComponent("a.pdf")) == "old" && Snapshot.listFiles(paper) == ["figures/a.pdf", "figures/same.pdf", "main.tex"])
+let (none, nothing) = try! arrive(["paper.log", ".hidden"])
+check("what Leaf hides is left out", none.leftOut == ["paper.log", ".hidden"] && nothing.isEmpty)
+put("arrivals/desk/main.tex/inside.txt"); put("arrivals/desk/early.txt")
+check("a folder never replaces a file, and nothing else goes in", (try? arrive(["early.txt", "main.tex"], replacing: true)) == nil && Snapshot.listFiles(paper).count == 3)
+check("a folder can't go inside itself", (try? Arrival([at("arrivals")], for: paper)) == nil && (try? Arrival([figures], for: figures)) == nil)
+try! fm.createSymbolicLink(at: desk.appendingPathComponent("latest.pdf"), withDestinationURL: desk.appendingPathComponent("figures/a.pdf"))
+_ = try! arrive(["latest.pdf"])
+check("a link arrives as the file it leads to", Snapshot.listFiles(paper).contains("latest.pdf"))
 
 // Paths from a project's own `.leaf/` can't lead out of it; only Overleaf's own hosts are Overleaf.
 check("paths stay inside", "a/b.tex".staysInside && "a..b/c".staysInside && !"../a".staysInside && !"a/../../b".staysInside && !"/a".staysInside)

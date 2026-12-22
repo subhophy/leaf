@@ -93,7 +93,7 @@ private final class SidebarRow: NSObject {
 /// The sidebar's rows, kept in step with the project, and what a click on one does.
 @MainActor
 private final class SidebarSource: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
-    let view = NSOutlineView()
+    let view = SidebarOutline()
     private let files = SidebarRow(.header(.files)), items = SidebarRow(.header(.outline)), todos = SidebarRow(.header(.todos))
     private var last: SidebarList?
     private var rowOfItem: [OutlineItem.ID: SidebarRow] = [:]
@@ -128,6 +128,9 @@ private final class SidebarSource: NSObject, NSOutlineViewDataSource, NSOutlineV
         view.action = #selector(click)
         view.menu = NSMenu()
         view.menu?.delegate = self
+        view.registerForDraggedTypes([.fileURL])
+        view.draggingDestinationFeedbackStyle = .none           // the rows of `target` light up instead
+        view.dragLeft = { [weak self] in self?.target = nil }
     }
 
     func update(_ new: SidebarList) {
@@ -263,6 +266,53 @@ private final class SidebarSource: NSObject, NSOutlineViewDataSource, NSOutlineV
         (item as? SidebarRow)?.children[index] ?? sections[index]
     }
 
+    // MARK: Dropping files
+
+    /// The files' header or folder that a drag over the sidebar would drop into. Its row lights up,
+    /// with all that is listed in it.
+    private var target: SidebarRow? { didSet { if target !== oldValue { markTarget() } } }
+
+    /// Where a drop on `row` goes: a folder takes what is dropped on it or on a file in it, and the
+    /// project's own folder all else, anywhere in the sidebar. So there is no small spot to hit.
+    private func folder(at row: SidebarRow?) -> SidebarRow {
+        guard let row, case .file(let node) = row.kind else { return files }
+        return node.isDirectory ? row : view.parent(forItem: row) as? SidebarRow ?? files
+    }
+
+    private func isTargeted(_ row: SidebarRow) -> Bool {
+        var at: SidebarRow? = target == nil ? nil : row
+        while let r = at, r !== target { at = view.parent(forItem: r) as? SidebarRow }
+        return at != nil
+    }
+
+    private func markTarget() {
+        view.enumerateAvailableRowViews { rowView, r in
+            guard let row = self.view.item(atRow: r) as? SidebarRow else { return }
+            (rowView as? HereRowView)?.isTarget = self.isTargeted(row)
+        }
+    }
+
+    func outlineView(_ ov: NSOutlineView, validateDrop info: NSDraggingInfo, proposedItem: Any?, proposedChildIndex: Int) -> NSDragOperation {
+        let at = ov.row(at: ov.convert(info.draggingLocation, from: nil))
+        let row = folder(at: at < 0 ? nil : ov.item(atRow: at) as? SidebarRow)
+        target = row
+        ov.setDropItem(row, dropChildIndex: NSOutlineViewDropOnItemIndex)
+        return .copy
+    }
+
+    func outlineView(_ ov: NSOutlineView, acceptDrop info: NSDraggingInfo, item: Any?, childIndex: Int) -> Bool {
+        let row = target ?? files
+        target = nil
+        guard let store = last?.store, let root = store.root,
+              let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+              !urls.isEmpty else { return false }
+        var folder = root
+        if case .file(let node) = row.kind { folder = node.url }
+        ov.expandItem(row)                          // so what comes is in view
+        store.add(urls, to: folder)
+        return true
+    }
+
     func outlineView(_ ov: NSOutlineView, isItemExpandable item: Any) -> Bool {
         switch (item as? SidebarRow)?.kind {
         case .header: true
@@ -288,6 +338,7 @@ private final class SidebarSource: NSObject, NSOutlineViewDataSource, NSOutlineV
     func outlineView(_ ov: NSOutlineView, didAdd rowView: NSTableRowView, forRow r: Int) {
         guard let rowView = rowView as? HereRowView, let row = ov.item(atRow: r) as? SidebarRow else { return }
         rowView.isHere = isHere(row)
+        rowView.isTarget = isTargeted(row)
     }
 
     func outlineViewItemDidExpand(_ note: Notification) { remember(note, expanded: true) }
@@ -345,9 +396,12 @@ private final class SidebarSource: NSObject, NSOutlineViewDataSource, NSOutlineV
         guard case .file(let node) = row.kind else { return }
         let url = node.url
         if url.pathExtension == "tex", url != last?.main { menu.addItem(MenuAction("Set as Main File") { store.setMainFile(url) }) }
-        menu.addItem(MenuAction("New File…") { store.newFile(in: node.isDirectory ? url : url.deletingLastPathComponent()) })
+        let folder = node.isDirectory ? url : url.deletingLastPathComponent()
+        menu.addItem(MenuAction("New File…") { store.newFile(in: folder) })
+        menu.addItem(MenuAction("Add Files…") { store.addFiles(to: folder) })
         menu.addItem(.separator())
         menu.addItem(MenuAction("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) })
+        menu.addItem(MenuAction("Move to Trash") { store.remove([url]) })
     }
 
     /// On the To Do header, with several authors: everyone's to-dos, or one author's.
@@ -378,14 +432,26 @@ final class MenuAction: NSMenuItem {
     @objc private func fire() { run() }
 }
 
+/// The outline view, telling when a drag leaves it or ends.
+private final class SidebarOutline: NSOutlineView {
+    var dragLeft: () -> Void = {}
+    override func draggingExited(_ sender: NSDraggingInfo?) { super.draggingExited(sender); dragLeft() }
+    override func draggingEnded(_ sender: NSDraggingInfo) { super.draggingEnded(sender); dragLeft() }
+}
+
 /// Where you are: a thin bar in the theme's cursor colour at the row's leading edge, fading into
-/// the row.
+/// the row. A tint of the same colour, where dragged files would go.
 private final class HereRowView: NSTableRowView {
+    var isTarget = false { didSet { if isTarget != oldValue { needsDisplay = true } } }
     var isHere = false { didSet { if isHere != oldValue { needsDisplay = true } } }
-    var colour: NSColor = .controlAccentColor { didSet { if isHere && colour != oldValue { needsDisplay = true } } }
+    var colour: NSColor = .controlAccentColor { didSet { if (isHere || isTarget) && colour != oldValue { needsDisplay = true } } }
 
     override func drawBackground(in dirtyRect: NSRect) {
         super.drawBackground(in: dirtyRect)
+        if isTarget {
+            colour.withAlphaComponent(0.18).setFill()
+            bounds.fill()
+        }
         guard isHere else { return }
         colour.setFill()
         NSRect(x: bounds.minX, y: bounds.minY, width: 2, height: bounds.height).fill()

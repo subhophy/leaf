@@ -185,11 +185,7 @@ final class ProjectStore: ObservableObject {
     /// gets its own window, use `Projects.open`.
     func open(_ url: URL) {
         saveNow()
-        selection = nil                                   // nothing of the previous project stays open
-        show(nil)
-        load("")
-        savedText = ""
-        dirty = false
+        closeFile()                                       // nothing of the previous project stays open
         look.project = Projects.key(url)
         root = url
         Projects.didOpen(self, url)
@@ -313,6 +309,122 @@ final class ProjectStore: ObservableObject {
         sync.noteSaved()
     }
 
+    // MARK: Adding and removing files
+
+    /// File ▸ Add Files…: copy files or folders into `folder` (the project's own by default).
+    func addFiles(to folder: URL? = nil) {
+        guard let folder = folder ?? root else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Add"
+        panel.message = "Choose files or folders to copy into “\(folder.lastPathComponent)”"
+        if panel.runModal() == .OK { add(panel.urls, to: folder) }
+    }
+
+    /// Copy `items` into `folder` of the project (see `Arrival`), as one step to undo.
+    func add(_ items: [URL], to folder: URL) {
+        guard let root, saveNow() else { return }
+        Task {
+            do {
+                let arrival = try await Task.detached(priority: .userInitiated) { try Arrival(items, for: folder) }.value
+                defer { arrival.discard() }
+                guard self.root == root else { return }
+                var replacing = false
+                if !arrival.clashes.isEmpty {
+                    guard let answer = askToReplace(arrival.clashes) else { return }
+                    replacing = answer
+                }
+                let placed = try LeafFolder.exclusively(root) { try arrival.place(replacing: replacing) }
+                if !placed.isEmpty {
+                    refreshTree()
+                    sync.noteSaved()
+                    let editor = window?.contentView?.firstSubview(LeafTextView.self)
+                    editor?.breakUndoCoalescing()                 // typing before and after stay steps of their own
+                    // Once Undo itself is done, as taking back may have something to say.
+                    editor?.undoManager?.registerUndo(withTarget: self) { store in Task { @MainActor in store.takeBack(placed) } }
+                    editor?.undoManager?.setActionName(items.count == 1 ? "Add “\(items[0].lastPathComponent)”" : "Add \(items.count) Items")
+                }
+                if !arrival.leftOut.isEmpty {
+                    focus()
+                    alert("\(Self.list(arrival.leftOut)) \(arrival.leftOut.count == 1 ? "wasn't" : "weren't") added.",
+                          "Leaf doesn't show or sync the files TeX makes itself, or files whose names start with a dot.")
+                }
+            } catch {
+                focus()
+                alert("Couldn't add \(Self.list(items.map(\.lastPathComponent))).", error.localizedDescription)
+            }
+        }
+    }
+
+    /// Whether to replace `files` with those being added (true) or add only the others (false); nil: neither.
+    private func askToReplace(_ files: [URL]) -> Bool? {
+        focus()
+        let ask = NSAlert(), one = files.count == 1
+        ask.messageText = "\(Self.list(files.map(\.lastPathComponent))) \(one ? "is" : "are") already in the project."
+        ask.informativeText = "The \(one ? "file" : "files") being added \(one ? "has" : "have") other contents. "
+            + "If you replace \(one ? "it" : "them"), the \(one ? "one" : "ones") in the project \(one ? "goes" : "go") to the Trash."
+        ask.addButton(withTitle: "Replace")
+        ask.addButton(withTitle: "Cancel")
+        ask.addButton(withTitle: one ? "Skip This File" : "Skip These Files")
+        switch ask.runModal() {
+        case .alertFirstButtonReturn: return true
+        case .alertThirdButtonReturn: return false
+        default: return nil
+        }
+    }
+
+    /// Undo an `add`: what it added goes to the Trash, what it replaced comes back.
+    private func takeBack(_ placed: [Arrival.Placed]) {
+        remove(placed.filter(\.isNew).map(\.url))
+        guard let root else { return }
+        do { try LeafFolder.exclusively(root) { for p in placed where !p.isNew { try p.takeBack() } } }
+        catch { alert("Couldn't bring back every file that was replaced.", error.localizedDescription) }
+        refreshTree()
+        sync.noteSaved()
+    }
+
+    /// Move files or folders of the project to the Trash. One that is on Overleaf too stays: Leaf
+    /// doesn't delete there, so it would only come back.
+    func remove(_ urls: [URL]) {
+        guard let root, saveNow() else { return }
+        let online = urls.filter { relativePath($0).map(sync.isOnline) ?? false }
+        let going = urls.filter { !online.contains($0) && $0.isFolderOnDisk != nil }
+        func goes(_ file: URL?) -> Bool { file.map { f in going.contains { Projects.key(f) == Projects.key($0) || f.path(inside: $0) != nil } } ?? false }
+        do {
+            let closes = goes(selection), endsMain = goes(mainFile)
+            try LeafFolder.exclusively(root) { for url in going { try FileManager.default.discard(url) } }
+            if endsMain {
+                mainFile = Compiler.detectMainFile(in: root)
+                configure { $0.mainFile = nil }
+            }
+            if closes {
+                closeFile()
+                if let mainFile { select(mainFile) }
+            }
+        } catch {
+            alert("Couldn't move everything to the Trash.", error.localizedDescription)
+        }
+        refreshTree()
+        sync.noteSaved()
+        if !online.isEmpty { explainOnline(online) }
+    }
+
+    private func explainOnline(_ urls: [URL]) {
+        let one = urls.count == 1, say = NSAlert()
+        say.messageText = "\(Self.list(urls.map(\.lastPathComponent))) \(one ? "is" : "are") on Overleaf too."
+        say.informativeText = "Leaf never deletes files on Overleaf. Delete \(one ? "it" : "them") there, and the next sync removes \(one ? "it" : "them") here."
+        say.addButton(withTitle: "OK")
+        let page = config.overleafProjectId.flatMap { URL(string: "https://www.overleaf.com/project/\($0)") }
+        if page != nil { say.addButton(withTitle: "Open Overleaf") }
+        if say.runModal() == .alertSecondButtonReturn, let page { NSWorkspace.shared.open(page) }
+    }
+
+    /// “a.png”, or “a.png” and 3 more.
+    private static func list(_ names: [String]) -> String {
+        "“\(names.first ?? "")”" + (names.count > 1 ? " and \(names.count - 1) more" : "")
+    }
+
     /// Whether the open folder can be put on Overleaf as a new project (it isn't linked to one).
     var canPutOnOverleaf: Bool {
         root != nil && !(config.kind == .overleaf && !(config.overleafProjectId ?? "").isEmpty)
@@ -427,6 +539,15 @@ final class ProjectStore: ObservableObject {
         guard let root else { return }
         select(root.appendingPathComponent(item.file))
         jumpToLine = item.line
+    }
+
+    /// Leave the open file, without saving it.
+    private func closeFile() {
+        selection = nil
+        show(nil)
+        load("")
+        savedText = ""
+        dirty = false
     }
 
     func select(_ url: URL) {
