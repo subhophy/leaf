@@ -172,8 +172,31 @@ final class LeafSplitView: NSSplitView {
                 (1, CGRect(x: x0 + left + dividerThickness, y: 0, width: end - left - dividerThickness, height: h))]
     }
 
+    /// Dragging the sidebar's edge moves only the pane beside it: the trailing pane keeps its
+    /// width, as in Mail, so its page isn't scaled at every step. A window resized shares the
+    /// change between the panes. Told apart by the sidebar's width in a window that kept its own,
+    /// both as of the last layout, and `trailing`, the pane's width before this one.
+    private var around: (window: CGFloat, sidebar: CGFloat)?
+    private var trailing: CGFloat?
+
+    override func setFrameSize(_ newSize: NSSize) {
+        if trailing == nil { trailing = arrangedSubviews.last?.frame.width }
+        super.setFrameSize(newSize)
+    }
+
+    /// The divider's place that keeps the trailing pane's width, if the sidebar's edge moved.
+    private func placeBesideSidebar() -> CGFloat? {
+        let was = around, width = trailing
+        around = window.map { ($0.frame.width, PaneSlide.outer(of: self)?.arrangedSubviews.first?.frame.width ?? 0) }
+        trailing = nil
+        guard let was, let around, let width, around.window == was.window, around.sidebar != was.sidebar,
+              settled() == nil, !arrangedSubviews.contains(where: \.isHidden) else { return nil }
+        return bounds.width - dividerThickness - width
+    }
+
     override func layout() {
         super.layout()
+        let beside = placeBesideSidebar()
         if let x = slide?.position(in: self) {
             if let first = arrangedSubviews.first, abs(first.frame.width - x) > 0.5 { setPosition(x, ofDividerAt: 0) }
         } else if let share = heldShare, Date() < holdUntil, !arrangedSubviews.contains(where: \.isHidden) {
@@ -181,6 +204,10 @@ final class LeafSplitView: NSSplitView {
             if let first = arrangedSubviews.first, abs(first.frame.width - x) > 0.5 { setPosition(x, ofDividerAt: 0) }
         } else {
             heldShare = nil
+            // `setPosition` keeps both panes' least widths (the delegate's).
+            if let beside, let first = arrangedSubviews.first, abs(first.frame.width - beside) > 0.5 {
+                setPosition(beside, ofDividerAt: 0)
+            }
         }
         updateTrackingAreas()                     // the divider may have moved
     }
@@ -540,7 +567,7 @@ final class PaneView: NSView {
     private static var sidebarGap: CGFloat = 0
 
     /// The split view around `split` (the window's, with the sidebar).
-    private static func outer(of split: NSView) -> NSSplitView? {
+    static func outer(of split: NSView) -> NSSplitView? {
         var v = split.superview
         while let s = v, !(s is NSSplitView) { v = s.superview }
         return v as? NSSplitView
