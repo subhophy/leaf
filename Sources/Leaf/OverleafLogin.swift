@@ -39,8 +39,9 @@ final class OverleafLogin: NSObject, WKNavigationDelegate, WKUIDelegate {
         let cfg = WKWebViewConfiguration()
         cfg.websiteDataStore = .nonPersistent()
         web = WKWebView(frame: .zero, configuration: cfg)
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 720),
-                          styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 700),
+                          styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
+                          backing: .buffered, defer: false)
         super.init()
 
         let content = NSView()
@@ -50,11 +51,13 @@ final class OverleafLogin: NSObject, WKNavigationDelegate, WKUIDelegate {
             NSLayoutConstraint.activate([
                 v.leadingAnchor.constraint(equalTo: content.leadingAnchor),
                 v.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-                v.topAnchor.constraint(equalTo: content.topAnchor),
+                // The page sits below the title bar; the cover runs under it, as the welcome glass does.
+                v.topAnchor.constraint(equalTo: v === web ? content.safeAreaLayoutGuide.topAnchor : content.topAnchor),
                 v.bottomAnchor.constraint(equalTo: content.bottomAnchor),
             ])
         }
         window.title = "Sign in to Overleaf"
+        window.titlebarAppearsTransparent = true
         window.contentView = content
         window.isReleasedWhenClosed = false
         window.center()
@@ -102,7 +105,9 @@ final class OverleafLogin: NSObject, WKNavigationDelegate, WKUIDelegate {
         guard let browser = BrowserLogin.availableBrowser else { show(.noBrowser); return }
         show(.working("Continue in the \(browser.name) window. It closes by itself when you're done."))
         browserStep = Task { [weak self, window] in
-            let back = await BrowserLogin.roundTrip(to: url, over: window.frame) { $0.host?.hasSuffix("overleaf.com") == true }
+            let back = await BrowserLogin.roundTrip(to: url, over: SignInCover.popupFrame(in: window.frame)) {
+                $0.host?.hasSuffix("overleaf.com") == true
+            }
             guard let self, !Task.isCancelled else { return }
             self.browserStep = nil
             NSApp.activate(ignoringOtherApps: true)
@@ -157,35 +162,65 @@ final class OverleafLogin: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 }
 
-/// What covers Overleaf's page while Leaf drives the sign-in, or when Google can't be used.
+/// What covers Overleaf's page while Leaf drives the sign-in, or when Google can't be used: the
+/// welcome screen's green glass, with Leaf's icon above and the way out below the space where the
+/// browser's sign-in pop-up sits (`popupFrame`).
 struct SignInCover: View {
     enum State: Equatable { case page, working(String), noBrowser }
     var state: State
     var cancel: () -> Void = {}
+    @Environment(\.colorScheme) private var scheme
+
+    /// Room the header and the way out keep around the pop-up.
+    private static let header: CGFloat = 104, footer: CGFloat = 52
+
+    /// Where the browser's pop-up goes in a sign-in window with `frame` (screen coordinates):
+    /// centred between the header and the way out, at most 480 pt wide.
+    static func popupFrame(in frame: NSRect) -> NSRect {
+        let width = min(480, frame.width - 48)
+        return NSRect(x: frame.midX - width / 2, y: frame.minY + footer,
+                      width: width, height: frame.height - header - footer)
+    }
 
     var body: some View {
-        VStack(spacing: 14) {
-            switch state {
-            case .page:
-                EmptyView()
-            case .working(let message):
-                ProgressView()
-                Text(message).foregroundStyle(.secondary)
-                Button("Sign In Another Way", action: cancel).buttonStyle(.link)
-            case .noBrowser:
-                Image(systemName: "globe").font(.largeTitle).foregroundStyle(.secondary)
-                Text("Google signs in only in a browser, and Leaf uses Chrome, Edge, Brave or Chromium "
-                     + "for that step.")
-                Text("Or sign in with your Overleaf email and password. If you signed up with Google, "
-                     + "“Forgot password” on Overleaf's page sets one; Google sign-in keeps working too.")
-                    .foregroundStyle(.secondary)
-                Button("Use Email and Password", action: cancel).keyboardShortcut(.defaultAction)
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 40, height: 40)
+                Text("Sign in to Overleaf").font(.system(size: 20, weight: .light))
             }
+            .frame(height: Self.header - 28)                // below the title bar's 28 pt
+            .padding(.top, 28)
+            Spacer()
+            VStack(spacing: 12) {
+                switch state {
+                case .page:
+                    EmptyView()
+                case .working(let message):
+                    ProgressView().controlSize(.small)
+                    Text(message).foregroundStyle(.secondary)
+                case .noBrowser:
+                    Text("Google signs in only in a browser, and Leaf uses Chrome, Edge, Brave or Chromium "
+                         + "for that step.")
+                    Text("Or sign in with your Overleaf email and password. If you signed up with Google, "
+                         + "“Forgot password” on Overleaf's page sets one; Google sign-in keeps working too.")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: 380)
+            Spacer()
+            Group {
+                if state == .noBrowser {
+                    Button("Use Email and Password", action: cancel).keyboardShortcut(.defaultAction)
+                } else {
+                    Button("Sign In Another Way", action: cancel).buttonStyle(.link)
+                }
+            }
+            .frame(height: Self.footer)
         }
-        .multilineTextAlignment(.center)
-        .fixedSize(horizontal: false, vertical: true)
-        .padding(40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.background)
+        .background(FernGlass())
+        .tint(Color(nsColor: EditorColors.fern.palette(dark: scheme == .dark).cursor))
     }
 }
