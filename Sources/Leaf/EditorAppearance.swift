@@ -33,8 +33,6 @@ struct EditorPalette: Equatable {
     var grain = false
     /// What a PDF's pages lie on, when not the paper itself.
     var pdfGround: NSColor? = nil
-    /// The sidebar's own colour, when not the paper's.
-    var sidebar: NSColor? = nil
 
     static func hex(_ v: UInt32, _ a: CGFloat = 1) -> NSColor {
         NSColor(srgbRed: CGFloat((v >> 16) & 0xFF) / 255, green: CGFloat((v >> 8) & 0xFF) / 255,
@@ -49,7 +47,7 @@ struct EditorPalette: Equatable {
         return EditorPalette(name: "\(name)+\(fraction)", isDark: isDark, background: background, text: text,
                              command: command, environment: environment, math: math, brace: mix(brace),
                              comment: mix(comment), heading: heading, selection: selection, cursor: cursor, grain: grain,
-                             pdfGround: pdfGround, sidebar: sidebar)
+                             pdfGround: pdfGround)
     }
 }
 
@@ -140,8 +138,6 @@ enum EditorBackground: String, CaseIterable, Identifiable {
     case opaque, frosted, light, clear
     var id: String { rawValue }
     var label: String { rawValue.capitalized }
-    /// 0 for Opaque, then one more for each step toward Clear (see `Contrast.veil`).
-    var depth: Int { Self.allCases.firstIndex(of: self) ?? 0 }
     /// 0 … 1: how see-through the panes are; nil when opaque.
     var transparency: Double? {
         switch self {
@@ -189,6 +185,12 @@ struct Look: Equatable {
 
     var isClear: Bool { transparency != nil }
 
+    /// `paneColor` for a pane whose paper texture lies over it: the two average the paper's colour,
+    /// as on an opaque pane (see `PaperGrain.base`).
+    var texturedPaneColor: NSColor {
+        Contrast.veil(PaperGrain.base(ink: palette.text, paper: palette.background), alpha: paneOpacity, dark: palette.isDark)
+    }
+
     init(theme: EditorThemeChoice, colors: EditorColors = .seaside, background: EditorBackground, scheme: ColorScheme,
          reduceTransparency: Bool, increaseContrast: Bool) {
         let base = colors.palette(dark: theme.isDark(for: scheme))
@@ -199,7 +201,7 @@ struct Look: Equatable {
         // Each colour placed for legibility on this background (see `Contrast`); with Increase
         // Contrast the faint colours are first pulled toward the text as well.
         paneOpacity = transparency.map { 1 - 0.75 * $0 } ?? 1
-        paneColor = Contrast.veil(base.background, alpha: paneOpacity, depth: shown.depth, dark: base.isDark)
+        paneColor = Contrast.veil(base.background, alpha: paneOpacity, dark: base.isDark)
         palette = Contrast.tuned(base.emphasized(increaseContrast ? 0.6 : 0), pane: paneColor, paneOpacity: paneOpacity,
                                  desktops: shown.desktops(dark: base.isDark), raised: increaseContrast)
         colorScheme = theme == .system ? nil : (base.isDark ? .dark : .light)

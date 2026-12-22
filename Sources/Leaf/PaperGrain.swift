@@ -20,6 +20,8 @@ import AppKit
 enum PaperGrain {
     static let tile = 256.0                       // points
     static let largestGrain = 2.0                 // times the median radius
+    /// How much stronger every layer is on a light paper, where the same step shows less.
+    static let lightPaperBoost = 1.5
     /// Each grain's density, between `lightestShade` and 1, as a real grain's silver or dye is
     /// never quite the same twice.
     static let lightestShade = 0.4
@@ -138,9 +140,11 @@ enum PaperGrain {
     /// A layer's colour, at the alpha that moves OKLab lightness by its strength on this paper.
     private static func paint(_ layer: Layer, ink: NSColor, paper: NSColor, strength: Double = 1) -> NSColor {
         let paperL = Contrast.oklch(paper).L
-        let colour = layer.towardInk ? ink : (paperL > Contrast.oklch(ink).L ? NSColor.white : NSColor.black)
-        let step = max(abs(Contrast.oklch(colour).L - paperL), layer.strength)
-        return colour.withAlphaComponent(strength * layer.strength / step)
+        let light = paperL > Contrast.oklch(ink).L
+        let colour = layer.towardInk ? ink : (light ? NSColor.white : NSColor.black)
+        let move = layer.strength * (light ? lightPaperBoost : 1)
+        let step = max(abs(Contrast.oklch(colour).L - paperL), move)
+        return colour.withAlphaComponent(strength * move / step)
     }
 
     /// The layers' masks at `scale`, made once and shared by every pane that shows paper.

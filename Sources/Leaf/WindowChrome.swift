@@ -398,8 +398,13 @@ struct PaneBackground: View {
         if look.isClear {
             ZStack {
                 MaterialBackground(dark: look.palette.isDark)
-                Color(nsColor: look.paneColor).opacity(look.paneOpacity)
-                if textured && look.palette.grain { PaperSurface(palette: look.palette, opaque: false) }
+                if !look.palette.isDark { MaterialLift() }
+                if textured && look.palette.grain {
+                    Color(nsColor: look.texturedPaneColor).opacity(look.paneOpacity)
+                    PaperSurface(palette: look.palette, opaque: false)
+                } else {
+                    Color(nsColor: look.paneColor).opacity(look.paneOpacity)
+                }
             }
         } else if textured && look.palette.grain {
             PaperSurface(palette: look.palette, opaque: true)
@@ -488,17 +493,33 @@ struct MaterialBackground: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSVisualEffectView {
         let v = NSVisualEffectView()
-        // .sidebar is the most see-through of the standard materials; .underWindowBackground
-        // renders nearly opaque grey on macOS 26.
-        v.material = .sidebar
         v.blendingMode = .behindWindow
         v.state = .active                // the same in background windows as in the key window
         return v
     }
 
     func updateNSView(_ v: NSVisualEffectView, context: Context) {
+        // .sidebar is the most see-through of the standard materials, but greys a light desktop;
+        // .headerView keeps it light.
+        v.material = dark ? .sidebar : .headerView
         v.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)   // match the theme's text colours
     }
+}
+
+/// Light added evenly over the light material, which alone greys what is behind it a little, so
+/// a see-through light pane is as bright as an opaque one.
+struct MaterialLift: NSViewRepresentable {
+    final class LiftView: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+    func makeNSView(context: Context) -> LiftView {
+        let v = LiftView()
+        v.wantsLayer = true
+        v.layer?.backgroundColor = CGColor(gray: 0.08, alpha: 1)
+        v.layer?.compositingFilter = "linearDodgeBlendMode"
+        return v
+    }
+    func updateNSView(_ v: LiftView, context: Context) {}
 }
 
 extension View {
