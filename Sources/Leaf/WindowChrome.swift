@@ -104,7 +104,7 @@ struct TitlebarBacking: NSViewRepresentable {
             ink += bar.subviews.compactMap { $0 as? any TitlebarLayer }
                 .filter { $0.placement == .afterTitle && $0.frame.width > 0 }
                 .map { $0.frame.insetBy(dx: TitlebarHover.textInset, dy: 0) }
-            backLeading(in: bar, of: w)
+            backLeading(title, in: bar)
             guard let minX = ink.map(\.minX).min().map({ $0 - icon }),
                   let maxX = ink.map(\.maxX).max().map({ $0 + icon }) else {
                 pill.isHidden = true; return
@@ -120,15 +120,16 @@ struct TitlebarBacking: NSViewRepresentable {
         }
 
         /// The pill under the control before the title, as high as the others, on its centre.
-        private func backLeading(in bar: NSView, of w: NSWindow) {
-            guard let mark = Mark.views.allObjects.first(where: { $0.window === w && !$0.isHiddenOrHasHiddenAncestor }) else {
+        private func backLeading(_ title: TitlebarTitle, in bar: NSView) {
+            guard let x = title.leading() else {
                 leading.isHidden = true; return
             }
             if leading.superview !== bar { bar.addSubview(leading, positioned: .below, relativeTo: nil) }
-            let r = bar.convert(mark.bounds, from: mark), size = TitlebarHover.size
-            leading.frame = bar.backingAlignedRect(NSRect(x: r.midX - size.width / 2, y: bar.bounds.midY - size.height / 2,
+            let size = TitlebarHover.size
+            leading.frame = bar.backingAlignedRect(NSRect(x: x - size.width / 2, y: bar.bounds.midY - size.height / 2,
                                                           width: size.width, height: size.height), options: .alignAllEdgesNearest)
             leading.isHidden = false
+            title.carry(leading)
         }
 
         /// Gives each control before the title the room after it that keeps one gap between its
@@ -142,7 +143,7 @@ struct TitlebarBacking: NSViewRepresentable {
                 let short = end + gap - pill.frame.minX
                 if abs(short) > 0.5 {
                     let after = max(0, room.after + short)
-                    DispatchQueue.main.async { if room.after != after { room.after = after } }
+                    DispatchQueue.main.async { if room.after != after { room.after = after; Room.last = after } }
                 }
             }
         }
@@ -161,6 +162,11 @@ struct TitlebarBacking: NSViewRepresentable {
         }
     }
 
+    /// The control before the title in `window`, if it shows one.
+    static func mark(in window: NSWindow) -> NSView? {
+        Mark.views.allObjects.first { $0.window === window && !$0.isHiddenOrHasHiddenAncestor }
+    }
+
     /// How far the pill reaches past the ink it backs: the room an icon has in its control.
     static let pad = (TitlebarHover.size.width - TitlebarHover.glyph.width) / 2
 
@@ -170,7 +176,9 @@ struct TitlebarBacking: NSViewRepresentable {
     /// follows the title's pill as it grows (the document icon shows beside the name when you
     /// point at it or click it) and shrinks.
     @MainActor final class Room: ObservableObject {
-        @Published var after: CGFloat = 0
+        @Published var after = Room.last
+        /// What a window that shows such a control again starts with, so its title needs no second move.
+        fileprivate static var last: CGFloat = 0
     }
 
     /// Marks the control a `Room` is for, to measure its pill.

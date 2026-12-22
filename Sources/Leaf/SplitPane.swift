@@ -471,9 +471,9 @@ final class PaneView: NSView {
     /// How far along the spring is, when not keeping step with the sidebar.
     private var p: CGFloat = 0
     private var link: CADisplayLink?
-    static let duration: CFTimeInterval = 0.45
+    nonisolated static let duration: CFTimeInterval = 0.45
     /// The spring's rate: (1 + ωT) e^-ωT = 0.001 at T = `duration`.
-    static let omega = 9.23 / duration
+    nonisolated static let omega = 9.23 / duration
 
     /// Which panes show when it ends, left and right.
     let goal: [Bool]

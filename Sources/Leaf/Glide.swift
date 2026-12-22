@@ -13,17 +13,14 @@ import AppKit
     private var ticker: Ticker?
     /// When the frame being made will show, as the ticker says; nil until its first.
     private var frameTime: CFTimeInterval?
-    /// A goal that moves more than this at once jumps.
-    private static let jump: CGFloat = 12
-
     init(onFrame: @escaping @MainActor () -> Void) { self.onFrame = onFrame }
 
     /// Where the places are now on their way to `goals`: there, or gliding (which starts only if
-    /// `glides`), with the frames of `view`'s screen.
-    func follow(_ goals: [CGFloat], on view: NSView, glides: Bool = true) -> [CGFloat] {
+    /// `glides`, for a goal that moves by more than `jump` at once), with the frames of `view`'s screen.
+    func follow(_ goals: [CGFloat], on view: NSView, glides: Bool = true, jump: CGFloat = 12) -> [CGFloat] {
         defer { self.goals = goals }
         if ticker == nil {
-            guard glides, zip(goals, self.goals).contains(where: { abs($0 - $1) > Self.jump }),
+            guard glides, zip(goals, self.goals).contains(where: { abs($0 - $1) > jump }),
                   !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return goals }
             springs = self.goals.map { Spring(x: $0) }
             let t = Ticker()
