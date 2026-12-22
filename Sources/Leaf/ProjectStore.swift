@@ -449,8 +449,10 @@ final class ProjectStore: ObservableObject {
     }
 
     /// The editor reports each edit here, yours and those `showInEditor` makes, so no work may scale
-    /// with the document (no string compares).
-    func edited(_ s: String) {
+    /// with the document (no string compares). One made in an earlier `revision` than the text here, as
+    /// another file opens, is that text's no longer: the editor is about to show the new one.
+    func edited(_ s: String, revision: Int) {
+        guard revision == textRevision else { return }
         text = s
         if !dirty { dirty = true }
         scheduleAutosave()
@@ -596,7 +598,10 @@ final class ProjectStore: ObservableObject {
 
     /// Show `new` for the open file, whose contents on disk are `disk`.
     private func replaceText(_ new: String, saved disk: String) {
-        if new != text, let selection, showInEditor?(selection, new) != true { load(new) }
+        if new != text, let selection {
+            _ = showInEditor?(selection, new)
+            load(new)                                      // unless the editor shows it now
+        }
         savedText = disk
         dirty = new != disk
         if dirty { scheduleAutosave() } else { autosaveTask?.cancel() }
@@ -717,7 +722,10 @@ final class ProjectStore: ObservableObject {
     func compile(asked: Bool = true) {
         guard let root, let main = mainFile, !isCompiling else { return }
         if let tool = Compiler.missingTool(for: engine) { return askForTeX(tool) }
-        if asked, let recipe = ProjectRecipe.untrusted(root), recipe != declinedRecipe { askToTrust(recipe) }
+        if asked, let recipe = ProjectRecipe.untrusted(root), recipe != declinedRecipe {
+            askToTrust(recipe)
+            guard !isCompiling else { return }             // one that started while you were asked
+        }
         saveNow()
         isCompiling = true
         figureCheck?.cancel()
@@ -745,7 +753,7 @@ final class ProjectStore: ObservableObject {
     /// The page around todonotes' notes, measured once per preamble (see `NoteMargins`), and the
     /// issue it raised after the last typeset, with its fix.
     private var noteMargins: (key: String, margins: NoteMargins?)?
-    private var noteFit: (issue: CompileIssue, fix: IssueFix)?
+    private var noteFit: (issue: CompileIssue, width: Double)?
 
     /// After a typeset that shows todonotes' notes: whether they fit the margin, as an issue with
     /// its fix when they don't. todonotes' own warning (notes under 2 cm) gives way to it.
@@ -765,9 +773,9 @@ final class ProjectStore: ObservableObject {
             guard let margins, revision == pdfRevision else { return }
             var found = issues.filter { !$0.message.hasPrefix("todonotes: The length marginparwidth") }
             if let width = margins.fitted, let fix = NoteMargins.fix(width, in: text) {
-                let issue = CompileIssue(severity: .warning, file: use.file, line: LineIndex(text as NSString).line(at: use.optionsAt),
+                let issue = CompileIssue(severity: .warning, file: use.file, line: fix.number,       // where its card can make it
                                          message: margins.message(fitted: width))
-                noteFit = (issue, fix)
+                noteFit = (issue, width)
                 found.append(issue)
             }
             issues = CompileIssue.Severity.allCases.flatMap { s in found.filter { $0.severity == s } }
@@ -778,7 +786,9 @@ final class ProjectStore: ObservableObject {
     /// `$`, `{` or `}` that TeX, run on a copy of the project, confirms. Only an open card asks,
     /// and closing it stops the search.
     func fixes(for issue: CompileIssue, in line: IssueLine) async -> [IssueFix] {
-        if let noteFit, noteFit.issue.id == issue.id { return [noteFit.fix] }
+        if let noteFit, noteFit.issue.id == issue.id {         // for the file as it reads now, perhaps edited since
+            return (contents(of: issue.file) as String?).flatMap { NoteMargins.fix(noteFit.width, in: $0) }.map { [$0] } ?? []
+        }
         guard let root, let main = mainFile, let rel = main.path(inside: root), issue.severity != .layout else { return [] }
         await names.ready()
         // Worked out on the lines around the issue, then numbered as in the file.
@@ -824,7 +834,7 @@ final class ProjectStore: ObservableObject {
         defer { try? fm.removeItem(at: copy) }
         let file = copy.appendingPathComponent(issue.file)
         guard (try? fm.copyItem(at: root, to: copy)) != nil,
-              var lines = (try? String(contentsOf: file, encoding: .utf8))?.components(separatedBy: "\n"),
+              var lines = String(textFile: file)?.components(separatedBy: "\n"),
               lines.indices.contains(fix.number - 1) else { return false }
         lines[fix.number - 1] = fix.line
         guard (try? lines.joined(separator: "\n").write(textFile: file)) != nil,

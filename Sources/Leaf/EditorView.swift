@@ -1050,7 +1050,8 @@ struct EditorView: NSViewRepresentable {
     var revision: Int
     /// Which file the text belongs to: new text for the same file keeps your place in it.
     var document: URL?
-    var onEdit: (String) -> Void
+    /// Told the text after each edit, and the `revision` it was made in.
+    var onEdit: (String, Int) -> Void
     /// Hands over a way to show new text of the open file at once (see `Coordinator.take`), so that
     /// no key typed meanwhile can land in the old text.
     var connect: (@escaping (URL, String) -> Bool) -> Void
@@ -1180,13 +1181,13 @@ struct EditorView: NSViewRepresentable {
         tv.suggestion.color = palette.text.withAlphaComponent(0.4)
         let c = context.coordinator
         let newText = revision != c.revision || document != c.document
+        tv.isEditable = document != nil                  // with no file open, typing would go nowhere
         if newText {   // another file, or new text (a pull…)
             let sameFile = document == c.document
             // A file left for another keeps its place and caret, to come back to.
             if !sameFile, let old = c.document, let place = tv.place() { c.places[old] = (place, tv.selectedRange()) }
             let (place, caret) = sameFile ? (tv.place(), tv.selectedRange())
                 : document.flatMap { c.places[$0] }.map { ($0.place, $0.caret) } ?? (nil, NSRange())
-            tv.isEditable = document != nil              // with no file open, typing would go nowhere
             tv.load(text)
             c.revision = revision
             c.document = document
@@ -1289,7 +1290,7 @@ struct EditorView: NSViewRepresentable {
                 pending = nil
                 highlighter.highlight(storage, around: r)
             }
-            parent.onEdit(tv.string)
+            parent.onEdit(tv.string, revision)
         }
 
         /// New text for the open file from elsewhere (another program, a pull, a merge). Only the lines

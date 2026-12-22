@@ -44,8 +44,7 @@ enum Compiler {
             .filter { $0.pathExtension == "tex" }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
         func isRoot(_ u: URL) -> Bool {
-            guard let s = try? String(contentsOf: u, encoding: .utf8) else { return false }
-            return s.contains("\\documentclass")
+            String(textFile: u)?.contains("\\documentclass") ?? false
         }
         if let main = tex.first(where: { $0.lastPathComponent == "main.tex" }), isRoot(main) { return main }
         return tex.first(where: isRoot) ?? tex.first
@@ -194,11 +193,18 @@ enum ProjectRecipe {
         UserDefaults.standard.set((UserDefaults.standard.stringArray(forKey: key) ?? []) + [recipe], forKey: key)
     }
 
+    /// Your own recipe, for every project, if you have one.
+    private static var own: String? {
+        [".config/latexmk/latexmkrc", ".latexmkrc"].map { NSHomeDirectory() + "/" + $0 }.first { FileManager.default.fileExists(atPath: $0) }
+    }
+
+    /// Whether latexmk follows a recipe here. It may set how TeX runs (its options, where it finds files),
+    /// so then latexmk makes every pass: none of Leaf's own (`TypesetCache`).
+    static func applies(_ root: URL) -> Bool { own != nil || (hash(root) != nil && untrusted(root) == nil) }
+
     /// What tells latexmk to leave out an untrusted recipe: read no recipes but your own.
     static func flags(_ root: URL) -> [String] {
-        guard untrusted(root) != nil else { return [] }
-        let own = [".config/latexmk/latexmkrc", ".latexmkrc"].map { NSHomeDirectory() + "/" + $0 }
-        return ["-norc"] + (own.first { FileManager.default.fileExists(atPath: $0) }.map { ["-r", $0] } ?? [])
+        untrusted(root) == nil ? [] : ["-norc"] + (own.map { ["-r", $0] } ?? [])
     }
 }
 

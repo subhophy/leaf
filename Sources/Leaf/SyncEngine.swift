@@ -245,6 +245,12 @@ final class SyncEngine: ObservableObject {
         let R = await Self.manifest(remoteDir)
         let L = await Self.manifest(root)
         guard epoch == self.epoch else { return }
+        // Taken at its word, a copy with nothing in it would send every file here to the Trash.
+        guard !R.isEmpty || saved.base.isEmpty else {
+            let error = SyncError.remote("Overleaf sent this project without any files, so Leaf left yours as they are.")
+            log(root, error.localizedDescription)
+            show(error); retryLater(error); return
+        }
         let backfill = SyncState.makeCopiesFolder(root)
         var uploads: [String] = [], pulls = 0, sent = 0, found = 0
         var outputWait: TimeInterval?          // build output held back by `outputInterval`
@@ -271,8 +277,9 @@ final class SyncEngine: ObservableObject {
                     let local = root.appendingPathComponent(p)
                     // Only if the file still holds what this sync read: it may have been saved since (typing
                     // while the sync ran). Then it is left alone, and the next sync sees both changes.
-                    guard Self.hashOfFile(local) == l else {
-                        log(root, "left \(p) for the next sync: it changed here while this one ran"); continue
+                    // One that is there but can't be read (it is still in iCloud, say) is not a deleted one.
+                    guard Self.hashOfFile(local) == l, l != nil || local.isFolderOnDisk == nil else {
+                        log(root, "left \(p) for the next sync: it changed here while this one ran, or can't be read"); continue
                     }
                     do {
                         if r == nil { try fm.discard(local) }
@@ -304,7 +311,7 @@ final class SyncEngine: ObservableObject {
         if found > 0 { onConflict?() }
         guard compared else { return }                         // linked elsewhere meanwhile
 
-        var stop: SyncError?
+        var stop: SyncError?, failure: Error?
         for p in uploads where stop == nil {
             guard epoch == self.epoch else { return }
             do {
@@ -322,6 +329,7 @@ final class SyncEngine: ObservableObject {
             } catch {                                          // its base stays, so it is sent again
                 log(root, "upload of \(p) failed: \(error.localizedDescription)")
                 notes.append(error.localizedDescription)
+                failure = error
                 switch error {                                 // stop uploading at once
                 case SyncError.rateLimited, SyncError.authExpired: stop = error as? SyncError
                 default: break
@@ -331,11 +339,11 @@ final class SyncEngine: ObservableObject {
 
         guard epoch == self.epoch else { return }
         lastSynced = Date()
-        backoff = 0
+        if failure == nil { backoff = 0 }
         log(root, String(format: "sync done in %.1f s: %d files on Overleaf, %d differ from here; pulled %d, uploaded %d, %d new conflict(s)",
                          Date().timeIntervalSince(started), R.count,
                          Set(L.keys).union(R.keys).filter { L[$0] != R[$0] }.count, pulls, sent, found))
-        if let outputWait, stop == nil { scheduleSync(after: outputWait) }
+        if let failure { retryLater(failure) } else if let outputWait { scheduleSync(after: outputWait) }
         if let stop { show(stop) }
         else if !conflicts.isEmpty { state = .conflict(conflicts.map(\.path)) }      // else shown as the sync ends
     }
