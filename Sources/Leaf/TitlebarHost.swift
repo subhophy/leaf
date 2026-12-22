@@ -588,7 +588,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
     }
 
     final class Host: NSHostingView<AnyView>, TitlebarLayer {
-        var placement = TitlebarPlacement.trailing
+        var placement = TitlebarPlacement.trailing { didSet { row.middle = placement == .centre } }
         /// The controls' new size while this is still laying them out (`Anchor.place(taking:)`).
         var incoming: CGSize?
         /// The controls, shown in `room`.
@@ -703,9 +703,12 @@ enum TitlebarPlacement { case trailing, centre, afterTitle }
 private struct TitlebarRoom: Layout {
     let width: CGFloat?
     /// While they glide (see `Anchor.follow`): where in the host they are drawn, and whether
-    /// they spread across it (else they keep to its end). Their size stays the one at rest.
+    /// they spread across it. Their size stays the one at rest.
     var span: CGRect? = nil
     var spreads = false
+    /// Not spreading: kept to the span's middle, else to its end. Both edges of the span glide
+    /// (`Anchor.follow`), so these controls, which keep their width, follow the edge they rest by.
+    var middle = false
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         subviews.first?.sizeThatFits(ProposedViewSize(width: width, height: nil)) ?? .zero
@@ -715,7 +718,8 @@ private struct TitlebarRoom: Layout {
         guard let row = subviews.first else { return }
         guard let span else { return row.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: nil)) }
         let w = spreads ? span.width : row.sizeThatFits(ProposedViewSize(width: width, height: nil)).width
-        row.place(at: CGPoint(x: bounds.minX + span.maxX - w, y: bounds.minY), proposal: ProposedViewSize(width: w, height: nil))
+        let x = middle ? span.midX - w / 2 : span.maxX - w
+        row.place(at: CGPoint(x: bounds.minX + x, y: bounds.minY), proposal: ProposedViewSize(width: w, height: nil))
     }
 }
 
@@ -748,6 +752,9 @@ final class TitlebarRowModel: ObservableObject {
     @Published var spreads = false
     /// Where in the host the controls are drawn while they glide; nil to fill it.
     @Published var span: NSRect?
+    /// Whether controls that keep their own width glide by their middle (the centrepiece), else
+    /// by their end (a row against its pane's end).
+    var middle = false
     var slots = 0
 }
 
@@ -757,7 +764,7 @@ private struct TitlebarHostedRow<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
-        TitlebarRoom(width: row.room, span: row.span, spreads: row.spreads) { content }
+        TitlebarRoom(width: row.room, span: row.span, spreads: row.spreads, middle: row.middle) { content }
             .environment(\.titlebarRow, row)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)   // from the frame's start, however wide it is meanwhile
     }
