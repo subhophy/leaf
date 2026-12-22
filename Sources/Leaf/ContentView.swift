@@ -131,7 +131,7 @@ struct ContentView: View {
             .overlay(alignment: .top) {
                 if layout.showsEditor || !focus {
                     TitlebarStrip(height: bar, overFirst: focus) {
-                        WindowTitlebarControls(settings: settings, layout: layout).environmentObject(store)
+                        WindowTitlebarControls(layout: layout).environmentObject(store)
                     }
                 }
             }
@@ -140,8 +140,8 @@ struct ContentView: View {
             // a line on it.
             .background { PaneBackground(look: look).ignoresSafeArea() }
         }
-        // One title bar for the window: the sync status after the file's name, the view switcher
-        // over the panes (above), and the actions at the end (in the panes).
+        // One title bar for the window: the sync status and the appearance menu after the file's
+        // name, the view switcher over the panes (above), and the actions at the end (in the panes).
         .overlay(alignment: .top) { TitlebarDragBand(height: bar) }
         .overlay(alignment: .top) {
             // The title and the status are over the first pane, on one pill, and the sidebar
@@ -152,6 +152,12 @@ struct ContentView: View {
             .background(TitlebarBacking())
             .frame(height: TitlebarHover.band(bar))
             .ignoresSafeArea(.container, edges: .top)
+        }
+        // The appearance menu after them, on its own pill.
+        .overlay(alignment: .top) {
+            TitlebarHost(.besideTitle) { if !focus { AppearanceMenu(look: settings.prefs) } }
+                .frame(height: TitlebarHover.band(bar))
+                .ignoresSafeArea(.container, edges: .top)
         }
         .transparentToolbar()
         // The sidebar button: Leaf's own, on a pill like the other title bar controls (the system's
@@ -318,18 +324,35 @@ struct LayoutItems: View {
     }
 }
 
-/// View ▸ Appearance: the title bar's palette menu (Theme, Colors, Background, Font), so that it
-/// is there in Focus Mode too.
+/// The look's choices (Theme, Colors, Background, Font): the title bar's appearance menu, and
+/// View ▸ Appearance, so that they are there in Focus Mode too.
 struct AppearanceItems: View {
     @ObservedObject var look: LookPrefs
 
     var body: some View {
         let settings = LookSettings(prefs: look)
-        Menu("Appearance") {
-            ThemePicker(settings: settings)
-            ColorsPicker(settings: settings)
-            BackgroundPicker(settings: settings)
-            FontPicker(settings: settings)
+        ThemePicker(settings: settings)
+        ColorsPicker(settings: settings)
+        BackgroundPicker(settings: settings)
+        FontPicker(settings: settings)
+    }
+}
+
+/// The title bar's appearance menu, after the title and the status, on the editor's side: it changes
+/// Leaf's look, as Settings and the View menu do (see `LookPrefs`). In PDF Only it keeps that place.
+/// Short of room, it leaves the bar (`TitlebarFit`); the View menu has the same choices.
+struct AppearanceMenu: View {
+    let look: LookPrefs
+
+    var body: some View {
+        TitlebarFit(steps: 1) { step in
+            if step == 0 {
+                TitlebarGroup {
+                    TitlebarMenu(help: "Appearance") { AppearanceItems(look: look) } label: {
+                        TitlebarSymbol(name: "paintpalette")
+                    }
+                }
+            }
         }
     }
 }
@@ -514,55 +537,25 @@ enum FocusMode {
     static let key = "titlebarFocus"
 }
 
-/// The project window's title bar actions, at its end: the PDF's zoom, page, Export and Present
-/// (when the window shows the PDF), the appearance, then Typeset (only Typeset in `FocusMode`).
-/// The appearance menu changes Leaf's look, as Settings and the View menu do (see `LookPrefs`);
-/// the rest is in the menu bar and Settings. Short of room, the appearance, then Export and
-/// Present, then zoom and page go into the » menu (`TitlebarFit`); Typeset stays.
+/// The project window's title bar actions, at its end: the PDF's controls (when the window shows
+/// the PDF), then Typeset (only Typeset in `FocusMode`). Short of room, the PDF's step into the »
+/// menu (`PDFControlGroups`); Typeset stays.
 struct WindowTitlebarControls: View {
     @EnvironmentObject var store: ProjectStore
-    var settings: LookSettings
     var layout: PaneLayout
     @AppStorage(FocusMode.key) private var focus = false
 
     var body: some View {
-        TitlebarFit(steps: focus ? 0 : 3) { gone in
-            let navigation = layout.showsPDF && !focus && gone < 3,
-                actions = !focus && gone < 2, appearance = !focus && gone < 1
-            if navigation {
-                PDFNavigation(pdf: store.panePDF)
-                TitlebarDivider()
-            }
-            if actions {
-                TitlebarGroup {
-                    // The PDF's own controls only where the PDF is: in Separate Windows they are
-                    // in its window (and the File and View menus), not repeated here.
-                    if layout.showsPDF { PDFActions() }
-                    if appearance {
-                        TitlebarMenu(help: "Appearance") { appearanceItems } label: {
-                            TitlebarSymbol(name: "paintpalette")
-                        }
-                    }
-                }
-                TitlebarDivider()
-            }
-            if !focus && gone > 0 {
-                TitlebarOverflow {
-                    if !navigation && layout.showsPDF { PDFNavigation.items(pdf: store.panePDF); Divider() }
-                    if !actions && layout.showsPDF { PDFActions.items(store: store); Divider() }
-                    Menu("Appearance") { appearanceItems }
-                }
+        // The PDF's own controls only where the PDF is: in Separate Windows they are in its window
+        // (and the File and View menus), not repeated here.
+        let showsPDF = layout.showsPDF && !focus
+        TitlebarFit(steps: showsPDF ? PDFControlGroups.steps : 0) { gone in
+            if showsPDF {
+                PDFControlGroups(pdf: store.panePDF, gone: gone)
                 TitlebarDivider()
             }
             typeset
         }
-    }
-
-    @ViewBuilder private var appearanceItems: some View {
-        ThemePicker(settings: settings)
-        ColorsPicker(settings: settings)
-        BackgroundPicker(settings: settings)
-        FontPicker(settings: settings)
     }
 
     private var typeset: some View {
@@ -586,24 +579,34 @@ struct WindowTitlebarControls: View {
     }
 }
 
-/// The PDF's controls in the PDF's own window: zoom and page, then Export and Present. Short of
-/// room, Export and Present, then zoom and page go into the » menu (`TitlebarFit`).
+/// The PDF's controls in the PDF's own window.
 struct PDFTitlebarControls: View {
-    @EnvironmentObject var store: ProjectStore
-    @ObservedObject var pdf: PDFControls
+    let pdf: PDFControls
 
     var body: some View {
-        TitlebarFit(steps: 2) { gone in
-            if gone < 2 { PDFNavigation(pdf: pdf) }
-            if gone == 0 {
-                TitlebarDivider()
-                TitlebarGroup { PDFActions() }
-            } else {
-                if gone == 2 { TitlebarDivider() }
-                TitlebarOverflow {
-                    if gone == 2 { PDFNavigation.items(pdf: pdf); Divider() }
-                    PDFActions.items(store: store)
-                }
+        TitlebarFit(steps: PDFControlGroups.steps) { PDFControlGroups(pdf: pdf, gone: $0) }
+    }
+}
+
+/// The PDF's groups on a title bar: zoom and page, then Export and Present. Short of room, Export
+/// and Present, then zoom and page are `gone` into the » menu (`TitlebarFit`).
+struct PDFControlGroups: View {
+    static let steps = 2
+    @EnvironmentObject var store: ProjectStore
+    let pdf: PDFControls
+    let gone: Int
+
+    var body: some View {
+        if gone < 2 {
+            PDFNavigation(pdf: pdf)
+            TitlebarDivider()
+        }
+        if gone == 0 {
+            TitlebarGroup { PDFActions() }
+        } else {
+            TitlebarOverflow {
+                if gone == 2 { PDFNavigation.items(pdf: pdf); Divider() }
+                PDFActions.items(store: store)
             }
         }
     }
