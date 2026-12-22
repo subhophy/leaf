@@ -51,17 +51,21 @@ final class Bench: NSObject {
         results["memory_mb_after_launch"] = Self.footprintMB()
         results["top_edges"] = await phase("top_edges") { await self.topEdges(tv, pdf) }
 
-        // Scroll each pane at a steady 15 pt per frame, bouncing between its ends.
-        results["scroll_editor"] = await phase("scroll_editor") {
-            await self.scroll(tv.enclosingScrollView, in: window, seconds: 6)
+        // Scroll each pane, bouncing between its ends: at a steady reading pace (15 pt a frame) and
+        // as fast as a fling (90 pt); and the same as a trackpad does it: scroll-wheel events to
+        // the view, so they take AppKit's own path from there (responsive scrolling, PDFKit's
+        // tiling) as your scrolls do.
+        for (pace, step) in [("", 15), ("_fast", 90)] as [(String, Int)] {
+            for (pane, view) in [("editor", tv), ("pdf", pdf)] as [(String, NSView)] {
+                let sv = view.enclosingScrollView ?? pdf.documentView?.enclosingScrollView
+                results["scroll_\(pane)\(pace)"] = await phase("scroll_\(pane)\(pace)") {
+                    await self.scroll(sv, by: CGFloat(step), in: window, seconds: 5)
+                }
+                results["wheel_\(pane)\(pace)"] = await phase("wheel_\(pane)\(pace)") {
+                    await self.wheel(view, by: Int32(step), in: window, seconds: 5)
+                }
+            }
         }
-        results["scroll_pdf"] = await phase("scroll_pdf") {
-            await self.scroll(pdf.documentView?.enclosingScrollView, in: window, seconds: 6)
-        }
-        // The same, as a trackpad does it: scroll-wheel events to the view, so they take AppKit's
-        // own path from there (responsive scrolling, PDFKit's tiling) as your scrolls do.
-        results["wheel_editor"] = await phase("wheel_editor") { await self.wheel(tv, in: window, seconds: 6) }
-        results["wheel_pdf"] = await phase("wheel_pdf") { await self.wheel(pdf, in: window, seconds: 6) }
         results["divider"] = await phase("divider") { await self.dragDivider(tv, in: window) }
         results["motion"] = await phase("motion") { await self.motion(tv, in: window) }
         results["views"] = await phase("views") { await self.views(tv, in: window) }
@@ -345,10 +349,10 @@ final class Bench: NSObject {
         return ["cpu_percent": 100 * (Self.cpuSeconds() - c0) / (CACurrentMediaTime() - t0)]
     }
 
-    private func scroll(_ sv: NSScrollView?, in window: NSWindow, seconds: Double) async -> [String: Any] {
+    private func scroll(_ sv: NSScrollView?, by pace: CGFloat = 15, in window: NSWindow, seconds: Double) async -> [String: Any] {
         guard let sv, let doc = sv.documentView else { return ["error": "no scroll view"] }
         let clip = sv.contentView
-        var step: CGFloat = 15
+        var step = pace
         return await frames(in: window, seconds: seconds) {
             let maxY = max(0, doc.frame.height - clip.bounds.height)
             var y = clip.bounds.origin.y + step
@@ -358,14 +362,14 @@ final class Bench: NSObject {
         }
     }
 
-    /// Scroll-wheel events of 15 points, one per frame, over the middle of the visible part of
+    /// Scroll-wheel events of `pace` points, one per frame, over the middle of the visible part of
     /// `view`, turning back at either end of the document.
-    private func wheel(_ view: NSView, in window: NSWindow, seconds: Double) async -> [String: Any] {
+    private func wheel(_ view: NSView, by pace: Int32, in window: NSWindow, seconds: Double) async -> [String: Any] {
         guard let sv = (view as? NSScrollView) ?? view.enclosingScrollView
                 ?? (view as? PDFView)?.documentView?.enclosingScrollView else { return ["error": "no scroll view"] }
         let mid = window.convertPoint(toScreen: view.convert(NSPoint(x: view.visibleRect.midX, y: view.visibleRect.midY), to: nil))
         let location = CGPoint(x: mid.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - mid.y)   // CG: top-left origin
-        var delta: Int32 = -15, lastY = CGFloat.nan, moved = 0
+        var delta = -pace, lastY = CGFloat.nan, moved = 0
         var r = await frames(in: window, seconds: seconds) {
             let y = sv.contentView.bounds.minY
             if y == lastY { delta = -delta } else { moved += 1 }   // at an end: go back the other way
@@ -643,34 +647,16 @@ final class Bench: NSObject {
         func watch(_ name: String, seconds: Double = 0.8, step: @escaping (Int) -> Bool) async {
             window.orderFrontRegardless()
             try? await Task.sleep(for: .milliseconds(600))                   // from a still window
-            var waits: [Double] = [], work: [Double] = [], gpu: [Double] = [], frame = 1.0 / 60
-            var tracks: [String: [Double]] = [:]
+            var tracks: [String: [Double]] = [:], n = 0, moving = true
             let page = pdf?.currentPage
-            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-                let ticker = Ticker(), awake = AwakeTime(), t0 = CACurrentMediaTime()
-                var last: CFTimeInterval?, n = 0, moving = true
-                ticker.onFrame = { link in
-                    let now = CACurrentMediaTime(), busy = awake.take()
-                    frame = link.duration
-                    if let last { waits.append(now - last); work.append(busy * 1000) }
-                    last = now
-                    if let g = Self.gpuBusy() { gpu.append(g) }
-                    for (k, x) in places(page) { tracks[k, default: []].append(x) }
-                    if moving { moving = step(n); n += 1 }
-                    else if now - t0 > seconds { ticker.stop(); awake.stop(); done.resume() }
-                }
-                ticker.start(on: window.contentView!)
+            var m = await frames(in: window) { elapsed in
+                for (k, x) in places(page) { tracks[k, default: []].append(x) }
+                if moving { moving = step(n); n += 1; return true }
+                return elapsed < seconds
             }
-            func round(_ x: Double) -> Double { (x * 10).rounded() / 10 }
-            r[name, default: []].append([
-                "frames": waits.count, "dropped": waits.reduce(0) { $0 + max(0, Int(($1 / frame).rounded()) - 1) },
-                "wait_ms_max": round((waits.max() ?? 0) * 1000), "frame_ms": round(frame * 1000),
-                "work_ms_p50": round(Self.percentile(work, 0.5)), "work_ms_p95": round(Self.percentile(work, 0.95)),
-                "work_ms_max": round(work.max() ?? 0), "work_ms": work.prefix(60).map(round),
-                "gpu_percent": round(gpu.isEmpty ? -1 : gpu.reduce(0, +) / Double(gpu.count)),
-                "widths": (outer.arrangedSubviews + panes.arrangedSubviews).map { $0.isHidden ? 0 : round($0.frame.width) },
-                "paths": tracks.compactMapValues(path),
-            ])
+            m["paths"] = tracks.compactMapValues(path)
+            m["widths"] = (outer.arrangedSubviews + panes.arrangedSubviews).map { $0.isHidden ? 0 : $0.frame.width.rounded() }
+            r[name, default: []].append(m)
         }
         /// The first divider of `split`, dragged 4 pt a frame for `count` frames and back.
         func drag(_ name: String, _ split: NSSplitView, by step: CGFloat = 4, count: Int = 30) async {
@@ -1205,44 +1191,47 @@ final class Bench: NSObject {
         return nil
     }
 
-    /// Runs `step` once per display frame, for `seconds` or `count` frames. Each frame records the
-    /// interval since the previous one and the main-thread time to apply the step and redraw
-    /// (layout, highlighting and drawing, done synchronously so the cost is attributed to it).
+    /// Runs `step` once per display frame, for `seconds` or `count` frames, and notes how the frames
+    /// came: the waits between them, those `dropped`, and the main thread's work for each (all of
+    /// it, layout and drawing included: the time its run loop was awake).
     private func frames(in window: NSWindow, seconds: Double, count: Int = .max,
                         step: @escaping () -> Void) async -> [String: Any] {
+        var n = 0
+        return await frames(in: window) { elapsed in
+            guard n < count, elapsed < seconds else { return false }
+            step()
+            n += 1
+            return true
+        }
+    }
+
+    /// The same for as long as `step`, given the time since the first frame, returns true.
+    private func frames(in window: NSWindow, step: @escaping (Double) -> Bool) async -> [String: Any] {
         let c0 = Self.cpuSeconds(), t0 = CACurrentMediaTime()
-        var intervals: [Double] = [], work: [Double] = []
+        var waits: [Double] = [], work: [Double] = [], gpu: [Double] = [], frame = 1000.0 / 60
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-            let ticker = Ticker()
+            let ticker = Ticker(), awake = AwakeTime()
             var last: CFTimeInterval?
             ticker.onFrame = { link in
-                if let last { intervals.append((link.timestamp - last) * 1000) }
-                last = link.timestamp
-                let w0 = CACurrentMediaTime()
-                step()
-                window.displayIfNeeded()
-                work.append((CACurrentMediaTime() - w0) * 1000)
-                if work.count >= count || CACurrentMediaTime() - t0 >= seconds {
-                    ticker.stop()
-                    done.resume()
-                }
+                let now = CACurrentMediaTime(), busy = awake.take()
+                frame = link.duration * 1000
+                if let last { waits.append((now - last) * 1000); work.append(busy * 1000) }
+                last = now
+                if let g = Self.gpuBusy() { gpu.append(g) }
+                if !step(now - t0) { ticker.stop(); awake.stop(); done.resume() }
             }
             ticker.start(on: window.contentView!)
         }
         let elapsed = CACurrentMediaTime() - t0
-        let frame = Self.percentile(intervals, 0.5)              // the display's frame time
-        let dropped = frame > 0 ? intervals.reduce(0) { $0 + max(0, Int(($1 / frame).rounded()) - 1) } : 0
+        func round(_ x: Double) -> Double { (x * 10).rounded() / 10 }
         return [
-            "frames": work.count,
-            "fps": Double(work.count) / elapsed,
-            "frame_ms_p50": frame,
-            "frame_ms_p95": Self.percentile(intervals, 0.95),
-            "frame_ms_max": intervals.max() ?? 0,
-            "dropped_frames": dropped,
-            "work_ms_p50": Self.percentile(work, 0.5),
-            "work_ms_p95": Self.percentile(work, 0.95),
-            "work_ms_max": work.max() ?? 0,
-            "cpu_percent": 100 * (Self.cpuSeconds() - c0) / elapsed,
+            "frames": waits.count, "fps": round(Double(waits.count) / elapsed), "frame_ms": round(frame),
+            "dropped": waits.reduce(0) { $0 + max(0, Int(($1 / frame).rounded()) - 1) },
+            "wait_ms_p95": round(Self.percentile(waits, 0.95)), "wait_ms_max": round(waits.max() ?? 0),
+            "work_ms_p50": round(Self.percentile(work, 0.5)), "work_ms_p95": round(Self.percentile(work, 0.95)),
+            "work_ms_max": round(work.max() ?? 0), "work_ms": work.prefix(60).map(round),
+            "cpu_percent": round(100 * (Self.cpuSeconds() - c0) / elapsed),
+            "gpu_percent": round(gpu.isEmpty ? -1 : gpu.reduce(0, +) / Double(gpu.count)),
         ]
     }
 
