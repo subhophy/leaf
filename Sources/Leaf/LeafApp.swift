@@ -151,7 +151,7 @@ struct LeafCommands: Commands {
             Divider()
             AidToggles(prefs: look)
             Divider()
-            AppearanceItems(look: look)
+            Menu("Appearance") { AppearanceItems(look: look) }
             Button("Toggle Light/Dark Editor") {
                 look.theme = look.theme == .dark ? .light : .dark
             }
