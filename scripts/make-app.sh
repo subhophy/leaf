@@ -2,10 +2,17 @@
 # Build Leaf and wrap it in a double-clickable Leaf.app (signed locally, for your own use).
 # DIST=1 makes the download instead: one app for Apple silicon and Intel, ad hoc signed,
 # with no paths of the building Mac inside, zipped as build/Leaf.zip.
+# EXPERIMENTAL=1 makes "Leaf Experimental" instead: a second app with its own id, icon, settings
+# and Overleaf sign-in, to keep beside Leaf.
 set -e
 cd "$(dirname "$0")/.."
 VERSION=0.5
-APP=build/Leaf.app
+if [ -n "${EXPERIMENTAL:-}" ]; then
+    NAME="Leaf Experimental" ID=local.leaf.experimental ICON=AppIcon-Experimental
+else
+    NAME=Leaf ID=local.leaf.editor ICON=AppIcon
+fi
+APP="build/$NAME.app"
 # Extra flags, e.g. SWIFT_BUILD_FLAGS="--build-system native" with Command Line Tools only.
 if [ -n "${DIST:-}" ]; then
     MAP="-Xswiftc -file-prefix-map=$PWD=. -Xcc -ffile-prefix-map=$PWD=."
@@ -23,14 +30,14 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 lipo -create $BINS -output "$APP/Contents/MacOS/Leaf"
 [ -z "${DIST:-}" ] || strip -S -x "$APP/Contents/MacOS/Leaf"
-cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+cp "Resources/$ICON.icns" "$APP/Contents/Resources/AppIcon.icns"
 cp -R Resources/Fonts "$APP/Contents/Resources/Fonts"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>CFBundleName</key><string>Leaf</string>
-  <key>CFBundleIdentifier</key><string>local.leaf.editor</string>
+  <key>CFBundleName</key><string>$NAME</string>
+  <key>CFBundleIdentifier</key><string>$ID</string>
   <key>CFBundleExecutable</key><string>Leaf</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>

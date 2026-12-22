@@ -84,6 +84,8 @@ open build/Leaf.app
 
 Drag `build/Leaf.app` to Applications if you like. To try it, open `Examples/sample-paper` (⌘O) and press ⌘B.
 
+The `experimental` branch has the newest work. Build it with `EXPERIMENTAL=1 ./scripts/make-app.sh` to get `build/Leaf Experimental.app`, a second app with its own icon, settings and Overleaf sign-in, which runs beside Leaf.
+
 <details>
 <summary>Build fails with SwiftUI macro errors (Command Line Tools only, no Xcode)?</summary>
 
