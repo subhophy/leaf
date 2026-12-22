@@ -96,7 +96,7 @@ private final class DevTools {
 
     static func connect(port: Int) async -> DevTools? {
         let session = URLSession(configuration: .ephemeral)
-        for _ in 0..<40 {
+        for _ in 0..<120 {                          // up to 30 s: a browser's first start can be slow
             if let (data, _) = try? await session.data(from: URL(string: "http://127.0.0.1:\(port)/json/version")!),
                let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                let ws = (json["webSocketDebuggerUrl"] as? String).flatMap(URL.init(string:)) {
