@@ -140,8 +140,6 @@ enum EditorBackground: String, CaseIterable, Identifiable {
     case opaque, frosted, light, clear
     var id: String { rawValue }
     var label: String { rawValue.capitalized }
-    /// 0 for Opaque, then one more for each step toward Clear (see `Contrast.veil`).
-    var depth: Int { Self.allCases.firstIndex(of: self) ?? 0 }
     /// 0 … 1: how see-through the panes are; nil when opaque.
     var transparency: Double? {
         switch self {
@@ -199,7 +197,7 @@ struct Look: Equatable {
         // Each colour placed for legibility on this background (see `Contrast`); with Increase
         // Contrast the faint colours are first pulled toward the text as well.
         paneOpacity = transparency.map { 1 - 0.75 * $0 } ?? 1
-        paneColor = Contrast.veil(base.background, alpha: paneOpacity, depth: shown.depth, dark: base.isDark)
+        paneColor = Contrast.veil(base.background, alpha: paneOpacity, dark: base.isDark)
         palette = Contrast.tuned(base.emphasized(increaseContrast ? 0.6 : 0), pane: paneColor, paneOpacity: paneOpacity,
                                  desktops: shown.desktops(dark: base.isDark), raised: increaseContrast)
         colorScheme = theme == .system ? nil : (base.isDark ? .dark : .light)
