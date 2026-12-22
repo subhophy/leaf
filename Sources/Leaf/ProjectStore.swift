@@ -527,7 +527,7 @@ final class ProjectStore: ObservableObject {
         guard dirty, let url = selection, let root else { return true }
         do {
             try LeafFolder.exclusively(root) {
-                guard takeInDisk(), dirty else { return }
+                guard try takeInDisk(), dirty else { return }
                 let copy = String(decoding: Data(text.utf8), as: UTF8.self)       // not the text view's own, slow to compare
                 try copy.write(textFile: url)
                 savedText = copy
@@ -574,10 +574,13 @@ final class ProjectStore: ObservableObject {
     /// Take what others (another copy of Leaf, a sync, any program) wrote to the open file into the
     /// editor, together with what you typed since Leaf last read or wrote it. False when both
     /// changed the same lines: then nothing changes, on disk or here, until you choose (`overlap`).
+    /// A file that is there but can't be read is an error: taken for missing, it would be written over.
     @discardableResult
-    private func takeInDisk() -> Bool {
-        guard let url = selection, let path = relativePath(url),
-              let disk = String(textFile: url), disk != savedText else {
+    private func takeInDisk() throws -> Bool {
+        let file = selection.flatMap { $0.isFolderOnDisk == nil ? nil : $0 }
+        let disk = file.flatMap { String(textFile: $0) }
+        if let file, disk == nil { throw CocoaError(.fileReadUnknown, userInfo: [NSFilePathErrorKey: file.path]) }
+        guard let path = file.flatMap(relativePath), let disk, disk != savedText else {
             if overlap != nil { overlap = nil }              // published: only when it changes
             return true
         }
@@ -603,7 +606,7 @@ final class ProjectStore: ObservableObject {
     private func folderChanged(_ folders: [String]) {
         refreshTree()
         names.filesChanged()
-        takeInDisk()
+        _ = try? takeInDisk()
         showTypesetPDF()
         guard folders.contains(where: { !$0.contains("/\(Compiler.buildDirName)/") }) else { return }
         let settings = root.map(ProjectConfig.load) ?? config
@@ -618,7 +621,7 @@ final class ProjectStore: ObservableObject {
     /// Sync brought files down from Overleaf: show them, in the PDF too.
     private func applyRemoteChange() {
         refreshTree()
-        takeInDisk()
+        _ = try? takeInDisk()
         retypesetIfShown()
     }
 
@@ -652,7 +655,7 @@ final class ProjectStore: ObservableObject {
         saveNow()
         guard sync.resolve(c, with: content, over: mine) else { return false }
         if isOpen(c.path) {
-            if content == nil { selection = nil; load(""); savedText = "" } else { takeInDisk() }
+            if content == nil { selection = nil; load(""); savedText = "" } else { _ = try? takeInDisk() }
         }
         refreshTree()
         retypesetIfShown()

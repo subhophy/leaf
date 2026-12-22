@@ -10,8 +10,9 @@ final class FileLock {
     init?(_ name: String, root: URL) {
         let url = LeafFolder.url(root, name + ".lock")
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        file = open(url.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o644)          // a TeX run never inherits it
+        let file = open(url.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o644)      // a TeX run never inherits it
         if file >= 0, flock(file, LOCK_EX | LOCK_NB) != 0, errno == EWOULDBLOCK { close(file); return nil }
+        self.file = file          // only now: `deinit` would close a refused lock's again, by then perhaps another file's
     }
 
     func release() {
