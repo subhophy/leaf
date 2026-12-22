@@ -633,6 +633,7 @@ struct PDFNavigation: View {
             .disabled(store.pdfURL == nil)
             if pdf.pageCount > 0 { PageField(pdf: pdf) }
         }
+        .titlebarCentred()      // the pill the eye looks for: over the middle of the PDF
     }
 
     /// The same, as menu items (a row's » menu).

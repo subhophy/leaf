@@ -367,11 +367,22 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             let end = min(pane.maxX, parent.bounds.maxX)       // never past the window's edge
             guard !before.isEmpty else {
                 let start = max(pane.minX, lead + (kept ?? 0))
+                if let from = centred(over: pane, from: start, to: end) { return (from, end, true) }
                 guard let kept, host.row.slots > 0 else { return (start, end, kept != nil) }
                 return (evenStart(after: lead - TitlebarStrip<EmptyView>.spacing, centrepiece: kept - 2 * Self.air,
                                   slots: CGFloat(host.row.slots), end: end, min: start), end, true)
             }
-            return (pane.minX + (kept ?? Self.air), end, true)
+            let start = pane.minX + (kept ?? Self.air)
+            return (centred(over: pane, from: start, to: end) ?? start, end, true)
+        }
+
+        /// Where a row with a group to centre (`TitlebarRow.centred`) starts: that group in the
+        /// middle of `pane` where the stretch from `from` to `to` has room for it so, else as near
+        /// as it does; nil for a row with none.
+        private func centred(over pane: NSRect, from: CGFloat, to: CGFloat) -> CGFloat? {
+            guard let w = host.row.centred else { return nil }
+            let x = pane.midX - w / 2 - TitlebarStrip<EmptyView>.leading
+            return Swift.max(Swift.min(x, to - host.wanted), from)
         }
 
         /// Where a row that spreads to `end` starts, after the centrepiece (`centrepiece` wide), which
@@ -763,6 +774,8 @@ final class TitlebarRowModel: ObservableObject {
     /// Where in the host a spreading row is laid out while it glides; nil to fill it.
     @Published var span: NSRect?
     var slots = 0
+    /// The width of the group the row centres (`TitlebarCentred`), if it has one.
+    var centred: CGFloat?
 }
 
 /// A host's controls in their room, the row model passed down to `TitlebarFit`.
@@ -779,8 +792,9 @@ private struct TitlebarHostedRow<Content: View>: View {
 
 /// A row of title bar controls, `TitlebarStrip.spacing` apart. Spreading, it takes all the
 /// width it is offered, the room over shared evenly between its groups (a divider stays midway
-/// between two), a lone control at its end. Its ideal width, which `TitlebarFit` fits by, stays
-/// the packed one.
+/// between two), a lone control at its end; a row that starts with a group to centre
+/// (`TitlebarCentred`) has that group at its start (placed by `Anchor.rowSpan`) and the rest
+/// packed at its end. Its ideal width, which `TitlebarFit` fits by, stays the packed one.
 private struct TitlebarRow: Layout {
     let spreads: Bool
     let model: TitlebarRowModel?
@@ -810,20 +824,32 @@ private struct TitlebarRow: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let (sizes, width) = packed(subviews), (of, count) = slots(subviews)
+        let centres = subviews.count > 1 && subviews[0][TitlebarCentred.self]
         model?.slots = count
+        model?.centred = centres ? sizes[0].width : nil
         let over = spreads ? max(bounds.width - width, 0) : 0
-        let perSlot = count > 0 ? over / CGFloat(count) : 0
+        // The room over, by gap: all after a group to centre, else shared evenly between the groups.
+        func extra(_ i: Int) -> CGFloat {
+            centres ? (i == 0 ? over : 0) : over / CGFloat(count) / CGFloat(of.filter { $0 == of[i] }.count)
+        }
         var x = bounds.minX + (subviews.count == 1 ? over : 0)
         for (i, (view, size)) in zip(subviews, sizes).enumerated() {
             view.place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(size))
             guard i < of.count else { break }
-            x += size.width + TitlebarStrip<EmptyView>.spacing + perSlot / CGFloat(of.filter { $0 == of[i] }.count)
+            x += size.width + TitlebarStrip<EmptyView>.spacing + extra(i)
         }
     }
 }
 
 /// Marks a divider between groups in a `TitlebarRow`.
 private struct TitlebarSeparator: LayoutValueKey { static let defaultValue = false }
+/// Marks the group a `TitlebarRow` centres over its pane, as its first.
+private struct TitlebarCentred: LayoutValueKey { static let defaultValue = false }
+
+extension View {
+    /// Has a `TitlebarRow` that starts with this centre it over its pane where there is room.
+    func titlebarCentred() -> some View { layoutValue(key: TitlebarCentred.self, value: true) }
+}
 
 private struct TitlebarRowKey: EnvironmentKey { static let defaultValue: TitlebarRowModel? = nil }
 
