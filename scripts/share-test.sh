@@ -1,6 +1,6 @@
 #!/bin/sh
 # Several copies of Leaf working in one project folder at once must lose nothing.
-#   scripts/share-test.sh <first.app> <second.app> [seconds] [offline|kill|overlap|arrived]
+#   scripts/share-test.sh <first.app> <second.app> [seconds] [offline|kill|overlap|arrived|same|coauthor]
 # Two copies type into the same file while both sync it with a mirror folder that answers slowly,
 # as Overleaf does; then every line either typed must be in both editors, the file and the mirror
 # exactly once. `offline` takes the mirror away for a third of the time; `kill` kills the first copy
@@ -8,7 +8,10 @@
 # `overlap` puts another program in the second copy's place, which writes on the very lines the first
 # one types on: Leaf must ask, and here gets the answer to keep its own. `arrived` starts from what a
 # quit leaves right after an upload arrived and before Leaf noted it, with an edit made since: that
-# is no conflict.
+# is no conflict. `same` starts from one line changed both here and in the mirror: Leaf must ask, and
+# leave the mirror as it is till then. `coauthor` puts someone who edits the mirror itself in the
+# second copy's place, now and then and right before every other upload: Leaf must notice what
+# changed there between its reading and its sending, and keep it without asking.
 # The apps need bundle ids of their own, so that your Leaf's settings and sign-in are left alone.
 set -e
 SECONDS_EACH=${3:-60}
@@ -22,18 +25,21 @@ mkdir -p "$WORK/project/.leaf" "$WORK/mirror"
 cp "$WORK/project/main.tex" "$WORK/mirror/main.tex"
 printf '{"kind":"folder","engine":"pdflatex","mainFile":"main.tex","mirrorFolder":"%s"}' "$WORK/mirror" > "$WORK/project/.leaf/config.json"
 
-if [ "${4:-}" = arrived ]; then
-    /usr/bin/python3 - "$WORK" <<'PY'
-import hashlib, json, sys
-work = sys.argv[1]; main = f"{work}/project/main.tex"
+case "${4:-}" in arrived|same)
+    /usr/bin/python3 - "$WORK" "$4" <<'PY'
+import hashlib, json, os, sys
+work, mode = sys.argv[1:]; main = f"{work}/project/main.tex"
 start = open(main, "rb").read()
 sent = start.replace(b"Between the two.", b"Between the two, sent.")
 open(f"{work}/mirror/main.tex", "wb").write(sent)
-open(main, "wb").write(sent.replace(b"sent.", b"sent and edited."))
-for name, data in ("base", start), ("sending", sent):
+open(main, "wb").write(sent.replace(b"sent.", b"sent and edited." if mode == "arrived" else b"written here."))
+if mode == "same":
+    os.mkdir(f"{work}/project/.leaf/base")
+    open(f"{work}/project/.leaf/base/main.tex", "wb").write(start)
+for name, data in [("base", start), ("sending", sent)][:2 if mode == "arrived" else 1]:
     json.dump({"main.tex": hashlib.sha256(data).hexdigest()}, open(f"{work}/project/.leaf/{name}.json", "w"))
 PY
-fi
+esac
 
 run() {   # app, name
     "$1/Contents/MacOS/Leaf" -LeafOpenProject "$WORK/project" -LeafShare "$2" -LeafShareSeconds "$SECONDS_EACH" \
@@ -51,6 +57,30 @@ while time.time() < end:
         text = open(f"{root}/main.tex", encoding="utf-8").read()
         with open(f"{root}/.other", "w", encoding="utf-8") as f: f.write(text.replace("% begin A\n", f"% begin A\n% X-{n}.\n"))
         os.replace(f"{root}/.other", f"{root}/main.tex")
+PY
+elif [ "${4:-}" = coauthor ]; then
+    /usr/bin/python3 - "$WORK" $((SECONDS_EACH - 20)) <<'PY' &
+import json, os, sys, time
+work, start = sys.argv[1], time.time()
+def note(name):
+    try: return json.load(open(f"{work}/project/.leaf/{name}.json")).get("main.tex")
+    except (OSError, ValueError): return None
+while not note("base") and time.time() < start + 60: time.sleep(0.05)   # both sides agree first
+end, last, n, sends, sent = time.time() + float(sys.argv[2]), time.time(), 0, 0, None
+def edit():
+    global last, n
+    last, n = time.time(), n + 1
+    text = open(f"{work}/mirror/main.tex", encoding="utf-8").read()
+    with open(f"{work}/coauthor.tex", "w", encoding="utf-8") as f: f.write(text.replace("% begin B\n", f"% begin B\n% X-{n}.\n"))
+    os.replace(f"{work}/coauthor.tex", f"{work}/mirror/main.tex")
+while time.time() < end:
+    time.sleep(0.05)
+    sending = note("sending")
+    if sending and sending != sent:                             # Leaf has read, and is about to send
+        sent, sends = sending, sends + 1
+        if sends % 2: edit()
+    elif time.time() > last + 9: edit()
+open(f"{work}/coauthor.count", "w").write(str(n))
 PY
 else run "$2" B; fi
 SECOND=$!
@@ -74,7 +104,7 @@ finish() {   # process, results
     sleep 3; kill "$1" 2>/dev/null || true; wait "$1" 2>/dev/null || true
 }
 finish $FIRST "$WORK/A.json"
-if [ "${4:-}" = overlap ]; then wait $SECOND || true; else finish $SECOND "$WORK/B.json"; fi
+case "${4:-}" in overlap|coauthor) wait $SECOND || true ;; *) finish $SECOND "$WORK/B.json" ;; esac
 /usr/bin/python3 - "$WORK" "${4:-}" <<'PY' || { echo "FAILED; kept $WORK"; exit 1; }
 import collections, json, os, re, sys
 work, mode = sys.argv[1], sys.argv[2]
@@ -86,8 +116,14 @@ print({n: {k: v for k, v in r.items() if k != "text"} for n, r in runs.items()})
 want = {n: {f"% {n}-{i}." for i in range(1, r.get("typed", 0) + 1)} for n, r in runs.items()}
 if os.path.exists(f"{work}/at-kill.tex"):
     want["A"] = set(re.findall(r"^% A-\d+\.$", read("at-kill.tex"), re.M))
+if mode == "coauthor": want["X"] = {f"% X-{i}." for i in range(1, int(read("coauthor.count")) + 1)}
 asked = sum(r.get("answered", 0) for r in runs.values())
-bad = 0 if want.get("A") and (asked if mode == "overlap" else want.get("B") and not asked) else 1
+bad = 0 if want.get("A") and (asked if mode == "overlap" else want.get("X" if mode == "coauthor" else "B") and not asked) else 1
+conflicts = os.path.exists(f"{work}/project/.leaf/conflicts.json")
+if mode == "same":
+    theirs = places.pop("mirror")                               # waits, as it was, for the answer
+    if not conflicts or "Between the two, sent." not in theirs or "% A-" in theirs: print("Leaf did NOT ask, or changed the mirror"); bad += 1
+    if not all("Between the two, written here." in text for text in places.values()): print("the edit made here is LOST"); bad += 1
 for n, lines in want.items():
     for where, text in places.items():
         got = collections.Counter(re.findall(rf"^% {n}-\d+\.$", text, re.M))
@@ -97,10 +133,11 @@ for n, lines in want.items():
 same = len(set(places.values())) == 1
 if mode == "arrived" and not all("sent and edited." in text for text in places.values()):
     print("the edit made since the upload is LOST"); bad += 1
-conflicts = os.path.exists(f"{work}/project/.leaf/conflicts.json")
 log = read("project/.leaf/sync.log") if os.path.exists(f"{work}/project/.leaf/sync.log") else ""
+held = log.count("held back main.tex")
+if mode == "coauthor" and not held: print("no edit fell between a reading and a sending: run it longer"); bad += 1
 print("all copies the same:", same, "| conflicts:", conflicts, "| uploads:", log.count("uploaded main.tex"),
-      "| offline syncs:", log.count("offline:"))
-sys.exit(bool(bad) or not same or conflicts or any("error" in r or r.get("typeset_errors") or not r.get("pdf") for r in runs.values()))
+      "| offline syncs:", log.count("offline:"), "| held back:", held)
+sys.exit(bool(bad) or not same or conflicts != (mode == "same") or any("error" in r or r.get("typeset_errors") or not r.get("pdf") for r in runs.values()))
 PY
 echo "passed"; rm -rf "$WORK"

@@ -153,6 +153,7 @@ final class SyncEngine: ObservableObject {
     private func retryLater(_ error: Error) {
         switch error {
         case SyncError.authExpired, SyncError.rateLimited: return
+        case SyncError.changedMeanwhile: scheduleSync(after: 10)       // nothing is wrong: someone is writing there
         default:
             backoff += 1
             scheduleSync(after: min(30 * pow(2, Double(backoff - 1)), 1800))
@@ -228,6 +229,12 @@ final class SyncEngine: ObservableObject {
         let R = await Self.manifest(remoteDir)
         let L = await Self.manifest(root)
         guard epoch == self.epoch else { return }
+        // Taken at its word, a copy with nothing in it would send every file here to the Trash.
+        guard !R.isEmpty || saved.base.isEmpty else {
+            let error = SyncError.remote("Overleaf sent this project without any files, so Leaf left yours as they are.")
+            log(root, error.localizedDescription)
+            show(error); retryLater(error); return
+        }
         let backfill = SyncState.makeCopiesFolder(root)
         var uploads: [String] = [], pulls = 0, sent = 0, found = 0
         var outputWait: TimeInterval?          // build output held back by `outputInterval`
@@ -238,6 +245,12 @@ final class SyncEngine: ObservableObject {
             func theirs(_ p: String) -> Data? { R[p] == nil ? nil : try? Data(contentsOf: remoteDir.appendingPathComponent(p)) }
             for (p, hash) in s.sending where R[p] == hash { s.agree(on: theirs(p), at: p, root: root) }   // it did arrive
             s.sending = [:]
+            /// The file here as it is now, with Overleaf's changes too; nil if both changed the same lines.
+            func merged(_ p: String) -> Data? {
+                let sides = [try? Data(contentsOf: root.appendingPathComponent(p)), s.copy(of: p, root: root), theirs(p)]
+                let texts = sides.compactMap { $0.flatMap { String(data: $0, encoding: .utf8) } }
+                return texts.count < 3 ? nil : Merge3.merge(mine: texts[0], base: texts[1], theirs: texts[2]).map { Data($0.utf8) }
+            }
             // Paths waiting for your choice stay exactly as they are until you make it.
             let held = Set(s.conflicts.map(\.path))
             for p in Set(L.keys).union(R.keys).union(s.base.keys).sorted() where !held.contains(p) {
@@ -255,8 +268,9 @@ final class SyncEngine: ObservableObject {
                     let local = root.appendingPathComponent(p)
                     // Only if the file still holds what this sync read: it may have been saved since (typing
                     // while the sync ran). Then it is left alone, and the next sync sees both changes.
-                    guard Self.hashOfFile(local) == l else {
-                        log(root, "left \(p) for the next sync: it changed here while this one ran"); continue
+                    // One that is there but can't be read (it is still in iCloud, say) is not a deleted one.
+                    guard Self.hashOfFile(local) == l, l != nil || local.isFolderOnDisk == nil else {
+                        log(root, "left \(p) for the next sync: it changed here while this one ran, or can't be read"); continue
                     }
                     do {
                         if r == nil { try fm.discard(local); fm.removeEmptyFolders(from: local.deletingLastPathComponent(), below: root) }
@@ -277,7 +291,16 @@ final class SyncEngine: ObservableObject {
                     let wait = output ? lastOutputUpload.addingTimeInterval(Self.outputInterval).timeIntervalSinceNow : 0
                     if wait > 0 { outputWait = wait; log(root, String(format: "\(p) goes up in %.0f s", wait)) }
                     else { uploads.append(p) }
-                } else {                                  // both changed: ask, touch nothing
+                } else if let both = merged(p) {          // both changed, on different lines: keep all of it
+                    do { try both.write(creatingFolderTo: root.appendingPathComponent(p)) } catch {
+                        log(root, "could not write \(p): \(error.localizedDescription)")
+                        notes.append(error.localizedDescription); continue
+                    }
+                    s.agree(on: theirs(p), at: p, root: root)
+                    if both != theirs(p) { uploads.append(p) }
+                    pulls += 1
+                    log(root, "merged \(p): changed here and on Overleaf, on different lines")
+                } else {                                  // both changed the same lines: ask, touch nothing
                     s.conflicts.append(SyncConflict(path: p, base: s.copy(of: p, root: root), theirs: theirs(p)))
                     found += 1
                     log(root, "conflict on \(p): changed here and on Overleaf; waiting for your choice")
@@ -288,7 +311,7 @@ final class SyncEngine: ObservableObject {
         if found > 0 { onConflict?() }
         guard compared else { return }                         // linked elsewhere meanwhile
 
-        var stop: SyncError?
+        var stop: SyncError?, failure: Error?
         for p in uploads where stop == nil {
             guard epoch == self.epoch else { return }
             guard root.appendingPathComponent(p).isFolderOnDisk == false else { continue }   // taken away meanwhile
@@ -297,16 +320,22 @@ final class SyncEngine: ObservableObject {
                 // What Overleaf then holds is exactly this, so that is what both sides share.
                 let data = try Data(contentsOf: root.appendingPathComponent(p))
                 guard update(root, link, { $0.sending[p] = Snapshot.hash(data) }) else { return }
-                try await backend.upload(relativePath: p, data: data)
+                let seen = try outputs.contains(p) ? Seen.anything
+                    : .exactly(R[p] == nil ? nil : Data(contentsOf: remoteDir.appendingPathComponent(p)))
+                try await backend.upload(relativePath: p, data: data, over: seen)
                 update(root, link) { $0.agree(on: data, at: p, root: root) }
                 if outputs.contains(p) { lastOutputUpload = Date() }
                 log(root, "uploaded \(p)"); sent += 1
+            } catch SyncError.changedMeanwhile {
+                log(root, "held back \(p): it changed on Overleaf while this sync ran")
+                failure = SyncError.changedMeanwhile           // the next sync has both changes in view
             } catch SyncError.offline {
                 guard epoch == self.epoch else { return }
                 state = .offline(await Self.pendingCount(root, saved)); return
             } catch {                                          // its base stays, so it is sent again
                 log(root, "upload of \(p) failed: \(error.localizedDescription)")
                 notes.append(error.localizedDescription)
+                failure = error
                 switch error {                                 // stop uploading at once
                 case SyncError.rateLimited, SyncError.authExpired: stop = error as? SyncError
                 default: break
@@ -316,11 +345,11 @@ final class SyncEngine: ObservableObject {
 
         guard epoch == self.epoch else { return }
         lastSynced = Date()
-        backoff = 0
+        if failure == nil { backoff = 0 }
         log(root, String(format: "sync done in %.1f s: %d files on Overleaf, %d differ from here; pulled %d, uploaded %d, %d new conflict(s)",
                          Date().timeIntervalSince(started), R.count,
                          Set(L.keys).union(R.keys).filter { L[$0] != R[$0] }.count, pulls, sent, found))
-        if let outputWait, stop == nil { scheduleSync(after: outputWait) }
+        if let failure { retryLater(failure) } else if let outputWait { scheduleSync(after: outputWait) }
         if let stop { show(stop) }
         else if !conflicts.isEmpty { state = .conflict(conflicts.map(\.path)) }      // else shown as the sync ends
     }

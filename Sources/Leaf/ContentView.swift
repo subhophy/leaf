@@ -163,7 +163,6 @@ struct ContentView: View {
         .background(TitlebarHeight(height: $bar))
         .navigationTitle(pdfOnly ? (store.pdfURL?.lastPathComponent ?? store.root?.lastPathComponent ?? "PDF")
                                  : ((store.shownFile ?? store.selection)?.lastPathComponent ?? store.root?.lastPathComponent ?? "Leaf"))
-        .navigationSubtitle(!pdfOnly && store.shownFile == nil && store.dirty ? "Edited" : "")
         .windowTitle(shown: titled)
         .onChange(of: columns) { _, c in UserDefaults.standard.set(c != .detailOnly, forKey: "sidebarShown") }
         // The sidebar comes and goes only with an animation, whatever changed it (a view without

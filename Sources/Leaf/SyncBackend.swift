@@ -15,10 +15,19 @@ protocol SyncBackend: Sendable {
     func downloadSnapshot(into dir: URL) async throws
 
     /// Create or overwrite one file. `relativePath` uses "/" separators, e.g. "chapters/intro.tex".
-    func upload(relativePath: String, data: Data) async throws
+    /// Looked at again just before, what is there must still be `seen`, so that an edit someone made
+    /// there meanwhile isn't lost (`SyncError.changedMeanwhile`).
+    func upload(relativePath: String, data: Data, over seen: Seen) async throws
 
     /// Move a file or folder that is there to a place where nothing is, making the folders it needs.
     func move(_ move: FileMove) async throws
+}
+
+/// What an upload may replace.
+enum Seen {
+    case anything
+    /// Only what the sync read there; nil if there was no such file.
+    case exactly(Data?)
 }
 
 enum SyncError: LocalizedError {
@@ -28,6 +37,8 @@ enum SyncError: LocalizedError {
     case remote(String)
     /// The request itself was turned down: asking again wouldn't help.
     case refused(String)
+    /// The file online isn't as it was when this sync read it. Nothing was sent.
+    case changedMeanwhile
 
     var errorDescription: String? {
         switch self {
@@ -35,6 +46,7 @@ enum SyncError: LocalizedError {
         case .authExpired: return "Your Overleaf session has expired. Sign in again in Sync Settings."
         case .rateLimited: return "Overleaf is rate-limiting requests. Sync paused; try Sync Now later."
         case .remote(let msg), .refused(let msg): return msg
+        case .changedMeanwhile: return "The file was just changed on Overleaf."
         }
     }
 }
@@ -60,9 +72,11 @@ struct FolderBackend: SyncBackend {
         try FileManager.default.copy(Snapshot.listFiles(remoteRoot), from: remoteRoot, to: dir)
     }
 
-    func upload(relativePath: String, data: Data) async throws {
+    func upload(relativePath: String, data: Data, over seen: Seen) async throws {
         try await reach()
-        try data.write(creatingFolderTo: remoteRoot.appendingPathComponent(relativePath))
+        let file = remoteRoot.appendingPathComponent(relativePath)
+        if case .exactly(let old) = seen, (try? Data(contentsOf: file)) != old { throw SyncError.changedMeanwhile }
+        try data.write(creatingFolderTo: file)
     }
 
     func move(_ move: FileMove) async throws {
