@@ -132,6 +132,18 @@ enum Compiler {
         return locate(TeXLog.issues(in: log).filter { $0.severity == .error }, root: root, main: rel)
     }
 
+    /// The page around margin notes (see `NoteMargins`): TeX runs `main`'s preamble once more, under
+    /// a job name of its own, and stops as the document begins.
+    static func noteMargins(main: URL, root: URL, engine: TeXEngine) async -> NoteMargins? {
+        let rel = main.path(inside: root) ?? main.path, job = main.deletingPathExtension().lastPathComponent + "-margins"
+        let log = root.appendingPathComponent(buildDirName).appendingPathComponent(job + ".log")
+        try? FileManager.default.removeItem(at: log)
+        _ = await Shell.run(engine.rawValue, [engine == .xelatex ? "-no-pdf" : "-draftmode", "-interaction=nonstopmode",
+                                              "-output-directory=\(buildDirName)", "-jobname=\(job)", NoteMargins.probe + "\\input{\(rel)}"],
+                            cwd: root, env: TeXLog.environment, background: true)
+        return String(textFile: log).flatMap(NoteMargins.init(log:))
+    }
+
     /// Pin each issue to the characters it is about, in its file as it is now. A path TeX printed
     /// in full that lies in the project becomes relative to it; a runaway argument with no open
     /// file ran to the end of the main one. An error at the very place of an earlier one, or
