@@ -58,7 +58,7 @@ final class LeafSplitView: NSSplitView {
 
     /// How wide the highlight is, centred on the boundary (the trailing pane's edge), half over
     /// each side.
-    static let glowWidth: CGFloat = 4
+    static let glowWidth: CGFloat = 3.5
     /// The highlight: a layer above the panes, so it takes no room and nothing moves for it.
     private lazy var glow: CALayer = {
         let l = CALayer()
