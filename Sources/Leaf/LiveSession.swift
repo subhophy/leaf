@@ -24,7 +24,10 @@ struct Coauthor: Equatable {
     /// Tells one person's colour from another's.
     let person: String
     var doc: String?
+    /// As told: in the text as Overleaf had it then.
     var row = 0, column = 0
+    /// The same place in the editor's text at that time.
+    var at = 0
 }
 
 /// Which files are edited live, by any copy of Leaf: each such file has a lock in `.leaf/`, and as long as
@@ -322,6 +325,7 @@ final class LiveSession: ObservableObject {
             rebase()
             caughtUp(open!)
             showState()
+            coauthors = coauthors.map(placed)                                     // who told before the text was here
             showCarets()
             return false
         } catch {
@@ -519,8 +523,16 @@ final class LiveSession: ObservableObject {
     }
 
     private func place(_ c: Coauthor) {
+        let c = placed(c)
         if let i = coauthors.firstIndex(where: { $0.id == c.id }) { coauthors[i] = c } else { coauthors.append(c) }
         showCarets()
+    }
+
+    private func placed(_ c: Coauthor) -> Coauthor {
+        guard let open, c.doc == open.text.id else { return c }
+        var c = c
+        c.at = open.text.place(row: c.row, column: c.column)
+        return c
     }
 
     private func showCarets() {

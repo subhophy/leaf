@@ -28,16 +28,12 @@ struct CoauthorCaret: Equatable {
 }
 
 extension LeafTextView {
-    /// Show the carets of `people`, whose places are given by line and column.
+    /// Show the carets of `people`, where they are.
     func show(_ people: [Coauthor]) {
-        let index = lines()
         coauthors = people.map { p in
-            let line = min(max(p.row, 0), index.count - 1), start = index.starts[line]
-            let end = line + 1 < index.count ? index.starts[line + 1] - 1 : nsString.length
-            let at = min(start + max(p.column, 0), end)
-            // One that only told of the same place again keeps its time.
+            let at = min(p.at, nsString.length)
             guard let last = coauthors.first(where: { $0.who.id == p.id }) else { return CoauthorCaret(who: p, at: at) }
-            if last.who == p, last.at == at { return last }
+            if last.who == p { return last }                          // it went along with the text since
             let now = Date(), wasStill = now.timeIntervalSince(last.moved) > CoauthorCaret.still
             return CoauthorCaret(who: p, at: at, moved: now, named: wasStill ? now : last.named)
         }

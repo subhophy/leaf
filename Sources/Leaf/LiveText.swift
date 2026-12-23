@@ -86,6 +86,25 @@ struct LiveText {
         return fit(theirs)
     }
 
+    /// Where a place in the server's text, by line and column from 0, is in the text here.
+    func place(row: Int, column: Int) -> Int {
+        // Line by line through copies of its characters: asking for each by itself is slow in a long text.
+        var start = 0, end = server.length, line = 0, at = 0
+        var units = [UInt16](repeating: 0, count: 4096)
+        search: while at < server.length {
+            let n = min(units.count, server.length - at)
+            server.getCharacters(&units, range: NSRange(location: at, length: n))
+            for i in 0..<n where units[i] == 10 {
+                if line == row { end = at + i; break search }
+                line += 1
+                start = at + i + 1
+            }
+            at += n
+        }
+        let place = min(start + max(column, 0), end)
+        return waiting.moved(sent?.moved(place) ?? place)
+    }
+
     private mutating func fit(_ theirs: TextOp) -> TextOp {
         var op = theirs
         op.apply(to: server)
