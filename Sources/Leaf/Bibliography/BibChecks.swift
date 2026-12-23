@@ -236,15 +236,9 @@ struct BibChecks {
         let missing = known.filter { file.value(entry, $0.name) == nil && !misnamed.contains($0.name) && !($0.name == "pages" && entry["eid"] != nil) && !(isBiblatex && $0.name == "journal" && entry["journaltitle"] != nil) }
         if found.isEmpty, missing.contains(where: { $0.name == "volume" || $0.name == "pages" || $0.name == "journal" }), entry["date"] == nil || !missing.contains(where: { $0.name == "year" }) {
             let names = missing.map { $0.name == "pages" ? "page" : $0.name }.joined(separator: " or ")
-            found.append(BibProblem(range: entry.keyRange, message: "This is printed without \(names), which its DOI gives", fixes: [[addingAll(missing)]], explains: "journal"))
+            found.append(BibProblem(range: entry.keyRange, message: "This is printed without \(names), which its DOI gives", fixes: [[file.adding(missing, to: entry)]], explains: "journal"))
         }
         return found
-    }
-
-    private func addingAll(_ fields: [(name: String, value: String)]) -> IssueFix {
-        let new = fields.map { "\($0.name) = {\($0.value)}" }.joined(separator: ", ")
-        guard let last = entry.fields.last else { return file.adding(fields[0].name, fields[0].value, to: entry) }
-        return file.fix([(NSRange(location: NSMaxRange(last.source), length: 0), ",\n  " + new)], "Add", new)
     }
 
     // MARK: Characters

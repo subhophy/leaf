@@ -204,6 +204,7 @@ struct ContentView: View {
         .sheet(isPresented: $store.showLog) { LogView(log: store.log) }
         .sheet(isPresented: $store.showCleanup) { CleanupSheet(cleanup: store.cleanup).environmentObject(store) }
         .sheet(isPresented: $store.showBibliography) { BibliographySheet().environmentObject(store) }
+        .sheet(item: $store.lookup) { LookupSheet(query: $0).environmentObject(store) }
         .sheet(isPresented: $store.showConflicts) { ConflictSheet(sync: store.sync).environmentObject(store) }
     }
 }

@@ -183,6 +183,14 @@ go there too.
 *Clashes* lists commands that are defined twice without a warning from LaTeX, by two packages or by a package and you, and
 says which definition you get.
 
+## Look up a reference online
+
+With the caret in an entry of a `.bib` file, or on a key in a `\cite`, choose *Maintenance ▸ Look Up Reference Online…*.
+Leaf asks Crossref about the entry's DOI, or arXiv about its arXiv number, and shows where the entry differs: a wrong year
+or page, a missing author, a retraction or erratum, or a paper that has been published since. Tick what to take over. ⌘Z undoes it.
+
+Leaf sends only that number, and only when you choose this.
+
 ## Write out the bibliography
 
 Some journals want the references inside the `.tex` file. *Maintenance ▸ Write Out Bibliography…* replaces `\bibliography{…}`

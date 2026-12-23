@@ -65,15 +65,21 @@ struct BibFile {
         return IssueFix(number: first, count: last - first + 1, line: new as String, action: action, label: label, was: text.substring(with: all))
     }
 
-    /// A fix that gives `entry` one more field, written as its others are.
-    func adding(_ name: String, _ value: String, to entry: Entry) -> IssueFix {
-        let line = "\(name) = {\(value)}"
-        guard let last = entry.fields.last else { return fix([(NSRange(location: NSMaxRange(entry.keyRange), length: 0), ", " + line)], "Add", line) }
+    /// The edit that gives `entry` more `fields`, written as its others are.
+    func insertion(of fields: [(name: String, value: String)], in entry: Entry) -> (range: NSRange, new: String) {
+        let new = fields.map { "\($0.name) = {\($0.value)}" }
+        guard let last = entry.fields.last else { return (NSRange(location: NSMaxRange(entry.keyRange), length: 0), ", " + new.joined(separator: ", ")) }
         let start = lines.start(ofLineAt: last.nameRange.location)
         let before = text.substring(with: NSRange(location: start, length: last.nameRange.location - start))
         let gap = before.allSatisfy(\.isWhitespace) ? "\n" + before : " "
-        return fix([(NSRange(location: NSMaxRange(last.source), length: 0), "," + gap + line)], "Add", line)
+        return (NSRange(location: NSMaxRange(last.source), length: 0), new.map { "," + gap + $0 }.joined())
     }
+
+    /// A fix that adds `fields` to `entry`.
+    func adding(_ fields: [(name: String, value: String)], to entry: Entry) -> IssueFix {
+        fix([insertion(of: fields, in: entry)], "Add", fields.map { "\($0.name) = {\($0.value)}" }.joined(separator: ", "))
+    }
+    func adding(_ name: String, _ value: String, to entry: Entry) -> IssueFix { adding([(name, value)], to: entry) }
 
     private struct Reader {
         let u: [UInt16]

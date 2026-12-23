@@ -73,6 +73,8 @@ final class ProjectStore: ObservableObject {
     /// The list of what is wrong with the references.
     @Published var showBibliography = false
     @Published private(set) var isWritingBibliography = false
+    /// The reference being looked up online.
+    @Published var lookup: BibQuery?
     @Published var showConflicts = false
     /// The open file changed on disk on the lines you changed here: what `takeInDisk` leaves to you.
     @Published private(set) var overlap: SyncConflict?
@@ -1545,6 +1547,37 @@ extension ProjectStore {
     func checkBibliography() {
         compile()
         showBibliography = isCompiling
+    }
+
+    /// Look up the entry the caret is in, or the one cited there.
+    func lookUpReference() {
+        guard let root, let path = livePath, let view = liveView else { return }
+        let text = view.string as NSString, caret = view.selectedRange().location
+        var found: (file: BibFile, entry: BibFile.Entry)?
+        if path.hasSuffix(".bib") {
+            let file = BibFile(path: path, text: text as String)
+            found = file.entries.first { NSLocationInRange(caret, $0.range) || caret == NSMaxRange($0.range) }.map { (file, $0) }
+        } else {
+            let ends = CharacterSet(charactersIn: "{},").union(.whitespacesAndNewlines)
+            let before = text.rangeOfCharacter(from: ends, options: .backwards, range: NSRange(location: 0, length: caret)), after = text.rangeOfCharacter(from: ends, range: NSRange(location: caret, length: text.length - caret))
+            let start = before.location == NSNotFound ? 0 : NSMaxRange(before), end = after.location == NSNotFound ? text.length : after.location
+            let key = text.substring(with: NSRange(location: start, length: end - start)), sources = ProjectSources(root: root, main: path)
+            found = key.isEmpty ? nil : sources.paths(["bib"]).lazy.compactMap { p in
+                let file = BibFile(path: p, text: (sources.lines(p) ?? []).joined(separator: "\n"))
+                return file.entries.first { $0.key == key }.map { (file, $0) }
+            }.first
+        }
+        guard let found else { return alert("Which reference?", "Put the caret in an entry of a .bib file, or on a key in a \\cite, and choose this again.") }
+        guard let number = BibNumber(found.entry, in: found.file) else {
+            return alert("“\(found.entry.key)” can’t be looked up.", "It has no DOI or arXiv number, and Leaf looks references up by nothing else.")
+        }
+        lookup = BibQuery(file: found.file, entry: found.entry, number: number)
+    }
+
+    /// Make the entry say what its record says in `chosen`. False if its file changed since.
+    func update(_ query: BibQuery, with chosen: [BibComparison.Difference]) -> Bool {
+        let file = query.file
+        return rewrite([file.path: BibComparison.apply(chosen, to: query.entry, in: file)], from: [file.path: file.text as String], name: "Update Reference")
     }
 
     /// Put the references themselves into the document, in place of the command that reads the `.bib`
