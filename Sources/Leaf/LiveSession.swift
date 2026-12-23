@@ -158,7 +158,7 @@ final class LiveSession: ObservableObject {
                 self.channel = channel
                 self.joined = joined
                 unjoined = 0
-                files = RemoteFiles(joined.project)
+                files = joined.files
                 state = .listening
                 Task { let _ = await channel.untilEnded(); heard.finish() }
                 Task { await self.meet(channel) }
@@ -230,7 +230,7 @@ final class LiveSession: ObservableObject {
             showCarets()
         default:
             guard files.take(event) else { return }
-            if let open, files.id(of: open.path) != open.text.id { stop() }          // gone there, or under another name
+            if let open, files.entry(at: open.path)?.id != open.text.id { stop() }          // gone there, or under another name
             needsSync?()
         }
     }
@@ -281,7 +281,8 @@ final class LiveSession: ObservableObject {
     func start() {
         trying?.cancel()
         guard open == nil, !starting, let channel, let joined, let link, ["owner", "readAndWrite"].contains(joined.level),
-              let path = host?.livePath, let id = files.id(of: path) else { return }
+              let path = host?.livePath, let doc = files.entry(at: path), doc.kind == .doc else { return }
+        let id = doc.id
         starting = true
         Task {
             let again = await begin(path, id, link, channel)
@@ -296,7 +297,7 @@ final class LiveSession: ObservableObject {
     private func begin(_ path: String, _ id: String, _ link: Link, _ channel: OverleafChannel) async -> Bool {
         guard let turn = await FileLock.wait("sync", root: link.root) else { return false }
         defer { turn.release() }
-        func isCurrent() -> Bool { self.channel === channel && host?.livePath == path && files.id(of: path) == id }
+        func isCurrent() -> Bool { self.channel === channel && host?.livePath == path && files.entry(at: path)?.id == id }
         guard isCurrent() else { return false }
         guard let hold = FileLock(LiveFiles.lock(path), root: link.root) else { return true }        // another copy of Leaf edits it live
         do {
@@ -554,52 +555,5 @@ final class LiveSession: ObservableObject {
             told = at
             _ = try? await channel.emit([("clientTracking.updatePosition", [["row": at.row, "column": at.column, "doc_id": at.doc]])])
         }
-    }
-}
-
-/// The project's file tree there, kept up to date from what the server says of it: just enough to tell which text document a path is.
-struct RemoteFiles {
-    private var entries: [String: (name: String, folder: String?, isDoc: Bool)] = [:]
-
-    init() {}
-
-    init(_ project: [String: Any]) {
-        for root in project["rootFolder"] as? [[String: Any]] ?? [] { add(root, to: nil, folder: true) }
-    }
-
-    private mutating func add(_ entry: [String: Any]?, to folder: String?, folder isFolder: Bool = false, doc: Bool = false) {
-        guard let entry, let id = entry["_id"] as? String else { return }
-        entries[id] = (entry["name"] as? String ?? "", folder, doc)
-        guard isFolder else { return }
-        for d in entry["docs"] as? [[String: Any]] ?? [] { add(d, to: id, doc: true) }
-        for f in entry["folders"] as? [[String: Any]] ?? [] { add(f, to: id, folder: true) }
-    }
-
-    private func path(_ id: String) -> String? {
-        var parts: [String] = [], at = id
-        while let e = entries[at], parts.count < 100 {
-            guard let up = e.folder else { return parts.reversed().joined(separator: "/") }
-            parts.append(e.name)
-            at = up
-        }
-        return nil
-    }
-
-    func id(of path: String) -> String? { entries.first { $0.value.isDoc && self.path($0.key) == path }?.key }
-
-    /// Follow an event; false if it isn't about the files.
-    mutating func take(_ event: OverleafChannel.Event) -> Bool {
-        let a = event.args, id = a.first as? String
-        func arg<T>(_ i: Int, _: T.Type) -> T? { a.count > i ? a[i] as? T : nil }
-        switch event.name {
-        case "reciveNewDoc": add(arg(1, [String: Any].self), to: id, doc: true)
-        case "reciveNewFolder": add(arg(1, [String: Any].self), to: id, folder: true)
-        case "reciveNewFile": break
-        case "removeEntity": if let id { entries[id] = nil }
-        case "reciveEntityRename": if let id, let name = arg(1, String.self) { entries[id]?.name = name }
-        case "reciveEntityMove": if let id, let folder = arg(1, String.self) { entries[id]?.folder = folder }
-        default: return false
-        }
-        return true
     }
 }

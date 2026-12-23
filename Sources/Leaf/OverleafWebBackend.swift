@@ -13,14 +13,13 @@ import Foundation
 ///   edit     : a text doc that is there is changed by "applyOtUpdate", as typing in the editor is
 ///   upload   : any other file, and a new one: POST /project/{id}/upload?folder_id={rootFolderId}  multipart field "qqfile",
 ///              plus "relativePath" for files in sub-folders; same name overwrites
-///   tree     : the editor's real-time channel (socket.io 0.9 over xhr-polling) answers
-///              "joinProject" with the project, whose rootFolder[0]._id is the root folder id
+///   tree     : the editor's real-time channel (`OverleafChannel`) hands it out, with every id
 ///   move     : POST /project/{id}/{doc|file|folder}/{entity id}/move  {"folder_id":…}, ids from that tree
 ///   folder   : POST /project/{id}/folder  {"name":…,"parent_folder_id":…}  → {"_id":…}
 ///   delete   : DELETE /project/{id}/{doc|file|folder}/{entity id}
 ///
-/// The root folder id can be set in Sync Settings; otherwise it is read from the real-time
-/// channel once per launch.
+/// The root folder id can be set in Sync Settings; otherwise it comes from the real-time
+/// channel.
 struct OverleafWebBackend: SyncBackend {
     let projectId: String
     let sessionCookie: String
@@ -55,6 +54,19 @@ struct OverleafWebBackend: SyncBackend {
         let cookies = ["\(OverleafSession.cookieName)=\(sessionCookie)"] + extraCookies.map { "\($0.key)=\($0.value)" }
         r.setValue(cookies.joined(separator: "; "), forHTTPHeaderField: "Cookie")
         return r
+    }
+
+    /// A WebSocket at the same address as `r`, not open yet.
+    func socket(_ r: URLRequest) -> URLSessionWebSocketTask {
+        var r = r, at = URLComponents(url: r.url!, resolvingAgainstBaseURL: true)!
+        at.scheme = at.scheme == "http" ? "ws" : "wss"
+        r.url = at.url
+        r.setValue(host.absoluteString, forHTTPHeaderField: "Origin")
+        r.timeoutInterval = 120                     // the server says something at least every minute or so
+        let task = Self.session.webSocketTask(with: r)
+        task.maximumMessageSize = 64 << 20          // a message holds a whole text, and the default is 1 MB
+        task.resume()
+        return task
     }
 
     func send(_ r: URLRequest) async throws -> Data { try await sendFull(r).0 }
@@ -128,22 +140,22 @@ struct OverleafWebBackend: SyncBackend {
     /// is left between the look and the upload. A text document there is edited, not uploaded over, so
     /// what others type in that time stays too.
     func upload(relativePath: String, data: Data, over seen: Seen, merging: Merging) async throws {
-        let folder = try await rootFolder()
         _ = try await csrfToken()
         let name = (relativePath as NSString).lastPathComponent
         var fields = [("name", name)]
         if relativePath.contains("/") { fields.append(("relativePath", relativePath)) }
         // The editor's uploader answers {"success":true,"entity_id":…}.
-        func send() async throws {
+        func send(_ channel: OverleafChannel) async throws {
+            let folder = try await rootFolder(channel)
             _ = try await postForm("/project/\(projectId)/upload?folder_id=\(folder)", fields: fields,
                                    file: (name, "application/octet-stream", data),
                                    failure: "Overleaf did not accept \(relativePath)")
         }
-        guard case .exactly(let old) = seen else { return try await send() }
-        try await withRealtime { project, emit, applied in
-            guard let old, let doc = try await doc(at: relativePath, in: rootFolder(of: project).tree, emit) else {
-                guard try holds(old, at: relativePath, in: rootFolder(of: project).tree) else { throw SyncError.changedMeanwhile }
-                return try await send()
+        try await withRealtime { channel in
+            guard case .exactly(let old) = seen else { return try await send(channel) }
+            guard let old, let doc = try await doc(at: relativePath, channel) else {
+                guard holds(old, at: relativePath, in: await channel.files) else { throw SyncError.changedMeanwhile }
+                return try await send(channel)
             }
             let now = Data(doc.text.utf8), new = now == old ? data : try await merging(now)
             guard let text = String(data: new, encoding: .utf8) else {
@@ -152,30 +164,24 @@ struct OverleafWebBackend: SyncBackend {
             guard let op = doc.operation(to: text) else {
                 throw SyncError.refused("Overleaf can't take in a character you added to “\(relativePath)”, such as 𝔸 or an emoji. Write it as a command, and the file goes up.")
             }
-            guard !op.isEmpty else { return }
-            // The ack only says that it is queued.
-            let ack = try await emit([("applyOtUpdate", [doc.id, ["doc": doc.id, "op": op, "v": doc.version] as [String: Any]])])[0]
-            if let error = ack.first, !(error is NSNull) {
+            if !op.isEmpty, let error = try await channel.edit(doc, op) {
                 throw SyncError.refused("Overleaf did not accept the changes to “\(relativePath)”: \((error as? [String: Any])?["message"] ?? error)")
             }
-            try await applied(doc.id)
         }
     }
 
     func move(_ move: FileMove) async throws {
-        let tree = try await withRealtime { project, _, _ in try rootFolder(of: project).tree }
-        let to = move.to.split(separator: "/")
-        guard let address = entity(at: move.from, in: tree)?.address else { throw SyncError.refused("Overleaf has no “\(move.from)”") }
-
-        var folder: [String: Any]? = tree, target = tree["_id"] as? String
-        for name in to.dropLast() {
-            folder = named(name, folder?["folders"])
-            if let there = folder?["_id"] as? String { target = there; continue }
+        let files = try await withRealtime { await $0.files }
+        guard let entry = files.entry(at: move.from) else { throw SyncError.refused("Overleaf has no “\(move.from)”") }
+        var target = files.root, path = ""
+        for name in move.to.split(separator: "/").dropLast() {
+            path += (path.isEmpty ? "" : "/") + name
+            if let there = files.entry(at: path) { target = there.id; continue }
             let made = try await postJSON("/project/\(projectId)/folder", ["name": String(name), "parent_folder_id": target ?? ""])
             target = (try? JSONSerialization.jsonObject(with: made) as? [String: Any])?["_id"] as? String
         }
         guard let place = target else { throw SyncError.refused("Overleaf did not make the folder for “\(move.to)”") }
-        _ = try await postJSON("\(address)/move", ["folder_id": place])
+        _ = try await postJSON("\(address(entry))/move", ["folder_id": place])
         Self.cacheLock.withLock {                    // the moved files' versions go with them, for `holds`
             Self.fileVersions[projectId] = Self.fileVersions[projectId].map { versions in
                 Dictionary(versions.map { (move.moved($0.key) ?? $0.key, $0.value) }, uniquingKeysWith: { _, new in new })
@@ -184,69 +190,50 @@ struct OverleafWebBackend: SyncBackend {
     }
 
     func delete(_ files: [(path: String, seen: Seen)], folders: [String]) async throws -> Set<String> {
-        let gone = try await withRealtime { project, emit, _ in
-            let tree = try rootFolder(of: project).tree
+        try await withRealtime { channel in
             var gone = Set<String>()
             for (path, seen) in files {
-                if let address = entity(at: path, in: tree)?.address {
+                let files = await channel.files
+                if let entry = files.entry(at: path) {
                     if case .exactly(let old) = seen {
-                        let doc = try await self.doc(at: path, in: tree, emit)
-                        guard doc.map({ Data($0.text.utf8) == old }) ?? holds(old, at: path, in: tree) else { continue }
+                        let doc = try await self.doc(at: path, channel)
+                        guard doc.map({ Data($0.text.utf8) == old }) ?? holds(old, at: path, in: files) else { continue }
                     }
-                    _ = try await change(request(address, method: "DELETE"))
+                    try await remove(entry, channel)
                 }
                 gone.insert(path)
             }
+            // The folders as they are now: someone may have added a file to one of them, which would go with it.
+            for folder in folders {
+                let files = await channel.files
+                guard let entry = files.entry(at: folder), entry.kind == .folder, files.isEmpty(entry.id) else { continue }
+                try await remove(entry, channel)
+            }
             return gone
         }
-        // Looked at afresh: someone may have added a file to one of them, which would go with it.
-        guard !folders.isEmpty else { return gone }
-        let tree = try await withRealtime { project, _, _ in try rootFolder(of: project).tree }
-        func isEmpty(_ folder: [String: Any]) -> Bool {
-            func list(_ kind: String) -> [[String: Any]] { folder[kind] as? [[String: Any]] ?? [] }
-            return list("docs").isEmpty && list("fileRefs").isEmpty && list("folders").allSatisfy(isEmpty)
-        }
-        var taken: [String] = []
-        for folder in folders where !taken.contains(where: { folder.hasPrefix($0 + "/") }) {
-            guard let found = entity(at: folder, in: tree), isEmpty(found.entry) else { continue }
-            _ = try await change(request(found.address, method: "DELETE"))
-            taken.append(folder)
-        }
-        return gone
+    }
+
+    /// Where the entry is moved and deleted.
+    private func address(_ entry: RemoteFiles.Entry) -> String { "/project/\(projectId)/\(entry.kind.rawValue)/\(entry.id)" }
+
+    private func remove(_ entry: RemoteFiles.Entry, _ channel: OverleafChannel) async throws {
+        _ = try await change(request(address(entry), method: "DELETE"))
+        await channel.removed(entry)
     }
 
     /// The text document at `path` as it is now, if there is one.
-    private func doc(at path: String, in tree: [String: Any], _ emit: Emit) async throws -> OverleafDoc? {
-        guard let found = entity(at: path, in: tree), found.kind == "doc" else { return nil }
-        return try await liveDocs([(path, found.id)], emit)[0]
+    private func doc(at path: String, _ channel: OverleafChannel) async throws -> OverleafDoc? {
+        guard let entry = await channel.files.entry(at: path), entry.kind == .doc else { return nil }
+        return try await channel.docs([(path, entry.id)]).first
     }
 
     /// Whether what is at `path`, no text document, is as it was: the file of the last download, or with `old` nil, nothing.
-    private func holds(_ old: Data?, at path: String, in tree: [String: Any]) -> Bool {
-        let found = entity(at: path, in: tree)
+    private func holds(_ old: Data?, at path: String, in files: RemoteFiles) -> Bool {
+        let found = files.entry(at: path)
         guard old != nil else { return found == nil }
-        guard let found, found.kind == "file" else { return false }
-        return Self.version(found.entry) == Self.cacheLock.withLock { Self.fileVersions[projectId]?[path] }
+        guard let found, found.kind == .file else { return false }
+        return found.version == Self.cacheLock.withLock { Self.fileVersions[projectId]?[path] }
     }
-
-    /// The "doc", "file" or "folder" at `path` in the tree, and the address it is moved and deleted by.
-    private func entity(at path: String, in tree: [String: Any]) -> (kind: String, id: String, entry: [String: Any], address: String)? {
-        let parts = path.split(separator: "/")
-        let holder = parts.dropLast().reduce(tree as [String: Any]?) { named($1, $0?["folders"]) }
-        guard let holder, let name = parts.last else { return nil }
-        for (kind, list) in [("doc", "docs"), ("file", "fileRefs"), ("folder", "folders")] {
-            if let entry = named(name, holder[list]), let id = entry["_id"] as? String {
-                return (kind, id, entry, "/project/\(projectId)/\(kind)/\(id)")
-            }
-        }
-        return nil
-    }
-
-    /// What tells one upload of a file that isn't a doc from the next: its entity id and its hash.
-    private static func version(_ file: [String: Any]) -> String { "\(file["_id"] ?? "") \(file["hash"] ?? "")" }
-
-    /// The entry called `name` in one of the lists of a folder in the tree.
-    private func named(_ name: Substring, _ list: Any?) -> [String: Any]? { (list as? [[String: Any]])?.first { $0["name"] as? String == String(name) } }
 
     // MARK: Helpers
 
@@ -314,30 +301,19 @@ struct OverleafWebBackend: SyncBackend {
         return token
     }
 
-    // MARK: Root folder (real-time channel)
+    // MARK: Real-time channel
 
     private static let cacheLock = NSLock()
     private static var csrfTokens: [String: String] = [:]                // by session
-    private static var rootFolderCache: [String: String] = [:]
     private static var own: Set<String> = []                             // the public names of this app's connections
     /// Each project's files that aren't docs, by path, with their `version` at the last download.
     private static var fileVersions: [String: [String: String]] = [:]
 
     /// The project's root folder id: from Sync Settings, else from the real-time channel.
-    func rootFolder() async throws -> String {
+    private func rootFolder(_ channel: OverleafChannel) async throws -> String {
         if let id = rootFolderId?.trimmingCharacters(in: .whitespaces), !id.isEmpty { return id }
-        if let id = Self.cacheLock.withLock({ Self.rootFolderCache[projectId] }) { return id }
-        return try await withRealtime { project, _, _ in try rootFolder(of: project).id }
-    }
-
-    /// The root folder of a joined project's file tree, with its id remembered for uploads.
-    private func rootFolder(of project: [String: Any]) throws -> (id: String, tree: [String: Any]) {
-        guard let root = (project["rootFolder"] as? [[String: Any]])?.first,
-              let id = root["_id"] as? String, !id.isEmpty else {
-            throw SyncError.remote("Overleaf's project data has no root folder")
-        }
-        Self.cacheLock.withLock { Self.rootFolderCache[projectId] = id }
-        return (id, root)
+        guard let id = await channel.files.root else { throw SyncError.remote("Overleaf's project data has no root folder") }
+        return id
     }
 
     /// Every doc's current text, keyed by path, read the way the editor reads it ("joinDoc"), and the
@@ -348,59 +324,23 @@ struct OverleafWebBackend: SyncBackend {
     /// minutes later or when the last editor leaves. Reading through joinDoc gets those edits
     /// too, so Leaf neither misses them nor uploads over them.
     private func live() async throws -> (docs: [String: String], files: [String: String]) {
-        try await withRealtime { project, emit, _ in
-            let root = try rootFolder(of: project).tree
-            var docs: [(path: String, id: String)] = [], versions: [String: String] = [:], files: [String: String] = [:]
-            func walk(_ folder: [String: Any], _ prefix: String) {
-                for d in folder["docs"] as? [[String: Any]] ?? [] {
-                    if let id = d["_id"] as? String, let name = d["name"] as? String { docs.append((prefix + name, id)) }
-                }
-                for f in folder["fileRefs"] as? [[String: Any]] ?? [] {
-                    guard let name = f["name"] as? String else { continue }
-                    versions[prefix + name] = Self.version(f)
-                    files[prefix + name] = f["hash"] as? String ?? ""
-                }
-                for f in folder["folders"] as? [[String: Any]] ?? [] {
-                    if let name = f["name"] as? String { walk(f, prefix + name + "/") }
-                }
-            }
-            walk(root, "")
-            Self.cacheLock.withLock { Self.fileVersions[projectId] = versions }
-            let texts = try await liveDocs(docs, emit).map(\.text)
-            return (Dictionary(zip(docs.map(\.path), texts), uniquingKeysWith: { _, new in new }), files)
+        try await withRealtime { channel in
+            let all = await channel.files
+            guard all.root != nil else { throw SyncError.remote("Overleaf's project data has no root folder") }
+            let docs = all.files.filter { $0.value.kind == .doc }.map { (path: $0.key, id: $0.value.id) }
+            let files = all.files.filter { $0.value.kind == .file }
+            Self.cacheLock.withLock { Self.fileVersions[projectId] = files.mapValues(\.version) }
+            let texts = try await channel.docs(docs).map(\.text)
+            return (Dictionary(zip(docs.map(\.path), texts), uniquingKeysWith: { _, new in new }), files.mapValues(\.hash))
         }
     }
 
-    /// Documents as they are now, asked for all at once.
-    func liveDocs(_ docs: [(path: String, id: String)], _ emit: Emit) async throws -> [OverleafDoc] {
-        // Announcing history-ot support is required: without it the server refuses documents in that form.
-        let acks = try await emit(docs.map { ("joinDoc", [$0.id, ["supportsHistoryOT": true]]) })
-        return try zip(docs, acks).map { doc, ack in
-            if let err = ack.first, !(err is NSNull) {
-                throw SyncError.remote("Overleaf would not open \(doc.path) for reading: \(err)")
-            }
-            guard let live = OverleafDoc(id: doc.id, ack: ack) else {
-                throw SyncError.remote("Overleaf sent \(doc.path) in an unexpected form")
-            }
-            return live
-        }
-    }
-
-    /// Emits events, each with its arguments, and answers with their acks.
-    typealias Emit = ([(String, [Any])]) async throws -> [[Any]]
-    /// Waits until the server has made the edit sent to a document, by its id.
-    typealias Applied = (String) async throws -> Void
-
-    /// Join the project (see `OverleafChannel`), run `body` with the project object, a function that emits
-    /// events and waits for their acks, and one that waits for an edit to be made, then leave.
-    func withRealtime<T>(_ body: ([String: Any], Emit, Applied) async throws -> T) async throws -> T {
-        let channel = OverleafChannel(self)
+    /// Run `body` with a connection to the project (see `OverleafChannel.enter`).
+    private func withRealtime<T>(_ body: (OverleafChannel) async throws -> T) async throws -> T {
+        let channel = try await OverleafChannel.enter(self)
         let outcome: Result<T, Error>
-        do {
-            let joined = try await channel.join()
-            outcome = .success(try await body(joined.project, channel.emit, channel.applied))
-        } catch { outcome = .failure(error) }
-        await channel.close()
+        do { outcome = .success(try await body(channel)) } catch { outcome = .failure(error) }
+        await channel.leave()
         return try outcome.get()
     }
 

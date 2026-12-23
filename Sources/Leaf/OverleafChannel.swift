@@ -1,10 +1,11 @@
 import Foundation
 
 /// One connection to Overleaf's real-time server, as the web editor opens one per project: socket.io 0.9
-/// over xhr-polling.
+/// over a WebSocket, or by polling where that can't be had (some networks let none through).
 ///
 /// handshake  GET  /socket.io/1/?projectId=…&t=…           → "sid:heartbeat:close:transports"
-/// poll       GET  /socket.io/1/xhr-polling/{sid}?…        → packets "type:id:endpoint:data",
+/// WebSocket  /socket.io/1/websocket/{sid}?…               → each message is a packet "type:id:endpoint:data", both ways
+/// poll       GET  /socket.io/1/xhr-polling/{sid}?…        → packets,
 ///                 several framed as U+FFFD len U+FFFD packet …; it answers when there is something to say
 /// emit       POST the same URL, body 5:N+::{"name":…,"args":[…]}  → ack packet 6:::N+[…], or 6:::N
 /// Given projectId in the handshake, the server joins the project by itself and says
@@ -12,13 +13,15 @@ import Foundation
 ///
 /// Whoever is in the project hears of every change to it: "otUpdateApplied" {doc, op, v, meta: {source}} for a text (for
 /// one's own, {doc, v}: it is made), "reciveNewDoc" (sic) and the like for the file tree, "clientTracking.…" for carets.
+/// So the tree, and each text once read, stay known for as long as the connection does, and whatever needs the
+/// project (`enter`) shares the one that is open: a sync that finds nothing new asks the server just one question.
 actor OverleafChannel {
     typealias Event = (name: String, args: [Any])
 
-    /// The project as it was when this connection joined it, the connection's public name, and what the
-    /// account may do there ("owner", "readAndWrite", "review", "readOnly").
+    /// The project's files as they were when this connection joined it, the connection's public name, and what
+    /// the account may do there ("owner", "readAndWrite", "review", "readOnly").
     struct Joined {
-        let project: [String: Any]
+        let files: RemoteFiles
         let publicId: String
         let level: String
     }
@@ -34,9 +37,18 @@ actor OverleafChannel {
     /// Why the connection ended.
     private var ended: Error?
     private var waiting: [CheckedContinuation<Void, Never>] = []
-    private var polling: Task<Void, Never>?, goodbye: Task<Void, Never>?
-    /// When the server last answered; it does so at least every 20 s or so, unless the connection is gone.
+    private var socket: URLSessionWebSocketTask?             // nil: by polling
+    private var listening: Task<Void, Never>?, watching: Task<Void, Never>?, goodbye: Task<Void, Never>?
+    /// When the server last said something; it does at least every `silence` seconds, unless the connection is gone.
     private var answered = Date()
+    private var silence = 70.0
+    /// Emitted, and not answered yet.
+    private var asked: Set<Int> = []
+
+    /// The files there now.
+    private(set) var files = RemoteFiles()
+    /// The texts read that haven't changed since, by doc id, and how often each doc has changed.
+    private var texts: [String: OverleafDoc] = [:], changes: [String: Int] = [:]
 
     /// `heard` is told every event, in order.
     init(_ backend: OverleafWebBackend, heard: ((Event) -> Void)? = nil) {
@@ -45,25 +57,62 @@ actor OverleafChannel {
     }
 
     func join() async throws -> Joined {
-        let hello = try await call(request("/socket.io/1/?projectId=\(backend.projectId)&t=\(stamp)"))
-        sid = String(hello.prefix { $0 != ":" })
-        guard !sid.isEmpty, hello.contains("xhr-polling") else {
-            throw SyncError.remote("Unexpected answer from Overleaf's real-time server: \(hello.prefix(100))")
+        let web = backend.host.absoluteString
+        if !(try await open(polling: Self.lock.withLock { Self.noSockets[web].map { $0.timeIntervalSinceNow > -600 } ?? false })) {
+            Self.lock.withLock { Self.noSockets[web] = Date() }
+            _ = try await open(polling: true)
         }
-        polling = Task { await self.listen() }
+        listening = Task { await self.listen() }
+        watching = Task { await self.watch() }
         do { try await wait(until: { joined != nil }, "send the project's file tree") }
-        catch SyncError.remote(let why) {
-            // It hangs up on a session it doesn't accept, often without a word of that: a page tells.
-            _ = try await backend.send(backend.request("/project"))
-            throw SyncError.remote(why)
+        catch {
+            switch error {
+            case SyncError.remote, SyncError.offline:
+                // It hangs up on a session it doesn't accept, often without a word of that: a page tells.
+                _ = try await backend.send(backend.request("/project"))
+                if case SyncError.offline = error { throw SyncError.remote("Overleaf's real-time server closed the connection") }
+            default: break
+            }
+            throw error
         }
+        Self.lock.withLock { Self.open.append(Open(key: Self.key(backend), channel: self)) }
         return joined!
     }
 
-    /// End the connection if the server has been silent for too long, as after the Mac slept: waiting for
-    /// the request under way to fail takes longer.
+    /// Shake hands, and open the WebSocket unless `polling`. False if that doesn't work here.
+    private func open(polling: Bool) async throws -> Bool {
+        let hello = try await call(request("/socket.io/1/?projectId=\(backend.projectId)&t=\(stamp)"))
+        let parts = hello.split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count > 3, !parts[0].isEmpty, parts[3].contains("xhr-polling") else {
+            throw SyncError.remote("Unexpected answer from Overleaf's real-time server: \(hello.prefix(100))")
+        }
+        silence = (Double(parts[1]) ?? 60) + 10
+        sid = String(parts[0])
+        guard !polling, parts[3].contains("websocket") else { return true }
+        let socket = backend.socket(request(address("websocket")))
+        let limit = Task { try await Task.sleep(for: .seconds(8)); socket.cancel() }
+        defer { limit.cancel() }
+        do {
+            for p in Self.packets(try await Self.next(socket)) { try await take(p) }       // "1::", connected
+            self.socket = socket
+            answered = Date()
+            return true
+        } catch {
+            socket.cancel()
+            return false
+        }
+    }
+
+    /// Make sure that the connection still works, as after the Mac slept: waiting for it to fail by itself takes longer.
     func check() async {
-        if joined != nil, Date().timeIntervalSince(answered) > 30 { close() }
+        if joined != nil, !(await isThere()) { end(SyncError.offline) }
+    }
+
+    /// Ask something that the server answers at once, and that changes nothing: to leave a document that isn't one.
+    /// All that happened there before has been heard then.
+    private func isThere() async -> Bool {
+        guard let root = files.root else { return false }
+        return (try? await emit([("leaveDoc", [root])], within: 10)) != nil
     }
 
     /// Leave. What waits for an answer is told so. The server is told goodbye, or others would see the caret here
@@ -71,11 +120,16 @@ actor OverleafChannel {
     @discardableResult
     func close() -> Task<Void, Never>? {
         guard !sid.isEmpty else { return goodbye }
-        let bye = packet("0::")
+        let bye = packet("0::"), socket = self.socket
         sid = ""
+        self.socket = nil                                    // it still has to say goodbye
         end(CancellationError())
-        polling?.cancel()
+        listening?.cancel()
         goodbye = Task.detached { [backend] in
+            if let socket {                                  // if that is gone, the server knows
+                try? await socket.send(.string("0::"))
+                return socket.cancel(with: .normalClosure, reason: nil)
+            }
             for wait in [0, 3, 6, 12] {
                 try? await Task.sleep(for: .seconds(wait))
                 do { _ = try await backend.send(bye); return }
@@ -86,36 +140,138 @@ actor OverleafChannel {
     }
 
     /// Emit events, each with its arguments; answers with their acks.
-    func emit(_ events: [(String, [Any])]) async throws -> [[Any]] {
+    func emit(_ events: [(String, [Any])], within limit: Double = 60) async throws -> [[Any]] {
         guard !events.isEmpty else { return [] }
         if let ended { throw ended }
         let ids = nextId..<(nextId + events.count)
         nextId = ids.upperBound
+        defer { asked.subtract(ids) }
         // Side by side, a few at a time. One POST could carry them all, but the frames around them (see
         // `packets`) don't survive the server reading the body in pieces that split a U+FFFD.
-        var posts = try zip(ids, events).map { try packet("5:\($0)+::" + Self.json(["name": $1.0, "args": $1.1])) }[...]
-        try await withThrowingTaskGroup(of: Void.self) { group in
-            func next() { if let post = posts.popFirst() { group.addTask { [backend] in _ = try await backend.send(post) } } }
-            for _ in 0..<6 { next() }
-            while try await group.next() != nil { next() }
+        var packets = try zip(ids, events).map { (id: $0, body: try "5:\($0)+::" + Self.json(["name": $1.0, "args": $1.1])) }[...]
+        if let socket {
+            for p in packets {
+                asked.insert(p.id)
+                do { try await socket.send(.string(p.body)) } catch { end(SyncError.offline); throw SyncError.offline }
+                try await wait(until: { asked.count < 16 }, "answer \(events[0].0)", within: limit)
+            }
+        } else {
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                func next() {
+                    guard let p = packets.popFirst() else { return }
+                    asked.insert(p.id)
+                    let post = packet(p.body)
+                    group.addTask { [backend] in _ = try await backend.send(post) }
+                }
+                for _ in 0..<6 { next() }
+                while try await group.next() != nil { next() }
+            }
         }
-        for id in ids { try await wait(until: { acks[id] != nil }, "answer \(events[id - ids.lowerBound].0)") }
+        for id in ids { try await wait(until: { acks[id] != nil }, "answer \(events[id - ids.lowerBound].0)", within: limit) }
         return ids.map { acks.removeValue(forKey: $0) ?? [] }
     }
 
-    /// Wait until the server has made the edit sent to `doc`.
-    func applied(_ doc: String) async throws {
-        try await wait(until: { made.contains(doc) }, "confirm a change")
-        made.remove(doc)
+    // MARK: The project's texts
+
+    /// Documents as they are now.
+    func docs(_ wanted: [(path: String, id: String)]) async throws -> [OverleafDoc] {
+        var found = texts
+        let unknown = wanted.filter { found[$0.id] == nil }, before = changes
+        // Announcing history-ot support is required: without it the server refuses documents in that form.
+        let acks = try await emit(unknown.map { ("joinDoc", [$0.id, ["supportsHistoryOT": true]]) })
+        for (doc, ack) in zip(unknown, acks) {
+            if let error = ack.first, !(error is NSNull) {
+                throw SyncError.remote("Overleaf would not open \(doc.path) for reading: \(error)")
+            }
+            guard let text = OverleafDoc(id: doc.id, ack: ack) else {
+                throw SyncError.remote("Overleaf sent \(doc.path) in an unexpected form")
+            }
+            found[doc.id] = text
+            if changes[doc.id] == before[doc.id] { texts[doc.id] = text }            // else it changed while it was read
+        }
+        return wanted.compactMap { found[$0.id] }
     }
 
-    /// Until `done`, for a minute at most: others' edits may come in any number meanwhile.
-    private func wait(until done: () -> Bool, _ what: String) async throws {
-        let end = Date().addingTimeInterval(60)
+    /// Change a document, as it was read here, and wait until that is done. Answers with why the server refuses, if it does.
+    func edit(_ doc: OverleafDoc, _ op: [Any]) async throws -> Any? {
+        made.remove(doc.id)
+        let ack = try await emit([("applyOtUpdate", [doc.id, ["doc": doc.id, "op": op, "v": doc.version] as [String: Any]])])[0]
+        if let error = ack.first, !(error is NSNull) { return error }
+        try await wait(until: { made.contains(doc.id) }, "confirm a change")           // the ack only says that it is queued
+        return nil
+    }
+
+    /// It was deleted from here, which the server will say too, but maybe not before it matters.
+    func removed(_ entry: RemoteFiles.Entry) { files.take(("removeEntity", [entry.id])) }
+
+    // MARK: Sharing the connection
+
+    private struct Open { let key: String; weak var channel: OverleafChannel? }
+    private static let lock = NSLock()
+    private static var open: [Open] = []
+    /// Where no WebSocket could be opened, and when.
+    private static var noSockets: [String: Date] = [:]
+
+    private static func key(_ b: OverleafWebBackend) -> String { "\(b.host) \(b.projectId) \(b.sessionCookie)" }
+
+    private var users = 0, visits = 0
+    /// When what is known here was last sure to be all there is: on joining, or by another connection's word.
+    private var checked = Date()
+
+    /// A connection to the project, the one open now if it is there: call `leave` when done with it. Now and
+    /// then it is a new one, which tells whether the old one has missed anything.
+    static func enter(_ backend: OverleafWebBackend) async throws -> OverleafChannel {
+        let there = lock.withLock {
+            open.removeAll { $0.channel == nil }
+            return open.filter { $0.key == key(backend) }.compactMap(\.channel)
+        }
+        for channel in there where await channel.visit() { return channel }
+        let new = OverleafChannel(backend)
+        do { _ = try await new.join() } catch { await new.close(); throw error }
+        await new.count(1)
+        for channel in there { await channel.compare(with: new.files) }
+        return new
+    }
+
+    private func visit() async -> Bool {
+        guard joined != nil, ended == nil, checked.timeIntervalSinceNow > -600 else { return false }
+        count(1)
+        if await isThere() { return true }
+        count(-1)
+        end(SyncError.offline)
+        return false
+    }
+
+    private func compare(with now: RemoteFiles) {
+        texts = [:]
+        if files == now { checked = Date() } else { end(SyncError.remote("Something on Overleaf went unheard")) }
+    }
+
+    private func count(_ n: Int) { users += n; visits += 1 }
+
+    /// Done with it for now. Unless someone listens to it, it stays open just a little longer, for the next sync.
+    func leave() {
+        count(-1)
+        guard heard == nil else { return }
+        let last = visits
+        Task {
+            try? await Task.sleep(for: .seconds(20))
+            if last == visits { close() }
+        }
+    }
+
+    // MARK: Waiting
+
+    /// Until `done`, or for `limit` seconds: others' edits may come in any number meanwhile.
+    private func wait(until done: () -> Bool, _ what: String, within limit: Double = 60) async throws {
+        guard !done() else { return }
+        let end = Date().addingTimeInterval(limit)
+        let late = Task { try await Task.sleep(for: .seconds(limit)); wake() }
+        defer { late.cancel() }
         while !done() {
             if let ended { throw ended }
             guard Date() < end else { throw SyncError.remote("Overleaf's real-time server did not \(what)") }
-            await withCheckedContinuation { waiting.append($0) }           // each poll wakes it, and one takes 20 s at most
+            await withCheckedContinuation { waiting.append($0) }
         }
     }
 
@@ -128,6 +284,9 @@ actor OverleafChannel {
     private func end(_ error: Error) {
         guard ended == nil else { return }
         ended = error
+        watching?.cancel()
+        socket?.cancel(with: .goingAway, reason: nil)
+        Self.lock.withLock { Self.open.removeAll { $0.channel == nil || $0.channel === self } }
         wake()
     }
 
@@ -151,8 +310,17 @@ actor OverleafChannel {
         return r
     }
 
-    private var channel: String { "/socket.io/1/xhr-polling/\(sid)?projectId=\(backend.projectId)&t=\(stamp)" }
-    private func packet(_ body: String) -> URLRequest { request(channel, method: "POST", body: body) }
+    private func address(_ transport: String) -> String { "/socket.io/1/\(transport)/\(sid)?projectId=\(backend.projectId)&t=\(stamp)" }
+    private func packet(_ body: String) -> URLRequest { request(address("xhr-polling"), method: "POST", body: body) }
+
+    /// The next message.
+    private static func next(_ socket: URLSessionWebSocketTask) async throws -> String {
+        switch try await socket.receive() {
+        case .string(let s): return s
+        case .data(let d): return String(decoding: d, as: UTF8.self)
+        @unknown default: return ""
+        }
+    }
 
     /// JSON in ASCII alone: the server reads a body in pieces, and would spoil a character split between two.
     private static func json(_ value: Any) throws -> String {
@@ -178,11 +346,21 @@ actor OverleafChannel {
     private func listen() async {
         while ended == nil {
             do {
-                let batch = try await call(request(channel))
+                let batch: String
+                if let socket { do { batch = try await Self.next(socket) } catch { throw SyncError.offline } }
+                else { batch = try await call(request(address("xhr-polling"))) }
                 answered = Date()
                 for p in Self.packets(batch) { try await take(p) }
                 wake()
             } catch { end(error) }
+        }
+    }
+
+    /// A connection can be gone without a word: hang up when the server has been silent for too long.
+    private func watch() async {
+        while ended == nil {
+            try? await Task.sleep(for: .seconds(10))
+            if answered.timeIntervalSinceNow < (asked.isEmpty ? -silence : -45) { end(SyncError.offline) }
         }
     }
 
@@ -199,9 +377,13 @@ actor OverleafChannel {
                 guard let answer = args.first as? [String: Any], let project = answer["project"] as? [String: Any] else { return }
                 let me = answer["publicId"] as? String ?? ""
                 OverleafWebBackend.claim(me)
-                joined = Joined(project: project, publicId: me, level: answer["permissionsLevel"] as? String ?? "")
+                files = RemoteFiles(project)
+                joined = Joined(files: files, publicId: me, level: answer["permissionsLevel"] as? String ?? "")
             case "otUpdateApplied":
-                if let edit = args.first as? [String: Any], edit["op"] == nil, let doc = edit["doc"] as? String { made.insert(doc) }
+                guard let edit = args.first as? [String: Any], let doc = edit["doc"] as? String else { break }
+                texts[doc] = nil
+                changes[doc, default: 0] += 1
+                if edit["op"] == nil { made.insert(doc) }
             case "otUpdateError":                          // it hangs up on everyone in the document
                 heard?((name, args))
                 throw SyncError.remote("Overleaf could not make a change: \(args.first ?? "?")")
@@ -210,16 +392,18 @@ actor OverleafChannel {
                 if why.lowercased().contains("auth") || why.lowercased().contains("session") { throw SyncError.authExpired }
                 if why.lowercased().contains("rate-limit") { throw SyncError.rateLimited }
                 throw SyncError.remote("Overleaf's real-time server refused the connection: \(why)")
-            default: break
+            default: files.take((name, args))
             }
             heard?((name, args))
         case "6":                                      // ack "N+[…]"
             let digits = data.prefix { $0.isNumber }
             guard let id = Int(digits) else { return }
             let answer = Data(data.dropFirst(digits.count + 1).utf8)                    // none: nothing to say
+            guard asked.contains(id) else { return }       // given up on
+            asked.remove(id)
             acks[id] = (try? JSONSerialization.jsonObject(with: answer) as? [Any]) ?? []
         case "2":                                      // heartbeat: answer it
-            _ = try? await backend.send(self.packet("2::"))
+            if let socket { try? await socket.send(.string("2::")) } else { _ = try? await backend.send(self.packet("2::")) }
         case "7":
             throw SyncError.remote("Overleaf's real-time server reported an error: \(data)")
         case "0":
