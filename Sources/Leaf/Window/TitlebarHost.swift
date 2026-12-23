@@ -384,10 +384,10 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
 
         /// Where the controls are shown for their place `rect`: between their two edges, each gliding
         /// there on its own (a row that spreads re-spreads as it goes, so each control keeps its own
-        /// path), but never closer than the controls need: new ones come in beside the rest. A row at the
-        /// window's end goes by its place from there, so it moves with that edge however fast it is dragged.
+        /// path), but never closer than the controls need: new ones come in beside the rest. A row goes by its
+        /// place from the window's end, so it moves with that edge however fast it is dragged.
         private func follow(_ rect: NSRect, in parent: NSView) -> NSRect {
-            let origin = placement == .trailing && !host.overFirst ? parent.bounds.maxX : 0
+            let origin = placement == .trailing ? parent.bounds.maxX : 0
             let at = glide.follow([rect.minX - origin, rect.maxX - origin], on: self, glides: host.frame.width > 0).map { $0 + origin }
             // (A point over, so that rounding to pixels never leaves them short and a step down.)
             let lo = min(at[0], at[1] - min(host.wanted.rounded(.up) + 1, rect.width))
