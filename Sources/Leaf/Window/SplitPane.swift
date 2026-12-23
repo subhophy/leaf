@@ -180,9 +180,9 @@ final class LeafSplitView: NSSplitView {
     /// it is the sidebar's edge if the sidebar's width changed in a window that kept its own.
     override func setFrameSize(_ newSize: NSSize) {
         if newSize.width != frame.width, arrangedSubviews.count == 2 {
-            let now = window.map { (window: $0.frame.width, sidebar: PaneSlide.outer(of: self)?.arrangedSubviews.first?.frame.width ?? 0) }
-            let sidebarMoved = now?.window == around?.window && now?.sidebar != around?.sidebar
-            around = now
+            let was = around
+            around = widthsAround
+            let sidebarMoved = around?.window == was?.window && around?.sidebar != was?.sidebar
             let left = newSize.width - dividerThickness - arrangedSubviews[1].frame.width
             let least = delegate?.splitView?(self, constrainMinCoordinate: 0, ofSubviewAt: 0) ?? 0
             holdsTrailing = sidebarMoved && left >= least && settled() == nil && heldShare == nil
@@ -193,11 +193,16 @@ final class LeafSplitView: NSSplitView {
     }
     /// Whether the trailing pane keeps its width as this is resized.
     private(set) var holdsTrailing = false
-    /// The widths of the window and its sidebar when this last changed its own.
+    /// The widths of the window and its sidebar when this last changed its own or was laid out: as a window
+    /// is set up, its sidebar gets its width only after this has its own.
     private var around: (window: CGFloat, sidebar: CGFloat)?
+    private var widthsAround: (window: CGFloat, sidebar: CGFloat)? {
+        window.map { ($0.frame.width, PaneSlide.outer(of: self)?.arrangedSubviews.first?.frame.width ?? 0) }
+    }
 
     override func layout() {
         super.layout()
+        around = widthsAround
         if let x = slide?.position(in: self) {
             if let first = arrangedSubviews.first, abs(first.frame.width - x) > 0.5 { setPosition(x, ofDividerAt: 0) }
         } else if let share = heldShare, Date() < holdUntil, !arrangedSubviews.contains(where: \.isHidden) {

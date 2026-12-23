@@ -62,6 +62,8 @@ struct WindowHooks: NSViewRepresentable {
                 self?.store?.close()
                 self?.detach()
             }
+            // Once it is placed, and by whichever coordinator has the window by then.
+            w.saveFrame(observers) { [weak w] in Projects.remembersLast ? w.flatMap { Self.placed.object(forKey: $0) }.map { $0 as String } : nil }
             // Back from another window (the PDF's, say, closed) with nothing focused: the editor
             // takes the keys again, so typing goes on where it left off.
             observers.observe(NSWindow.didBecomeKeyNotification, object: w) { [weak w] _ in
@@ -85,7 +87,7 @@ struct WindowHooks: NSViewRepresentable {
             guard Self.placed.object(forKey: w).map({ $0 as String }) != name else { return }
             Self.placed.setObject(name as NSString, forKey: w)
             let remember = Projects.remembersLast             // test runs leave the saved frames alone
-            if !(remember && w.setFrameUsingName(name)) {
+            if !(remember && w.takeFrame(savedAs: name)) {
                 let area = (w.screen ?? NSScreen.main)?.visibleFrame ?? .infinite
                 let size = NSSize(width: min(1280, area.width), height: min(800, area.height))
                 if w.frame.width < size.width - 1 || w.frame.height < size.height - 1 {
@@ -94,7 +96,6 @@ struct WindowHooks: NSViewRepresentable {
                     w.setFrame(f, display: true)
                 }
             }
-            if remember { w.setFrameAutosaveName(name) }
         }
 
         func detach() {
@@ -148,6 +149,27 @@ enum TitleMenu {
             m.addItem(MenuAction("Open Project Folder") { NSWorkspace.shared.open(project) })
         }
         return m
+    }
+}
+
+/// A window's size and place, saved by Leaf itself: SwiftUI's windows save theirs only under a name of SwiftUI's,
+/// so `setFrameAutosaveName` has no effect on them.
+extension NSWindow {
+    func takeFrame(savedAs name: String) -> Bool {
+        guard let saved = UserDefaults.standard.string(forKey: "Frame " + name) else { return false }
+        setFrame(from: saved)
+        return true
+    }
+
+    /// Save it from now on under `name`, if there is one by then, as long as `observers` last; not in full screen,
+    /// which has no size of its own.
+    @MainActor func saveFrame(_ observers: Observers, as name: @escaping @MainActor () -> String?) {
+        for change in [NSWindow.didMoveNotification, NSWindow.didResizeNotification, NSWindow.didEndLiveResizeNotification] {
+            observers.observe(change, object: self) { [weak self] _ in
+                guard let self, !self.inLiveResize, !self.styleMask.contains(.fullScreen), let name = name() else { return }
+                UserDefaults.standard.set(self.frameDescriptor, forKey: "Frame " + name)
+            }
+        }
     }
 }
 

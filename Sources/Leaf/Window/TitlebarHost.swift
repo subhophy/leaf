@@ -384,9 +384,11 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
 
         /// Where the controls are shown for their place `rect`: between their two edges, each gliding
         /// there on its own (a row that spreads re-spreads as it goes, so each control keeps its own
-        /// path), but never closer than the controls need: new ones come in beside the rest.
-        private func follow(_ rect: NSRect) -> NSRect {
-            let at = glide.follow([rect.minX, rect.maxX], on: self, glides: host.frame.width > 0)
+        /// path), but never closer than the controls need: new ones come in beside the rest. A row at the
+        /// window's end goes by its place from there, so it moves with that edge however fast it is dragged.
+        private func follow(_ rect: NSRect, in parent: NSView) -> NSRect {
+            let origin = placement == .trailing && !host.overFirst ? parent.bounds.maxX : 0
+            let at = glide.follow([rect.minX - origin, rect.maxX - origin], on: self, glides: host.frame.width > 0).map { $0 + origin }
             // (A point over, so that rounding to pixels never leaves them short and a step down.)
             let lo = min(at[0], at[1] - min(host.wanted.rounded(.up) + 1, rect.width))
             return NSRect(x: lo, y: rect.minY, width: at[1] - lo, height: rect.height)
@@ -463,7 +465,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             host.resting = rounded
             // (What follows the title, or stands beside it, is carried with it, `TitlebarTitle`.)
             let carried = placement.followsTitle && parent !== self
-            let shown = carried ? rounded : parent.backingAlignedRect(follow(rounded), options: .alignAllEdgesNearest)
+            let shown = carried ? rounded : parent.backingAlignedRect(follow(rounded, in: parent), options: .alignAllEdgesNearest)
             // A frame that moves each frame in the title bar has AppKit lay its title out again
             // each time (the title stepped back and forth by 11 pt), so while they glide the frame
             // stays put. Controls that keep their width are carried by their layer, from their
