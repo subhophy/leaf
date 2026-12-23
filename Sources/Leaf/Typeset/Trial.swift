@@ -65,26 +65,27 @@ enum FixCheck {
     /// How many other issues of its kind went with `issue`; nil if the fix didn't clear it, or
     /// made something worse.
     static func cleared(_ issue: CompileIssue, by fix: IssueFix, before: [CompileIssue], after: [CompileIssue]) -> Int? {
-        if issue.severity == .error {
-            // An error after the fix may be new: one that TeX, thrown off by the mistake, never reached.
-            let known = Set(before.filter { $0.severity == .error }.map(\.id))
-            return after.allSatisfy { $0.severity != .error || $0.id != issue.id && (known.contains($0.id) || $0.file != issue.file || $0.line >= fix.number + fix.count) } ? 0 : nil
-        }
-        let errors = { (all: [CompileIssue]) in all.filter { $0.severity == .error }.count }
-        guard errors(after) <= errors(before) else { return nil }
         // The issue's lines, and where they are once the fix has added its own.
         let place = (from: issue.line - (issue.box?.above ?? 0), to: issue.line + (issue.box?.rows ?? 0))
         let inside = fix.file == nil || fix.file == issue.file
         let new = fix.line.components(separatedBy: "\n").count, end = fix.number + fix.count - 1
         func moved(_ l: Int, last: Bool) -> Int { !inside || l < fix.number ? l : l > end ? l + new - fix.count : last ? fix.number + new - 1 : fix.number }
         let then = (from: moved(place.from, last: false), to: moved(place.to, last: true))
+        let same = { (i: CompileIssue) in i.message == issue.message && i.file == issue.file && (i.line == 0 || (then.from...then.to).contains(i.line)) }
+        if issue.severity == .error {
+            // An error after the fix may be new: one that TeX, thrown off by the mistake, never reached.
+            let known = Set(before.filter { $0.severity == .error }.map(\.id))
+            return after.allSatisfy { $0.severity != .error || !same($0) && (known.contains($0.id) || $0.file != issue.file || $0.line >= fix.number + fix.count) } ? 0 : nil
+        }
+        let errors = { (all: [CompileIssue]) in all.filter { $0.severity == .error }.count }
+        guard errors(after) <= errors(before) else { return nil }
         if let box = issue.box { return cleared(issue, box, at: place, then, before: before, after: after) }
 
         // A warning: gone from its place, and none that wasn't there before.
         let old = before.filter { $0.severity == .warning }, left = after.filter { $0.severity == .warning }
         let known = Set(old.map(\.message))
         guard left.count <= old.count, left.allSatisfy({ known.contains($0.message) }),
-              !left.contains(where: { $0.message == issue.message && $0.file == issue.file && ($0.line == 0 || (then.from...then.to).contains($0.line)) })
+              !left.contains(where: same)
         else { return nil }
         return max(0, old.count - left.count - 1)
     }

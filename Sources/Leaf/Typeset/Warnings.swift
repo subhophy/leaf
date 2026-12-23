@@ -45,7 +45,7 @@ final class ProjectSources {
     }
 }
 
-/// Warnings Leaf knows the meaning of: each said for what it is about, pinned to the place that
+/// Warnings, and errors about packages, that Leaf knows the meaning of: each said for what it is about, pinned to the place that
 /// makes it (TeX often names none), and with the edits that clear it. One entry of `rules` a kind.
 enum Warnings {
     /// What a rule matched, and where.
@@ -67,6 +67,10 @@ enum Warnings {
         /// The issue's line rewritten.
         func rewritten(_ new: String, _ action: String, _ label: String) -> [IssueFix] {
             new == line ? [] : [IssueFix(number: number, line: new, action: action, label: label)]
+        }
+        /// The main file's text as `change` makes it.
+        func rewriting(_ action: String, _ label: String, _ change: (Preamble) -> String?) -> [IssueFix] {
+            change(Preamble(main.text)).flatMap { IssueFix.rewriting(main.file, from: main.text, to: $0, action: action, label: label) }.map { [$0] } ?? []
         }
         /// A line added to the preamble.
         func adding(_ line: String, label: String? = nil, first: Bool = false) -> [IssueFix] {
@@ -101,7 +105,7 @@ enum Warnings {
     static func isSummary(_ issue: CompileIssue) -> Bool { match(summaries, issue.message) != nil }
 
     static func located(_ issue: CompileIssue, in sources: ProjectSources) -> CompileIssue {
-        guard issue.severity == .warning, let (rule, m) = rule(for: issue) else { return issue }
+        guard let (rule, m) = rule(for: issue) else { return issue }
         var issue = issue
         issue.said = issue.message
         if let says = rule.says(m) { issue.message = says }
@@ -125,7 +129,7 @@ enum Warnings {
     }
 
     private static func rule(for issue: CompileIssue) -> (Rule, Match)? {
-        guard issue.severity == .warning else { return nil }
+        guard issue.severity != .layout else { return nil }
         return rules.lazy.compactMap { r in match(r.pattern, issue.said ?? issue.message).map { (r, Match(groups: $0, issue: issue)) } }.first
     }
 
@@ -137,6 +141,12 @@ enum Warnings {
 
     private static func replacing(_ pattern: String, in s: String, with template: String) -> String {
         try! NSRegularExpression(pattern: pattern).stringByReplacingMatches(in: s, range: NSRange(location: 0, length: (s as NSString).length), withTemplate: template)
+    }
+
+    /// Where the project last loads `package`.
+    private static func loading(_ package: String, _ sources: ProjectSources) -> ProjectSources.Place? {
+        let name = NSRegularExpression.escapedPattern(for: package)
+        return sources.places(of: #"\\(?:usepackage|RequirePackage)\s*(?:\[[^\]]*\])?\s*\{(?:[^}]*,)?\s*"# + name + #"\s*(?:,[^}]*)?\}"#, extensions: ["tex", "sty", "cls"], upTo: .max).last
     }
 
     // MARK: The rules
@@ -177,6 +187,63 @@ enum Warnings {
              says: { "\\maketitle has no \\\($0[1]) to print" },
              place: { _, s in s.places(of: #"\\maketitle(?![A-Za-z])"#).first },
              fixes: { m, s in [s.rewritten("\\\(m[1]){}\n" + s.line, "Leave it out on purpose:", "\\\(m[1]){}")] }),
+
+        // Clashes between packages
+        Rule(#"^Option clash for package ([^\s.]+)"#,
+             says: { "“\($0[1])” is already loaded, with other options" },
+             place: { m, s in loading(m[1], s) },
+             fixes: { m, s in
+                 let merged = s.rewriting("Load it once, with", "all options") { p in
+                     let all = p.loads(of: m[1])
+                     guard all.count == 2, let first = all.first, let second = all.last, first.names.count == 1 else { return nil }
+                     let options = first.options + second.options.filter { !first.options.contains($0) }
+                     // The later one first, so that the earlier one's place holds.
+                     return Preamble(p.without(m[1], in: second)).replacing(first, with: Preamble.command([m[1]], options))
+                 }
+                 // Loaded by the class or another package first: its options have to come before that.
+                 let passed = s.rewriting("Give its options sooner, with", "\\PassOptionsToPackage") { p in
+                     guard let load = p.loads(of: m[1]).last, !load.options.isEmpty, load.names.count == 1 else { return nil }
+                     return "\\PassOptionsToPackage{\(load.options.joined(separator: ","))}{\(m[1])}\n" + p.replacing(load, with: Preamble.command([m[1]], []))
+                 }
+                 return [merged + passed]
+             }),
+        Rule(#"^\w+: (\w+) must be loaded (after|before) (\w+)"#,
+             says: { "“\($0[1])” has to be loaded \($0[2]) “\($0[3])”" },
+             place: { m, s in loading(m[1], s) },
+             fixes: { m, s in [s.rewriting("Load it", "\(m[2]) \(m[3])") { p in
+                 guard let load = p.loads(of: m[1]).last else { return nil }
+                 let rest = Preamble(p.without(m[1], in: load)), ns = rest.text as NSString, after = m[2] == "after"
+                 guard let other = after ? rest.loads(of: m[3]).last : rest.loads(of: m[3]).first else { return nil }
+                 let own = Preamble.command([m[1]], load.names.count == 1 ? load.options : [])
+                 return ns.replacingCharacters(in: NSRange(location: after ? NSMaxRange(other.range) : other.range.location, length: 0), with: after ? "\n" + own : own + "\n")
+             }] }),
+        Rule(#"^natbib: The “cite” package should not be used"#,
+             says: { _ in "“natbib” replaces “cite”, and they shouldn't be used together" },
+             place: { _, s in loading("cite", s) },
+             fixes: { _, s in [s.rewriting("Remove cite, and give natbib the option", "sort&compress") { p in
+                 guard let natbib = p.loads(of: "natbib").last, natbib.names.count == 1 else { return nil }
+                 let options = natbib.options.filter { !$0.hasPrefix("sort") } + ["sort&compress"]
+                 let rest = Preamble(p.replacing(natbib, with: Preamble.command(["natbib"], options)))
+                 return rest.loads(of: "cite").last.map { rest.without("cite", in: $0) }
+             }] }),
+        Rule(#"^siunitx: Detected the “physics” package"#,
+             says: { _ in "“physics” and “siunitx” both define \\qty, and the one from “physics” is used. For a number with its unit, write \\SI" },
+             place: { _, s in loading("siunitx", s) }),
+        Rule(#"^Command \\(\w+) already defined"#,
+             says: { m in
+                 let package = ((m.issue.file as NSString).lastPathComponent as NSString).deletingPathExtension
+                 return m.issue.isInProject ? "\\\(m[1]) already exists" : "“\(package)” defines \\\(m[1]), which already exists"
+             },
+             place: { m, s in m.issue.isInProject ? nil : loading(((m.issue.file as NSString).lastPathComponent as NSString).deletingPathExtension, s) },
+             fixes: { m, s in
+                 if s.line.contains("\\newcommand") {
+                     let definition = #"\\newcommand(?=\*?\s*\{?\s*\\\#(m.quoted)(?![A-Za-z]))"#
+                     return [("Use yours instead, with", "renewcommand"), ("Keep the one there is, with", "providecommand")].map { action, name in
+                         s.rewritten(replacing(definition, in: s.line, with: #"\\\#(name)"#), action, "\\" + name)
+                     }
+                 }
+                 return s.line.contains("\\usepackage") ? [s.rewritten("\\let\\\(m[1])\\relax\n" + s.line, "Let this package's replace it, with", "\\let\\\(m[1])\\relax")] : []
+             }),
 
         // Links and bookmarks
         Rule(#"^hyperref: Token not allowed in a PDF string"#, once: true,
@@ -262,7 +329,10 @@ enum Warnings {
         // The bibliography
         Rule(#"^empty (.+) in (\S+)$"#,
              says: { "Reference “\($0[2])” has no \($0[1])" }, place: { m, s in s.entry(m[2]) }),
-        Rule(#" (?:in|for) “?([^\s“”]+)”?$"#, place: { m, s in s.entry(m[1]) }),
+        Rule(#"^(?!\w[\w-]*: ).* (?:in|for) “?([^\s“”]+)”?$"#, place: { m, s in m.issue.line > 0 ? nil : s.entry(m[1]) }),
+
+        // Anything else a package says without naming a line of the project: where it is loaded.
+        Rule(#"^(\w[\w-]*): "#, place: { m, s in m.issue.isInProject && m.issue.line > 0 ? nil : loading(m[1], s) }),
     ]
 
     private static let classOptions = ["10pt", "11pt", "12pt", "a4paper", "a5paper", "letterpaper", "legalpaper", "landscape", "onecolumn", "twocolumn", "oneside",

@@ -77,7 +77,7 @@ marks its line in the margin. The card offers edits for that spot: a break in th
 picture as wide as its column, less space between a table's columns, or a place where a long formula or word may break.
 
 **Other warnings.** Leaf also has fixes for common warnings about floats, page headers, bookmarks, fonts, link names, class
-options and pictures. For a bibliography warning it opens the entry in your `.bib` file.
+options and pictures, and for packages that clash or load in the wrong order. For a bibliography warning it opens the entry in your `.bib` file.
 
 Before it shows a fix, Leaf tries it on a hidden copy of your project. You see only fixes that remove the problem without
 adding an error or making another line worse. If nothing works for a line of text, rewording it usually does.

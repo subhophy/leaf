@@ -327,20 +327,3 @@ enum BoxFixes {
         }
     }
 }
-
-/// Lines added to a document's preamble.
-enum Preamble {
-    private static let loading = try! NSRegularExpression(pattern: #"\\(?:usepackage|documentclass|RequirePackage)\s*(?:\[[^\]]*\])?\s*\{[^}]*\}"#)
-
-    /// `line` after the last package `text` loads (or `first`, before its class): the number of
-    /// the line there, and both lines as they should read. Nil if `text` has it already, or has no preamble.
-    static func adding(_ line: String, to text: String, first: Bool = false) -> (number: Int, line: String)? {
-        let plain = TeXChar.uncommented(text) as NSString
-        let preamble = NSRange(location: 0, length: min(plain.range(of: "\\begin{document}").location, plain.length))
-        let loads = loading.matches(in: plain as String, range: preamble)
-        guard plain.range(of: line, range: preamble).location == NSNotFound, let at = first ? loads.first : loads.last else { return nil }
-        let lines = LineIndex(text as NSString), number = lines.line(at: first ? at.range.location : NSMaxRange(at.range) - 1)
-        let old = (text as NSString).substring(with: lines.range(ofLine: number)!)
-        return (number, first ? line + "\n" + old : old + "\n" + line)
-    }
-}

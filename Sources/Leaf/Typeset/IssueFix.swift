@@ -16,6 +16,17 @@ struct IssueFix: Equatable, Sendable {
     /// How many other issues of its kind it clears too.
     var others = 0
 
+    /// What turns `old`, the text of `file`, into `new`: the lines from the first that differs to
+    /// the last. Nil if nothing does.
+    static func rewriting(_ file: String, from old: String, to new: String, action: String, label: String) -> IssueFix? {
+        let a = old.components(separatedBy: "\n"), b = new.components(separatedBy: "\n")
+        let head = zip(a, b).prefix { $0 == $1 }.count
+        // At least one line on either side.
+        let tail = min(zip(a.reversed(), b.reversed()).prefix { $0 == $1 }.count, min(a.count, b.count) - head - 1)
+        guard old != new, tail >= 0 else { return nil }
+        return IssueFix(file: file, number: head + 1, count: a.count - head - tail, line: b[head..<(b.count - tail)].joined(separator: "\n"), action: action, label: label)
+    }
+
     /// `text` with the fix made; nil if it doesn't have those lines.
     func applied(to text: String) -> String? {
         var lines = text.components(separatedBy: "\n")

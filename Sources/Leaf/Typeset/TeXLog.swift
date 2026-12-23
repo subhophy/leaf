@@ -261,7 +261,7 @@ enum TeXLog {
             if issue.file.hasSuffix(".bbl"), let text { issue = inBibliography(issue, bbl: text, sources) }
             issue = Warnings.located(issue, in: sources)
             if located.contains(where: { Warnings.same($0, issue) }) { continue }
-            if let text, issue.severity == .error {
+            if issue.severity == .error, issue.isInProject, let text = sources.lines(issue.file) {
                 let para = paragraph(before: issue.line, in: text)
                 let echo = located.contains {
                     $0.severity == .error && $0.file == issue.file

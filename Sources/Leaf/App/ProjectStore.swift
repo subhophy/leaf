@@ -1135,10 +1135,10 @@ final class ProjectStore: ObservableObject {
         }
         let named = NameFixes.fixes(for: issue, lines: lines, number: number, names: names)
         guard named.isEmpty else { return (named.map(inFile), []) }
-        let kinds: [[IssueFix]] = switch issue.severity {
-        case .error: DelimiterFixes.candidates(for: issue, lines: lines, number: number).map { [$0] }
-        case .warning: Warnings.candidates(for: issue, lines: lines, number: number, main: main)
-        case .layout: BoxFixes.candidates(for: issue, lines: lines, number: number, main: main)
+        var kinds = issue.severity == .layout ? BoxFixes.candidates(for: issue, lines: lines, number: number, main: main)
+            : Warnings.candidates(for: issue, lines: lines, number: number, main: main)
+        if kinds.isEmpty, issue.severity == .error {
+            kinds = DelimiterFixes.candidates(for: issue, lines: lines, number: number).map { [$0] }
         }
         return ([], kinds.map { $0.map(inFile) })
     }
