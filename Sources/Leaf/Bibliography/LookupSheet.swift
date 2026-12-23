@@ -13,6 +13,8 @@ struct LookupSheet: View {
     @State private var needs: [String] = []
     @State private var unprintable: Set<String> = []
 
+    private var number: BibNumber { query.numbers[0] }
+
     private enum Phase {
         case asking, failed(String)
         case found(BibComparison, notices: [String])
@@ -22,15 +24,15 @@ struct LookupSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(query.entry.key).font(.headline)
-                Text("\(query.number.service), by \(query.number.value)").font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                Text("\(number.service), by \(number.value)").font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
             }
             .lineLimit(1).truncationMode(.middle)
             switch phase {
-            case .asking: message { ProgressView(); Text("Asking \(query.number.service)…") }
+            case .asking: message { ProgressView(); Text("Asking \(query.numbers.count > 1 ? "Crossref and arXiv" : number.service)…") }
             case .failed(let why): message { Text(why).frame(maxWidth: 380) }
             case .found(let comparison, let notices):
                 ForEach(notices, id: \.self) { Label($0, systemImage: "exclamationmark.circle").textSelection(.enabled) }
-                if comparison.differences.isEmpty { message { Text("The entry says the same as \(query.number.service).") } } else { list(comparison.differences) }
+                if comparison.differences.isEmpty { message { Text("The entry says the same as \(number.service).") } } else { list(comparison.differences) }
             }
             footer
         }
@@ -41,15 +43,21 @@ struct LookupSheet: View {
 
     private func ask() async {
         do {
-            let record = try await query.number.lookUp()
-            let comparison = BibComparison(query.entry, in: query.file, with: record, from: query.number, isBiblatex: query.isBiblatex)
+            let record = try await number.lookUp()
+            var comparison = BibComparison(query.entry, in: query.file, with: record, from: number, isBiblatex: query.isBiblatex), notices = record.notices
+            // What the second adds is no reason to fail.
+            if let next = query.numbers.dropFirst().first, record.notices.isEmpty || number.service == "Crossref", let more = try? await next.lookUp() {
+                let both = comparison.adding(more, from: next, to: query.entry, in: query.file)
+                comparison = both.comparison
+                notices += both.notice.map { [$0] } ?? []
+            }
             let coded = comparison.differences.filter { $0.canTake && $0.theirs.contains("$") }
             if !coded.isEmpty, let proof = await store.proof(of: coded.map(\.theirs)) {
                 needs = proof.needs
                 unprintable = Set(proof.failures.map { coded[$0].id })
             }
             chosen = Set(comparison.differences.filter { $0.canTake && !unprintable.contains($0.id) }.map(\.id))
-            phase = .found(comparison, notices: record.notices)
+            phase = .found(comparison, notices: notices)
         } catch { if !Task.isCancelled { phase = .failed(error.localizedDescription) } }
     }
 

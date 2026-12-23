@@ -81,12 +81,16 @@ options and pictures, and for packages that clash or load in the wrong order.
 
 **Bibliography.** Leaf compares each entry with what it prints, so it also finds mistakes that BibTeX and Biber don't mention:
 “Γ” printed as “γ”, “Bose” as “bose”, a name split in the wrong place, a DOI that belongs to another volume, the same paper
-listed twice. For what they do report, such as a missing comma or field, it opens the entry at the right place.
+listed twice. For what they do report, such as a missing comma or field, it opens the entry at the right place, and says so when
+one entry keeps the whole list from being printed. It also finds a `%` inside an entry, where BibTeX skips the rest.
 Formulas in titles are checked the same way: a missing `$`, `$$`, symbols your font lacks, formatting copied from a web page, capitals
 that would turn small, and commands whose package isn't loaded.
 
 Names are checked for what BibTeX does to them: accented letters it cuts in two or sorts after Z, initials it loses (`Smith, JB`),
 “van der”, “Jr” and double surnames read in the wrong place, and one person or journal written in two ways.
+
+Leaf also points out where one entry differs from the rest: a first page alone among page ranges, a word with a hyphen here and
+a dash there, or a volume that is the year in one entry and the month in another.
 
 *Maintenance ▸ Check Bibliography…* typesets and lists only these: what prints wrongly first, then what could be tidier. Tick what you
 want and choose *Fix*. Leaf tries the fixes together on a hidden copy, makes those that work, and one ⌘Z undoes them all. What is a guess
@@ -195,9 +199,10 @@ says which definition you get.
 
 With the caret in an entry of a `.bib` file, or on a key in a `\cite`, choose *Maintenance ▸ Look Up Reference Online…*.
 Leaf asks Crossref about the entry's DOI, or arXiv about its arXiv number, and shows where the entry differs: a wrong year
-or page, a missing author, a retraction or erratum, or a paper that has been published since. Tick what to take over. ⌘Z undoes it.
+or page, a missing author, a retraction or erratum, or a paper that has been published since. An entry with an arXiv number
+and no journal, or with no number, is also searched for at Crossref by its title and authors. Tick what to take over. ⌘Z undoes it.
 
-Leaf sends only that number, and only when you choose this.
+Leaf sends only that number, or the title and authors, and only when you choose this.
 
 Formulas come in LaTeX, however the publisher wrote them, and are tried in your document first. If one needs a package that isn't
 loaded, such as `amssymb`, Leaf adds it along with the change. A formula of yours that prints the same stays as you wrote it.

@@ -85,7 +85,9 @@ enum FixCheck {
         let new = fix.line.components(separatedBy: "\n").count, end = fix.number + fix.count - 1
         func moved(_ l: Int, last: Bool) -> Int { !inside || l < fix.number ? l : l > end ? l + new - fix.count : last ? fix.number + new - 1 : fix.number }
         let then = (from: moved(place.from, last: false), to: moved(place.to, last: true))
-        let same = { (i: CompileIssue) in i.message == issue.message && i.file == issue.file && (i.line == 0 || (then.from...then.to).contains(i.line)) }
+        /// What an issue says, whichever entry shows how others do it: `“Smith, J.” is “Smith, Jane” in “key”`.
+        func gist(_ i: CompileIssue) -> String { i.message.replacingOccurrences(of: #" in “[^”]*”$"#, with: "", options: .regularExpression) }
+        let was = gist(issue), same = { (i: CompileIssue) in gist(i) == was && i.file == issue.file && (i.line == 0 || (then.from...then.to).contains(i.line)) }
         if issue.severity == .error {
             // An error after the fix may be new: one that TeX, thrown off by the mistake, never reached.
             let known = Set(before.filter { $0.severity == .error }.map(\.id))
@@ -97,8 +99,8 @@ enum FixCheck {
 
         // A warning: gone from its place, and none that wasn't there before.
         let old = before.filter { $0.severity == .warning }, left = after.filter { $0.severity == .warning }
-        let known = Set(old.map(\.message))
-        guard left.count <= old.count, left.allSatisfy({ known.contains($0.message) }),
+        let known = Set(old.map(gist))
+        guard left.count <= old.count, left.allSatisfy({ known.contains(gist($0)) }),
               !left.contains(where: same)
         else { return nil }
         return max(0, old.count - left.count - 1)

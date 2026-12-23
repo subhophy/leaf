@@ -33,7 +33,7 @@ enum BibNames {
 
     static func isOrganisation(_ s: String) -> Bool {
         s.contains(" ") && !s.contains("{") && !s.contains(",")
-            && s.range(of: #"\b(Collaborations?|Consortium|Team|Group|Institute|University|Society|Organi[sz]ation|Association|Agency|Laborator(y|ies)|Foundation|Committee|Council|Corporation|Inc|Ltd|Department|Cent(er|re))\b"#, options: .regularExpression) != nil
+            && s.range(of: #"\b(Collaborations?|Consortium|Team|Group|Institute|University|Society|Organi[sz]ation|Association|Agency|Laborator(y|ies)|Foundation|Committee|Administration|Bureau|Office|Ministry|Commission|Company|Council|Corporation|Inc|Ltd|Department|Cent(er|re))\b"#, options: .regularExpression) != nil
     }
 
     /// The people in what BibTeX takes for one name; nil if it is one.
@@ -212,12 +212,13 @@ enum BibNames {
 
         init(_ s: String, in entry: String, among coauthors: Set<String>) {
             let p = parts(s), names = p.given.count > 0 && !s.hasPrefix("{") ? shortenable(s, isBiblatex: false).map { parts($0.name).given } ?? p.given : p.given
-            (name, self.entry, last, keys) = (s, entry, BibText.plain(p.last), Self.keys(p.last))
+            let keys = Self.keys(p.last)
+            (name, self.entry, last, self.keys) = (s, entry, BibText.plain(p.last), keys)
             given = names.map { w in
                 let shown = BibText.plain(w), keys = Self.keys(w)
                 return Given(shown: shown, keys: keys, initial: keys.first?.first, isInitial: shown.filter(\.isLetter).count < 2)
             }
-            self.coauthors = coauthors.subtracting(keys)
+            self.coauthors = coauthors.filter { !keys.contains(String($0.prefix { $0 != " " })) }
         }
 
         /// `s` in small ASCII letters: with its umlauts as plain vowels, and as `oe`.
@@ -244,6 +245,9 @@ enum BibNames {
             return !coauthors.isDisjoint(with: other.coauthors) || agreed > 1 || full
         }
 
+        /// Not `J. érôme` or `J. -P.`, which a program has cut up.
+        var isWhole: Bool { !name.contains("\\if") && given.allSatisfy { $0.shown.first?.isUppercase == true } }
+
         /// How much the name says: accents first, then how many first names, then how many in full.
         var fullness: (Int, Int, Int) {
             ((last + given.map(\.shown).joined()).filter { !$0.isASCII && $0.isLetter }.count, given.count, given.filter { !$0.isInitial }.count)
@@ -254,8 +258,15 @@ enum BibNames {
         }
     }
 
-    /// The last names of `all`, to tell people by those they write with.
     static func lastNames(_ all: [String]) -> Set<String> { Set(all.filter { $0.lowercased() != "others" }.flatMap { Person.keys(parts($0).last) }) }
+
+    /// The last names of `all` with an initial each, to tell people by those they write with.
+    static func writers(_ all: [String]) -> Set<String> {
+        Set(all.filter { $0.lowercased() != "others" }.flatMap { n -> [String] in
+            let p = parts(n), initial = Person.keys(p.first).compactMap(\.first).min().map(String.init) ?? ""
+            return Person.keys(p.last).map { "\($0) \(initial)" }
+        })
+    }
 }
 
 /// Which words of a title keep their capital in any style: acronyms, and people's and places' names.

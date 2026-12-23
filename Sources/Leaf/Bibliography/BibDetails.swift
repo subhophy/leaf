@@ -51,10 +51,18 @@ extension BibChecks {
         }
         if isBiblatex, let f = entry["date"], case let v = file.value(f), let r = v.range(of: #"^\s*\d{4}([/.]\d{1,2}){1,2}\s*$"#, options: .regularExpression) {
             let parts = v[r].trimmingCharacters(in: .whitespaces).split(whereSeparator: { "/.".contains($0) }).map { $0.count == 1 ? "0\($0)" : String($0) }
-            found.append(problem(f, "biblatex can't read this date, and leaves it out", parts.joined(separator: "-"), "Write"))
+            found.append(problem(f, "biblatex can't read this date, and leaves it out", Self.isPlaceholder(parts) ? parts[0] : parts.joined(separator: "-"), "Write"))
+        } else if isBiblatex, entry.type == "article", let f = entry["date"], case let parts = file.value(f).trimmingCharacters(in: .whitespaces).components(separatedBy: "-"), Self.isPlaceholder(parts) {
+            found.append(problem(f, "1 January is what a website writes when it knows only the year", parts[0], "Write", rank: .untidy).of(.details, isGuess: true))
         }
         if let f = entry["isbn"], entry["issn"] == nil, isBiblatex, Self.isISSN(file.value(f)) {
             found.append(BibProblem(range: f.nameRange, message: "“\(file.value(f))” is the number of a journal, not of a book", fixes: [[file.fix([(f.nameRange, "issn")], "Call it", "issn")]], explains: "isbn"))
+        }
+        // The publisher's page, where the DOI leads too.
+        if let f = entry["url"], isBiblatex, let doi = file.value(entry, "doi"), case let v = file.value(f), printed.contains(v),
+           v.range(of: #"^\s*https?://(www\.)?(sciencedirect\.com/science/article|link\.springer\.com|journals\.aps\.org|iopscience\.iop\.org|onlinelibrary\.wiley\.com|pubs\.(aip|acs|rsc)\.org|academic\.oup\.com|www\.nature\.com|nature\.com/articles|tandfonline\.com|dl\.acm\.org|ieeexplore\.ieee\.org|jstor\.org/stable)"#, options: .regularExpression) != nil
+            || v.range(of: "doi.org/") == nil && doi.count > 8 && v.lowercased().contains(doi.lowercased()) {
+            found.append(BibProblem(range: f.nameRange, message: "The address is printed after the DOI, which leads to the same page", fixes: [[file.removing(f, "the address")]], rank: .untidy))
         }
         // The DOI's own address, printed after the DOI.
         if let f = entry["url"], let doi = file.value(entry, "doi"), case let v = file.value(f), v.range(of: #"^\s*https?://(dx\.)?doi\.org/"#, options: [.regularExpression, .caseInsensitive]) != nil, doi.hasPrefix("10."), v.lowercased().contains(doi.lowercased()),
@@ -65,6 +73,19 @@ extension BibChecks {
             found.append(problem(f, "The number is printed with a zero in front", String(v.drop { $0 == "0" }), "Write", rank: .untidy))
         }
         return found
+    }
+
+    private static func isPlaceholder(_ date: [String]) -> Bool { date.count == 3 && date[1...].allSatisfy { Int($0) == 1 } }
+
+    /// A word joined by a dash here and by a hyphen elsewhere, or the other way round.
+    func dashes(_ name: String) -> [BibProblem] {
+        guard let f = entry[name], !f.isBare else { return [] }
+        for c in BibHabits.compounds(in: file.value(f)) {
+            guard let other = habits.otherwise(c.word, isDash: c.isDash, isNames: c.isNames) else { continue }
+            let joint = NSRange(location: f.value.location + c.joint.location, length: c.joint.length)
+            return [BibProblem(range: joint, message: "“\(c.shown)” has a \(c.isDash ? "dash" : "hyphen") here and a \(c.isDash ? "hyphen" : "dash") in “\(other)”", fixes: [[file.fix([(joint, c.isDash ? "-" : "--")], "Write", c.isDash ? "a hyphen" : "a dash")]], rank: .untidy, isGuess: true)]
+        }
+        return []
     }
 
     private static func isISSN(_ s: String) -> Bool {
@@ -84,6 +105,12 @@ extension BibChecks {
             let source = NSRange(location: f.nameRange.location, length: NSMaxRange(f.source) - f.nameRange.location)
             return [BibProblem(range: f.value, message: "This arXiv number is printed as a journal, and has no link", fixes: [[file.fix([(entry.typeRange, "misc"), (source, "eprint = {\(id)}, \(kind) = {arXiv}")], "Write", "eprint = {\(id)}")]], rank: .untidy)]
         }
+        if let other = habits.volume(like: entry, file), let volume = entry["volume"], let year = BibHabits.year(entry, file) {
+            let isYear = file.value(volume).contains(String(year)), number = entry["number"], month = Int(file.value(isYear ? number! : volume)) ?? 0
+            let new = isYear ? String(format: "%02d", month) : String(year)
+            let edits = [(volume.value, new)] + (isYear ? [(file.whole(number!), "")] : [number.map { ($0.value, String(month)) } ?? file.insertion(of: [("number", String(month))], in: entry)])
+            return [BibProblem(range: volume.value, message: "This journal's volume is \(isYear ? "the year here and the month" : "the month here and the year") in “\(other)”", fixes: [[file.fix(edits, "Make the volume", new)]], rank: .untidy)]
+        }
         guard flat.contains(BibPrinted.flat(v) as String), let own = BibHabits.journal(entry, file) else { return [] }
         if let other = habits.better(own) { return [problem(f, "“\(own)” is “\(other.name)” in “\(other.entry)”", other.name, "Write", rank: .untidy)] }
         if let new = BibHabits.capitalised(own) { return [problem(f, "This journal is printed without its capitals", new, "Write", rank: .untidy)] }
@@ -98,6 +125,12 @@ extension BibChecks {
         if let f = entry["eprint"], case let v = file.value(f).trimmingCharacters(in: .whitespaces), v.range(of: #"^https?://(?!arxiv)"#, options: .regularExpression) != nil {
             guard flat.contains(BibPrinted.flat(v) as String) || printed.contains(v) else { return [] }
             return [BibProblem(range: f.value, message: "This address is printed as if it were an arXiv number", fixes: [[has(["url", "doi"]) ? file.removing(f, "it") : file.fix([(f.nameRange, "url")], "Call it", "url")]])]
+        }
+        // biblatex says nothing of a work whose journal or book isn't there.
+        let whole = ["article": ["journal", "journaltitle"], "inproceedings": ["booktitle"], "incollection": ["booktitle"]][entry.type]
+        if isBiblatex, let whole, !has(whole + ["crossref", "xdata", "maintitle", "eventtitle"]) {
+            let isOnline = has(["eprint", "url"]), type = isOnline ? "online" : "misc", isArticle = whole.count < 2 && has(["journal", "journaltitle"])
+            return [BibProblem(range: entry.keyRange, message: "This reference has no \(whole[0])" + (saysIn ? ", and “In:” is printed with nothing after it" : ""), fixes: [[file.fix([(entry.typeRange, isArticle ? "article" : type)], "Make it", "@" + (isArticle ? "article" : type))]], explains: whole[0])]
         }
         // An arXiv number that the style doesn't know, in an entry that names nothing else to find it by.
         if !isBiblatex, let v = file.value(entry, "eprint"), !flat.contains(v), !has(["journal", "booktitle", "publisher", "school", "institution", "howpublished", "note"]) {

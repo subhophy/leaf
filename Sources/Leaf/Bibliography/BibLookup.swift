@@ -1,10 +1,13 @@
 import Foundation
 
-/// What a publisher or arXiv says of one work, looked up by the number its entry gives. Only when
-/// you ask for it: the DOI goes to Crossref, or the arXiv number to arXiv, and nothing else.
+/// What a publisher or arXiv says of one work, looked up by the numbers its entry gives. Only when
+/// you ask for it: the DOI goes to Crossref and the arXiv number to arXiv. For an entry without a DOI,
+/// Crossref gets its title and authors. Nothing else is sent.
 struct BibRecord {
     var title = ""
     var people: [Person] = []
+    /// Whether they are the editors of a book, not its authors.
+    var isEdited = false
     /// Its journal's names, the short one first if there is one.
     var journals: [String] = []
     var volume = "", number = ""
@@ -13,17 +16,36 @@ struct BibRecord {
     /// The years it may be dated by, the one to write first.
     var years: [String] = []
     var doi = ""
+    /// arXiv's class of it, as `math.NT`.
+    var archiveClass = ""
     /// Its title has a formula that TeX can't be given: to read, not to copy.
     var hasForeignMath = false
     /// A retraction or an erratum, and where to read it.
     var notices: [String] = []
 }
 
-/// The number a work is looked up by.
+/// What a work is looked up by.
 enum BibNumber: Equatable {
-    case doi(String), arXiv(String)
+    case doi(String), arXiv(String), title(String, authors: [String], isBook: Bool)
 
-    init?(_ entry: BibFile.Entry, in file: BibFile) {
+    /// All to ask for an entry: the first says what the work is, the next what else there is to it.
+    static func all(_ entry: BibFile.Entry, in file: BibFile) -> [BibNumber] {
+        let first = BibNumber(entry, in: file), title = BibNumber(title: entry, in: file)
+        switch first {
+        case nil: return title.map { [$0] } ?? []
+        case .doi: return [first!] + (BibNumber(entry, in: file, isPreprint: true).map { [$0] } ?? [])
+        // A preprint may have been published since.
+        default: return [first!] + (["journal", "journaltitle"].compactMap { file.value(entry, $0) }.contains { $0.range(of: "arxiv", options: .caseInsensitive) == nil } ? [] : title.map { [$0] } ?? [])
+        }
+    }
+
+    /// By its title and authors, as they look.
+    init?(title entry: BibFile.Entry, in file: BibFile) {
+        guard let title = file.value(entry, "title"), let people = file.value(entry, "author") ?? file.value(entry, "editor"), case let plain = BibPrinted.flat(title) as String, plain.count > 3 else { return nil }
+        self = .title(plain, authors: BibNames.split(people).filter { $0.lowercased() != "others" }.prefix(5).map { BibText.plain(BibNames.parts($0).last) }, isBook: ["book", "proceedings", "collection", "mvbook"].contains(entry.type))
+    }
+
+    init?(_ entry: BibFile.Entry, in file: BibFile, isPreprint: Bool = false) {
         let all = ["doi", "eprint", "url", "journal", "note", "howpublished"].compactMap { name in file.value(entry, name).map { (name, $0.replacingOccurrences(of: "\\_", with: "_")) } }
         func first(_ pattern: String, in names: Set<String>) -> String? {
             all.lazy.filter { names.contains($0.0) }.compactMap { _, v in
@@ -34,7 +56,7 @@ enum BibNumber: Equatable {
         let id = #"(\d{4}\.\d{4,5}(?:v\d+)?|[a-z-]+(?:\.[a-z]{2})?/\d{7}(?:v\d+)?)"#
         // arXiv's own DOIs aren't Crossref's.
         if let n = first(#"10\.48550/arxiv\."# + id, in: ["doi", "url"]) { self = .arXiv(n); return }
-        if let n = first(#"(10\.\d{4,9}/[^\s{}"]+)"#, in: ["doi"]) ?? first(#"doi\.org/(10\.\d{4,9}/[^\s{}"]+)"#, in: ["url", "note", "howpublished"]) { self = .doi(n); return }
+        if !isPreprint, let n = first(#"(10\.\d{4,9}/[^\s{}"]+)"#, in: ["doi"]) ?? first(#"doi\.org/(10\.\d{4,9}/[^\s{}"]+)"#, in: ["url", "note", "howpublished"]) { self = .doi(n); return }
         let isElsewhere = (file.value(entry, "archiveprefix") ?? file.value(entry, "eprinttype")).map { $0.lowercased() != "arxiv" } ?? false
         if !isElsewhere, let n = first(#"^\s*(?:arxiv:\s*)?"# + id, in: ["eprint"]) { self = .arXiv(n); return }
         if !isElsewhere, let n = file.value(entry, "eprint"), n.range(of: #"^\d{7}$"#, options: .regularExpression) != nil, let c = file.value(entry, "primaryclass") {
@@ -45,13 +67,18 @@ enum BibNumber: Equatable {
         self = .arXiv(n)
     }
 
-    var value: String { switch self { case .doi(let n), .arXiv(let n): return n } }
-    var service: String { if case .doi = self { return "Crossref" } else { return "arXiv" } }
+    var value: String { switch self { case .doi(let n), .arXiv(let n), .title(let n, _, _): return n } }
+    var service: String { if case .arXiv = self { return "arXiv" } else { return "Crossref" } }
 
     var url: URL {
         switch self {
         case .doi(let n):
             return URL(string: "https://api.crossref.org/works/" + n.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-._~")))!)!
+        case .title(let title, let authors, let isBook):
+            var c = URLComponents(string: "https://api.crossref.org/works")!
+            c.queryItems = [URLQueryItem(name: "query.bibliographic", value: title), URLQueryItem(name: "query.author", value: authors.joined(separator: " ")), URLQueryItem(name: "rows", value: "5")]
+                + (isBook ? [URLQueryItem(name: "filter", value: "type:book,type:monograph,type:edited-book,type:reference-book")] : [])
+            return c.url!
         case .arXiv(let n):
             var c = URLComponents(string: "https://export.arxiv.org/api/query")!
             c.queryItems = [URLQueryItem(name: "id_list", value: n)]
@@ -79,14 +106,18 @@ enum BibNumber: Equatable {
 
     private var unknown: Failure {
         if case .doi = self { return Failure(reason: "Crossref has no record of \(value). Check it for a slip. A few services, such as Zenodo, register their DOIs elsewhere.") }
+        if case .title = self { return Failure(reason: "Crossref has no work with this title and these authors. That alone is no sign of a mistake: many theses, preprints and older books aren't there.") }
         return Failure(reason: "arXiv has no paper with the number \(value). Check it for a slip.")
     }
 
     /// The record in what the service answered.
     func read(_ data: Data) throws -> BibRecord {
-        if case .doi = self {
+        if service == "Crossref" {
             guard let all = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let work = all["message"] as? [String: Any] else { throw Failure(reason: "Crossref's answer couldn't be read.") }
-            return BibRecord(crossref: work)
+            guard case .title(let title, let authors, let isBook) = self else { return BibRecord(crossref: work) }
+            let found = (work["items"] as? [[String: Any]] ?? []).filter { isBook == ($0["type"] as? String ?? "").contains(#/book$|monograph/#) }.map(BibRecord.init(crossref:))
+            guard let same = found.first(where: { BibComparison.isSame(title, $0.title, subtitle: isBook) && $0.isBy(authors) }) else { throw unknown }
+            return same
         }
         guard let feed = try? XMLDocument(data: data, options: .nodeLoadExternalEntitiesNever) else { throw Failure(reason: "arXiv's answer couldn't be read.") }
         // For a number it doesn't know, the feed is empty or its entry is an error.
@@ -102,7 +133,9 @@ extension BibRecord {
         hasForeignMath = !coded.isWhole
         // The notices say this better.
         title = coded.tex.replacingOccurrences(of: #"^(RETRACTED|WITHDRAWN)( ARTICLE)?: "#, with: "", options: .regularExpression)
-        people = (work["author"] as? [[String: Any]] ?? []).compactMap { a in
+        let authors = work["author"] as? [[String: Any]] ?? []
+        isEdited = work["type"] as? String == "edited-book" || authors.isEmpty && ["book", "monograph", "proceedings"].contains(work["type"] as? String)
+        people = (authors.isEmpty && isEdited ? work["editor"] as? [[String: Any]] ?? [] : authors).compactMap { a in
             let text = { (k: String) in Formulas(a[k] as? String ?? "", published: true).tex }
             guard a["family"] is String else { return text("name").isEmpty ? nil : Person(group: text("name")) }
             return Person(family: text("family"), given: text("given"), suffix: text("suffix"))
@@ -130,8 +163,15 @@ extension BibRecord {
         people = texts("*[local-name()='author']/*[local-name()='name']").map(Person.init(whole:))
         years = ["published", "updated"].map { String(text($0).prefix(4)) }
         doi = text("doi")
+        archiveClass = ((try? entry.nodes(forXPath: "*[local-name()='primary_category']/@term")) ?? []).first?.stringValue ?? ""
         let journal = text("journal_ref")
         if !journal.isEmpty { notices = ["It has been published: \(journal)"] }
+    }
+
+    /// Whether one of `authors`, by their last names, wrote it.
+    func isBy(_ authors: [String]) -> Bool {
+        let theirs = BibNames.lastNames(people.map(\.name))
+        return authors.contains { !BibNames.Person.keys($0).isDisjoint(with: theirs) }
     }
 
     static func oneLine(_ s: String) -> String { s.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
@@ -139,7 +179,7 @@ extension BibRecord {
 
 /// An entry to look up.
 struct BibQuery: Identifiable {
-    let file: BibFile, entry: BibFile.Entry, number: BibNumber
+    let file: BibFile, entry: BibFile.Entry, numbers: [BibNumber]
     /// Whether Biber reads it, which knows letters that BibTeX wants as commands.
     let isBiblatex: Bool
     var id: String { file.path + "|" + entry.key }
@@ -183,25 +223,38 @@ struct BibComparison {
 
         // The entry's own words and formulas stay where they print the same.
         let title = entry["title"].flatMap { Formulas.matched(file.value($0), to: record.title) } ?? Formulas.shielded(record.title)
-        compare(["title"], title, canWrite: !record.hasForeignMath) { $0 == title || Self.plain($0) == Self.plain(title) && !record.title.contains("$") }
-        let authors = record.authors(for: file.value(entry, "author") ?? "", isBiblatex: isBiblatex)
-        compare(["author"], record.people.isEmpty ? "" : authors) { $0 == authors }
+        // An online edition may have a year of its own, and leave out the subtitle.
+        let isBook = { if case .title(_, _, let isBook) = number { return isBook } else { return false } }()
+        compare(["title"], title, canWrite: !record.hasForeignMath) { isBook || $0 == title || Self.plain($0) == Self.plain(title) && !record.title.contains("$") }
+        let role = record.isEdited ? "editor" : "author", authors = record.authors(for: file.value(entry, role) ?? file.value(entry, "author") ?? "", isBiblatex: isBiblatex)
+        if record.isEdited, entry[role] == nil, let f = entry["author"] {
+            found.append(Difference(field: role, yours: "author = \(file.value(f))", theirs: "editor = \(file.value(f))", edit: (f.nameRange, role)))
+        } else { compare([role], record.people.isEmpty ? "" : authors) { $0 == authors } }
         let isPublished = ["journal", "journaltitle"].contains { file.value(entry, $0) != nil }
         if !isArXiv {
             let usual = entry.type == "article", byYear = record.years.contains(record.volume)
             let abbreviates = (entry["journal"] ?? entry["journaltitle"]).map { file.value($0).contains(".") } ?? true
-            compare(usual ? ["journal", "journaltitle"] : ["booktitle"], (abbreviates ? record.journals.first : record.journals.last) ?? "", adds: usual) { yours in record.journals.contains { Self.sameJournal(yours, $0) } }
+            compare(usual ? ["journal", "journaltitle"] : ["booktitle"], (abbreviates ? record.journals.first : record.journals.last) ?? "", adds: usual) { yours in
+                // `SIGMA. Symmetry, Integrability…` has the short name before the long one.
+                let long = yours.replacingOccurrences(of: #"^\p{Lu}{3,}[.:]\s+"#, with: "", options: .regularExpression)
+                return record.journals.contains { Self.sameJournal(yours, $0) || Self.sameJournal(long, $0) }
+            }
             // A journal whose volume is the year goes by its month, as `08` (JHEP) or `0408` (JSTAT).
             let volumes = byYear ? [record.volume, record.number, record.volume.suffix(2) + record.number] : [record.volume]
             compare(["volume"], byYear ? record.number : record.volume, adds: usual) { yours in volumes.contains { Self.plain($0) == Self.plain(yours) } }
             if !byYear { compare(["number", "issue"], record.number, adds: false) { Self.plain($0) == Self.plain(record.number) } }
             let first = { (s: String) in Self.plain(String(s.drop { !$0.isLetter && !$0.isNumber }.prefix { $0.isLetter || $0.isNumber })) }
-            compare(["pages", "eid"], record.pages.first.map { $0.replacingOccurrences(of: #"\s*[-–]+\s*"#, with: "--", options: .regularExpression) } ?? "", adds: usual) { yours in record.pages.contains { first($0) == first(yours) } }
+            compare(["pages", "eid"], record.pages.first.map { $0.replacingOccurrences(of: #"\s*[-–]+\s*"#, with: "--", options: .regularExpression) } ?? "", adds: usual) { yours in
+                // The first page alone, where the record has the last too.
+                let isRange = { (s: String) in s.range(of: #"\w\s*[-–]+\s*\w"#, options: .regularExpression) != nil }
+                return record.pages.contains { first($0) == first(yours) && (isRange(yours) || !isRange($0) || record.pages.count > 1) }
+            }
         }
-        if !isArXiv || !isPublished {
+        if !isBook, !isArXiv || !isPublished {
             compare(["year", "date"], record.years.first ?? "") { yours in record.years.contains { yours.trimmingCharacters(in: .whitespaces).hasPrefix($0) } }
         }
-        if isArXiv { compare(["doi"], record.doi) { $0.lowercased().contains(record.doi.lowercased()) } }
+        if isArXiv { compare(["primaryclass", "eprintclass"], record.archiveClass, adds: false) { $0.trimmingCharacters(in: .whitespaces) == record.archiveClass } }
+        if entry["doi"] == nil || isArXiv { compare(["doi"], record.doi) { $0.lowercased().contains(record.doi.lowercased()) } }
         (differences, self.agreeing) = (found, agreeing)
     }
 
@@ -214,7 +267,28 @@ struct BibComparison {
         return new as String
     }
 
+    /// What a second record says, beside the first: a preprint's class or that it is another paper, or where a preprint was published.
+    func adding(_ second: BibRecord, from number: BibNumber, to entry: BibFile.Entry, in file: BibFile) -> (comparison: BibComparison, notice: String?) {
+        if case .arXiv(let n) = number {
+            guard second.isBy(BibNames.split(file.value(entry, "author") ?? "").map { BibText.plain(BibNames.parts($0).last) }) || Self.isSame(file.value(entry, "title") ?? "", second.title) else {
+                return (self, "arXiv:\(n) is another paper: “\(BibPrinted.flat(second.title) as String)”")
+            }
+            guard !second.archiveClass.isEmpty, let f = entry["primaryclass"] ?? entry["eprintclass"], case let yours = file.value(f), yours.trimmingCharacters(in: .whitespaces) != second.archiveClass else { return (self, nil) }
+            return (BibComparison(differences: differences + [Difference(field: f.name, yours: yours, theirs: second.archiveClass, edit: (f.value, second.archiveClass))], agreeing: agreeing), nil)
+        }
+        let place = [second.journals.last ?? "", second.volume, second.years.first.map { "(\($0))" } ?? ""].filter { !$0.isEmpty }.joined(separator: " ")
+        return (self, second.journals.isEmpty || second.doi.isEmpty || differences.contains { $0.field == "doi" } ? nil : "It has been published: \(place), doi.org/\(second.doi)")
+    }
+
+    private init(differences: [Difference], agreeing: Int) { (self.differences, self.agreeing) = (differences, agreeing) }
+
     // MARK: The same, written otherwise
+
+    /// One title, or one of a book whose `subtitle` the other leaves out.
+    static func isSame(_ a: String, _ b: String, subtitle: Bool = false) -> Bool {
+        let (a, b) = (BibPrinted.flat(a) as String, BibPrinted.flat(b) as String), main = { (s: String) in plain(String(s.prefix { $0 != ":" })) }
+        return plain(a) == plain(b) || subtitle && a.contains(":") != b.contains(":") && main(a) == main(b) && main(a).count > 9
+    }
 
     /// Letters and digits alone, without accents, TeX's or Unicode's, or a number's leading zeros.
     private static func plain(_ s: String) -> String {
@@ -230,21 +304,28 @@ struct BibComparison {
 
     /// `Phys. Rev. Lett.`, `PRL` and `Physical Review Letters` are one journal.
     static func sameJournal(_ a: String, _ b: String) -> Bool {
+        // A command names one journal: `\apj` and `\apjl` are two.
+        if a.hasPrefix("\\") || b.hasPrefix("\\") { return a == b }
         if plain(a) == plain(b) { return true }
         let small: Set<String> = ["of", "the", "and", "in", "for", "on", "de", "la", "a"]
         let words = { (s: String) in s.replacingOccurrences(of: "\\", with: "").components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty } }
         let main = { (w: [String]) in w.enumerated().filter { $0.offset > 0 && !($0.element == $0.element.uppercased()) ? !small.contains($0.element.lowercased()) : true }.map { $0.element.lowercased() } }
+        let acronyms = Set((words(a) + words(b)).filter { (2...4).contains($0.count) && $0 == $0.uppercased() }.map { $0.lowercased() })
         /// Whether `s` abbreviates `l`: its letters, in order, from the first.
         func shortens(_ s: String, _ l: String) -> Bool {
-            guard s.first == l.first else { return false }
+            // An acronym is short already: `A\&A` isn't `ARA\&A`.
+            guard s.first == l.first, s == l || !acronyms.contains(l) else { return false }
             var rest = l[...]
             return s.allSatisfy { c in guard let i = rest.firstIndex(of: c) else { return false }; rest = rest[rest.index(after: i)...]; return true }
         }
         // A journal's section may leave out what follows its letter: `J. Phys. A`.
         for (x, y) in [(a, b), (b, a)] {
-            for long in Set([y, String(y.prefix { $0 != ":" && $0 != "(" })]) {
+            // One letter at the end is a section: `Physical Review A` isn't `Physical Review Applied`.
+            if let section = words(x).last, section.count == 1, section != "J", !x.hasSuffix("."), words(x).count > 2, words(y).last!.count > 1, !y.contains(":"), !y.contains("(") { return false }
+            for long in Set([y, y.range(of: #"(?<=\s\p{Lu}):|\("#, options: .regularExpression).map { String(y[..<$0.lowerBound]) } ?? y]) {
                 let s = main(words(x)), l = main(words(long))
-                if s.count == l.count, zip(s, l).allSatisfy({ shortens($0, $1) || shortens($1, $0) }) { return true }
+                // One word is too little to go by: `Neuron` isn't `Neuroscience`.
+                if s.count == l.count, s.count > 1, zip(s, l).allSatisfy({ shortens($0, $1) || shortens($1, $0) }) { return true }
                 if s.count == 1, l.count > 1, s[0] == String(l.compactMap(\.first)) { return true }
             }
         }

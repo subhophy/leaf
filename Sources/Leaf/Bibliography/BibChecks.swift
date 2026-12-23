@@ -20,7 +20,7 @@ struct ReferenceIssue: Hashable, Sendable {
 /// Something wrong with a reference, where in its file, and the edits that mend it, by kind.
 struct BibProblem {
     let range: NSRange
-    let message: String
+    var message: String
     var fixes: [[IssueFix]] = []
     var rank = ReferenceIssue.Rank.misprints, kind = ReferenceIssue.Kind.entry
     var isGuess = false
@@ -46,6 +46,10 @@ struct BibChecks {
     let reads: Set<String>?
     /// Whether the style shortens first names to initials, and whether it puts titles in small letters.
     let abbreviates: Bool, lowers: Bool
+    /// Whether most articles print the range of their pages.
+    let givesRanges: Bool
+    /// Whether biblatex puts “In:” before a journal's name, there or not.
+    let saysIn: Bool
     /// Whether text has all of ASCII: TeX's first fonts lack `<`, `>` and `|`.
     let hasASCII: Bool
     /// Whether TeX stopped somewhere, as it does at a formula without `$`: a document's own command may bring its own.
@@ -63,7 +67,7 @@ struct BibChecks {
         var all = (people("author") + people("editor")).map { $0.of(.names) }
         all += (capitals("title") + capitals("booktitle") + braced()).map { $0.of(.capitals) }
         all += (entry.fields.compactMap(formulas) + guesses).map { $0.of(.formulas) }
-        all += (identifiers() + numbers() + strayDot() + dates() + journal()).map { $0.of(.details) }
+        all += (identifiers() + numbers() + strayDot() + dates() + journal() + dashes("title")).map { $0.of(.details) }
         all += (fromDOI(besides: explained) + unprinted).map { $0.of($0.explains == nil ? .details : .missing) } + unread.map { $0.of(.details) }
         // Letters come first: what else is wrong with that text may be their doing.
         return restored + all.filter { !lost.contains($0.range) }
@@ -117,7 +121,7 @@ struct BibChecks {
             let r = p.range
             guard p.isMath || isSentence && isLost(r.lowerBound) || names.contains(text(r)) else { continue }
             // Neighbours joined by a hyphen or slash share one pair of braces.
-            if let last = groups.last, last.upperBound < r.lowerBound, source[last.upperBound..<r.lowerBound].allSatisfy({ $0 == 45 || $0 == 47 }) { groups[groups.count - 1] = last.lowerBound..<r.upperBound }
+            if let last = groups.last, last.upperBound < r.lowerBound, source[last.upperBound..<r.lowerBound].allSatisfy(Self.joints.contains) { groups[groups.count - 1] = last.lowerBound..<r.upperBound }
             else { groups.append(r) }
         }
         return groups
@@ -139,7 +143,10 @@ struct BibChecks {
         return (0...(all.count - needle.count)).first { k in all[k] == needle[0] && all[k..<(k + needle.count)].elementsEqual(needle) }
     }
 
-    /// A title's words (split at hyphens too) and formulas, outside braces, whose case BibTeX changes.
+    /// Hyphen, slash and dashes.
+    private static let joints: Set<UInt16> = [45, 47, 0x2013, 0x2014]
+
+    /// A title's words (split at those too) and formulas, outside braces, whose case BibTeX changes.
     private static func pieces(_ u: [UInt16]) -> [(range: Range<Int>, isMath: Bool)] {
         var out: [(range: Range<Int>, isMath: Bool)] = [], i = 0, depth = 0, start: Int?
         func close(_ end: Int) {
@@ -165,7 +172,7 @@ struct BibChecks {
                 let end = u[(i + 1)...].firstIndex(of: TeXChar.dollar) ?? u.count - 1
                 out.append((i..<(end + 1), true))
                 i = end
-            case 45, 47, 126: close(i)                                      // - / ~
+            case 126, _ where Self.joints.contains(c): close(i)             // ~
             default:
                 if TeXChar.isBlank(c) { close(i) } else if depth == 0, start == nil { start = i }
             }
@@ -208,7 +215,7 @@ struct BibChecks {
         list = list.map { n in
             if BibNames.isOrganisation(n), isBiblatex || !prints(n) { because("“\(n)” is read as a person's first and last names"); return "{\(n)}" }
             if let turned = BibNames.lastFirst(n) { because("“\(n)” is read as if the initials were the last name"); return turned }
-            if let ordered = BibNames.juniorSecond(n) { because("“\(n)” is printed in the wrong order: “Jr” comes second in a .bib file"); return ordered }
+            if let ordered = BibNames.juniorSecond(n) { because("“\(n)” is printed in the wrong order: “\(BibNames.split(ordered, at: ",")[1])” comes second in a .bib file"); return ordered }
             if let whole = BibNames.whole(n) { because("“The” is read as a first name of “\(BibText.plain(n))”"); return whole }
             // A misread part shows where first names are shortened, and in how the entry is sorted and cited.
             if let p = BibNames.rearranged(n, isBiblatex: isBiblatex) { because(p.why); return abbreviates ? BibNames.shortenable(p.name, isBiblatex: isBiblatex)?.name ?? p.name : p.name }
@@ -234,9 +241,9 @@ struct BibChecks {
         if why == nil {
             // Nothing misread: only what differs from how others are written.
             rank = .untidy
-            let last = BibNames.lastNames(list)
+            let writers = BibNames.writers(list)
             list = list.map { n in
-                if n.lowercased() != "others", !n.hasPrefix("{"), let other = habits.better(BibNames.Person(n, in: entry.key, among: last), abbreviates) {
+                if n.lowercased() != "others", !n.hasPrefix("{"), let other = habits.better(BibNames.Person(n, in: entry.key, among: writers), abbreviates) {
                     because("“\(BibText.plain(n))” is “\(BibText.plain(other.name))” in “\(other.entry)”")
                     var p = BibNames.parts(other.name)
                     guard let dotted = BibNames.dotted(p.first) else { return other.name }
@@ -244,6 +251,10 @@ struct BibChecks {
                     return p.text
                 }
                 var p = BibNames.parts(n)
+                if n.lowercased() != "others", !n.hasPrefix("{"), let other = habits.namesake(BibNames.Person(n, in: entry.key, among: writers)) {
+                    because("“\(BibText.plain(n))” may be “\(BibText.plain(other.name))” in “\(other.entry)”")
+                    return other.name
+                }
                 guard !abbreviates, !n.hasPrefix("{"), let dotted = BibNames.dotted(p.first), prints(p.last) else { return n }
                 because("“\(BibText.plain(n))” is printed without a full stop after the initial")
                 p.first = dotted
@@ -308,6 +319,9 @@ struct BibChecks {
         if !isBiblatex, let f = entry["pages"], case let v = file.value(f).trimmingCharacters(in: .whitespaces), v.range(of: #"^\w*\d\s*-\s*\w*\d+$"#, options: .regularExpression) != nil, flat.contains(v) {
             found.append(problem(f, "The page range is printed with a hyphen", v.replacingOccurrences(of: #"\s*-\s*"#, with: "--", options: .regularExpression), "Write"))
         }
+        if entry.type == "article", givesRanges, let f = entry["pages"], case let v = file.value(f).trimmingCharacters(in: .whitespaces), v.range(of: #"^[1-9]\d{0,4}$"#, options: .regularExpression) != nil, flat.contains(v), habits.countsPages(entry, file) {
+            found.append(BibProblem(range: f.value, message: "Only the first page is printed, where the others have a range" + (file.value(entry, "doi") == nil ? "" : ". Look Up Reference finds it"), rank: .untidy, isGuess: true))
+        }
         let ordinals = ["First", "Second", "Third", "Fourth", "Fifth", "Sixth", "Seventh", "Eighth", "Ninth", "Tenth", "Eleventh", "Twelfth"]
         if !isBiblatex, let f = entry["edition"], let n = Int(file.value(f).trimmingCharacters(in: .whitespaces)), ordinals.indices.contains(n - 1), has(#"\b\#(n) ed(ition|\.)"#) {
             found.append(problem(f, "This prints as “\(n) edition”", ordinals[n - 1], "Write"))
@@ -330,7 +344,7 @@ struct BibChecks {
         for (name, value) in known where name != "journal" {
             guard let f = entry[name] ?? (name == "pages" ? entry["eid"] : nil), !f.isBare || Int(file.value(f)) != nil else { continue }
             let v = file.value(f).trimmingCharacters(in: .whitespaces), first = v.prefix { $0.isLetter || $0.isNumber }
-            guard !first.isEmpty, first.contains(where: \.isNumber), name == "pages" ? first != value : Int(first) != nil && Int(first) != Int(value) else { continue }
+            guard !first.isEmpty, first.contains(where: \.isNumber), name == "pages" ? first.drop { $0 == "0" } != value.drop { $0 == "0" } : Int(first) != nil && Int(first) != Int(value) else { continue }
             // JHEP's volume is its year too, with the DOI's number as the issue.
             if name == "volume", known.contains(where: { $0.name == "year" && $0.value == first }), file.value(entry, "number").flatMap({ Int($0) }) == Int(value) { continue }
             let what = name == "pages" ? "page" : name
@@ -432,7 +446,10 @@ enum BibDOI {
         if let m = groups(#"10\.21468/SciPostPhys\.(\d+)\.\d+\.(\d+)\s*$"#) { return [("journal", "SciPost Phys."), ("volume", m[0]), ("pages", m[1])] }
         if let m = groups(#"10\.22331/q-(\d{4})-\d\d-\d\d-(\d+)\s*$"#), let y = Int(m[0]) { return [("journal", "Quantum"), ("volume", String(y - 2016)), ("pages", m[1]), ("year", m[0])] }
         if let m = groups(#"10\.1007/JHEP(\d\d)\((\d{4})\)(\d+)\s*$"#) { return [("journal", "J. High Energy Phys."), ("volume", m[0]), ("pages", m[2]), ("year", m[1])] }
-        if let m = groups(#"10\.1088/(\d{4}-\d{3}[\dX])/(\d+)/\d+/(\w+)\s*$"#), let j = iop[m[0]] { return [("journal", j), ("volume", m[1]), ("pages", m[2])] }
+        if let m = groups(#"10\.1088/(\d{4}-\d{3}[\dX])/(\d+)/\d+/(\w+)\s*$"#), let j = iop[m[0]] {
+            // Papers with pages have their place in the issue here: `023`.
+            return [("journal", j), ("volume", m[1])] + (m[2].count > 4 || m[0] == "1367-2630" ? [("pages", m[2])] : [])
+        }
         return nil
     }
 }

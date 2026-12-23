@@ -28,6 +28,8 @@ struct BibFile {
         let range: NSRange, typeRange: NSRange, keyRange: NSRange
         var fields: [Field] = []
         var slip: Slip?
+        /// Text after a `%` between the fields, which stops BibTeX, but not Biber.
+        var comments: [NSRange] = []
 
         subscript(name: String) -> Field? { fields.first { $0.name == name } }
     }
@@ -65,13 +67,29 @@ struct BibFile {
         return IssueFix(number: first, count: last - first + 1, line: new as String, action: action, label: label, was: text.substring(with: all), edits: edits.map { TextEdit(range: NSRange(location: $0.range.location - all.location, length: $0.range.length), new: $0.new) })
     }
 
-    /// A fix that takes out `name = value,`, with its line if it has one to itself.
-    func removing(_ f: Field, _ label: String) -> IssueFix {
+    /// `name = value,`, with its line if it has one to itself.
+    func whole(_ f: Field) -> NSRange {
         var end = NSMaxRange(f.source)
         while end < text.length, TeXChar.isBlank(text.character(at: end)) || text.character(at: end) == TeXChar.comma { end += 1 }
         // Back over the last blanks: what follows keeps its place.
-        return fix([(NSRange(location: f.nameRange.location, length: end - f.nameRange.location), "")], "Remove", label)
+        return NSRange(location: f.nameRange.location, length: end - f.nameRange.location)
     }
+
+    /// The fix that puts an entry's comments above it, where BibTeX passes over them.
+    func lifting(_ comments: [NSRange], of entry: Entry) -> [IssueFix] {
+        // An `@` would start an entry there.
+        let above = comments.map { text.substring(with: $0) }
+        guard !above.contains(where: { $0.contains("@") }) else { return [] }
+        let edits = comments.map { c in
+            // With its line, if it has one to itself.
+            let start = lines.start(ofLineAt: c.location), lead = NSRange(location: start, length: c.location - start)
+            let isAlone = start > 0 && text.substring(with: lead).allSatisfy(\.isWhitespace)
+            return (range: isAlone ? NSRange(location: start - 1, length: NSMaxRange(c) - start + 1) : c, new: "")
+        }
+        return [fix([(NSRange(location: entry.range.location, length: 0), above.map { $0 + "\n" }.joined())] + edits, "Move above the entry:", "what “%” begins")]
+    }
+
+    func removing(_ f: Field, _ label: String) -> IssueFix { fix([(whole(f), "")], "Remove", label) }
 
     /// The edit that gives `entry` more `fields`, written as its others are.
     func insertion(of fields: [(name: String, value: String)], in entry: Entry) -> (range: NSRange, new: String) {
@@ -135,7 +153,7 @@ struct BibFile {
             let from = i
             while i < u.count, !TeXChar.isBlank(u[i]), u[i] != TeXChar.comma, u[i] != TeXChar.closeBrace { i += 1 }
             let keyRange = NSRange(location: from, length: i - from), key = string(keyRange)
-            var fields: [Field] = [], slip: Slip?
+            var fields: [Field] = [], slip: Slip?, comments: [NSRange] = []
             blanks()
             if i < u.count, u[i] != TeXChar.comma, u[i] != closer {
                 // `{key author = …`, or a key in two words.
@@ -153,6 +171,12 @@ struct BibFile {
             while i < u.count {
                 while i < u.count, TeXChar.isBlank(u[i]) || u[i] == TeXChar.comma { i += 1 }
                 guard i < u.count, u[i] != closer else { i = min(i + 1, u.count); break }
+                if u[i] == TeXChar.percent {
+                    let end = u[i...].firstIndex(of: TeXChar.newline) ?? u.count
+                    comments.append(NSRange(location: i, length: end - i))
+                    i = end
+                    continue
+                }
                 if startsEntry(at: i) {
                     let end = fields.last.map { NSMaxRange($0.source) } ?? NSMaxRange(keyRange)
                     slip = slip ?? Slip(message: "“\(key)” is never closed, so what follows it is skipped", range: NSRange(location: end, length: 0), action: "Add", label: "“}”", insert: "\n}")
@@ -179,7 +203,7 @@ struct BibFile {
                     slip = Slip(message: "There is no comma after “\(string(nameRange))”, so the rest of this entry is skipped", range: NSRange(location: end, length: 0), action: "Add", label: "“,”", insert: ",")
                 }
             }
-            entries.append(Entry(type: type, key: key, range: NSRange(location: start, length: i - start), typeRange: typeRange, keyRange: keyRange, fields: fields, slip: slip))
+            entries.append(Entry(type: type, key: key, range: NSRange(location: start, length: i - start), typeRange: typeRange, keyRange: keyRange, fields: fields, slip: slip, comments: comments))
         }
 
         /// Whether `name = {`, `name = "` or `name = 12` stands at `k`, of a field that BibTeX knows.

@@ -324,8 +324,8 @@ struct Formulas {
                 add(math: greek + "\(s[i]){\(sub)}")
                 return e
             }
-            // A longer word with letters below it is a name with a `_`.
-            if s[i] == "_", base.count > 1, base.contains(where: \.isLetter), sub.contains("mathrm") { amiss(.script, "_"); add(text: "\\_"); return i + 1 }
+            // A longer word with letters below it is a name with a `_`, and so is `Supplement_1`, but not `YBaCuO_7`.
+            if s[i] == "_", base.count > 1, base.contains(where: \.isLetter), sub.contains("mathrm") || base.count > 5 && base.dropFirst().allSatisfy(\.isLowercase) { amiss(.script, "_"); add(text: "\\_"); return i + 1 }
             amiss(.script, base + String(s[i..<e]))
             if base.count == 1 || base.allSatisfy(\.isNumber) {
                 pieces[pieces.count - 1].tex.removeLast(base.count)

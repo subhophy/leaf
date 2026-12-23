@@ -86,7 +86,14 @@ struct Bibliography {
         var found: [CompileIssue] = [], ids = Set<String>()
         /// Entries that have a problem, and the missing fields it explains.
         var explained: [String: Set<String>] = [:]
+        let messages = messages()
         func add(_ p: BibProblem, _ file: BibFile, _ key: String) {
+            var p = p
+            // Whatever else it is, what a style fails at keeps the whole list out of the document.
+            if p.rank > .breaks, messages.contains(where: { m in m.failure.map { $0 == p.explains || $0 == "names" && p.kind == .names } == true && m.key?.lowercased() == key.lowercased() }) {
+                p.message += ". BibTeX fails at it, so no references are printed"
+                p.rank = .breaks
+            }
             let i = issue(p, in: file, key)
             explained[key.lowercased(), default: []].formUnion(p.explains.map { [$0] } ?? [])
             if ids.insert(i.id).inserted { found.append(i) }
@@ -95,6 +102,10 @@ struct Bibliography {
         var cut = Set<String>()
         for file in files {
             for e in file.entries {
+                if !printed.isBiblatex, e.slip == nil, let first = e.comments.first {
+                    cut.insert(e.key.lowercased())
+                    add(BibProblem(range: first, message: "“%” starts no comment inside an entry: BibTeX skips the rest of this one", fixes: [file.lifting(e.comments, of: e)].filter { !$0.isEmpty }, rank: .breaks), file, e.key)
+                }
                 guard let s = e.slip else { continue }
                 cut.insert(e.key.lowercased())
                 add(BibProblem(range: s.range, message: s.message, fixes: [[file.fix([(s.range, s.insert)], s.action, s.label)]], rank: .breaks), file, e.key)
@@ -105,7 +116,7 @@ struct Bibliography {
             for p in checks.problems() { add(p, file, key) }
         }
         for (file, key, p) in twice() where !cut.contains(key.lowercased()) { add(p, file, key) }
-        let messages = messages(), incomplete = Set(messages.compactMap { $0.field == nil ? nil : $0.key?.lowercased() })
+        let incomplete = Set(messages.compactMap { $0.field == nil ? nil : $0.key?.lowercased() })
         for m in messages {
             if let key = m.key?.lowercased() {
                 if cut.contains(key) || m.isKnockOn && (explained[key] != nil || incomplete.contains(key)) { continue }
@@ -143,7 +154,7 @@ struct Bibliography {
                 i.message = "Citation “\(key)” undefined"
                 i = undefined(key, i)
                 i.reference = ReferenceIssue(key: key, rank: .breaks, kind: .entry)
-            } else if i.severity == .error, i.file.hasSuffix(".bib") { 
+            } else if i.severity == .error, i.file.hasSuffix(".bib") {
                 let main = sources.lines(sources.main)?.joined(separator: "\n") ?? ""
                 i.fixes += character(i) + Warnings.candidates(for: i, lines: sources.lines(i.file) ?? [], number: i.line, main: (sources.main, main))
                 i.reference = ReferenceIssue(rank: .breaks, kind: .formulas)
@@ -192,8 +203,17 @@ struct Bibliography {
         }.map { names[$0].key })
     }
 
+    /// Whether the articles of the document print the last page too, as a rule.
+    private var givesRanges: Bool {
+        let all = printed.keys.prefix(200).compactMap { key -> Bool? in
+            guard let (file, e) = find(key), e.type == "article", let pages = file.value(e, "pages"), pages.contains(where: \.isNumber) else { return nil }
+            return pages.range(of: #"\d\s*[-–]+\s*\w*\d"#, options: .regularExpression) != nil && (BibPrinted.flat(printed.entries[key]!) as String).contains(BibPrinted.flat(pages) as String)
+        }
+        return all.count > 3 && all.filter { $0 }.count * 2 > all.count
+    }
+
     /// Worked out when the first entry is checked.
-    private final class Shared { var names: ProperNames?, habits = BibHabits(), misplaced: Set<String> = [], abbreviates = false, lowers = false, stops = false }
+    private final class Shared { var names: ProperNames?, habits = BibHabits(), misplaced: Set<String> = [], abbreviates = false, lowers = false, ranges = false, saysIn = false, stops = false }
     private let shared = Shared()
 
     private func checks(_ file: BibFile, _ entry: BibFile.Entry, _ key: String) -> BibChecks? {
@@ -205,9 +225,11 @@ struct Bibliography {
             shared.lowers = !printed.isBiblatex && lowers
             let cited = printed.keys.compactMap(find)
             shared.habits = BibHabits(cited)
+            shared.ranges = givesRanges
+            shared.saysIn = printed.isBiblatex && sources.places(of: #"(\\renewbibmacro\*?\{in:\}|articlein\s*=\s*false|style\s*=\s*(?:phys|nature|science|chem-|ieee|apa|vancouver|ama))"#).isEmpty
             shared.misplaced = printed.isBiblatex ? [] : misplaced
         }
-        return BibChecks(file: file, entry: entry, printed: text, flat: BibPrinted.flat(text), isBiblatex: printed.isBiblatex, reads: reads, abbreviates: shared.abbreviates, lowers: shared.lowers, hasASCII: hasASCII, stops: shared.stops,
+        return BibChecks(file: file, entry: entry, printed: text, flat: BibPrinted.flat(text), isBiblatex: printed.isBiblatex, reads: reads, abbreviates: shared.abbreviates, lowers: shared.lowers, givesRanges: shared.ranges, saysIn: shared.saysIn, hasASCII: hasASCII, stops: shared.stops,
                          isCut: printed.cut.contains(key), isMisplaced: shared.misplaced.contains(key), names: shared.names!, habits: shared.habits)
     }
 
@@ -318,6 +340,8 @@ struct Bibliography {
         var key: String?, field: String?
         /// Follows from another problem of the entry.
         var isKnockOn = false
+        /// The field the style failed at. So BibTeX fails, and latexmk stops with it.
+        var failure: String?
         /// The program lost its way in a file, which its slips say better.
         var isSyntax = false
         var file: BibFile?, range: NSRange?
@@ -344,6 +368,7 @@ struct Bibliography {
                 if let key = Self.match(#"for entry (\S+)$"#, text)?[0] {
                     message.key = key
                     message.isKnockOn = true
+                    if m[0] == "while executing" { message.failure = text.contains(" name ") || text.hasPrefix("Name ") ? "names" : Self.match(#"`(\w+)' is a missing field"#, text)?[0] }
                     message.text = text.contains("ommas in name") ? "A name here has too many commas" : text.contains("comma at the end") ? "A name here ends with a comma" : "The style can't print this entry as it is"
                     message.isError = text.contains(" name ") || text.hasPrefix("Name ")
                 } else if text == "Repeated entry", let (file, range) = place(m[2], Int(m[1]) ?? 0) { message = repeated(file, near: range) }

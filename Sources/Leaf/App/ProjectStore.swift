@@ -1582,11 +1582,12 @@ extension ProjectStore {
             }.first
         }
         guard let found else { return alert("Which reference?", "Put the caret in an entry of a .bib file, or on a key in a \\cite, and choose this again.") }
-        guard let number = BibNumber(found.entry, in: found.file) else {
-            return alert("“\(found.entry.key)” can’t be looked up.", "It has no DOI or arXiv number, and Leaf looks references up by nothing else.")
+        let numbers = BibNumber.all(found.entry, in: found.file)
+        guard !numbers.isEmpty else {
+            return alert("“\(found.entry.key)” can’t be looked up.", "It needs a DOI or an arXiv number, or a title and authors.")
         }
         let isBiblatex = !ProjectSources(root: root, main: mainFile.flatMap(relativePath) ?? path).places(of: #"\\(?:usepackage|RequirePackage)\s*(?:\[[^\]]*\])?\s*\{[^}]*biblatex"#, extensions: ["tex", "sty", "cls"]).isEmpty
-        lookup = BibQuery(file: found.file, entry: found.entry, number: number, isBiblatex: isBiblatex)
+        lookup = BibQuery(file: found.file, entry: found.entry, numbers: numbers, isBiblatex: isBiblatex)
     }
 
     /// How `texts` would print in the document.
