@@ -65,6 +65,8 @@ final class ProjectStore: ObservableObject {
     let names = NameIndex()
     @Published private(set) var log = ""
     @Published var showLog = false
+    /// Whether the list of issues is open, from the title bar or the Maintenance menu.
+    @Published var showIssues = false
     @Published private(set) var pdfHighlight: SyncTeXTarget?
     @Published var statusMessage: String?
     @Published var showOverleafPicker = false

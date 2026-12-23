@@ -82,7 +82,8 @@ options and pictures, and for packages that clash or load in the wrong order. Fo
 Before it shows a fix, Leaf tries it on a hidden copy of your project. You see only fixes that remove the problem without
 adding an error or making another line worse. If nothing works for a line of text, rewording it usually does.
 
-⌘' goes to the next problem and ⇧⌘' to the previous one. Click the numbers beside Typeset to see the whole list.
+⌘' goes to the next problem and ⇧⌘' to the previous one. Click the numbers beside Typeset, or choose
+*Maintenance ▸ Show Warnings and Fixes*, to see the whole list.
 
 After each typeset without errors, Leaf puts the PDF beside your main file, replacing the last one. TeX's other output
 stays in a hidden folder.
