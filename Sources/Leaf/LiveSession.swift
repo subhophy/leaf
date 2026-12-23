@@ -15,6 +15,8 @@ protocol LiveHost: AnyObject {
     func saveLive()
     /// The coauthors' carets in the open file.
     func show(_ carets: [Coauthor])
+    /// Where the caret here is, from 0.
+    var liveCaret: (row: Int, column: Int)? { get }
 }
 
 /// Someone else with the project open, and where their caret is.
@@ -102,7 +104,7 @@ final class LiveSession: ObservableObject {
     private var pending: (doc: String, updates: [[String: Any]])?
     private var flushing: Task<Void, Never>?, settling: Task<Void, Never>?, trying: Task<Void, Never>?, pointing: Task<Void, Never>?
     /// The caret as last told to the others.
-    private var told: (row: Int, column: Int)?
+    private var told: (doc: String, row: Int, column: Int)?
     /// The locks held here. In a folder that can't be locked, only this tells.
     private(set) var held: Set<String> = []
     /// Files left with edits not sent. Whatever sends them fits them in as live editing would have, without asking.
@@ -322,6 +324,7 @@ final class LiveSession: ObservableObject {
             showState()
             coauthors = coauthors.map(placed)                                     // who told before the text was here
             showCarets()
+            tellCaret()
             return false
         } catch {
             if case SyncError.refused(let why) = error { log?("live: \(why)") }
@@ -364,6 +367,7 @@ final class LiveSession: ObservableObject {
             caughtUp(open)
             showState()
             showCarets()
+            tellCaret()
         } catch {
             open.resuming = false
             guard open === self.open, channel === self.channel else { return }
@@ -522,7 +526,7 @@ final class LiveSession: ObservableObject {
         // Counting them anew would be wrong, as they are often from before the last change.
         if let last = coauthors.first(where: { $0.id == c.id }), (last.doc, last.row, last.column) == (c.doc, c.row, c.column) { return }
         let c = placed(c)
-        if let i = coauthors.firstIndex(where: { $0.id == c.id }) { coauthors[i] = c } else { coauthors.append(c) }
+        if let i = coauthors.firstIndex(where: { $0.id == c.id }) { coauthors[i] = c } else { coauthors.append(c); tellCaret() }
         showCarets()
     }
 
@@ -538,15 +542,17 @@ final class LiveSession: ObservableObject {
         host?.show(coauthors.filter { $0.doc == open.text.id })
     }
 
-    /// The caret here is at `row`, `column`, from 0.
-    func caretMoved(_ position: @escaping () -> (row: Int, column: Int)?) {
+    /// Tell the others where the caret is, if there are any; the first time in any case, for those who come later.
+    func tellCaret() {
         guard open != nil, !coauthors.isEmpty || told == nil, pointing == nil else { return }
         pointing = Task {
             try? await Task.sleep(for: .milliseconds(250))
             pointing = nil
-            guard let open, let channel, let at = position(), told.map({ $0 != at }) ?? true else { return }
+            guard let open, let channel, let place = host?.liveCaret else { return }
+            let at = (doc: open.text.id, row: place.row, column: place.column)
+            guard told.map({ $0 != at }) ?? true else { return }
             told = at
-            _ = try? await channel.emit([("clientTracking.updatePosition", [["row": at.row, "column": at.column, "doc_id": open.text.id]])])
+            _ = try? await channel.emit([("clientTracking.updatePosition", [["row": at.row, "column": at.column, "doc_id": at.doc]])])
         }
     }
 }

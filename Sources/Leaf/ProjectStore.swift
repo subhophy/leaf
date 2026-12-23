@@ -754,13 +754,7 @@ final class ProjectStore: ObservableObject {
             stepToOffer = nil
             offer(self)
         }
-        editor.onCaret = { [weak live, weak editor] in
-            live?.caretMoved {
-                guard let tv = editor?.textView else { return nil }
-                let caret = tv.selectedRange().location, line = tv.lines().line(at: caret) - 1
-                return (line, caret - tv.lines().starts[line])
-            }
-        }
+        editor.onCaret = { [weak live] in live?.tellCaret() }
         DispatchQueue.main.async { live.start() }
     }
 
@@ -1542,6 +1536,11 @@ extension ProjectStore: LiveHost {
     func take(_ op: TextOp) { liveView?.take(op, by: .coauthor) }
     func saveLive() { saveNow(quietly: true) }
     func show(_ carets: [Coauthor]) { editor?.textView?.show(carets) }
+    var liveCaret: (row: Int, column: Int)? {
+        guard let tv = editor?.textView else { return nil }
+        let caret = tv.selectedRange().location, line = tv.lines().line(at: caret) - 1
+        return (line, caret - tv.lines().starts[line])
+    }
 }
 
 private extension NSAlert {
