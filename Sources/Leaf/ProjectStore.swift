@@ -214,30 +214,33 @@ final class ProjectStore: ObservableObject {
     /// Download an Overleaf project into `parent/<name>`, link it for sync and open it.
     /// If this Mac already has a folder linked to the project (open in a window, or in `parent`),
     /// that folder opens instead, and its sync brings it up to date: no second copy.
-    func openFromOverleaf(_ project: OverleafProject, into parent: URL) async throws {
+    func openFromOverleaf(_ project: OverleafProject, into parent: URL, byGit: Bool = false) async throws {
         if let existing = Self.localCopy(of: project.id, in: parent) {
             Projects.open(existing, from: self)
             return
         }
-        guard let cookie = OverleafSession.load() else { throw SyncError.authExpired }
         let safe = project.name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
         var dest = parent.appendingPathComponent(safe)
         var n = 2
         while FileManager.default.fileExists(atPath: dest.path) {      // never overwrite an existing folder
             dest = parent.appendingPathComponent("\(safe) \(n)"); n += 1
         }
+        func link(_ config: inout ProjectConfig) {
+            config.kind = .overleaf
+            config.overleafProjectId = project.id
+            config.usesGit = byGit ? true : nil
+        }
+        var linked = ProjectConfig()
+        link(&linked)
+        guard let backend = linked.makeBackend(root: dest) else { throw SyncError.authExpired }
         try FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
-        let backend = OverleafWebBackend(projectId: project.id, sessionCookie: cookie, rootFolderId: nil)
         do {
             try await backend.downloadSnapshot(into: dest, here: nil)
         } catch {
             try? FileManager.default.removeItem(at: dest)
             throw error
         }
-        let cfg = ProjectConfig.update(root: dest) {
-            $0.kind = .overleaf
-            $0.overleafProjectId = project.id
-        }
+        let cfg = ProjectConfig.update(root: dest, link)
         SyncState.markInSync(root: dest, link: cfg.link!)
         Projects.open(dest, from: self)
     }
@@ -629,6 +632,7 @@ final class ProjectStore: ObservableObject {
                 func link(_ config: inout ProjectConfig) {
                     config.kind = .overleaf
                     config.overleafProjectId = made.id
+                    config.usesGit = nil
                     config.rootFolderId = nil
                 }
                 var linked = ProjectConfig.load(root: root)
@@ -637,7 +641,7 @@ final class ProjectStore: ObservableObject {
                 // can't be read now, nothing is shared yet: the first sync then only adds or asks.
                 let remote = tmp.appendingPathComponent("remote")
                 try fm.createDirectory(at: remote, withIntermediateDirectories: true)
-                let kept: Set<String> = (try? await linked.makeBackend()?.downloadSnapshot(into: remote, here: nil)) != nil
+                let kept: Set<String> = (try? await linked.makeBackend(root: root)?.downloadSnapshot(into: remote, here: nil)) != nil
                     ? Set(Snapshot.listFiles(remote)) : []
                 SyncState.markInSync(root: root, link: linked.link!, source: stage, only: kept)
                 // The link itself last: any window on the folder syncs as soon as it is there.

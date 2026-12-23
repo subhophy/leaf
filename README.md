@@ -24,7 +24,7 @@
 > [!NOTE]
 > Leaf is an independent hobby project, **not affiliated with, endorsed by, or supported by Overleaf**
 > ("Overleaf" is its owner's trademark). Sync uses Overleaf's unofficial web interface, which may change or
-> break at any time; using it is your choice, including following [Overleaf's Terms of Service](https://www.overleaf.com/legal).
+> break at any time, unless you choose Overleaf's own Git integration (paid plans); using it is your choice, including following [Overleaf's Terms of Service](https://www.overleaf.com/legal).
 > Provided as is, without warranty: keep your own backups.
 
 ## Why Leaf
@@ -68,7 +68,7 @@
   sections, theorems, labelled equations and figures, across `\input` files, kept current as you type.
   The part you are in stays highlighted; click any entry to go there.
 - **One window per project**, each with its own editor, PDF and sync. Leaf reopens them next time.
-- **Private.** No account, no telemetry. For Overleaf, only the session cookie is kept, in a file on your Mac that only your account can read.
+- **Private.** No account, no telemetry. For Overleaf, only the session cookie, and your Git token if you use one, are kept, each in a file on your Mac that only your account can read.
 
 ## Build and run
 
@@ -138,7 +138,7 @@ every ten or so while you type on, when you come back to Leaf from another app, 
 and on *Sync Now* (⇧⌘S). Leaf's `.leaf/` folder, hidden files and LaTeX build debris stay local.
 An existing folder can also be linked in *Sync Settings…*; Leaf then asks about every file that differs.
 
-**Sign‑in.** Overleaf's Git bridge needs a paid plan, so Leaf talks to Overleaf the way its web editor does.
+**Sign‑in.** On every plan, Leaf talks to Overleaf the way its web editor does (for Git instead, see below).
 You sign in in Leaf's own window, on Overleaf's page, with your email and password or with Google. Google
 allows its sign‑in only in a real browser, so just Google's page opens in a small browser window of Leaf's
 own, which closes by itself when you're done and remembers this Mac until you disconnect. Leaf keeps only the session cookie. It uploads only changed files, holds one connection for each open project, starts syncs at least 8 s apart, and waits longer when Overleaf asks it to.
@@ -161,6 +161,26 @@ each change that arrives passes through both by $T$ before the editor shows it, 
 it too. When a connection returns, Leaf reads what was changed since the version it had, or, if Overleaf no
 longer remembers, compares the texts. While a file is live no sync touches it, in any copy of Leaf, and $B$ below
 follows what Overleaf has confirmed, so that after a quit or a crash a sync finds just the edits not sent yet.
+
+### Syncing by Git
+
+If a project's owner has a paid plan, everyone in the project may sync it by [Overleaf's own Git integration](https://docs.overleaf.com/integrations-and-add-ons/git-integration-and-github-synchronization/git-integration)
+instead: *Sync Settings… ▸ Connect by ▸ Git*, with a token from Overleaf's account settings. Each project has its
+own choice, and changing it keeps the project in step.
+
+| | Sign‑in | Git |
+|---|---|---|
+| Plans | all | the project's owner needs a paid one |
+| Supported by Overleaf | no | yes |
+| The open file | live, about a second | a few seconds after you pause, at most every 30 s |
+| Changes made on Overleaf | arrive by themselves | come with the next sync |
+| Comments and tracked changes | stay in place | may move or get lost, says Overleaf |
+| PDF put on Overleaf | at most every 2 minutes | at most every 30 minutes, as Git keeps each one |
+
+By Git, a sync's files go up as one commit $c$ on the version $h$ it read. Overleaf takes $c$ only if $h$ is still
+its latest; else Leaf reads the new version $h'$, merges files changed in both, and builds $c$ again on $h'$, up to
+five times, then leaves it to the next sync. So while someone types without pause on Overleaf, your edits may wait
+for them to stop, but nothing is written over. Git must be installed (`xcode-select --install`).
 
 ### How sync decides
 
@@ -256,7 +276,7 @@ let more of the desktop through, so they look best over a calm wallpaper in the 
 | Source ⇄ PDF | `SyncTeX.swift`, `LayoutAlign.swift`, `LayoutPage.swift`, `PDFStreamOrder.swift` (benchmark: `scripts/syncbench`) |
 | To-dos, macros | `Todos.swift`, `TodoViews.swift`, `Promote.swift`, `PromoteCard.swift` |
 | Project state | `ProjectStore.swift`, `FileNode.swift` (file tree, folder watching, `.leaf/` files), `Arrival.swift` (files dropped in), `FileMoves.swift` (moved files and the names that follow), `FileLock.swift` (turns between copies of Leaf; test: `scripts/share-test.sh`; deleting: `scripts/delete-test.sh`) |
-| Sync | `SyncEngine.swift`, `SyncState.swift`, `Snapshot.swift`, `Conflicts.swift`, `TextMerge.swift`, `SyncBackend.swift`, `OverleafWebBackend.swift`, `OverleafDoc.swift`, `SyncViews.swift` |
+| Sync | `SyncEngine.swift`, `SyncState.swift`, `Snapshot.swift`, `Conflicts.swift`, `TextMerge.swift`, `SyncBackend.swift`, `OverleafWebBackend.swift`, `OverleafDoc.swift`, `OverleafGitBackend.swift` (paid plans; test: `scripts/gitcheck`), `SyncViews.swift` |
 | Live editing | `LiveSession.swift`, `OverleafChannel.swift` (the connection), `TextOp.swift` and `LiveText.swift` (fitting changes together), `EditHistory.swift` (Undo), `CoauthorCaret.swift` |
 | Overleaf sign‑in | `OverleafLogin.swift`, `BrowserLogin.swift`, `OverleafProjectsView.swift`, `OverleafSession.swift` |
 

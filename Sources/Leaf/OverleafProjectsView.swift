@@ -5,11 +5,13 @@ struct OverleafProjectsView: View {
     @EnvironmentObject var store: ProjectStore
     @Environment(\.dismiss) private var dismiss
 
-    enum Phase: Equatable { case signedOut, loading, list, downloading(String), failed(String) }
+    enum Phase: Equatable { case signedOut, loading, list, git, downloading(String), failed(String) }
     @State private var phase: Phase = .loading
     @State private var projects: [OverleafProject] = []
     @State private var query = ""
     @State private var selection: OverleafProject.ID?
+    // By Git, which can't list the projects.
+    @State private var gitLink = "", gitName = "", token = "", gitTrouble: String?
     @AppStorage(Self.folderKey) private var parentPath = Self.defaultFolder
     /// Where downloaded projects go (also in Settings ▸ General).
     static let folderKey = "overleafParentFolder"
@@ -29,10 +31,12 @@ struct OverleafProjectsView: View {
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                 Button("Change…") { Self.chooseFolder().map { parentPath = $0 } }.controlSize(.small)
                 Spacer()
+                if phase == .git { Button("Use Sign-In…") { Task { await load() } } }
+                else if !isBusy { Button("Use Git…") { phase = .git }.help("For projects whose owner has a paid Overleaf plan") }
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Open") { openSelected() }
+                Button("Open") { if phase == .git { openByGit() } else { openSelected() } }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(selection == nil || phase != .list)
+                    .disabled(phase == .git ? gitLink.isEmpty || gitName.isEmpty : selection == nil || phase != .list)
             }
         }
         .padding(22)
@@ -40,10 +44,22 @@ struct OverleafProjectsView: View {
         .task { await load() }
     }
 
+    private var isBusy: Bool {
+        switch phase { case .loading, .downloading: return true; default: return false }
+    }
+
     @ViewBuilder private var content: some View {
         switch phase {
         case .signedOut:
             SignInButtons { ok in if ok { Task { await load() } } }
+            Spacer()
+        case .git:
+            TextField("Project link", text: $gitLink, prompt: Text("The project's address on Overleaf")).textFieldStyle(.roundedBorder)
+            TextField("Folder name", text: $gitName, prompt: Text("A name for its folder on this Mac")).textFieldStyle(.roundedBorder)
+            GitTokenField(token: $token).textFieldStyle(.roundedBorder)
+            if let gitTrouble {
+                Label(gitTrouble, systemImage: "exclamationmark.triangle").fixedSize(horizontal: false, vertical: true)
+            }
             Spacer()
         case .loading:
             ProgressView("Loading your projects…").frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -97,6 +113,21 @@ struct OverleafProjectsView: View {
                 dismiss()
             } catch {
                 phase = .failed(error.localizedDescription)
+            }
+        }
+    }
+
+    private func openByGit() {
+        GitTokenField.save(token)
+        let project = OverleafProject(id: ProjectConfig.projectId(from: gitLink), name: gitName, lastUpdated: nil)
+        phase = .downloading(gitName)
+        Task {
+            do {
+                try await store.openFromOverleaf(project, into: URL(fileURLWithPath: parentPath), byGit: true)
+                dismiss()
+            } catch {
+                gitTrouble = error.localizedDescription
+                phase = .git
             }
         }
     }
