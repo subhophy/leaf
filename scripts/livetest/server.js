@@ -1,8 +1,11 @@
 // A stand-in for Overleaf's real-time server, for run.js: it combines edits with Overleaf's own code, keeps the
 // changes made, checks hashes, recognises repeats, and can lose connections and confirmations (DROP), answer late
-// (LAG, ms), remember few changes (KEEP) and refuse. POST /ctl {reset, kick, refuse, edit, type, event} steers it.
+// (LAG, ms), remember few changes (KEEP) and refuse. POST /ctl {reset, kick, refuse, away, edit, type, event} steers
+// it; `away` keeps out whoever is signed in with that cookie, as if off the network, until it is ''.
 const http = require('http'),
-  crypto = require('crypto')
+  crypto = require('crypto'),
+  fs = require('fs'),
+  { execFileSync } = require('child_process')
 const ST = require(process.env.OVERLEAF_TEXT)
 const PORT = +process.env.PORT || 4567,
   J = () => Math.random() * (+process.env.LAG || 60),
@@ -15,7 +18,9 @@ let carets = {},
   seen = {},
   drops = 0,
   stats = { ops: 0, dups: 0, errors: [], conns: 0 },
-  refuse = 0
+  refuse = 0,
+  away = '',
+  uploads = []
 const mk = (id, name, text) => (docs[id] = { id, name, text, v: 3, hist: [], q: Promise.resolve() })
 const enc = (l) => unescape(encodeURIComponent(l)),
   hash = (c) =>
@@ -30,7 +35,8 @@ function reset(o) {
   stats = { ops: 0, dups: 0, errors: [], conns: 0 }
   for (const s of all()) s.disconnect()
 }
-const all = () => io.sockets.clients()
+const all = () => io.sockets.clients(),
+  isAway = (headers) => away && (headers.cookie || '').includes(away)
 function apply(d, u, source) {
   // as model.applyOp
   const at0 = d.v
@@ -103,6 +109,10 @@ const srv = http.createServer((q, r) => {
       if (c.reset) reset(c.reset)
       if (c.kick) for (const s of all()) s.disconnect()
       if (c.refuse != null) refuse = c.refuse
+      if (c.away != null) {
+        away = c.away
+        for (const s of all()) if (isAway(s.handshake.headers)) s.disconnect()
+      }
       if (c.edit) {
         const d = docs[c.edit.doc]
         try {
@@ -141,6 +151,7 @@ const srv = http.createServer((q, r) => {
           ...stats,
           clients: all().length,
           files: files.map((f) => f.name),
+          uploads,
           late,
         }),
       )
@@ -161,17 +172,32 @@ const srv = http.createServer((q, r) => {
           .update(data)
           .digest('hex'),
       }
+      Object.defineProperty(f, 'data', { value: data })
+      uploads.push([Date.now(), name, /overleaf_session2=([^;]*)/.exec(q.headers.cookie || '')?.[1]])
       files.push(f)
       for (const s of all()) s.emit('reciveNewFile', 'root', f, 'upload', null, 'u')
       r.setHeader('content-type', 'application/json')
       return r.end(JSON.stringify({ success: true, entity_id: f._id }))
+    }
+    if (u.endsWith('/download/zip')) {
+      const dir = fs.mkdtempSync('/tmp/leaf-live-zip.')
+      for (const d of Object.values(docs)) fs.writeFileSync(`${dir}/${d.name}`, d.text)
+      for (const f of files) fs.writeFileSync(`${dir}/${f.name}`, f.data)
+      const zip = execFileSync('zip', ['-qr', '-', '.'], { cwd: dir, maxBuffer: 1e9 })
+      fs.rmSync(dir, { recursive: true })
+      return r.end(zip)
     }
     if (u.startsWith('/project/')) return r.end('<meta name="ol-csrfToken" content="t">')
     r.writeHead(404)
     r.end()
   })
 })
-const io = sio.listen(srv, { 'log level': 0, transports: ['xhr-polling'] })
+const io = sio.listen(srv, { 'log level': 0, transports: ['xhr-polling'] }),
+  answer = srv.emit
+srv.emit = function (event, q, ...rest) {
+  if (event == 'request' && isAway(q.headers)) return q.socket.destroy()
+  return answer.call(this, event, q, ...rest)
+}
 io.sockets.on('connection', (s) => {
   stats.conns++
   s.pid = 'P.' + Math.random().toString(36).slice(2)

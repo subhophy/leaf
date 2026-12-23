@@ -6,8 +6,10 @@ import Foundation
 @MainActor
 final class EditHistory {
     private final class Step {
-        /// Takes the step back; kept fitting the text as it is once the steps after it are taken back.
+        /// Takes the step back, in the text as the step left it.
         var back: TextOp
+        /// What others changed since then and before the next step.
+        var since = TextOp()
         init(_ back: TextOp) { self.back = back }
     }
     /// The manager owns the steps, and drops them.
@@ -35,6 +37,7 @@ final class EditHistory {
         let end = place + new.utf16.count, now = Date()
         // Typing on, or taking back the last characters typed, without a pause or a new line.
         if let t = typing, place + old == t.range.upperBound, now.timeIntervalSince(t.last) < 1, !new.contains("\n") {
+            settle(t.step, in: past)
             var back = change.undoing
             back.append(t.step.back)
             t.step.back = back
@@ -47,18 +50,25 @@ final class EditHistory {
         manager.setActionName("Typing")                       // until the caller names it
     }
 
-    /// Someone else changed the text.
+    /// Someone else changed the text. Only the last steps are told: however many there are, this takes no time.
     func moved(by change: TextOp) {
-        func pass(_ list: inout [Kept]) {
-            list.removeAll { $0.step == nil }
-            var change = change
-            for kept in list.reversed() where !change.isEmpty {
-                if let step = kept.step { (step.back, change) = TextOp.transform(step.back, change) }
-            }
-        }
-        pass(&past)
-        pass(&future)
+        Self.last(&past)?.since.append(change)
+        Self.last(&future)?.since.append(change)
         if let t = typing { typing!.range = change.moved(t.range.lowerBound)..<change.moved(t.range.upperBound) }
+    }
+
+    private static func last(_ list: inout [Kept]) -> Step? {
+        while let last = list.last, last.step == nil { list.removeLast() }
+        return list.last?.step
+    }
+
+    /// Fit the last step of `list` round what others changed since, and leave that to the step before it.
+    private func settle(_ step: Step, in list: [Kept]) {
+        guard !step.since.isEmpty else { return }
+        let before: TextOp
+        (step.back, before) = TextOp.transform(step.back, step.since)
+        step.since = TextOp()
+        list.last { $0.step != nil && $0.step !== step }?.step?.since.append(before)
     }
 
     /// What you type next is a step of its own.
@@ -72,6 +82,7 @@ final class EditHistory {
     private func take(back step: Step) {
         guard let manager = manager() else { return }
         typing = nil
+        settle(step, in: manager.isUndoing ? past : future)
         playing = TextOp()
         play(step.back)
         let other = Step(playing!.undoing)

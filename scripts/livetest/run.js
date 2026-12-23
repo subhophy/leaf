@@ -1,8 +1,9 @@
 // Editing live with simulated coauthors must lose nothing, and Undo must take back only one's own.
-//   node scripts/livetest/run.js <Leaf.app>[,<second.app>] <seconds> <coauthors> [kick] [refuse] [undo] [big] [port]
+//   node scripts/livetest/run.js <Leaf.app>[,<second.app>] <seconds> <coauthors> [apart] [away] [kick] [refuse] [undo] [big] [port]
 // Leaf types lines (`-LeafShare`, see Bench.swift) while the coauthors type words a letter at a time into the same
 // lines; at the end editor, file and server must agree, with every line and word there once. `kick` cuts every
-// connection now and then; `refuse` has the server refuse three edits in a row, which hands
+// connection now and then; `apart` gives the second copy a project folder of its own, as on another computer, and
+// `away` takes its network for the middle third of the run; `refuse` has the server refuse three edits in a row, which hands
 // the file to sync for a while; `undo` ends with undoing all that Leaf typed; `big` adds 20,000 lines to the file.
 // LAG, DROP and KEEP go to server.js.
 // The apps need bundle ids of their own that aren't signed in, so that your Leaf's settings and sign-in are left alone.
@@ -13,12 +14,12 @@ const { spawn, execFileSync: X } = require('child_process'),
 const [apps, secs, N, ...flags] = process.argv.slice(2),
   kick = flags.includes('kick'),
   undo = flags.includes('undo'),
+  away = flags.includes('away'),
   port = +(flags.find((x) => +x) || 4600)
 const W = fs.mkdtempSync('/tmp/leaf-live.'),
-  P = W + '/project',
   sleep = (t) => new Promise((k) => setTimeout(k, t)),
-  list = apps.split(',')
-fs.mkdirSync(P + '/.leaf', { recursive: true })
+  list = apps.split(','),
+  folders = list.map((_, i) => W + (i && flags.includes('apart') ? '/elsewhere' : '/project'))
 let text = '\\documentclass{article}\n\\begin{document}\n'
 for (let i = 1; i < 10; i++) text += `Paragraph ${i}.\n\n`
 text += '% begin A\n\nBetween the two.\n\n% begin B\n\n'
@@ -26,11 +27,14 @@ for (let i = 1; i < 10; i++) text += `Paragraph 1${i}.\n\n`
 if (flags.includes('big'))
   for (let i = 1; i <= 10000; i++) text += `Line ${i} of a long text, as in a book.\n${i % 5 ? '%' : ''}\n`
 text += '% notes\n% end\n\\end{document}\n'
-fs.writeFileSync(P + '/main.tex', text)
-fs.writeFileSync(
-  P + '/.leaf/config.json',
-  JSON.stringify({ kind: 'overleaf', overleafProjectId: 'p1', engine: 'pdflatex', mainFile: 'main.tex' }),
-)
+for (const P of new Set(folders)) {
+  fs.mkdirSync(P + '/.leaf', { recursive: true })
+  fs.writeFileSync(P + '/main.tex', text)
+  fs.writeFileSync(
+    P + '/.leaf/config.json',
+    JSON.stringify({ kind: 'overleaf', overleafProjectId: 'p1', engine: 'pdflatex', mainFile: 'main.tex' }),
+  )
+}
 // Overleaf's own code, fetched once: it isn't Leaf's to hand on.
 const need = os.homedir() + '/Library/Caches/leaf-livetest',
   types = 'https://raw.githubusercontent.com/overleaf/overleaf/main/services/document-updater/app/js/sharejs/types/'
@@ -55,7 +59,7 @@ const srv = spawn('node', [__dirname + '/server.js'], {
 })
 const ctl = async (o) => (await fetch(`http://127.0.0.1:${port}/ctl`, { method: 'POST', body: JSON.stringify(o) })).json()
 const signins = []
-const run = (app, name) => {
+const run = (app, name, folder) => {
   const id = X('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleIdentifier', app + '/Contents/Info.plist'])
     .toString()
     .trim()
@@ -64,13 +68,13 @@ const run = (app, name) => {
   fs.mkdirSync(d, { recursive: true })
   const c = d + '/overleaf-session'
   if (fs.existsSync(c)) throw 'already signed in: ' + c
-  fs.writeFileSync(c, 'fake')
+  fs.writeFileSync(c, 'fake' + name)
   signins.push(c)
   const p = spawn(
     app + '/Contents/MacOS/Leaf',
     [
       '-LeafOpenProject',
-      P,
+      folder,
       '-LeafShare',
       name,
       '-LeafShareSeconds',
@@ -96,7 +100,7 @@ const run = (app, name) => {
   }
   await sleep(1000)
   await ctl({ reset: { 'main.tex': text } })
-  const procs = list.map((a, i) => run(a, 'AB'[i])),
+  const procs = list.map((a, i) => run(a, 'AB'[i], folders[i])),
     want = [],
     t0 = Date.now()
   while ((await ctl({})).clients < 1) {
@@ -124,6 +128,11 @@ const run = (app, name) => {
   }
   if (flags.includes('refuse')) setTimeout(() => ctl({ refuse: 3 }), secs * 400)
   const kicks = kick ? setInterval(() => ctl({ kick: 1 }).catch(() => {}), 9000) : 0
+  if (away) {
+    const third = (secs * 1000) / 3
+    setTimeout(() => ctl({ away: 'fakeB' }), third)
+    setTimeout(() => ctl({ away: '' }), 2 * third)
+  }
   await Promise.all([...Array(+N)].map((_, i) => writer(i + 1)))
   clearInterval(kicks)
   const until = Date.now() + 90000
@@ -139,8 +148,7 @@ const run = (app, name) => {
     })
   }
   const end = await ctl({}),
-    there = end.docs['main.tex'],
-    disk = fs.readFileSync(P + '/main.tex', 'utf8')
+    there = end.docs['main.tex']
   for (const [n, r] of Object.entries(R)) {
     const { text: t, undone, ...rest } = r
     console.log(n, JSON.stringify(rest).slice(0, 600))
@@ -164,7 +172,12 @@ const run = (app, name) => {
     }
   }
   if (Object.keys(R).length < list.length) fail('no results from a copy')
-  if (disk !== there) fail('file differs from Overleaf')
+  for (const P of new Set(folders)) {
+    if (fs.readFileSync(P + '/main.tex', 'utf8') !== there) fail('file differs from Overleaf in ' + P)
+    if (fs.existsSync(P + '/.leaf/conflicts.json')) fail('asked about a conflict in ' + P)
+  }
+  // Each copy sends the PDFs it typeset, and not its last one again because the other's is there now.
+  console.log('PDFs sent:', end.uploads.map(([t, name, who]) => `${who} ${name} at ${Math.round((t - t0) / 1000)} s`).join(', '))
   const L = end.late.sort((a, b) => a - b),
     q = (p) => L[Math.floor(p * (L.length - 1))]
   console.log(
@@ -179,13 +192,7 @@ const run = (app, name) => {
     }
   signins.forEach((c) => fs.unlinkSync(c))
   srv.kill()
-  console.log(
-    fs
-      .readFileSync(P + '/.leaf/sync.log', 'utf8')
-      .split('\n')
-      .slice(-15)
-      .join('\n'),
-  )
+  for (const P of new Set(folders)) console.log(fs.readFileSync(P + '/.leaf/sync.log', 'utf8').split('\n').slice(-15).join('\n'))
   console.log(bad ? `FAILED (${bad}), kept ${W}` : 'passed ' + W)
   process.exit(bad ? 1 : 0)
 })().catch((e) => {
