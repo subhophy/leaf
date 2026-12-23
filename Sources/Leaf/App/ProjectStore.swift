@@ -70,6 +70,9 @@ final class ProjectStore: ObservableObject {
     @Published var showOverleafPicker = false
     @Published var showCleanup = false
     let cleanup = CodeCleanup()
+    /// The list of what is wrong with the references.
+    @Published var showBibliography = false
+    @Published private(set) var isWritingBibliography = false
     @Published var showConflicts = false
     /// The open file changed on disk on the lines you changed here: what `takeInDisk` leaves to you.
     @Published private(set) var overlap: SyncConflict?
@@ -1139,6 +1142,9 @@ final class ProjectStore: ObservableObject {
         }
         let named = NameFixes.fixes(for: issue, lines: lines, number: number, names: names)
         guard named.isEmpty else { return (named.map(inFile), []) }
+        // Known since the typeset, as numbered then.
+        let known = issue.fixes.map { $0.map { f in var f = f; if f.file == nil { f.number += line.number - issue.line }; return f } }
+        guard known.isEmpty else { return ([], known) }
         var kinds = issue.severity == .layout ? BoxFixes.candidates(for: issue, lines: lines, number: number, main: main)
             : Warnings.candidates(for: issue, lines: lines, number: number, main: main)
         if kinds.isEmpty, issue.severity == .error {
@@ -1497,34 +1503,87 @@ final class ProjectStore: ObservableObject {
     }
 }
 
-// MARK: Code Cleanup
+// MARK: Maintenance
 
 extension ProjectStore {
-    /// Delete `items`, found in `sources`, as one step to undo; files nothing reads then go as from the
-    /// sidebar, once you have said yes. Nothing is deleted, and false returned, if a source changed since.
-    func remove(_ items: [CleanupItem], from sources: CleanupSources) -> Bool {
-        guard let root, let undo = window?.undoManager, saveNow(), Cleanup.read(root) == sources.texts else { return false }
+    /// Write the new text of each of `files`, worked out from `old`, as one step to undo: the open one's
+    /// in the editor, the others' on disk. Nothing changes, and false is returned, if one changed since.
+    private func rewrite(_ files: [String: String], from old: [String: String], name: String) -> Bool {
+        guard let root, let undo = window?.undoManager, saveNow(),
+              files.keys.allSatisfy({ old[$0] != nil && String(textFile: root.appendingPathComponent($0)) == old[$0] }) else { return false }
+        guard !files.isEmpty else { return true }
         let open = liveView, openPath = livePath
-        let cuts = sources.cuts(for: items), edits = sources.edits(without: items.filter { $0.kind != .file })
         open?.breakUndoCoalescing()
         undo.beginUndoGrouping()
-        for (file, text) in edits {
-            guard let text, let old = sources.texts[file] else { continue }
+        for (file, text) in files {
+            guard let old = old[file] else { continue }
             if let open, file == openPath {
-                for cut in cuts[file] ?? [] { _ = open.replace(cut, with: "", actionName: "Code Cleanup") }
+                let units = Array(old.utf16)
+                for e in LineEdit.between(old, text).reversed().map({ $0.trimmed(in: units) }) { _ = open.replace(NSRange(e.old), with: e.new, actionName: name) }
             } else { undo.swap(root.appendingPathComponent(file), from: old, to: text) }
         }
         undo.endUndoGrouping()
-        undo.setActionName("Code Cleanup")
+        undo.setActionName(name)
         open?.breakUndoCoalescing()
-        if !edits.isEmpty {
-            sync.noteSaved()
-            refreshTree()
-            retypesetIfShown()                                // the same PDF, but its lines have moved in the source
-        }
+        sync.noteSaved()
+        refreshTree()
+        retypesetIfShown()                                    // even for the same PDF, as its lines have moved in the source
+        return true
+    }
+
+    /// Delete `items`, found in `sources`; files nothing reads then go as from the sidebar, once you
+    /// have said yes. Nothing is deleted, and false returned, if a source changed since.
+    func remove(_ items: [CleanupItem], from sources: CleanupSources) -> Bool {
+        guard let root, saveNow(), Cleanup.read(root) == sources.texts,
+              rewrite(sources.edits(without: items.filter { $0.kind != .file }).compactMapValues { $0 }, from: sources.texts, name: "Code Cleanup") else { return false }
         let files = items.filter { $0.kind == .file }.map { root.appendingPathComponent($0.file) }
         if !files.isEmpty { delete(files) }
         return true
+    }
+
+    /// Typeset, and list what is wrong with the references.
+    func checkBibliography() {
+        compile()
+        showBibliography = isCompiling
+    }
+
+    /// Put the references themselves into the document, in place of the command that reads the `.bib`
+    /// file, once a copy of the project shows how that turns out and you have said yes.
+    func writeOutBibliography() {
+        guard let root, let main = mainFile, let path = relativePath(main), !isWritingBibliography else { return }
+        if let tool = Compiler.missingTool(for: engine) { return askForTeX(tool) }
+        guard saveNow() else { return }
+        isWritingBibliography = true
+        statusMessage = "Writing out the bibliography in a copy of the project…"
+        let engine = engine
+        Task {
+            defer { isWritingBibliography = false }
+            let result: Result<WrittenBibliography, Error>
+            do {
+                result = .success(try await WrittenBibliography.make(root: root, main: path, engine: engine) { url in
+                    PDFDocument(url: url).map { pdf in (0..<pdf.pageCount).map { pdf.page(at: $0)?.string ?? "" } }
+                })
+            } catch { result = .failure(error) }
+            statusMessage = nil
+            guard root == self.root else { return }
+            switch result {
+            case .failure(let error):
+                alert("The bibliography stays as it is.", (error as? WrittenBibliography.Failure)?.reason ?? error.localizedDescription)
+            case .success(let written):
+                let count = written.references, ask = NSAlert()
+                ask.messageText = "Write \(count) \(count == 1 ? "reference" : "references") into the document?"
+                ask.informativeText = (written.isExact
+                    ? "Each becomes a \\bibitem. Leaf tried it on a copy, and the text of every page stays the same. "
+                    : "Each becomes a \\bibitem. biblatex can’t print those, so natbib takes its place, in the closest style: the references and citations will look a little different. ")
+                    + "The .bib file stays in the project, but the document no longer reads it. ⌘Z brings it back."
+                ask.addButton(withTitle: "Write Out")
+                ask.addButton(withTitle: "Cancel")
+                guard await ask.answer() == .alertFirstButtonReturn, root == self.root else { return }
+                Compiler.forgetReferences(main: main, root: root)
+                if rewrite(written.files, from: written.old, name: "Write Out Bibliography") { return }
+                alert("The bibliography stays as it is.", "The document changed while Leaf tried it. Choose Write Out Bibliography again.")
+            }
+        }
     }
 }
 

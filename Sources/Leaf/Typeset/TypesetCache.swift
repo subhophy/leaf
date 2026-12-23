@@ -111,6 +111,8 @@ actor PreambleFormat {
         let dir = root.appendingPathComponent(Self.folder)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let preamble = Self.preamble(of: main), started = Date().timeIntervalSince1970
+        // What is known of the format it replaces goes first, or taking an edit back would find it, and the wrong format.
+        LeafFolder.remove(Self.recordName(main), root: root)
         // The format is made from the main file with the figure cache's hook before it.
         FigureCache.clear(root: root)
         let source = dir.appendingPathComponent(stem + "-leaf.tex")

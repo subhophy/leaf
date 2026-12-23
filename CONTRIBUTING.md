@@ -45,6 +45,7 @@ All paths are inside `Sources/Leaf` unless they start with `scripts` or `Resourc
 | What is highlighted in the source | `Editor/SyntaxHighlighter.swift` |
 | How LaTeX is run | `Typeset/Compiler.swift` |
 | What Leaf says about a warning, and its fixes | `Typeset/Warnings.swift`: one entry of `rules` for each kind. For lines, equations, pictures and tables that don't fit, `Typeset/BoxFixes.swift`. `Typeset/Trial.swift` tries each fix on a copy and keeps those that work. |
+| What Leaf finds in a bibliography | `Bibliography/BibChecks.swift` compares an entry with what it prints; `Bibliography/Bibliography.swift` reads what BibTeX and Biber say and finds duplicates; `Bibliography/BibNames.swift` lists names that need capitals. `Bibliography/WrittenBibliography.swift` turns the bibliography into `\bibitem`s. |
 | What Code Cleanup finds | `Typeset/Cleanup.swift` (what counts as unused, the proof, and which clashes are shown). `Typeset/CleanupItems.swift` reads the definitions, packages, labels and entries; to add a command that defines something, add a line to `definers`. `Typeset/CleanupTrace.swift` reads TeX's trace. |
 | Which server Leaf syncs with | `server` and `domain` in `Sync/OverleafSession.swift`. Only overleaf.com has been tried. |
 | Sync with something else, such as Git | Write a type that follows `SyncBackend` (`Sync/SyncBackend.swift`): four functions, which download the project, upload a file, move a file and delete files. Return it from `makeBackend` in `Sync/SyncEngine.swift`. |
@@ -59,6 +60,7 @@ All paths are inside `Sources/Leaf` unless they start with `scripts` or `Resourc
 | `Editor` | The text view, highlighting, folding, completion, to-dos and Promote to Macro. |
 | `TeX` | Reads LaTeX source: comments, environments, headings and labels. |
 | `Typeset` | Runs `latexmk`, reads the log, and shows errors and their fixes. |
+| `Bibliography` | Reads `.bib` files and what BibTeX or Biber made of them, finds what prints wrongly, and writes a bibliography out. |
 | `PDF` | The PDF view, and the jumps between source and PDF. |
 | `Sync` | Sync, conflicts, and the Overleaf requests and sign-in. |
 | `Live` | Live editing with others: the connection, fitting changes together, Undo and the others' carets. |

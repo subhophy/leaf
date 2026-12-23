@@ -131,7 +131,7 @@ struct IssueList: View {
     }
 }
 
-private struct IssueRow: View {
+struct IssueRow: View {
     let issue: CompileIssue
     let open: () -> Void
     @State private var hovered = false

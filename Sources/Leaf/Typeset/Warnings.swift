@@ -19,6 +19,9 @@ final class ProjectSources {
         return lines
     }
 
+    /// The project's files with one of `extensions`.
+    func paths(_ extensions: Set<String>) -> [String] { files.filter { extensions.contains(($0 as NSString).pathExtension.lowercased()) } }
+
     struct Place { let file: String, line: Int, span: NSRange }
 
     /// Where `pattern` (its first group, if it has one) is outside comments: in `file` if given,
@@ -100,7 +103,7 @@ enum Warnings {
 
     /// Sums up warnings that are listed one by one, or is about the pass itself.
     private static let summaries = try! NSRegularExpression(
-        pattern: #"^There were (?:undefined|multiply-defined)|^Size substitutions with differences|^Some font shapes were not available|^Label\(s\) may have changed|^rerunfilecheck: |^\\pdfdraftmode enabled|^I didn't find a database entry"#)
+        pattern: #"^(?:natbib: )?(?:There were (?:undefined|multiply-defined)|(?:Label|Citation)\(s\) may have changed)|^Size substitutions with differences|^Some font shapes were not available|^rerunfilecheck: |^\\pdfdraftmode enabled"#)
 
     static func isSummary(_ issue: CompileIssue) -> Bool { match(summaries, issue.message) != nil }
 
@@ -325,11 +328,6 @@ enum Warnings {
              says: { _ in "Two transparent pictures share a page, which is almost always harmless" },
              place: { _, s in s.places(of: #"\\usepackage(?:\[[^\]]*\])?\{[^}]*graphicx[^}]*\}"#).first },
              fixes: { _, s in [s.adding("\\pdfsuppresswarningpagegroup=1")] }),
-
-        // The bibliography
-        Rule(#"^empty (.+) in (\S+)$"#,
-             says: { "Reference “\($0[2])” has no \($0[1])" }, place: { m, s in s.entry(m[2]) }),
-        Rule(#"^(?!\w[\w-]*: ).* (?:in|for) “?([^\s“”]+)”?$"#, place: { m, s in m.issue.line > 0 ? nil : s.entry(m[1]) }),
 
         // Anything else a package says without naming a line of the project: where it is loaded.
         Rule(#"^(\w[\w-]*): "#, place: { m, s in m.issue.isInProject && m.issue.line > 0 ? nil : loading(m[1], s) }),

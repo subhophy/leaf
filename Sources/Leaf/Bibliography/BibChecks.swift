@@ -1,0 +1,327 @@
+import Foundation
+
+/// Something wrong with a reference, where in its file, and the edits that mend it, by kind.
+struct BibProblem {
+    let range: NSRange
+    let message: String
+    var fixes: [[IssueFix]] = []
+    /// TeX or BibTeX stops at it.
+    var breaks = false
+    /// The field the style found missing, that this explains.
+    var explains: String?
+}
+
+/// Looks for entries that print otherwise than they were meant to. No program warns of most of
+/// these: each check holds an entry against what BibTeX or Biber made of it for the last typeset.
+struct BibChecks {
+    let file: BibFile
+    let entry: BibFile.Entry
+    /// What the reference prints, as written for TeX and flattened (see `BibPrinted.flat`).
+    let printed: String, flat: String
+    let isBiblatex: Bool
+    /// The fields the style reads; nil if unknown.
+    let reads: Set<String>?
+    /// Whether the style shortens first names to initials.
+    let abbreviates: Bool
+    let names: ProperNames
+
+    func problems() -> [BibProblem] {
+        let unread = entry.fields.compactMap(unread)
+        return [people("author"), people("editor"), capitals("title"), capitals("booktitle"), identifiers(), numbers(), strayDot(), fromDOI(besides: Set(unread.compactMap(\.explains)))].flatMap { $0 }
+            + entry.fields.compactMap(specials) + unread
+    }
+
+    private func problem(_ f: BibFile.Field, _ message: String, _ new: String, _ action: String, _ label: String? = nil, breaks: Bool = false) -> BibProblem {
+        // A bare number or name gets the braces that text needs.
+        let text = f.isBare && !new.allSatisfy(\.isNumber) ? "{\(new)}" : new
+        return BibProblem(range: f.value, message: message, fixes: [[file.fix([(f.value, text)], action, label ?? new)]], breaks: breaks)
+    }
+
+    private func has(_ pattern: String, _ s: String? = nil) -> Bool { (s ?? flat).range(of: pattern, options: .regularExpression) != nil }
+
+    // MARK: Capitals
+
+    /// Capitals that the style made small and that belong to a name, an acronym or a formula.
+    private func capitals(_ name: String) -> [BibProblem] {
+        guard !isBiblatex, let f = entry[name], !f.isBare, BibText.withoutWebFormatting(file.value(f)) == file.value(f) else { return [] }
+        let source = Array(file.value(f).utf16), lower = { (c: UInt16) in (65...90).contains(c) ? c + 32 : c }
+        let (want, map) = BibPrinted.flat(file.value(f)) as (text: [UInt16], map: [Int])
+        let got = BibPrinted.flat(printed) as (text: [UInt16], map: [Int])
+        guard want.count > 2, let at = Self.find(want.map(lower), in: got.text.map(lower)) else { return [] }
+        let lost = Set(want.indices.filter { (65...90).contains(want[$0]) && got.text[at + $0] == want[$0] + 32 }.map { map[$0] })
+        guard !lost.isEmpty else { return [] }
+
+        let pieces = Self.pieces(source), words = pieces.filter { !$0.isMath }
+        let text = { (r: Range<Int>) in String(decoding: source[r], as: UTF16.self) }
+        // A title in small letters has its capitals on purpose; one all in capitals has none to keep.
+        let long = words.dropFirst().filter { $0.range.count > 3 }.map { text($0.range) }
+        guard words.contains(where: { text($0.range).contains { $0.isLowercase } }) else { return [] }
+        let small = long.filter { $0.first!.isLowercase }.count, isSentence = small > 0 && small * 2 >= long.count
+        let kept = pieces.enumerated().filter { k, p in
+            guard p.range.contains(where: lost.contains) else { return false }
+            let w = text(p.range)
+            return p.isMath || isSentence && lost.contains(p.range.lowerBound) || names.contains(w)
+        }.map(\.element)
+        guard !kept.isEmpty else { return [] }
+        // Neighbours joined by a hyphen or slash share one pair of braces.
+        var groups: [Range<Int>] = []
+        for p in kept {
+            if let last = groups.last, last.upperBound < p.range.lowerBound, source[last.upperBound..<p.range.lowerBound].allSatisfy({ $0 == 45 || $0 == 47 }) { groups[groups.count - 1] = last.lowerBound..<p.range.upperBound }
+            else { groups.append(p.range) }
+        }
+        let edits = groups.map { (range: NSRange(location: f.value.location + $0.lowerBound, length: $0.count), new: "{\(text($0))}") }
+        var first = groups[0]
+        if first.count == 1 {                                       // the T of T-duality: say the whole word
+            while first.upperBound < source.count, !TeXChar.isBlank(source[first.upperBound]) { first = first.lowerBound..<(first.upperBound + 1) }
+        }
+        let start = map.firstIndex { first.contains($0) }!, end = map.lastIndex { first.contains($0) }!
+        let shown = String(decoding: got.text[(at + start)...(at + end)], as: UTF16.self)
+        let more = groups.count > 1 ? ", and \(groups.count - 1) more" : ""
+        return [BibProblem(range: edits[0].range, message: "“\(text(first))” is printed as “\(shown)”\(more)", fixes: [[file.fix(edits, "Keep the capitals:", edits.map(\.new).joined(separator: " "))]])]
+    }
+
+    private static func find(_ needle: [UInt16], in all: [UInt16]) -> Int? {
+        guard needle.count <= all.count else { return nil }
+        return (0...(all.count - needle.count)).first { k in all[k] == needle[0] && all[k..<(k + needle.count)].elementsEqual(needle) }
+    }
+
+    /// A title's words (split at hyphens too) and formulas, outside braces, whose case BibTeX changes.
+    private static func pieces(_ u: [UInt16]) -> [(range: Range<Int>, isMath: Bool)] {
+        var out: [(range: Range<Int>, isMath: Bool)] = [], i = 0, depth = 0, start: Int?
+        func close(_ end: Int) {
+            guard var from = start else { return }
+            var to = end
+            start = nil
+            // Without the punctuation around it, but with the `)` of `SU(2)`.
+            let trims = Set(".,:;!?'\"`".utf16), opens = u[from..<to].filter { $0 == 40 }.count, closes = u[from..<to].filter { $0 == 41 }.count
+            while from < to, trims.contains(u[from]) || u[from] == 40 && opens > closes { from += 1 }
+            while to > from, trims.contains(u[to - 1]) || u[to - 1] == 41 && closes > opens { to -= 1 }
+            // A possessive's name alone.
+            if to - from > 3, u[to - 1] == 115, u[to - 2] == 39 || u[to - 2] == 0x2019 { to -= 2 }
+            if from < to { out.append((from..<to, false)) }
+        }
+        while i < u.count {
+            let c = u[i]
+            switch c {
+            case TeXChar.backslash: close(i); i += 1; while i + 1 < u.count, TeXChar.isLetter(u[i]), TeXChar.isLetter(u[i + 1]) { i += 1 }
+            case TeXChar.openBrace: close(i); depth += 1
+            case TeXChar.closeBrace: depth -= 1
+            case TeXChar.dollar where depth == 0:
+                close(i)
+                let end = u[(i + 1)...].firstIndex(of: TeXChar.dollar) ?? u.count - 1
+                out.append((i..<(end + 1), true))
+                i = end
+            case 45, 47, 126: close(i)                                      // - / ~
+            default:
+                if TeXChar.isBlank(c) { close(i) } else if depth == 0, start == nil { start = i }
+            }
+            i += 1
+        }
+        close(u.count)
+        return out
+    }
+
+    // MARK: People
+
+    /// Names that BibTeX reads as other people, or as one.
+    private func people(_ name: String) -> [BibProblem] {
+        guard let f = entry[name], !f.isBare else { return [] }
+        let old = file.value(f)
+        var why: String?
+        func because(_ s: String) { why = why ?? s }
+
+        // One name each, whatever separates them.
+        var list = BibNames.split(old).flatMap { n -> [String] in
+            var n = n
+            if n.hasSuffix(",") { n = String(n.dropLast()).trimmingCharacters(in: .whitespaces); because("“\(n),” ends with a comma, which isn't a name to BibTeX") }
+            if BibNames.isEtAl(n) { because("“\(n)” is read as a person. “others” prints as “et al.”"); return ["others"] }
+            if let r = n.range(of: #",?\s+et\.? al\.?$"#, options: .regularExpression) { because("“et al.” is read as part of a name. “others” prints as it"); return [String(n[..<r.lowerBound]), "others"] }
+            if let people = BibNames.people(in: n) { because("Names need “and” between them: “\(n)” is read as \(BibNames.count(n, ",") > 0 && !n.contains(";") ? "one person" : "one name")"); return people }
+            return [n]
+        }
+        // An organisation's name with an “and” of its own, in two halves.
+        var k = 0
+        while k + 1 < list.count {
+            if BibNames.isOrganisation(list[k]), list[k + 1].range(of: #"^\p{Lu}\p{L}+$"#, options: .regularExpression) != nil, list[k].contains(" of ") {
+                list[k] = "{\(list[k]) and \(list[k + 1])}"
+                list.remove(at: k + 1)
+                because("“\(BibPrinted.flat(list[k]) as String)” is read as two people")
+            }
+            k += 1
+        }
+        let prints = { (s: String) in flat.contains(BibPrinted.flat(s) as String) }
+        list = list.map { n in
+            if BibNames.isOrganisation(n), isBiblatex || !prints(n) { because("“\(n)” is read as a person's first and last names"); return "{\(n)}" }
+            if let turned = BibNames.lastFirst(n) { because("“\(n)” is read as if the initials were the last name"); return turned }
+            if let ordered = BibNames.juniorSecond(n) { because("“\(n)” is printed in the wrong order: “Jr” comes second in a .bib file"); return ordered }
+            guard !isBiblatex else { return n }
+            if let spaced = BibNames.spaced(n), abbreviates { because("“\(n)” loses an initial: BibTeX needs a space between them"); return spaced }
+            if let written = BibNames.accented(n), abbreviates { because("BibTeX can't shorten “\(n)”, as it starts with an accented letter"); return written }
+            return n
+        }
+        guard let why else { return [] }
+        let new = list.joined(separator: " and ")
+        return [problem(f, why, new, "Write", new.count > 60 ? String(new.prefix(58)) + "…" : new)]
+    }
+
+    // MARK: Numbers and links
+
+    private func identifiers() -> [BibProblem] {
+        var found: [BibProblem] = []
+        if let f = entry["doi"], case let v = file.value(f), printed.contains(v), let r = v.range(of: #"^\s*(https?://(dx\.)?doi\.org/|doi:\s*)"#, options: [.regularExpression, .caseInsensitive]) {
+            found.append(problem(f, "The link of this DOI is broken: it starts with “doi.org” twice", String(v[r.upperBound...]), "Write just"))
+        }
+        guard let f = entry["eprint"], !f.isBare || file.value(f).contains(".") else { return found }
+        let v = file.value(f).trimmingCharacters(in: .whitespaces), kind = entry["archiveprefix"] ?? entry["eprinttype"]
+        guard printed.contains(v) else { return found }
+        let isArXiv = kind.map { file.value($0).lowercased() == "arxiv" } ?? true
+        if isArXiv, let r = v.range(of: #"^(arxiv:\s*|https?://arxiv\.org/(abs|pdf)/)"#, options: [.regularExpression, .caseInsensitive]) {
+            if kind != nil || has(#"(?i)arxiv[:.org/abs]*\s*arxiv:"#) || has(#"(?i)(abs/|arxiv:)(arxiv:|http)"#, printed) {
+                found.append(problem(f, "“arXiv” is printed twice, and the link is broken", v[r.upperBound...].replacingOccurrences(of: ".pdf", with: ""), "Write just"))
+            }
+        } else if isArXiv, let whole = withArchive(v), has("(?<!/)" + v, printed) {
+            found.append(problem(f, "The arXiv link is broken: numbers from before 2007 need their archive", whole, "Write"))
+        } else if kind == nil, v.range(of: #"^(\d{4}\.\d{4,5}|[a-z-]+(\.[A-Z]{2})?/\d{7})(v\d+)?$"#, options: .regularExpression) != nil,
+                  isBiblatex || reads?.contains("archiveprefix") == true, !has(#"(?i)arxiv:\s*"# + NSRegularExpression.escapedPattern(for: v)) {
+            found.append(BibProblem(range: f.value, message: "“\(v)” is printed without “arXiv”", fixes: [[file.adding(isBiblatex ? "eprinttype" : "archivePrefix", "arXiv", to: entry)]]))
+        }
+        return found
+    }
+
+    /// `9711200` as `hep-th/9711200`, by the entry's class.
+    private func withArchive(_ number: String) -> String? {
+        guard number.range(of: #"^\d{7}$"#, options: .regularExpression) != nil, let c = entry["primaryclass"] ?? entry["eprintclass"] else { return nil }
+        return file.value(c).prefix { $0 != "." } + "/" + number
+    }
+
+    /// Labels the style adds itself, and forms it doesn't print as numbers.
+    private func numbers() -> [BibProblem] {
+        var found: [BibProblem] = []
+        for (name, label) in [("volume", #"^\s*vol(ume)?\b\.?\s*(?=\d)"#), ("number", #"^\s*(no|nr|number|issue)\b\.?\s*(?=\d)"#), ("pages", #"^\s*(pp?|pages?)\b\.?\s*(?=\w?\d)"#), ("edition", #"\s*\b(ed|edition)\.?\s*$"#)] {
+            guard let f = entry[name], !f.isBare, case let v = file.value(f), let r = v.range(of: label, options: [.regularExpression, .caseInsensitive]) else { continue }
+            let word = v[r].trimmingCharacters(in: .whitespaces)
+            guard name == "edition" || flat.contains(word) else { continue }
+            found.append(problem(f, "“\(word)” is printed as part of the \(name == "pages" ? "page" : name). The style adds its own", v.replacingCharacters(in: r, with: "").trimmingCharacters(in: .whitespaces), "Write just"))
+        }
+        if !isBiblatex, let f = entry["pages"], case let v = file.value(f).trimmingCharacters(in: .whitespaces), v.range(of: #"^\w*\d\s*-\s*\w*\d+$"#, options: .regularExpression) != nil, flat.contains(v) {
+            found.append(problem(f, "The page range is printed with a hyphen", v.replacingOccurrences(of: #"\s*-\s*"#, with: "--", options: .regularExpression), "Write"))
+        }
+        let ordinals = ["First", "Second", "Third", "Fourth", "Fifth", "Sixth", "Seventh", "Eighth", "Ninth", "Tenth", "Eleventh", "Twelfth"]
+        if !isBiblatex, let f = entry["edition"], let n = Int(file.value(f).trimmingCharacters(in: .whitespaces)), ordinals.indices.contains(n - 1), has(#"\b\#(n) ed(ition|\.)"#) {
+            found.append(problem(f, "This prints as “\(n) edition”", ordinals[n - 1], "Write"))
+        }
+        return found
+    }
+
+    /// A title's own full stop, before the style's comma.
+    private func strayDot() -> [BibProblem] {
+        guard let f = entry["title"], case let v = file.value(f), v.range(of: #"[^.]\.\s*$"#, options: .regularExpression) != nil,
+              flat.lowercased().contains((BibPrinted.flat(v) as String).lowercased() + ",") else { return [] }
+        return [problem(f, "The title is printed with “.,” at its end", String(v.trimmingCharacters(in: .whitespacesAndNewlines).dropLast()), "Leave out", "the full stop")]
+    }
+
+    /// What the DOI of some journals spells out: a field that says otherwise, or that is missing
+    /// (`besides` those that are there under another name).
+    private func fromDOI(besides misnamed: Set<String>) -> [BibProblem] {
+        guard entry.type == "article", let doi = file.value(entry, "doi"), let known = BibDOI.fields(doi) else { return [] }
+        var found: [BibProblem] = []
+        for (name, value) in known where name != "journal" {
+            guard let f = entry[name] ?? (name == "pages" ? entry["eid"] : nil), !f.isBare || Int(file.value(f)) != nil else { continue }
+            let v = file.value(f).trimmingCharacters(in: .whitespaces), first = v.prefix { $0.isLetter || $0.isNumber }
+            guard !first.isEmpty, first.contains(where: \.isNumber), name == "pages" ? first != value : Int(first) != nil && Int(first) != Int(value) else { continue }
+            let what = name == "pages" ? "page" : name
+            found.append(problem(f, "The DOI is of \(what) \(value), and this says \(first)", value, "Make it"))
+        }
+        // Journal but neither volume nor page: the style prints it so without a word.
+        let missing = known.filter { file.value(entry, $0.name) == nil && !misnamed.contains($0.name) && !($0.name == "pages" && entry["eid"] != nil) && !(isBiblatex && $0.name == "journal" && entry["journaltitle"] != nil) }
+        if found.isEmpty, missing.contains(where: { $0.name == "volume" || $0.name == "pages" || $0.name == "journal" }), entry["date"] == nil || !missing.contains(where: { $0.name == "year" }) {
+            let names = missing.map { $0.name == "pages" ? "page" : $0.name }.joined(separator: " or ")
+            found.append(BibProblem(range: entry.keyRange, message: "This is printed without \(names), which its DOI gives", fixes: [[addingAll(missing)]], explains: "journal"))
+        }
+        return found
+    }
+
+    private func addingAll(_ fields: [(name: String, value: String)]) -> IssueFix {
+        let new = fields.map { "\($0.name) = {\($0.value)}" }.joined(separator: ", ")
+        guard let last = entry.fields.last else { return file.adding(fields[0].name, fields[0].value, to: entry) }
+        return file.fix([(NSRange(location: NSMaxRange(last.source), length: 0), ",\n  " + new)], "Add", new)
+    }
+
+    // MARK: Characters
+
+    /// Characters TeX reads as commands, and formatting copied from a web page.
+    private func specials(_ f: BibFile.Field) -> BibProblem? {
+        guard !BibFields.verbatim.contains(f.name), !f.isBare, case let old = file.value(f), old.contains(where: { "&%#_^<\\".contains($0) }),
+              flat.lowercased().contains((BibPrinted.flat(old) as String).lowercased()) else { return nil }
+        let web = BibText.withoutWebFormatting(old), (new, escaped) = BibText.escaped(web)
+        guard new != old else { return nil }
+        let message = web != old ? "Formatting from a web page is printed as it is" : escaped == "%" ? "“%” starts a comment here, so the rest of the line isn't printed"
+            : escaped == "u" ? "This address isn't printed as written: some of its characters are commands to TeX" : "“\(escaped ?? "&")” is a command to TeX here"
+        return problem(f, message, new, "Write", new.count > 60 ? String(new.prefix(58)) + "…" : new, breaks: escaped != nil)
+    }
+
+    // MARK: Field names
+
+    /// A field the style never reads, under a name that is a slip away from one it does.
+    private func unread(_ f: BibFile.Field) -> BibProblem? {
+        if let reads { guard !reads.contains(f.name) else { return nil } } else if BibFields.known.contains(f.name) { return nil }
+        let value = file.value(f).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty, value.count < 3 || !flat.contains(BibPrinted.flat(value) as String) else { return nil }
+        let isOpen = { (n: String) in reads?.contains(n) != false && file.value(entry, n) == nil }
+        var target = BibFields.aliases[f.name].flatMap { isOpen($0) ? $0 : nil }
+        if target == nil, !BibFields.known.contains(f.name) {
+            target = BibFields.core.map { ($0, ProjectNames.distance($0, f.name)) }.filter { $0.1 <= (f.name.count > 5 ? 2 : 1) && isOpen($0.0) }.min { $0.1 < $1.1 }?.0
+        }
+        guard let target else { return nil }
+        let written = file.text.substring(with: f.nameRange)
+        var edits = [(range: f.nameRange, new: target)]
+        if f.name == "date" {
+            guard let year = value.range(of: #"^\d{4}"#, options: .regularExpression) else { return nil }
+            edits.append((f.value, String(value[year])))
+        }
+        return BibProblem(range: f.nameRange, message: "“\(written)” isn't printed: \(isBiblatex ? "biblatex" : "this style") doesn't know that field", fixes: [[file.fix(edits, "Call it", target)]], explains: target)
+    }
+
+    // MARK: What the style misses
+
+    /// The style found no `field` in the entry.
+    func missing(_ field: String) -> BibProblem {
+        var fixes: [[IssueFix]] = []
+        let eprint = file.value(entry, "eprint"), retype = { (t: String) in [file.fix([(entry.typeRange, t)], "Make it", "@" + t)] }
+        if field == "journal" {
+            if entry["booktitle"] != nil { fixes.append(retype("inproceedings")) }
+            else if let eprint {
+                if reads?.contains("eprint") == true { fixes.append(retype("misc")) }
+                let id = withArchive(eprint) ?? eprint.replacingOccurrences(of: "arxiv:", with: "", options: .caseInsensitive)
+                fixes.append([file.adding("journal", "arXiv:" + id, to: entry)])
+            } else if entry["howpublished"] != nil || entry["url"] != nil { fixes.append(retype("misc")) }
+        }
+        if field == "year", let id = eprint?.range(of: #"\d{4}\.\d{4,5}"#, options: .regularExpression).map({ eprint![$0] }) { fixes.append([file.adding("year", "20" + id.prefix(2), to: entry)]) }
+        if field == "booktitle", entry["journal"] != nil { fixes.append(retype("article")) }
+        if field == "school", let f = entry["institution"] { fixes.append([file.fix([(f.nameRange, "school")], "Call it", "school")]) }
+        if field == "institution", let f = entry["school"] { fixes.append([file.fix([(f.nameRange, "institution")], "Call it", "institution")]) }
+        return BibProblem(range: entry.keyRange, message: "This reference has no \(field)", fixes: fixes, explains: field)
+    }
+}
+
+/// What a DOI says in plain sight, for journals that build theirs from volume and page.
+enum BibDOI {
+    private static let aps = ["PhysRev": "Phys. Rev.", "PhysRevLett": "Phys. Rev. Lett.", "RevModPhys": "Rev. Mod. Phys.", "PhysRevResearch": "Phys. Rev. Res.",
+                              "PhysRevApplied": "Phys. Rev. Appl.", "PhysRevMaterials": "Phys. Rev. Mater.", "PhysRevFluids": "Phys. Rev. Fluids", "PRXQuantum": "PRX Quantum"]
+        .merging("ABCDEX".map { ("PhysRev\($0)", "Phys. Rev. \($0)") }) { $1 }
+    private static let iop = ["1367-2630": "New J. Phys.", "1751-8121": "J. Phys. A: Math. Theor.", "0305-4470": "J. Phys. A: Math. Gen.", "0264-9381": "Class. Quantum Grav.",
+                              "0953-8984": "J. Phys.: Condens. Matter", "0034-4885": "Rep. Prog. Phys."]
+
+    static func fields(_ doi: String) -> [(name: String, value: String)]? {
+        func groups(_ p: String) -> [String]? {
+            let ns = doi as NSString
+            return try! NSRegularExpression(pattern: p).firstMatch(in: doi, range: NSRange(location: 0, length: ns.length)).map { m in (1..<m.numberOfRanges).map { ns.substring(with: m.range(at: $0)) } }
+        }
+        if let m = groups(#"10\.1103/(\w+)\.(\d+)\.([A-Z]?\d+)\s*$"#), let j = aps[m[0]] { return [("journal", j), ("volume", m[1]), ("pages", m[2])] }
+        if let m = groups(#"10\.21468/SciPostPhys\.(\d+)\.\d+\.(\d+)\s*$"#) { return [("journal", "SciPost Phys."), ("volume", m[0]), ("pages", m[1])] }
+        if let m = groups(#"10\.22331/q-(\d{4})-\d\d-\d\d-(\d+)\s*$"#), let y = Int(m[0]) { return [("journal", "Quantum"), ("volume", String(y - 2016)), ("pages", m[1]), ("year", m[0])] }
+        if let m = groups(#"10\.1007/JHEP(\d\d)\((\d{4})\)(\d+)\s*$"#) { return [("journal", "J. High Energy Phys."), ("volume", m[0]), ("pages", m[2]), ("year", m[1])] }
+        if let m = groups(#"10\.1088/(\d{4}-\d{3}[\dX])/(\d+)/\d+/(\w+)\s*$"#), let j = iop[m[0]] { return [("journal", j), ("volume", m[1]), ("pages", m[2])] }
+        return nil
+    }
+}

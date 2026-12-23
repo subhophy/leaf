@@ -77,7 +77,12 @@ marks its line in the margin. The card offers edits for that spot: a break in th
 picture as wide as its column, less space between a table's columns, or a place where a long formula or word may break.
 
 **Other warnings.** Leaf also has fixes for common warnings about floats, page headers, bookmarks, fonts, link names, class
-options and pictures, and for packages that clash or load in the wrong order. For a bibliography warning it opens the entry in your `.bib` file.
+options and pictures, and for packages that clash or load in the wrong order.
+
+**Bibliography.** Leaf compares each entry with what it prints, so it also finds mistakes that BibTeX and Biber don't mention:
+“Γ” printed as “γ”, “Bose” as “bose”, a name split in the wrong place, a DOI that belongs to another volume, the same paper
+listed twice. For what they do report, such as a missing comma or field, it opens the entry at the right place.
+*Maintenance ▸ Check Bibliography…* typesets and lists only these.
 
 Before it shows a fix, Leaf tries it on a hidden copy of your project. You see only fixes that remove the problem without
 adding an error or making another line worse. If nothing works for a line of text, rewording it usually does.
@@ -177,6 +182,16 @@ go there too.
 
 *Clashes* lists commands that are defined twice without a warning from LaTeX, by two packages or by a package and you, and
 says which definition you get.
+
+## Write out the bibliography
+
+Some journals want the references inside the `.tex` file. *Maintenance ▸ Write Out Bibliography…* replaces `\bibliography{…}`
+with a `thebibliography` that has a `\bibitem` for each reference. Leaf tries it on a hidden copy first and goes ahead only
+if the text of every page stays the same. The `.bib` file stays in the project and the old command stays as a comment, but the
+document no longer reads the file. ⌘Z brings it back.
+
+biblatex can't print `\bibitem`s. For a document that uses it, Leaf switches to natbib in the closest style, so the
+references and citations look a little different.
 
 ## Change how it looks
 
