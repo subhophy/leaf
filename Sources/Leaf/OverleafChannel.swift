@@ -47,6 +47,10 @@ actor OverleafChannel {
 
     /// The files there now.
     private(set) var files = RemoteFiles()
+    /// Whose edits are tracked changes there: everyone's (true) or those of some, {user id: true}.
+    private var tracking: Any?
+    /// The id of the account.
+    private var user: String?
     /// The texts read that haven't changed since, by doc id, and how often each doc has changed.
     private var texts: [String: OverleafDoc] = [:], changes: [String: Int] = [:]
 
@@ -193,12 +197,35 @@ actor OverleafChannel {
     }
 
     /// Change a document, as it was read here, and wait until that is done. Answers with why the server refuses, if it does.
-    func edit(_ doc: OverleafDoc, _ op: [Any]) async throws -> Any? {
+    func edit(_ doc: OverleafDoc, _ op: [Any], _ tracker: Tracker?) async throws -> Any? {
         made.remove(doc.id)
-        let ack = try await emit([("applyOtUpdate", [doc.id, ["doc": doc.id, "op": op, "v": doc.version] as [String: Any]])])[0]
+        let update = Self.update(doc.id, op, doc.version, doc.history == nil ? tracker : nil)
+        let ack = try await emit([("applyOtUpdate", [doc.id, update])])[0]
         if let error = ack.first, !(error is NSNull) { return error }
         try await wait(until: { made.contains(doc.id) }, "confirm a change")           // the ack only says that it is queued
         return nil
+    }
+
+    /// An update to send. In the older form the server marks what it changes, if that is to be tracked by `tracker`,
+    /// with ids that begin as given here; in the newer the marks are in `op`.
+    static func update(_ doc: String, _ op: [Any], _ version: Int, _ tracker: Tracker?) -> [String: Any] {
+        var update: [String: Any] = ["doc": doc, "op": op, "v": version]
+        if tracker != nil {
+            update["meta"] = ["tc": String(format: "%08x%06x%04x", Int(Date().timeIntervalSince1970), Int.random(in: 0..<1 << 24), Int.random(in: 0..<1 << 15))]
+        }
+        return update
+    }
+
+    /// Who your edits are to be tracked for; nil while Track Changes isn't on for you.
+    func tracker() async throws -> Tracker? {
+        let some = tracking as? [String: Any]
+        guard tracking as? Bool == true || some?.values.contains(where: { $0 as? Bool == true }) == true else { return nil }
+        if user == nil, let me = joined?.publicId {                // the server says who you are only in the list of all who are there
+            let users = try await emit([("clientTracking.getConnectedUsers", [])])[0].last as? [[String: Any]]
+            user = users?.first { $0["client_id"] as? String == me }?["user_id"] as? String
+        }
+        guard let user, some == nil || some![user] as? Bool == true else { return nil }
+        return Tracker(user: user)
     }
 
     /// It was deleted from here, which the server will say too, but maybe not before it matters.
@@ -378,6 +405,7 @@ actor OverleafChannel {
                 let me = answer["publicId"] as? String ?? ""
                 OverleafWebBackend.claim(me)
                 files = RemoteFiles(project)
+                tracking = project["trackChangesState"]
                 joined = Joined(files: files, publicId: me, level: answer["permissionsLevel"] as? String ?? "")
             case "otUpdateApplied":
                 guard let edit = args.first as? [String: Any], let doc = edit["doc"] as? String else { break }
@@ -392,6 +420,7 @@ actor OverleafChannel {
                 if why.lowercased().contains("auth") || why.lowercased().contains("session") { throw SyncError.authExpired }
                 if why.lowercased().contains("rate-limit") { throw SyncError.rateLimited }
                 throw SyncError.remote("Overleaf's real-time server refused the connection: \(why)")
+            case "toggle-track-changes": tracking = args.first
             default: files.take((name, args))
             }
             heard?((name, args))

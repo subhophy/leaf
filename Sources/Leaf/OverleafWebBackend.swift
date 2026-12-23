@@ -161,10 +161,11 @@ struct OverleafWebBackend: SyncBackend {
             guard let text = String(data: new, encoding: .utf8) else {
                 throw SyncError.refused("“\(relativePath)” is no longer text in UTF-8, so Leaf can't send it to Overleaf's document.")
             }
-            guard let op = doc.operation(to: text) else {
+            let tracker = try await channel.tracker()
+            guard let op = doc.operation(to: text, tracker) else {
                 throw SyncError.refused("Overleaf can't take in a character you added to “\(relativePath)”, such as 𝔸 or an emoji. Write it as a command, and the file goes up.")
             }
-            if !op.isEmpty, let error = try await channel.edit(doc, op) {
+            if !op.isEmpty, let error = try await channel.edit(doc, op, tracker) {
                 throw SyncError.refused("Overleaf did not accept the changes to “\(relativePath)”: \((error as? [String: Any])?["message"] ?? error)")
             }
         }

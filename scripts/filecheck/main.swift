@@ -1,6 +1,6 @@
 // Checks what Leaf does to the files in a project folder (saving, scanning, discarding), what it takes for Overleaf,
 // and how it fits several people's changes to one text together.
-//   swiftc -o /tmp/filecheck scripts/filecheck/main.swift Sources/Leaf/{TeXText,FileNode,FileLock,OverleafSession,Snapshot,Arrival,FileMoves,TextMerge,TextOp,EditHistory}.swift && /tmp/filecheck
+//   swiftc -o /tmp/filecheck scripts/filecheck/main.swift Sources/Leaf/{TeXText,FileNode,FileLock,OverleafSession,Snapshot,Arrival,FileMoves,TextMerge,TextOp,LiveText,HistoryText,OverleafDoc,EditHistory}.swift && /tmp/filecheck
 import Foundation
 
 let fm = FileManager.default
@@ -140,6 +140,26 @@ for _ in 0..<20_000 {
 }
 check("two people's changes lead to one text", converge)
 check("a change can be taken back", invert)
+
+
+// The same in Overleaf's newer form of document, some of it deleted or inserted as tracked changes (see `HistoryText`).
+var convergeToo = true, reported = true
+for _ in 0..<5_000 {
+    let marks = [(0, "delete"), (3, "insert"), (6, "delete")].map { at, type in
+        ["range": ["pos": at, "length": Int.random(in: 1...3)], "tracking": ["type": type, "userId": "u", "ts": ""]] as [String: Any]
+    }
+    let doc = HistoryText(json: ["content": "abcdefghij", "trackedChanges": marks])!, shown = doc.shown as String
+    func change() -> HistoryOp { var d = doc.copy; return d.edit(randomOp(shown), Bool.random() ? Tracker(user: "me") : nil) }
+    let a = change(), b = change(), (a2, b2) = HistoryOp.transform(a, b)
+    var one = doc.copy, other = doc.copy
+    let editor = NSMutableString(string: shown)
+    for op in [a, b2] { one.take(op).apply(to: editor) }
+    for op in [b, a2] { other.make(op) }
+    convergeToo = convergeToo && one.shown == other.shown
+    reported = reported && one.shown.isEqual(to: editor as String)
+}
+check("so do changes to a text with tracked changes", convergeToo)
+check("and the editor is told what they do to what it shows", reported)
 
 check("edits of one line fit together", Merge3.merge(mine: "a big cat\n", base: "a cat\n", theirs: "a cat sat\n") == nil
       && Merge3.fit(mine: "a big cat\n", base: "a cat\n", theirs: "a cat sat\n") == "a big cat sat\n")
