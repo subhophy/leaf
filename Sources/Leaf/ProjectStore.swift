@@ -340,7 +340,7 @@ final class ProjectStore: ObservableObject {
                 guard self.root == root else { return }
                 var replacing = false
                 if !arrival.clashes.isEmpty {
-                    guard let answer = askToReplace(arrival.clashes) else { return }
+                    guard let answer = await askToReplace(arrival.clashes), self.root == root else { return }
                     replacing = answer
                 }
                 let placed = try LeafFolder.exclusively(root) { try arrival.place(replacing: replacing) }
@@ -362,7 +362,7 @@ final class ProjectStore: ObservableObject {
     }
 
     /// Whether to replace `files` with those being added (true) or add only the others (false); nil: neither.
-    private func askToReplace(_ files: [URL]) -> Bool? {
+    private func askToReplace(_ files: [URL]) async -> Bool? {
         focus()
         let ask = NSAlert(), one = files.count == 1
         ask.messageText = "\(Self.list(files.map(\.lastPathComponent))) \(one ? "is" : "are") already in the project."
@@ -371,7 +371,7 @@ final class ProjectStore: ObservableObject {
         ask.addButton(withTitle: "Replace")
         ask.addButton(withTitle: "Cancel")
         ask.addButton(withTitle: one ? "Skip This File" : "Skip These Files")
-        switch ask.runModal() {
+        switch await ask.answer() {
         case .alertFirstButtonReturn: return true
         case .alertThirdButtonReturn: return false
         default: return nil
@@ -404,7 +404,8 @@ final class ProjectStore: ObservableObject {
         let online = paths.contains(where: sync.isOnline)
         if online || !undoing {
             let edits = await references(to: paths.map { FileMove(from: $0, to: ".deleted/" + $0) })
-            guard self.root == root, askToDelete(paths, online: online, named: edits.filter { !$0.file.hasPrefix(".deleted/") }) else { return false }
+            guard self.root == root, await askToDelete(paths, online: online, named: edits.filter { !$0.file.hasPrefix(".deleted/") }),
+                  self.root == root else { return false }
         }
         guard saveNow() else { return false }                 // typed since
         let closes = selection.flatMap(relativePath).map(goes) ?? false, endsMain = mainFile.flatMap(relativePath).map(goes) ?? false
@@ -430,7 +431,7 @@ final class ProjectStore: ObservableObject {
     }
 
     /// The warning before `paths` are deleted. `online`: on Overleaf too; `named`: where the sources name them.
-    private func askToDelete(_ paths: [String], online: Bool, named: [TodoEdit]) -> Bool {
+    private func askToDelete(_ paths: [String], online: Bool, named: [TodoEdit]) async -> Bool {
         focus()
         let ask = NSAlert(), one = paths.count == 1
         let folder = one ? root?.appendingPathComponent(paths[0]) : nil, inside = folder?.isFolderOnDisk == true ? Snapshot.listFiles(folder!).count : 0
@@ -448,7 +449,7 @@ final class ProjectStore: ObservableObject {
         delete.hasDestructiveAction = true
         if online { delete.keyEquivalent = "" }               // not by a stray Return
         ask.addButton(withTitle: "Cancel")
-        return ask.runModal() == .alertFirstButtonReturn
+        return await ask.answer() == .alertFirstButtonReturn
     }
 
     /// Undo a `delete`.
@@ -496,8 +497,13 @@ final class ProjectStore: ObservableObject {
         }
         let main = mainFile.flatMap(relativePath)
         Task {
-            let edits = await references(to: moves)
-            guard self.root == root, let update = edits.isEmpty ? false : updating ?? askToUpdate(edits, for: moves) else { return }
+            var edits = await references(to: moves), update = updating ?? false
+            if updating == nil, !edits.isEmpty {
+                guard self.root == root, let answer = await askToUpdate(edits, for: moves) else { return }
+                update = answer
+                edits = await references(to: moves)          // others may have written meanwhile
+            }
+            guard self.root == root else { return }
             do { try sync.move(moves, in: root) } catch {
                 alert("Couldn't move \(Self.list(moves.map { ($0.from as NSString).lastPathComponent })).", error.localizedDescription)
                 followMoves()
@@ -505,7 +511,7 @@ final class ProjectStore: ObservableObject {
             }
             followMoves()
             if let main, let new = moves.lazy.compactMap({ $0.moved(main) }).first { setMainFile(root.appendingPathComponent(new)) }
-            offerUndo("Move \(Self.list(moves.map { ($0.from as NSString).lastPathComponent }))") { $0.moveBack(moves, updating: update) }
+            offerUndo("Move \(Self.list(moves.map { ($0.from as NSString).lastPathComponent }))") { [update] in $0.moveBack(moves, updating: update) }
             if update { make(edits, name: "Update File Names", retypeset: false) }
             refreshTree()
             sync.noteSaved()
@@ -535,7 +541,7 @@ final class ProjectStore: ObservableObject {
     }
 
     /// Whether to change the names in the sources with the move; nil: don't move.
-    private func askToUpdate(_ edits: [TodoEdit], for moves: [FileMove]) -> Bool? {
+    private func askToUpdate(_ edits: [TodoEdit], for moves: [FileMove]) async -> Bool? {
         let ask = NSAlert(), one = edits.count == 1
         ask.messageText = one ? "One place in the project names what you are moving." : "\(edits.count) places in the project name what you are moving."
         ask.informativeText = "Leaf can change \(one ? "it" : "them") to the new location, for example “\(edits[0].old ?? "")” to “\(edits[0].new)”. "
@@ -543,7 +549,7 @@ final class ProjectStore: ObservableObject {
         ask.addButton(withTitle: "Move and Update")
         ask.addButton(withTitle: "Cancel")
         ask.addButton(withTitle: "Move Only")
-        switch ask.runModal() {
+        switch await ask.answer() {
         case .alertFirstButtonReturn: return true
         case .alertThirdButtonReturn: return false
         default: return nil
@@ -666,7 +672,7 @@ final class ProjectStore: ObservableObject {
         let a = NSAlert()
         a.messageText = message
         a.informativeText = info
-        a.runModal()
+        Task { await a.answer() }
     }
 
     private var scan: Task<Void, Never>?, scanAgain = false
@@ -1536,4 +1542,15 @@ extension ProjectStore: LiveHost {
     func take(_ op: TextOp) { liveView?.take(op, by: .coauthor) }
     func saveLive() { saveNow(quietly: true) }
     func show(_ carets: [Coauthor]) { editor?.textView?.show(carets) }
+}
+
+private extension NSAlert {
+    /// Show it and wait for the answer. `runModal` right in a task would hold up all else on the main actor
+    /// until you answer: sync, live editing.
+    @MainActor @discardableResult
+    func answer() async -> NSApplication.ModalResponse {
+        await withCheckedContinuation { answered in
+            RunLoop.main.perform { MainActor.assumeIsolated { answered.resume(returning: self.runModal()) } }
+        }
+    }
 }

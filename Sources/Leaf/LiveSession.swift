@@ -518,6 +518,9 @@ final class LiveSession: ObservableObject {
     }
 
     private func place(_ c: Coauthor) {
+        // The same line and column again: the caret hasn't moved, except with the text, as it does here by itself.
+        // Counting them anew would be wrong, as they are often from before the last change.
+        if let last = coauthors.first(where: { $0.id == c.id }), (last.doc, last.row, last.column) == (c.doc, c.row, c.column) { return }
         let c = placed(c)
         if let i = coauthors.firstIndex(where: { $0.id == c.id }) { coauthors[i] = c } else { coauthors.append(c) }
         showCarets()
