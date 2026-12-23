@@ -85,7 +85,12 @@ listed twice. For what they do report, such as a missing comma or field, it open
 Formulas in titles are checked the same way: a missing `$`, `$$`, symbols your font lacks, formatting copied from a web page, capitals
 that would turn small, and commands whose package isn't loaded.
 
-*Maintenance ▸ Check Bibliography…* typesets and lists only these.
+Names are checked for what BibTeX does to them: accented letters it cuts in two or sorts after Z, initials it loses (`Smith, JB`),
+“van der”, “Jr” and double surnames read in the wrong place, and one person or journal written in two ways.
+
+*Maintenance ▸ Check Bibliography…* typesets and lists only these: what prints wrongly first, then what could be tidier. Tick what you
+want and choose *Fix*. Leaf tries the fixes together on a hidden copy, makes those that work, and one ⌘Z undoes them all. What is a guess
+or a matter of taste starts unticked.
 
 Before it shows a fix, Leaf tries it on a hidden copy of your project. You see only fixes that remove the problem without
 adding an error or making another line worse. If nothing works for a line of text, rewording it usually does.

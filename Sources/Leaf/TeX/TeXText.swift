@@ -120,6 +120,17 @@ extension String {
         self = s
     }
 
+    /// What TeX or BibTeX wrote. They cut lines and names by bytes, so a letter of UTF-8 may be left in
+    /// halves (`\u{FFFD}`), which doesn't make the file Latin-1.
+    init?(texOutput url: URL) {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        self.init(decoding: data, as: UTF8.self)
+        let halves = unicodeScalars.filter { $0 == "\u{FFFD}" }.count
+        guard halves > 0, halves > unicodeScalars.filter({ $0.value > 127 }).count - halves else { return }
+        // Mostly broken: Latin-1, unless the bytes are those that start Europe's letters in UTF-8.
+        if data.contains(where: { $0 >= 0xC0 && !(0xC3...0xC5).contains($0) }), let latin = String(data: data, encoding: .isoLatin1) { self = latin }
+    }
+
     /// Write to a text file in one step, in the encoding it has: Latin-1 stays Latin-1 (as its
     /// `\inputenc` expects) while the text fits it. A link's target is written, not the link. A
     /// file that is there but can't be read is never replaced.

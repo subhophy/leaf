@@ -62,7 +62,15 @@ struct BibFile {
         for e in edits.sorted(by: { $0.range.location > $1.range.location }) {
             new.replaceCharacters(in: NSRange(location: e.range.location - all.location, length: e.range.length), with: e.new)
         }
-        return IssueFix(number: first, count: last - first + 1, line: new as String, action: action, label: label, was: text.substring(with: all))
+        return IssueFix(number: first, count: last - first + 1, line: new as String, action: action, label: label, was: text.substring(with: all), edits: edits.map { TextEdit(range: NSRange(location: $0.range.location - all.location, length: $0.range.length), new: $0.new) })
+    }
+
+    /// A fix that takes out `name = value,`, with its line if it has one to itself.
+    func removing(_ f: Field, _ label: String) -> IssueFix {
+        var end = NSMaxRange(f.source)
+        while end < text.length, TeXChar.isBlank(text.character(at: end)) || text.character(at: end) == TeXChar.comma { end += 1 }
+        // Back over the last blanks: what follows keeps its place.
+        return fix([(NSRange(location: f.nameRange.location, length: end - f.nameRange.location), "")], "Remove", label)
     }
 
     /// The edit that gives `entry` more `fields`, written as its others are.

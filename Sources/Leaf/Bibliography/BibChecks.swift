@@ -1,14 +1,37 @@
 import Foundation
 
+/// What is wrong with a reference, for the list of them all.
+struct ReferenceIssue: Hashable, Sendable {
+    /// How bad, the worst first: TeX or BibTeX stops at it, it prints otherwise than it was meant, or it
+    /// prints well enough but not as its like do.
+    enum Rank: Int, Comparable {
+        case breaks, misprints, untidy
+        static func < (a: Rank, b: Rank) -> Bool { a.rawValue < b.rawValue }
+    }
+    enum Kind: Int { case entry, names, formulas, capitals, details, missing }
+
+    /// The entry's key; empty for a problem of none.
+    var key = ""
+    var rank: Rank, kind: Kind
+    /// Its fix is a reading of what was meant: to look at before it is made.
+    var isGuess = false
+}
+
 /// Something wrong with a reference, where in its file, and the edits that mend it, by kind.
 struct BibProblem {
     let range: NSRange
     let message: String
     var fixes: [[IssueFix]] = []
-    /// TeX or BibTeX stops at it.
-    var breaks = false
+    var rank = ReferenceIssue.Rank.misprints, kind = ReferenceIssue.Kind.entry
+    var isGuess = false
     /// The field the style found missing, that this explains.
     var explains: String?
+
+    func of(_ kind: ReferenceIssue.Kind, _ rank: ReferenceIssue.Rank? = nil, isGuess: Bool = false) -> BibProblem {
+        var p = self
+        (p.kind, p.rank, p.isGuess) = (kind, rank ?? p.rank, isGuess || p.isGuess)
+        return p
+    }
 }
 
 /// Looks for entries that print otherwise than they were meant to. No program warns of most of
@@ -21,27 +44,38 @@ struct BibChecks {
     let isBiblatex: Bool
     /// The fields the style reads; nil if unknown.
     let reads: Set<String>?
-    /// Whether the style shortens first names to initials.
-    let abbreviates: Bool
+    /// Whether the style shortens first names to initials, and whether it puts titles in small letters.
+    let abbreviates: Bool, lowers: Bool
     /// Whether text has all of ASCII: TeX's first fonts lack `<`, `>` and `|`.
     let hasASCII: Bool
     /// Whether TeX stopped somewhere, as it does at a formula without `$`: a document's own command may bring its own.
     let stops: Bool
-    let names: ProperNames
+    /// Its label or text has a letter of which BibTeX left only a part.
+    let isCut: Bool
+    /// It stands out of its alphabetical place.
+    let isMisplaced: Bool
+    let names: ProperNames, habits: BibHabits
 
     func problems() -> [BibProblem] {
-        let unread = entry.fields.compactMap(unread)
-        return [people("author"), people("editor"), capitals("title"), capitals("booktitle"), identifiers(), numbers(), strayDot(), fromDOI(besides: Set(unread.compactMap(\.explains)))].flatMap { $0 }
-            + entry.fields.compactMap(formulas) + unread
+        let unread = entry.fields.compactMap(unread), restored = entry.fields.compactMap(restored), lost = Set(restored.map(\.range))
+        let misnamed = Set(unread.compactMap(\.explains)), unprinted = unprinted().filter { $0.explains.map(misnamed.contains) != true }, explained = misnamed.union(unprinted.compactMap(\.explains))
+        let guesses = symbols("title") + symbols("booktitle")
+        var all = (people("author") + people("editor")).map { $0.of(.names) }
+        all += (capitals("title") + capitals("booktitle") + braced()).map { $0.of(.capitals) }
+        all += (entry.fields.compactMap(formulas) + guesses).map { $0.of(.formulas) }
+        all += (identifiers() + numbers() + strayDot() + dates() + journal()).map { $0.of(.details) }
+        all += (fromDOI(besides: explained) + unprinted).map { $0.of($0.explains == nil ? .details : .missing) } + unread.map { $0.of(.details) }
+        // Letters come first: what else is wrong with that text may be their doing.
+        return restored + all.filter { !lost.contains($0.range) }
     }
 
-    private func problem(_ f: BibFile.Field, _ message: String, _ new: String, _ action: String, _ label: String? = nil, breaks: Bool = false) -> BibProblem {
+    func problem(_ f: BibFile.Field, _ message: String, _ new: String, _ action: String, _ label: String? = nil, rank: ReferenceIssue.Rank = .misprints) -> BibProblem {
         // A bare number or name gets the braces that text needs.
         let text = f.isBare && !new.allSatisfy(\.isNumber) ? "{\(new)}" : new
-        return BibProblem(range: f.value, message: message, fixes: [[file.fix([(f.value, text)], action, label ?? new)]], breaks: breaks)
+        return BibProblem(range: f.value, message: message, fixes: [[file.fix([(f.value, text)], action, label ?? new)]], rank: rank)
     }
 
-    private func has(_ pattern: String, _ s: String? = nil) -> Bool { (s ?? flat).range(of: pattern, options: .regularExpression) != nil }
+    func has(_ pattern: String, _ s: String? = nil) -> Bool { (s ?? flat).range(of: pattern, options: .regularExpression) != nil }
 
     // MARK: Capitals
 
@@ -55,7 +89,9 @@ struct BibChecks {
         let lost = Set(want.indices.filter { (65...90).contains(want[$0]) && got.text[at + $0] == want[$0] + 32 }.map { map[$0] })
         guard !lost.isEmpty else { return [] }
 
-        let groups = capitalised(source) { lost.contains($0) }
+        // A formula typed as text gets more than braces.
+        let typed = BibSymbols.found(in: file.value(f)).map(\.range)
+        let groups = capitalised(source) { k in lost.contains(k) && !typed.contains { NSLocationInRange(k, $0) } }
         guard !groups.isEmpty else { return [] }
         let text = { (r: Range<Int>) in String(decoding: source[r], as: UTF16.self) }
         let edits = groups.map { (range: NSRange(location: f.value.location + $0.lowerBound, length: $0.count), new: "{\(text($0))}") }
@@ -70,7 +106,7 @@ struct BibChecks {
     }
 
     /// The formulas, names and acronyms of a title whose capitals should stay, of those that a style makes small (`isLost`).
-    private func capitalised(_ source: [UInt16], _ isLost: (Int) -> Bool) -> [Range<Int>] {
+    func capitalised(_ source: [UInt16], _ isLost: (Int) -> Bool) -> [Range<Int>] {
         let pieces = Self.pieces(source), words = pieces.filter { !$0.isMath }, text = { (r: Range<Int>) in String(decoding: source[r], as: UTF16.self) }
         // A title in small letters has its capitals on purpose; one all in capitals has none to keep.
         let long = words.dropFirst().filter { $0.range.count > 3 }.map { text($0.range) }
@@ -88,7 +124,7 @@ struct BibChecks {
     }
 
     /// `title` with braces around those, for a style that makes capitals small.
-    private func shielded(_ title: String) -> String {
+    func shielded(_ title: String) -> String {
         let source = Array(title.utf16), out = NSMutableString(string: title)
         // The first letter stays, and so do those in braces.
         for g in capitalised(source, { $0 > 0 && (65...90).contains(source[$0]) }).reversed() {
@@ -145,7 +181,8 @@ struct BibChecks {
     private func people(_ name: String) -> [BibProblem] {
         guard let f = entry[name], !f.isBare else { return [] }
         let old = file.value(f)
-        var why: String?
+        // TeX stops at half a letter.
+        var why: String?, rank = isCut ? ReferenceIssue.Rank.breaks : .misprints
         func because(_ s: String) { why = why ?? s }
 
         // One name each, whatever separates them.
@@ -172,14 +209,61 @@ struct BibChecks {
             if BibNames.isOrganisation(n), isBiblatex || !prints(n) { because("“\(n)” is read as a person's first and last names"); return "{\(n)}" }
             if let turned = BibNames.lastFirst(n) { because("“\(n)” is read as if the initials were the last name"); return turned }
             if let ordered = BibNames.juniorSecond(n) { because("“\(n)” is printed in the wrong order: “Jr” comes second in a .bib file"); return ordered }
-            guard !isBiblatex else { return n }
-            if let spaced = BibNames.spaced(n), abbreviates { because("“\(n)” loses an initial: BibTeX needs a space between them"); return spaced }
-            if let written = BibNames.accented(n), abbreviates { because("BibTeX can't shorten “\(n)”, as it starts with an accented letter"); return written }
+            if let whole = BibNames.whole(n) { because("“The” is read as a first name of “\(BibText.plain(n))”"); return whole }
+            // A misread part shows where first names are shortened, and in how the entry is sorted and cited.
+            if let p = BibNames.rearranged(n, isBiblatex: isBiblatex) { because(p.why); return abbreviates ? BibNames.shortenable(p.name, isBiblatex: isBiblatex)?.name ?? p.name : p.name }
+            if abbreviates, let p = BibNames.shortenable(n, isBiblatex: isBiblatex) { because(p.why); return p.name }
+            if !isBiblatex, abbreviates, let bare = unbraced(n) { because("“\(BibText.plain(n))” isn't shortened, as braces make it one word"); return bare }
+            if !isBiblatex, n.range(of: #"(?<!\{)\\(o|O|l|L|i|ss|ae|AE|oe|OE|aa|AA|dj|DJ|dh|DH|th|TH)\s+\p{L}"#, options: .regularExpression) != nil, case let new = BibText.coded(n), new != n {
+                because("“\(BibText.plain(n))” is read as two words, split at the space after its command"); return new
+            }
+            // The al of al-Khwarizmi is read as a small word before the last name.
+            if !isBiblatex, case let p = BibNames.parts(n), let r = p.last.range(of: #"^\p{Ll}{2}-\p{Lu}[^\s]*$"#, options: .regularExpression), !flat.contains(p.last[r]) {
+                because("“\(p.last)” loses its hyphen"); return "{\(p.last)}" + p.text.dropFirst(p.last.count)
+            }
             return n
         }
+        if why == nil, isCut, name == "author" || entry["author"] == nil {
+            let coded = list.map(BibText.coded)
+            if coded != list { list = coded; because("BibTeX cut a letter of “\(BibText.plain(zip(BibNames.split(old), coded).first { $0 != $1 }?.1 ?? old))” in two: it knows only those written as commands") }
+        }
+        if why == nil, isMisplaced, name == "author", let first = list.first, case let coded = BibText.coded(first), coded != first {
+            list = list.map(BibText.coded)
+            because("“\(BibText.plain(BibNames.parts(first).last))” isn't sorted by its letter: BibTeX knows only those written as commands")
+        }
+        if why == nil {
+            // Nothing misread: only what differs from how others are written.
+            rank = .untidy
+            let last = BibNames.lastNames(list)
+            list = list.map { n in
+                if n.lowercased() != "others", !n.hasPrefix("{"), let other = habits.better(BibNames.Person(n, in: entry.key, among: last), abbreviates) {
+                    because("“\(BibText.plain(n))” is “\(BibText.plain(other.name))” in “\(other.entry)”")
+                    var p = BibNames.parts(other.name)
+                    guard let dotted = BibNames.dotted(p.first) else { return other.name }
+                    p.first = dotted
+                    return p.text
+                }
+                var p = BibNames.parts(n)
+                guard !abbreviates, !n.hasPrefix("{"), let dotted = BibNames.dotted(p.first), prints(p.last) else { return n }
+                because("“\(BibText.plain(n))” is printed without a full stop after the initial")
+                p.first = dotted
+                return p.hasComma ? p.text : p.first + " " + p.last
+            }
+        }
         guard let why else { return [] }
-        let new = list.joined(separator: " and ")
-        return [problem(f, why, new, "Write", new.count > 60 ? String(new.prefix(58)) + "…" : new)]
+        // As BibTeX sorts and cites them too.
+        if !isBiblatex, rank < .untidy { list = list.map(BibText.coded) }
+        let before = BibNames.split(old), new = list.joined(separator: " and "), changed = zip(before, list).filter { $0 != $1 }.map(\.1)
+        // Of a long list, the names that change.
+        let label = before.count == list.count && !changed.isEmpty && changed.count < list.count ? changed.joined(separator: "; ") : new
+        return [problem(f, why, new, "Write", label.count > 60 ? String(label.prefix(58)) + "…" : label, rank: rank).of(.names, isGuess: rank == .untidy && !why.contains("full stop"))]
+    }
+
+    /// `{A. B. Smith}` without its braces: a person, as the initials tell, or another entry.
+    private func unbraced(_ s: String) -> String? {
+        guard s.hasPrefix("{"), s.hasSuffix("}"), case let inner = String(s.dropFirst().dropLast()), !inner.contains("{\\relax"), BibNames.words(inner).count > 1, !BibNames.isOrganisation(BibText.plain(inner)),
+              inner.range(of: #"(^|[\s,.])\p{Lu}\.(\s|$|\p{Lu}\.)"#, options: .regularExpression) != nil || habits.knows(inner), inner.filter({ $0 == "{" }).count == inner.filter({ $0 == "}" }).count, !inner.hasPrefix("\\") else { return nil }
+        return BibNames.shortenable(inner, isBiblatex: false)?.name ?? inner
     }
 
     // MARK: Numbers and links
@@ -207,7 +291,7 @@ struct BibChecks {
     }
 
     /// `9711200` as `hep-th/9711200`, by the entry's class.
-    private func withArchive(_ number: String) -> String? {
+    func withArchive(_ number: String) -> String? {
         guard number.range(of: #"^\d{7}$"#, options: .regularExpression) != nil, let c = entry["primaryclass"] ?? entry["eprintclass"] else { return nil }
         return file.value(c).prefix { $0 != "." } + "/" + number
     }
@@ -247,6 +331,8 @@ struct BibChecks {
             guard let f = entry[name] ?? (name == "pages" ? entry["eid"] : nil), !f.isBare || Int(file.value(f)) != nil else { continue }
             let v = file.value(f).trimmingCharacters(in: .whitespaces), first = v.prefix { $0.isLetter || $0.isNumber }
             guard !first.isEmpty, first.contains(where: \.isNumber), name == "pages" ? first != value : Int(first) != nil && Int(first) != Int(value) else { continue }
+            // JHEP's volume is its year too, with the DOI's number as the issue.
+            if name == "volume", known.contains(where: { $0.name == "year" && $0.value == first }), file.value(entry, "number").flatMap({ Int($0) }) == Int(value) { continue }
             let what = name == "pages" ? "page" : name
             found.append(problem(f, "The DOI is of \(what) \(value), and this says \(first)", value, "Make it"))
         }
@@ -280,7 +366,7 @@ struct BibChecks {
         case .display: message = "“$$” puts this formula on a line of its own"
         case .symbol: return nil
         }
-        return problem(f, message, new, "Write", Formulas.change(from: old, to: new), breaks: coded.slips.contains(where: \.breaks))
+        return problem(f, message, new, "Write", Formulas.change(from: old, to: new), rank: coded.slips.contains(where: \.breaks) ? .breaks : .misprints)
     }
 
     // MARK: Field names
@@ -311,6 +397,8 @@ struct BibChecks {
     func missing(_ field: String) -> BibProblem {
         var fixes: [[IssueFix]] = []
         let eprint = file.value(entry, "eprint"), retype = { (t: String) in [file.fix([(entry.typeRange, t)], "Make it", "@" + t)] }
+        // The style printed the arXiv number all the same.
+        let isPrinted = ["journal", "note", "howpublished"].contains(field) && eprint.map { flat.contains($0) } ?? false
         if field == "journal" {
             if entry["booktitle"] != nil { fixes.append(retype("inproceedings")) }
             else if let eprint {
@@ -323,7 +411,7 @@ struct BibChecks {
         if field == "booktitle", entry["journal"] != nil { fixes.append(retype("article")) }
         if field == "school", let f = entry["institution"] { fixes.append([file.fix([(f.nameRange, "school")], "Call it", "school")]) }
         if field == "institution", let f = entry["school"] { fixes.append([file.fix([(f.nameRange, "institution")], "Call it", "institution")]) }
-        return BibProblem(range: entry.keyRange, message: "This reference has no \(field)", fixes: fixes, explains: field)
+        return BibProblem(range: entry.keyRange, message: "This reference has no \(field)", fixes: fixes, rank: isPrinted ? .untidy : .misprints, kind: .missing, explains: field)
     }
 }
 

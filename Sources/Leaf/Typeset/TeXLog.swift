@@ -37,8 +37,8 @@ struct CompileIssue: Identifiable, Hashable {
     var token: String?
     /// Fixes known already, by kind; the others are worked out when its card opens.
     var fixes: [[IssueFix]] = []
-    /// Whether it is about the references, or a citation of one.
-    var isOfBibliography = false
+    /// For one about the references, or a citation of one, which and how bad.
+    var reference: ReferenceIssue?
 
     var id: String { "\(severity.rawValue)|\(file)|\(line)|\(message)" }
     var column: Int? { span.map { $0.location + 1 } }

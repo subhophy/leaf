@@ -42,7 +42,7 @@ struct LookupSheet: View {
     private func ask() async {
         do {
             let record = try await query.number.lookUp()
-            let comparison = BibComparison(query.entry, in: query.file, with: record, from: query.number)
+            let comparison = BibComparison(query.entry, in: query.file, with: record, from: query.number, isBiblatex: query.isBiblatex)
             let coded = comparison.differences.filter { $0.canTake && $0.theirs.contains("$") }
             if !coded.isEmpty, let proof = await store.proof(of: coded.map(\.theirs)) {
                 needs = proof.needs

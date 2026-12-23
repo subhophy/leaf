@@ -46,6 +46,8 @@ final class ProjectStore: ObservableObject {
     private var pdfCheck: Task<Void, Never>?
     @Published private(set) var isCompiling = false
     @Published private(set) var issues: [CompileIssue] = []
+    /// What could be tidier in the references, which only Check Bibliography lists.
+    @Published private(set) var untidyReferences: [CompileIssue] = []
     /// An issue for the editor to go to, with its card (see `reveal`).
     @Published var shownIssue: CompileIssue?
     /// The last issue or to-do revealed, where Next Issue goes on from.
@@ -212,7 +214,7 @@ final class ProjectStore: ObservableObject {
         if let mainFile { names.typesetDone(main: mainFile.lastPathComponent) }
         pdfURL = typesetPDF
         pdfRevision += 1
-        issues = []
+        (issues, untidyReferences) = ([], [])
         if let mainFile { select(mainFile) }
         sync.open(root: url)
         watcher = DirectoryWatcher(url: url) { [weak self] in self?.folderChanged($0) }
@@ -1068,7 +1070,8 @@ final class ProjectStore: ObservableObject {
         Task {
             let out = await Compiler.compile(main: main, root: root, engine: engine)
             isCompiling = false
-            issues = out.issues
+            issues = out.issues.filter { $0.reference?.rank != .untidy }
+            untidyReferences = out.issues.filter { $0.reference?.rank == .untidy }
             names.typesetDone(main: main.lastPathComponent)
             log = out.log
             if let pdf = out.pdf { pdfURL = pdf; pdfRevision += 1; placePins(); checkNoteMargins(main: main, root: root, engine: engine) }
@@ -1549,6 +1552,17 @@ extension ProjectStore {
         showBibliography = isCompiling
     }
 
+    /// Make the fixes of `chosen` that a copy of the project shows to work, as one step to undo, and typeset
+    /// to see what is left. Those that didn't are returned; nil if nothing could be tried or written.
+    func mend(_ chosen: [CompileIssue]) async -> [CompileIssue]? {
+        guard let root, let main = mainFile.flatMap(relativePath), saveNow(),
+              let repairs = await BibRepairs.tried(chosen, root: root, main: main, engine: engine), root == self.root else { return nil }
+        guard !repairs.made.isEmpty else { return repairs.left }
+        guard rewrite(repairs.new, from: repairs.old, name: "Fix Bibliography") else { return nil }
+        if !isCompiling { compile(asked: false) }
+        return repairs.left
+    }
+
     /// Look up the entry the caret is in, or the one cited there.
     func lookUpReference() {
         guard let root, let path = livePath, let view = liveView else { return }
@@ -1571,7 +1585,8 @@ extension ProjectStore {
         guard let number = BibNumber(found.entry, in: found.file) else {
             return alert("“\(found.entry.key)” can’t be looked up.", "It has no DOI or arXiv number, and Leaf looks references up by nothing else.")
         }
-        lookup = BibQuery(file: found.file, entry: found.entry, number: number)
+        let isBiblatex = !ProjectSources(root: root, main: mainFile.flatMap(relativePath) ?? path).places(of: #"\\(?:usepackage|RequirePackage)\s*(?:\[[^\]]*\])?\s*\{[^}]*biblatex"#, extensions: ["tex", "sty", "cls"]).isEmpty
+        lookup = BibQuery(file: found.file, entry: found.entry, number: number, isBiblatex: isBiblatex)
     }
 
     /// How `texts` would print in the document.

@@ -24,7 +24,7 @@ struct Trial {
         guard !Task.isCancelled else { return nil }
         let file = copy.appendingPathComponent(main)
         let issues = await Compiler.check(main: file, root: copy, engine: engine, references: references)
-        let build = Compiler.pdf(for: file, in: copy).deletingPathExtension(), read = { String(textFile: build.appendingPathExtension($0)) ?? "" }
+        let build = Compiler.pdf(for: file, in: copy).deletingPathExtension(), read = { String(texOutput: build.appendingPathExtension($0)) ?? "" }
         return Task.isCancelled ? nil : Trial(issues: issues, references: references != .asTheyAre ? BibPrinted(read("bbl"), aux: read("aux")).comparable : [:])
     }
 

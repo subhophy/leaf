@@ -15,12 +15,14 @@ struct Bibliography {
     private let sources: ProjectSources
     /// Each entry by its key, in lower case, as BibTeX compares them: the first with that key.
     private let entries: [String: (file: Int, entry: Int)]
+    /// The words of the titles that the Mac's dictionary has only with a capital.
+    private let properNames: Set<String>
 
     /// Read what the last typeset left in `build`, its path without extension. Nil without a bibliography.
     /// `file`: the text of a file by the name TeX finds it by.
     init?(build: URL, sources: ProjectSources, file: (String) async -> String?) async {
         // latexmk puts these aside when TeX stumbles over them.
-        let read = { (ext: String) in ["", "-SAVE-ERROR"].lazy.compactMap { try? Data(contentsOf: build.appendingPathExtension(ext + $0)) }.first.map { String(decoding: $0, as: UTF8.self) } }
+        let read = { (ext: String) in ["", "-SAVE-ERROR"].lazy.compactMap { String(texOutput: build.appendingPathExtension(ext + $0)) }.first }
         guard let blg = read("blg"), let bbl = read("bbl"), let aux = read("aux"), aux.contains("\\bibdata{") || BibPrinted.isBiblatex(aux: aux) else { return nil }
         self.blg = blg
         self.sources = sources
@@ -52,6 +54,11 @@ struct Bibliography {
         var entries: [String: (file: Int, entry: Int)] = [:]
         for (f, file) in files.enumerated() { for (e, entry) in file.entries.enumerated() where entries[entry.key.lowercased()] == nil { entries[entry.key.lowercased()] = (f, e) } }
         self.entries = entries
+        var words = Set<String>()
+        if !printed.isBiblatex {
+            for file in files { for e in file.entries { for name in ["title", "booktitle"] { for w in (file.value(e, name) ?? "").split(whereSeparator: { !$0.isLetter }) where w.count > 3 && w.first!.isUppercase && w.dropFirst().allSatisfy(\.isLowercase) { words.insert(String(w)) } } } }
+        }
+        properNames = words.isEmpty ? [] : await Spelling.names(among: words)
     }
 
     /// The names a `.bst` file lists in its `ENTRY`.
@@ -80,7 +87,7 @@ struct Bibliography {
         /// Entries that have a problem, and the missing fields it explains.
         var explained: [String: Set<String>] = [:]
         func add(_ p: BibProblem, _ file: BibFile, _ key: String) {
-            let i = issue(p, in: file)
+            let i = issue(p, in: file, key)
             explained[key.lowercased(), default: []].formUnion(p.explains.map { [$0] } ?? [])
             if ids.insert(i.id).inserted { found.append(i) }
         }
@@ -90,7 +97,7 @@ struct Bibliography {
             for e in file.entries {
                 guard let s = e.slip else { continue }
                 cut.insert(e.key.lowercased())
-                add(BibProblem(range: s.range, message: s.message, fixes: [[file.fix([(s.range, s.insert)], s.action, s.label)]], breaks: true), file, e.key)
+                add(BibProblem(range: s.range, message: s.message, fixes: [[file.fix([(s.range, s.insert)], s.action, s.label)]], rank: .breaks), file, e.key)
             }
         }
         for key in printed.keys where !cut.contains(key.lowercased()) {
@@ -103,14 +110,17 @@ struct Bibliography {
             if let key = m.key?.lowercased() {
                 if cut.contains(key) || m.isKnockOn && (explained[key] != nil || incomplete.contains(key)) { continue }
                 if let field = m.field, explained[key]?.contains(field) == true { continue }
+                // Nothing to do about it, and nothing lost.
+                if let field = m.field, let (file, entry) = find(key), let p = checks(file, entry, key)?.missing(field), p.rank == .untidy, p.fixes.isEmpty { continue }
                 if let (file, entry) = find(key) {
-                    add(m.field.flatMap { f in checks(file, entry, key)?.missing(f) } ?? BibProblem(range: m.range ?? entry.keyRange, message: m.text, fixes: m.fixes, breaks: m.isError), file, key)
+                    add(m.field.flatMap { f in checks(file, entry, key)?.missing(f) } ?? BibProblem(range: m.range ?? entry.keyRange, message: m.text, fixes: m.fixes, rank: m.isError ? .breaks : .misprints), file, key)
                     continue
                 }
             }
             if m.isKnockOn && !explained.isEmpty || m.isSyntax && !cut.isEmpty { continue }
-            if let file = m.file, let range = m.range { add(BibProblem(range: range, message: m.text, fixes: m.fixes, breaks: m.isError), file, ""); continue }
-            let i = CompileIssue(severity: m.isError ? .error : .warning, file: "", line: 0, message: m.text)
+            if let file = m.file, let range = m.range { add(BibProblem(range: range, message: m.text, fixes: m.fixes, rank: m.isError ? .breaks : .misprints), file, ""); continue }
+            var i = CompileIssue(severity: m.isError ? .error : .warning, file: "", line: 0, message: m.text)
+            i.reference = ReferenceIssue(rank: m.isError ? .breaks : .misprints, kind: .entry)
             if ids.insert(i.id).inserted { found.append(i) }
         }
         // What biblatex says of a run that an error here cut short, and TeX of the formula it opened.
@@ -123,17 +133,27 @@ struct Bibliography {
             if breaks, !isUnknown, i.severity == .error, i.file.hasSuffix(".bib") || i.file.hasSuffix(".bbl") || Self.match(#"(\\(?:field|verb|name|list|entry|endcsname)\b)"#, i.message) != nil { continue }
             // biblatex prints the entries where the document says, and TeX stops there.
             if breaks, printed.isBiblatex, i.severity == .error, !isUnknown, let line = sources.lines(i.file)?.dropFirst(max(0, i.line - 1)).first, line.contains("\\printbibliography") || line.contains("\\end{document}") { continue }
+            if shared.stops, i.message == "biblatex: Please rerun LaTeX" { continue }
             if breaks, i.message.range(of: unfinished, options: .regularExpression) != nil { continue }
+            // Biber's warnings, which stand at their entries.
+            if i.message.hasPrefix("biblatex: Biber reported the following issues"), !found.isEmpty { continue }
             if let key = Self.match(#"[Cc]itation\s+[“'`]([^”']+)[”']\s+(?:on page \S+ )?undefined"#, i.message)?[0] {
                 // An error kept TeX from its last pass, or the entry comes after a slip.
                 if printed.entries[key] != nil || !cut.isEmpty && find(key) != nil { continue }
                 i.message = "Citation “\(key)” undefined"
                 i = undefined(key, i)
-                i.isOfBibliography = true
-            } else if i.severity == .error, i.file.hasSuffix(".bib") { (i.fixes, i.isOfBibliography) = (i.fixes + character(i), true) }
+                i.reference = ReferenceIssue(key: key, rank: .breaks, kind: .entry)
+            } else if i.severity == .error, i.file.hasSuffix(".bib") { 
+                let main = sources.lines(sources.main)?.joined(separator: "\n") ?? ""
+                i.fixes += character(i) + Warnings.candidates(for: i, lines: sources.lines(i.file) ?? [], number: i.line, main: (sources.main, main))
+                i.reference = ReferenceIssue(rank: .breaks, kind: .formulas)
+                if let c = Self.match(#"Unicode character (\S) \(U\+"#, i.said ?? i.message)?[0].first, i.fixes.isEmpty, BibText.isVietnamese(c) {
+                    i.message = "“\(c)” isn't in this document's fonts: Vietnamese needs LuaLaTeX, or an encoding of its own (T5)"
+                }
+            }
             out.append(i)
         }
-        return out + found.map { var i = $0; i.isOfBibliography = true; return i }
+        return out + found
     }
 
     /// Whether the style shortens first names: some name it prints has lost one.
@@ -146,26 +166,57 @@ struct Bibliography {
         }
     }
 
+    /// Whether the style puts the titles of articles in small letters: more of them lost a capital than kept all.
+    private var lowers: Bool {
+        var lost = 0, kept = 0
+        for key in printed.keys.prefix(200) {
+            guard let (file, e) = find(key), e.type == "article", let title = file.value(e, "title"), !title.contains("{") else { continue }
+            let flat = BibPrinted.flat(title) as String, text = BibPrinted.flat(printed.entries[key]!) as String
+            guard flat.dropFirst().contains(where: \.isUppercase), text.lowercased().contains(flat.lowercased()) else { continue }
+            if text.contains(flat) { kept += 1 } else { lost += 1 }
+        }
+        return lost > kept
+    }
+
+    /// In a list sorted by name, the entries whose first author starts with a letter that BibTeX sorts by its bytes.
+    private var misplaced: Set<String> {
+        let names = printed.keys.compactMap { key -> (key: String, name: String, isPlain: Bool)? in
+            guard let (file, e) = find(key), let first = (file.value(e, "author") ?? file.value(e, "editor")).flatMap({ BibNames.split($0).first }), case let last = BibNames.parts(first).last,
+                  let sorted = BibNames.Person.keys(last).min(by: { $0.count < $1.count }) else { return nil }
+            return (key, sorted, last.first(where: { $0 != "{" })?.isASCII != false)
+        }
+        let plain = names.filter(\.isPlain).map(\.name), pairs = zip(plain, plain.dropFirst())
+        guard plain.count > 1, pairs.filter({ $0 > $1 }).count * 5 <= plain.count else { return [] }
+        return Set(names.indices.filter { k in
+            !names[k].isPlain && (names[..<k].last(where: \.isPlain).map { $0.name > names[k].name } ?? false || names[(k + 1)...].first(where: \.isPlain).map { $0.name < names[k].name } ?? false)
+        }.map { names[$0].key })
+    }
+
     /// Worked out when the first entry is checked.
-    private final class Shared { var names: ProperNames?, abbreviates = false, stops = false }
+    private final class Shared { var names: ProperNames?, habits = BibHabits(), misplaced: Set<String> = [], abbreviates = false, lowers = false, stops = false }
     private let shared = Shared()
 
     private func checks(_ file: BibFile, _ entry: BibFile.Entry, _ key: String) -> BibChecks? {
         guard let text = printed.entries[key] ?? printed.entries[entry.key] else { return nil }
         if shared.names == nil {
             shared.names = ProperNames(prose: sources.paths(["tex"]).compactMap { sources.lines($0)?.joined(separator: "\n") },
-                                       authors: files.flatMap { f in f.entries.compactMap { f.value($0, "author") } })
-            shared.abbreviates = !printed.isBiblatex && abbreviates
+                                       authors: files.flatMap { f in f.entries.compactMap { f.value($0, "author") } }, dictionary: properNames)
+            shared.abbreviates = printed.isBiblatex ? !sources.places(of: #"(giveninits|firstinits|style\s*=\s*(?:phys|nature|science|chem-|ieee|apa|vancouver|ama)|articletitle)"#).isEmpty : abbreviates
+            shared.lowers = !printed.isBiblatex && lowers
+            let cited = printed.keys.compactMap(find)
+            shared.habits = BibHabits(cited)
+            shared.misplaced = printed.isBiblatex ? [] : misplaced
         }
-        return BibChecks(file: file, entry: entry, printed: text, flat: BibPrinted.flat(text), isBiblatex: printed.isBiblatex, reads: reads, abbreviates: shared.abbreviates, hasASCII: hasASCII, stops: shared.stops, names: shared.names!)
+        return BibChecks(file: file, entry: entry, printed: text, flat: BibPrinted.flat(text), isBiblatex: printed.isBiblatex, reads: reads, abbreviates: shared.abbreviates, lowers: shared.lowers, hasASCII: hasASCII, stops: shared.stops,
+                         isCut: printed.cut.contains(key), isMisplaced: shared.misplaced.contains(key), names: shared.names!, habits: shared.habits)
     }
 
-    private func issue(_ p: BibProblem, in file: BibFile) -> CompileIssue {
+    private func issue(_ p: BibProblem, in file: BibFile, _ key: String) -> CompileIssue {
         let n = file.lines.line(at: p.range.location), line = file.lines.range(ofLine: n)!
         let span = NSRange(location: p.range.location - line.location, length: min(p.range.length, NSMaxRange(line) - p.range.location))
         // The issue's own file: its fixes move with it as the text is edited.
-        return CompileIssue(severity: p.breaks ? .error : .warning, file: file.path, line: n, message: p.message, span: span.length > 0 ? span : nil,
-                            token: span.length > 0 ? file.text.substring(with: NSRange(location: p.range.location, length: span.length)) : nil, fixes: p.fixes)
+        return CompileIssue(severity: p.rank == .breaks ? .error : .warning, file: file.path, line: n, message: p.message, span: span.length > 0 ? span : nil,
+                            token: span.length > 0 ? file.text.substring(with: NSRange(location: p.range.location, length: span.length)) : nil, fixes: p.fixes, reference: ReferenceIssue(key: key, rank: p.rank, kind: p.kind, isGuess: p.isGuess))
     }
 
     // MARK: One work, two entries
@@ -248,7 +299,7 @@ struct Bibliography {
     private func character(_ issue: CompileIssue) -> [[IssueFix]] {
         guard let c = Self.match(#"Unicode character (\S) \(U\+"#, issue.said ?? issue.message)?[0].first, let file = files.first(where: { $0.path == issue.file }),
               let entry = file.entries.first(where: { file.lines.line(at: $0.range.location) <= issue.line && file.lines.line(at: NSMaxRange($0.range)) >= issue.line }) else { return [] }
-        guard let tex = Formulas.written(c) ?? BibText.accent(c) else { return [] }
+        guard let tex = Formulas.written(c) ?? BibText.accent(c) ?? (hasASCII ? BibText.stacked(c) : nil) else { return [] }
         let edits = entry.fields.filter { !BibFields.verbatim.contains($0.name) }.compactMap { f -> (range: NSRange, new: String)? in
             let v = file.value(f), coded = Formulas(v).tex
             guard v.contains(c) else { return nil }
@@ -274,17 +325,17 @@ struct Bibliography {
     }
 
     /// Nothing to act on: what a citation's own warning says, a style's notes to itself.
-    private static let noise = #"^I didn't find a database entry|^jnrlst|^Overwriting field|^I found no \\citation|^you've used|^\(There w|^to sort, need|^The entry .* has characters which cannot"#
+    private static let noise = #"^I didn't find a database entry|^jnrlst|^Overwriting field|^I found no \\citation|^you've used|^\(There w|^to sort, need|^The entry .* has characters which cannot|isn't (a brace-balanced string|valid ASCII) for entry"#
 
     private func messages() -> [Message] {
         let lines = blg.components(separatedBy: "\n")
         var out: [Message] = []
         for (k, line) in lines.enumerated() {
             if let m = Self.match(#"^\[\d+\] \S+> (ERROR|WARN) - (.+)$"#, line) {
-                out.append(biber(m[1], isError: m[0] == "ERROR"))
+                if let m = biber(m[1], isError: m[0] == "ERROR") { out.append(m) }
             } else if line.hasPrefix("Warning--") {
                 let at = k + 1 < lines.count ? Self.match(#"^--line (\d+) of file (.+)$"#, lines[k + 1]) : nil
-                out.append(warning(String(line.dropFirst(9)), at: at.flatMap { place($0[1], Int($0[0]) ?? 0) }))
+                if let m = warning(String(line.dropFirst(9)), at: at.flatMap({ place($0[1], Int($0[0]) ?? 0) })) { out.append(m) }
             } else if let m = Self.match(#"^(.*)---(?:line (\d+) of|while reading) file (.+)$"#, line) {
                 // A style's own errors say what they are the line before, or two.
                 var text = m[0]
@@ -313,9 +364,11 @@ struct Bibliography {
         return (file, r)
     }
 
-    private func warning(_ s: String, at place: (BibFile, NSRange)?) -> Message {
+    private func warning(_ s: String, at place: (BibFile, NSRange)?) -> Message? {
         var out = Message(text: Self.quoted(s), file: place?.0, range: place?.1)
         if let m = Self.match(#"^(?:empty|missing) (.+) in (\S+)$"#, s) {
+            // REVTeX asks for an issue number, which its journals go without.
+            guard m[0] != "number" else { return nil }
             (out.text, out.key, out.field) = ("This reference has no \(m[0])", m[1], m[0])
         } else if let name = Self.match(#"^string name "(.+)" is undefined$"#, s)?[0] {
             return undefinedString(name)
@@ -325,14 +378,14 @@ struct Bibliography {
         } else if let m = Self.match(#"^I'm ignoring (\S+)'s extra "(.+)" field$"#, s), let (file, e) = find(m[0]) {
             let same = e.fields.filter { $0.name == m[1].lowercased() }
             guard same.count > 1 else { return out }
-            out = Message(text: "This entry has a second “\(m[1])”, which is ignored", key: e.key, file: file, range: same[1].nameRange, fixes: [[without(same[1], file)]])
+            out = Message(text: "This entry has a second “\(m[1])”, which is ignored", key: e.key, file: file, range: same[1].nameRange, fixes: [[file.removing(same[1], "the second")]])
         } else if let key = Self.match(#" in (\S+)$"#, s)?[0], find(key) != nil {
             (out.text, out.key, out.isKnockOn) = (Self.quoted(String(s.dropLast(key.count + 4))).prefix(1).uppercased() + Self.quoted(String(s.dropLast(key.count + 4))).dropFirst(), key, true)
         }
         return out
     }
 
-    private func biber(_ s: String, isError: Bool) -> Message {
+    private func biber(_ s: String, isError: Bool) -> Message? {
         if let m = Self.match(#"^BibTeX subsystem: (?:\S+, line (\d+), )?(?:syntax error: |warning: )?(.+)$"#, s) {
             if let name = Self.match(#"^undefined macro "(.+)""#, m[1])?[0] { return undefinedString(name) }
             // Biber names a copy of its own; with one file, the line is that file's.
@@ -347,6 +400,11 @@ struct Bibliography {
             let short = String(m[0].lowercased().prefix(3))
             let isMonth = "jan feb mar apr may jun jul aug sep oct nov dec".contains(short)
             return Message(text: "biblatex wants the month as a name without braces", key: e.key, file: file, range: f.value, fixes: isMonth ? [[file.fix([(f.source, short)], "Write", short)]] : [])
+        }
+        // The checks say these with a fix.
+        if Self.match(#"^\S+ entry '.+?' \(.*\): Invalid format '.*' of date field|^ISBN '"#, s) != nil, case let key = Self.groups(#"'([^']+)'"#, in: s).lazy.map({ $0[0] }).first(where: { find($0) != nil }), let key, let (file, e) = find(key) {
+            let field = s.hasPrefix("ISBN") ? "isbn" : "date"
+            if checks(file, e, key)?.dates().contains(where: { p in e[field].map { NSIntersectionRange($0.value, p.range).length > 0 || $0.nameRange == p.range } ?? false }) == true { return nil }
         }
         let s = s.replacingOccurrences(of: " - run biber with .*$", with: "", options: .regularExpression)
         var out = Message(text: s.replacingOccurrences(of: #"'([^']+)'"#, with: "“$1”", options: .regularExpression), isError: isError)
@@ -367,14 +425,6 @@ struct Bibliography {
         if !isCopy, let free { fixes.append([file.fix([(e.keyRange, free)], "Call this one", free)]) }
         if alone { fixes.append([file.fix([(NSRange(location: e.range.location, length: e.range.length), "")], "Remove", isCopy ? "this copy" : "this one")]) }
         return Message(text: "“\(e.key)” is the key of an earlier entry too, and only that one is used", isError: true, file: file, range: e.keyRange, fixes: fixes)
-    }
-
-    /// `name = value,` taken out, with its comma and its line if it has one to itself.
-    private func without(_ f: BibFile.Field, _ file: BibFile) -> IssueFix {
-        var end = NSMaxRange(f.source)
-        while end < file.text.length, TeXChar.isBlank(file.text.character(at: end)) || file.text.character(at: end) == TeXChar.comma { end += 1 }
-        // Back over the last blanks: what follows keeps its place.
-        return file.fix([(NSRange(location: f.nameRange.location, length: end - f.nameRange.location), "")], "Remove", "the second")
     }
 
     private static let journals = ["prl": "Phys. Rev. Lett.", "pr": "Phys. Rev.", "pra": "Phys. Rev. A", "prb": "Phys. Rev. B", "prc": "Phys. Rev. C", "prd": "Phys. Rev. D", "pre": "Phys. Rev. E", "prx": "Phys. Rev. X",

@@ -3,8 +3,6 @@ import Foundation
 /// What a publisher or arXiv says of one work, looked up by the number its entry gives. Only when
 /// you ask for it: the DOI goes to Crossref, or the arXiv number to arXiv, and nothing else.
 struct BibRecord {
-    struct Person { let last: String, first: String, suffix: String }
-
     var title = ""
     var people: [Person] = []
     /// Its journal's names, the short one first if there is one.
@@ -97,18 +95,17 @@ enum BibNumber: Equatable {
     }
 }
 
-private extension BibRecord {
-    init(crossref work: [String: Any]) {
+extension BibRecord {
+    fileprivate init(crossref work: [String: Any]) {
         let text = { (name: String) in (work[name] as? String ?? (work[name] as? [String])?.first ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
         let coded = Formulas(text("title"), published: true)
         hasForeignMath = !coded.isWhole
         // The notices say this better.
         title = coded.tex.replacingOccurrences(of: #"^(RETRACTED|WITHDRAWN)( ARTICLE)?: "#, with: "", options: .regularExpression)
         people = (work["author"] as? [[String: Any]] ?? []).compactMap { a in
-            guard let last = a["family"] as? String else { return nil }
-            // Some publishers send the whole name as the last one.
-            if a["given"] == nil, last.contains(" "), !BibNames.isOrganisation(last) { return Self.person(last) }
-            return Person(last: last, first: a["given"] as? String ?? "", suffix: a["suffix"] as? String ?? "")
+            let text = { (k: String) in Formulas(a[k] as? String ?? "", published: true).tex }
+            guard a["family"] is String else { return text("name").isEmpty ? nil : Person(group: text("name")) }
+            return Person(family: text("family"), given: text("given"), suffix: text("suffix"))
         }
         journals = ["short-container-title", "container-title"].map { Formulas(text($0), published: true).tex }.filter { !$0.isEmpty }
         (volume, number, doi) = (text("volume"), text("issue"), text("DOI"))
@@ -125,12 +122,12 @@ private extension BibRecord {
         }
     }
 
-    init?(arXiv entry: XMLNode) {
+    fileprivate init?(arXiv entry: XMLNode) {
         let texts = { (path: String) in ((try? entry.nodes(forXPath: path)) ?? []).compactMap { $0.stringValue.map(Self.oneLine) } }
         let text = { (name: String) in texts("*[local-name()='\(name)']").first ?? "" }
         guard !text("published").isEmpty, !text("id").contains("/api/errors"), text("title") != "Error" else { return nil }
         title = Formulas(text("title"), published: true).tex
-        people = texts("*[local-name()='author']/*[local-name()='name']").map(Self.person)
+        people = texts("*[local-name()='author']/*[local-name()='name']").map(Person.init(whole:))
         years = ["published", "updated"].map { String(text($0).prefix(4)) }
         doi = text("doi")
         let journal = text("journal_ref")
@@ -138,19 +135,13 @@ private extension BibRecord {
     }
 
     static func oneLine(_ s: String) -> String { s.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
-
-    /// `Jan van der Berg Jr.` in its parts: a last name starts at its first small word.
-    static func person(_ name: String) -> Person {
-        var words = name.split(separator: " ").map(String.init), suffix = ""
-        if words.count > 2, words.last!.range(of: #"^([JS]r\.?|II|III|IV)$"#, options: .regularExpression) != nil { suffix = words.removeLast() }
-        let from = words.dropFirst().dropLast().firstIndex { $0.first!.isLowercase } ?? words.count - 1
-        return Person(last: words[from...].joined(separator: " "), first: words[..<from].joined(separator: " "), suffix: suffix)
-    }
 }
 
 /// An entry to look up.
 struct BibQuery: Identifiable {
     let file: BibFile, entry: BibFile.Entry, number: BibNumber
+    /// Whether Biber reads it, which knows letters that BibTeX wants as commands.
+    let isBiblatex: Bool
     var id: String { file.path + "|" + entry.key }
 }
 
@@ -171,13 +162,13 @@ struct BibComparison {
     /// How many fields say the same.
     let agreeing: Int
 
-    init(_ entry: BibFile.Entry, in file: BibFile, with record: BibRecord, from number: BibNumber) {
+    init(_ entry: BibFile.Entry, in file: BibFile, with record: BibRecord, from number: BibNumber, isBiblatex: Bool) {
         var found: [Difference] = [], agreeing = 0
         let isArXiv = { if case .arXiv = number { return true } else { return false } }()
         /// `field`, or one of its other names, against `theirs`.
         func compare(_ names: [String], _ theirs: String, adds: Bool = true, canWrite: Bool = true, _ agrees: (String) -> Bool) {
             guard !theirs.isEmpty else { return }
-            let theirs = names[0] == "doi" ? theirs : Formulas(theirs).tex
+            let theirs = ["doi", "author"].contains(names[0]) ? theirs : Formulas(theirs).tex
             let f = names.lazy.compactMap { entry[$0] }.first { !file.value($0).allSatisfy(\.isWhitespace) }
             guard let f else {
                 if adds, canWrite { found.append(Difference(field: names[0], yours: "", theirs: theirs, edit: nil)) }
@@ -193,8 +184,8 @@ struct BibComparison {
         // The entry's own words and formulas stay where they print the same.
         let title = entry["title"].flatMap { Formulas.matched(file.value($0), to: record.title) } ?? Formulas.shielded(record.title)
         compare(["title"], title, canWrite: !record.hasForeignMath) { $0 == title || Self.plain($0) == Self.plain(title) && !record.title.contains("$") }
-        let people = record.people.map { p in ([p.last] + [p.suffix, p.first].filter { !$0.isEmpty }).joined(separator: ", ") }
-        compare(["author"], people.joined(separator: " and ")) { Self.samePeople($0, record.people) }
+        let authors = record.authors(for: file.value(entry, "author") ?? "", isBiblatex: isBiblatex)
+        compare(["author"], record.people.isEmpty ? "" : authors) { $0 == authors }
         let isPublished = ["journal", "journaltitle"].contains { file.value(entry, $0) != nil }
         if !isArXiv {
             let usual = entry.type == "article", byYear = record.years.contains(record.volume)
@@ -228,36 +219,17 @@ struct BibComparison {
     /// Letters and digits alone, without accents, TeX's or Unicode's, or a number's leading zeros.
     private static func plain(_ s: String) -> String {
         var t = s
-        for (p, new) in [(#"\\(?:aa|AA)(?![A-Za-z])"#, "a"), (#"\\(ss|ae|AE|oe|OE|o|O|l|L|i|j)(?![A-Za-z])"#, "$1"), (#"\\(?:[A-Za-z]+|.)"#, "")] { t = t.replacingOccurrences(of: p, with: new, options: .regularExpression) }
-        for (c, new) in ["ø": "o", "Ø": "o", "ł": "l", "Ł": "l", "ß": "ss", "æ": "ae", "Æ": "ae", "œ": "oe", "đ": "d", "ı": "i"] { t = t.replacingOccurrences(of: c, with: new) }
-        t = t.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en")).lowercased().filter { $0.isLetter || $0.isNumber }
+        if s.contains("\\") || !s.allSatisfy(\.isASCII) {
+            for (p, new) in [(#"\\(?:aa|AA)(?![A-Za-z])"#, "a"), (#"\\(ss|ae|AE|oe|OE|o|O|l|L|i|j)(?![A-Za-z])"#, "$1"), (#"\\(?:[A-Za-z]+|.)"#, "")] { t = t.replacingOccurrences(of: p, with: new, options: .regularExpression) }
+            for (c, new) in ["ø": "o", "Ø": "o", "ł": "l", "Ł": "l", "ß": "ss", "æ": "ae", "Æ": "ae", "œ": "oe", "đ": "d", "ı": "i"] { t = t.replacingOccurrences(of: c, with: new) }
+            t = t.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en"))
+        }
+        t = t.lowercased().filter { $0.isLetter || $0.isNumber }
         return t.allSatisfy(\.isNumber) ? String(t.drop { $0 == "0" }) : t
     }
 
-    private static func samePeople(_ yours: String, _ theirs: [BibRecord.Person]) -> Bool {
-        var names = BibNames.split(yours), isOpen = false
-        if let last = names.last, last == "others" || BibNames.isEtAl(last) { names.removeLast(); isOpen = true }
-        names = names.filter { !BibNames.isOrganisation($0) && !$0.hasPrefix("{") || $0.contains(",") }
-        guard isOpen ? names.count <= theirs.count : names.count == theirs.count else { return names.isEmpty }
-        return zip(names, theirs).allSatisfy { name, their in
-            let last = plain(their.last), parts = name.components(separatedBy: ",")
-            let first: String
-            if parts.count > 1 {
-                guard plain(parts[0]) == last || plain(parts[0]) == last + plain(their.suffix) else { return false }
-                first = plain(parts.last!)
-            } else {
-                var whole = plain(name)
-                if !their.suffix.isEmpty, whole.hasSuffix(plain(their.suffix)) { whole.removeLast(plain(their.suffix).count) }
-                guard whole.hasSuffix(last) else { return false }
-                first = String(whole.dropLast(last.count))
-            }
-            // An initial is as good as the name.
-            return first.isEmpty || their.first.isEmpty || first.first == plain(their.first).first
-        }
-    }
-
     /// `Phys. Rev. Lett.`, `PRL` and `Physical Review Letters` are one journal.
-    private static func sameJournal(_ a: String, _ b: String) -> Bool {
+    static func sameJournal(_ a: String, _ b: String) -> Bool {
         if plain(a) == plain(b) { return true }
         let small: Set<String> = ["of", "the", "and", "in", "for", "on", "de", "la", "a"]
         let words = { (s: String) in s.replacingOccurrences(of: "\\", with: "").components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty } }

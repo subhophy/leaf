@@ -1,5 +1,10 @@
 import Foundation
 
+/// A stretch of text, in UTF-16 units, and what takes its place.
+struct TextEdit: Hashable, Sendable {
+    let range: NSRange, new: String
+}
+
 /// A fix for an issue: a line of its file, or a few in a row, rewritten.
 struct IssueFix: Hashable, Sendable {
     /// The file, when it isn't the issue's own.
@@ -17,6 +22,9 @@ struct IssueFix: Hashable, Sendable {
     var others = 0
     /// The lines as they were when the fix was worked out ahead of its card: it is good only for those.
     var was: String?
+    /// What it changes within those lines, counted from the start of the first, when it leaves the rest
+    /// alone: such fixes can be made together.
+    var edits: [TextEdit]?
 
     /// What turns `old`, the text of `file`, into `new`: the lines from the first that differs to
     /// the last. Nil if nothing does.

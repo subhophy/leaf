@@ -96,7 +96,7 @@ enum Compiler {
 
         let pdf = Self.pdf(for: main, in: root)
         let build = outDir.appendingPathComponent(main.deletingPathExtension().lastPathComponent)
-        let log = String(textFile: build.appendingPathExtension("log")) ?? result.combined
+        let log = String(texOutput: build.appendingPathExtension("log")) ?? result.combined
         var issues = TeXLog.issues(in: log)
         // TeX looks in the project folder before the build folder, so a leftover <main>.bbl
         // next to the .tex silently replaces the bibliography Leaf just built.
@@ -166,7 +166,7 @@ enum Compiler {
         if references == .citedAnew { await pass() }                // which lists the citations and the files
         if references != .asTheyAre { await writeBibliography(build: build, root: root) }
         await pass()
-        let log = String(textFile: build.appendingPathExtension("log")) ?? ""
+        let log = String(texOutput: build.appendingPathExtension("log")) ?? ""
         return await located(TeXLog.issues(in: log), build: build, root: root, main: rel)
     }
 
@@ -200,7 +200,7 @@ enum Compiler {
         _ = await Shell.run(engine.rawValue, [engine == .xelatex ? "-no-pdf" : "-draftmode", "-interaction=nonstopmode",
                                               "-output-directory=\(buildDirName)", "-jobname=\(job)", buildDirName + "/" + job + ".tex"],
                             cwd: root, env: TeXLog.environment, background: true)
-        return String(textFile: log)
+        return String(texOutput: log)
     }
 }
 

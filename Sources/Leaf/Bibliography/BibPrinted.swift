@@ -20,6 +20,7 @@ struct BibPrinted {
         let items = Self.items(in: ns)
         for (k, item) in items.enumerated() {
             let to = k + 1 < items.count ? items[k + 1].start : end == NSNotFound ? ns.length : end
+            if item.label?.contains("\u{FFFD}") == true { cut.insert(item.key) }
             add(item.key, ns.substring(with: NSRange(location: item.body, length: max(0, to - item.body))))
         }
     }
@@ -36,7 +37,11 @@ struct BibPrinted {
     /// Whether a document uses biblatex, by its `.aux`: its bibliography is then Biber's work.
     static func isBiblatex(aux: String) -> Bool { aux.contains("\\abx@aux") }
 
+    /// The entries in which BibTeX, which knows bytes and not letters, left part of one.
+    private(set) var cut: Set<String> = []
+
     private mutating func add(_ key: String, _ text: String) {
+        if text.contains("\u{FFFD}") { cut.insert(key) }
         if entries.updateValue(text, forKey: key) == nil { keys.append(key) }
     }
 
