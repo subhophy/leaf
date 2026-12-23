@@ -45,30 +45,27 @@ struct OverleafDoc {
         self.runs = runs
     }
 
-    /// The operation that turns `text` into `new`, as the web editor sends it with "applyOtUpdate"; empty
-    /// if they are the same. Nil if `new` brings a character outside Unicode's first plane, such as 𝔸 or an
-    /// emoji: Overleaf takes those in a new file, but spoils or refuses them in an edit.
-    func operation(to new: String) -> [Any]? {
+    /// Whether it is ShareJS text, the form `TextOp` changes.
+    var isPlain: Bool { runs == nil }
+
+    /// The edits that turn `text` into `new`, as small as they get; nil if `new` brings a character outside
+    /// Unicode's first plane, such as 𝔸 or an emoji: Overleaf takes those in a new file, but spoils or refuses
+    /// them in an edit.
+    func edits(to new: String) -> [LineEdit]? {
         let old = Array(text.utf16)
         // Overleaf keeps only "\n" between lines.
         let new = new.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
         func isRare(_ e: LineEdit) -> Bool { e.new.utf16.contains(where: UTF16.isSurrogate) }
         let edits = LineEdit.between(text, new).map { $0.trimmed(in: old) }
             .flatMap { isRare($0) ? $0.split(in: old) : [$0] }          // such a character that was there stays there
-        guard !edits.contains(where: isRare) else { return nil }
-        return edits.isEmpty ? [] : runs.map { [Self.history(edits, runs: $0)] } ?? Self.shareJS(edits, old)
+        return edits.contains(where: isRare) ? nil : edits
     }
 
-    /// Components {d or i: text, p: offset}, each on the text the ones before it leave.
-    private static func shareJS(_ edits: [LineEdit], _ old: [UInt16]) -> [Any] {
-        var op: [[String: Any]] = [], shift = 0
-        for e in edits {
-            let place = e.old.lowerBound + shift
-            if !e.old.isEmpty { op.append(["d": String(decoding: old[e.old], as: UTF16.self), "p": place]) }
-            if !e.new.isEmpty { op.append(["i": e.new, "p": place]) }
-            shift += e.new.utf16.count - e.old.count
-        }
-        return op
+    /// The operation that turns `text` into `new`, as the web editor sends it with "applyOtUpdate"; empty
+    /// if they are the same, nil as for `edits`.
+    func operation(to new: String) -> [Any]? {
+        guard let edits = edits(to: new) else { return nil }
+        return edits.isEmpty ? [] : runs.map { [Self.history(edits, runs: $0)] } ?? TextOp(edits, in: Array(text.utf16)).json
     }
 
     /// One walk through the whole content: a number keeps so many units, a negative one removes them, and

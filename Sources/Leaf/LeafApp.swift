@@ -25,7 +25,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard store.giveUpText(canCancel: true) else { return .terminateCancel }
         }
         Projects.quitting = true             // the windows still open are the ones to reopen next time
-        return .terminateNow
+        let live = Projects.stores.map(\.sync.live).filter(\.isConnected)
+        guard !live.isEmpty else { return .terminateNow }
+        var quits = false
+        func quit() { if !quits { quits = true; sender.reply(toApplicationShouldTerminate: true) } }
+        Task { for l in live { await l.sayGoodbye() }; quit() }
+        Task { try? await Task.sleep(for: .seconds(1)); quit() }         // however slow the network
+        return .terminateLater
     }
 }
 
@@ -78,6 +84,9 @@ struct ProjectWindow: View {
                 store.saveNow(quietly: true)
             }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                store.sync.cameToFront()
+            }
+            .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
                 store.sync.cameToFront()
             }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in

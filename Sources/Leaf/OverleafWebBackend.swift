@@ -48,7 +48,7 @@ struct OverleafWebBackend: SyncBackend {
 
     /// A request carrying the session cookie, plus any `extraCookies` (the real-time channel's
     /// load-balancer affinity cookies).
-    private func request(_ path: String, method: String = "GET", extraCookies: [String: String] = [:]) -> URLRequest {
+    func request(_ path: String, method: String = "GET", extraCookies: [String: String] = [:]) -> URLRequest {
         var r = URLRequest(url: URL(string: path, relativeTo: host)!)
         r.httpMethod = method
         let cookies = ["\(OverleafSession.cookieName)=\(sessionCookie)"] + extraCookies.map { "\($0.key)=\($0.value)" }
@@ -56,10 +56,10 @@ struct OverleafWebBackend: SyncBackend {
         return r
     }
 
-    private func send(_ r: URLRequest) async throws -> Data { try await sendFull(r).0 }
+    func send(_ r: URLRequest) async throws -> Data { try await sendFull(r).0 }
 
     /// `allowing`: a status to answer with as it is, for the caller to deal with.
-    private func sendFull(_ r: URLRequest, allowing: Int? = nil) async throws -> (Data, HTTPURLResponse) {
+    func sendFull(_ r: URLRequest, allowing: Int? = nil) async throws -> (Data, HTTPURLResponse) {
         let data: Data, resp: URLResponse
         do { (data, resp) = try await Self.session.data(for: r) }
         catch let e as URLError where [.notConnectedToInternet, .networkConnectionLost, .cannotFindHost,
@@ -282,6 +282,7 @@ struct OverleafWebBackend: SyncBackend {
     private static let cacheLock = NSLock()
     private static var csrfTokens: [String: String] = [:]                // by session
     private static var rootFolderCache: [String: String] = [:]
+    private static var own: Set<String> = []                             // the public names of this app's connections
     /// Each project's files that aren't docs, by path, with their `version` at the last download.
     private static var fileVersions: [String: [String: String]] = [:]
 
@@ -334,7 +335,7 @@ struct OverleafWebBackend: SyncBackend {
     }
 
     /// Documents as they are now, asked for all at once.
-    private func liveDocs(_ docs: [(path: String, id: String)], _ emit: Emit) async throws -> [OverleafDoc] {
+    func liveDocs(_ docs: [(path: String, id: String)], _ emit: Emit) async throws -> [OverleafDoc] {
         // Announcing history-ot support is required: without it the server refuses documents in that form.
         let acks = try await emit(docs.map { ("joinDoc", [$0.id, ["supportsHistoryOT": true]]) })
         return try zip(docs, acks).map { doc, ack in
@@ -353,164 +354,22 @@ struct OverleafWebBackend: SyncBackend {
     /// Waits until the server has made the edit sent to a document, by its id.
     typealias Applied = (String) async throws -> Void
 
-    /// Join the project the way the editor does (socket.io 0.9, xhr-polling), run `body` with
-    /// the project object, a function that emits events and waits for their acks, and one that waits
-    /// for an edit to be made, then disconnect.
-    ///
-    /// handshake  GET  /socket.io/1/?projectId=…&t=…           → "sid:heartbeat:close:transports"
-    /// poll       GET  /socket.io/1/xhr-polling/{sid}?…        → packets "type:id:endpoint:data",
-    ///                 several framed as U+FFFD len U+FFFD packet …
-    /// emit       POST the same URL, body 5:N+::{"name":…,"args":[…]}  → ack packet 6:::N+[…], or 6:::N
-    /// edit       emit "applyOtUpdate" [doc id, {doc, op, v}]  → "otUpdateApplied" {doc, v} once it is made
-    ///                 (someone else's edit has an "op" too), or "otUpdateError"
-    /// The server says 5:::{"name":"connectionAccepted"} and, given projectId in the handshake,
-    /// 5:::{"name":"joinProjectResponse","args":[{"project":{…}}]}. Servers that do not join on
-    /// their own are sent "joinProject" and answer with the ack [err, project, …].
-    func withRealtime<T>(_ body: ([String: Any], Emit, Applied) async throws -> T)
-        async throws -> T {
-        var affinity: [String: String] = [:]                 // load-balancer cookies the channel hands out
-        func req(_ path: String, method: String = "GET", body: String? = nil) -> URLRequest {
-            var r = request(path, method: method, extraCookies: affinity)
-            r.setValue(host.appendingPathComponent("project/\(projectId)").absoluteString, forHTTPHeaderField: "Referer")
-            if let body {
-                r.httpBody = Data(body.utf8)
-                r.setValue("text/plain;charset=UTF-8", forHTTPHeaderField: "Content-Type")
-            }
-            return r
-        }
-        func call(_ r: URLRequest) async throws -> String {
-            let (data, http) = try await sendFull(r)
-            let fields = http.allHeaderFields.reduce(into: [String: String]()) { d, kv in
-                if let k = kv.key as? String, let v = kv.value as? String { d[k] = v }
-            }
-            for c in HTTPCookie.cookies(withResponseHeaderFields: fields, for: http.url ?? host)
-            where c.name != OverleafSession.cookieName { affinity[c.name] = c.value }
-            return String(decoding: data, as: UTF8.self)
-        }
-        func stamp() -> Int { Int(Date().timeIntervalSince1970 * 1000) }
-
-        let hello = try await call(req("/socket.io/1/?projectId=\(projectId)&t=\(stamp())"))
-        let sid = String(hello.prefix { $0 != ":" })
-        guard !sid.isEmpty, hello.contains("xhr-polling") else {
-            throw SyncError.remote("Unexpected answer from Overleaf's real-time server: \(hello.prefix(100))")
-        }
-        let channel = "/socket.io/1/xhr-polling/\(sid)?projectId=\(projectId)"
-
-        var accepted = false, quiet = false                  // quiet: the last poll brought no event
-        var project: [String: Any]?
-        var acks: [Int: [Any]] = [:]
-        var made: Set<String> = []                           // docs whose edit from here the server has made
-        var nextId = 1
-
-        /// One long poll (≤ ~20 s); records what arrived.
-        func poll() async throws {
-            let batch = try await call(req(channel + "&t=\(stamp())"))
-            quiet = true
-            for packet in Self.packets(batch) {
-                let parts = packet.split(separator: ":", maxSplits: 3, omittingEmptySubsequences: false)
-                guard let type = parts.first else { continue }
-                let data = parts.count == 4 ? String(parts[3]) : ""
-                switch type {
-                case "5":
-                    quiet = false
-                    guard let ev = try? JSONSerialization.jsonObject(with: Data(data.utf8)) as? [String: Any],
-                          let name = ev["name"] as? String else { continue }
-                    let args = ev["args"] as? [Any] ?? []
-                    switch name {
-                    case "connectionAccepted": accepted = true
-                    case "joinProjectResponse":
-                        if let p = (args.first as? [String: Any])?["project"] as? [String: Any] { project = p }
-                    case "otUpdateApplied":
-                        if let edit = args.first as? [String: Any], edit["op"] == nil, let doc = edit["doc"] as? String { made.insert(doc) }
-                    case "otUpdateError":
-                        throw SyncError.remote("Overleaf could not make a change: \(args.first ?? "?")")
-                    case "connectionRejected":
-                        let why = ((args.first as? [String: Any])?["message"] as? String) ?? "\(args)"
-                        if why.lowercased().contains("auth") || why.lowercased().contains("login") { throw SyncError.authExpired }
-                        if why.lowercased().contains("rate-limit") { throw SyncError.rateLimited }
-                        throw SyncError.remote("Overleaf's real-time server refused the connection: \(why)")
-                    default: continue                          // other people's edits etc.
-                    }
-                case "6":                                      // ack "N+[…]"
-                    let digits = data.prefix { $0.isNumber }
-                    guard let id = Int(digits) else { continue }
-                    let answer = Data(data.dropFirst(digits.count + 1).utf8)                    // none: nothing to say
-                    acks[id] = (try? JSONSerialization.jsonObject(with: answer) as? [Any]) ?? []
-                case "2":                                      // heartbeat: answer it
-                    _ = try? await call(req(channel + "&t=\(stamp())", method: "POST", body: "2::"))
-                case "7":
-                    throw SyncError.remote("Overleaf's real-time server reported an error: \(data)")
-                case "0":
-                    throw SyncError.remote("Overleaf's real-time server closed the connection")
-                default: continue
-                }
-            }
-        }
-
-        /// Polls until `done`, for a minute at most: others' edits may come in any number meanwhile.
-        func poll(until done: () -> Bool, _ what: String) async throws {
-            let end = Date().addingTimeInterval(60)
-            while !done() {
-                guard Date() < end else { throw SyncError.remote("Overleaf's real-time server did not \(what)") }
-                try await poll()
-            }
-        }
-
-        func emit(_ events: [(String, [Any])]) async throws -> [[Any]] {
-            guard !events.isEmpty else { return [] }
-            let ids = nextId..<(nextId + events.count)
-            nextId = ids.upperBound
-            // Side by side, a few at a time. One POST could carry them all, but the frames around them (see
-            // `packets`) don't survive the server reading the body in pieces that split a U+FFFD.
-            var posts = try zip(ids, events).map { id, event in
-                let json = try JSONSerialization.data(withJSONObject: ["name": event.0, "args": event.1])
-                return req(channel + "&t=\(stamp())", method: "POST", body: "5:\(id)+::" + String(decoding: json, as: UTF8.self))
-            }[...]
-            try await withThrowingTaskGroup(of: Void.self) { group in
-                func next() { if let post = posts.popFirst() { group.addTask { _ = try await send(post) } } }
-                for _ in 0..<6 { next() }
-                while try await group.next() != nil { next() }
-            }
-            for id in ids { try await poll(until: { acks[id] != nil }, "answer \(events[id - ids.lowerBound].0)") }
-            return ids.map { acks.removeValue(forKey: $0) ?? [] }
-        }
-
-        func applied(_ doc: String) async throws {
-            try await poll(until: { made.contains(doc) }, "confirm a change")
-            made.remove(doc)
-        }
-
-        func join() async throws -> [String: Any] {
-            try await poll(until: { project != nil || (accepted && quiet) }, "send the project's file tree")
-            if let project { return project }
-            // It did not join on its own.
-            let r = try await emit([("joinProject", [["project_id": projectId]])])[0]
-            if r.count > 1, let p = r[1] as? [String: Any] { return p }
-            throw SyncError.remote("Overleaf refused to open the project: \(r.first.map { "\($0)" } ?? "?")")
-        }
-
+    /// Join the project (see `OverleafChannel`), run `body` with the project object, a function that emits
+    /// events and waits for their acks, and one that waits for an edit to be made, then leave.
+    func withRealtime<T>(_ body: ([String: Any], Emit, Applied) async throws -> T) async throws -> T {
+        let channel = OverleafChannel(self)
         let outcome: Result<T, Error>
-        do { outcome = .success(try await body(try await join(), emit, applied)) } catch { outcome = .failure(error) }
-        _ = try? await call(req(channel + "&t=\(stamp())", method: "POST", body: "0::"))   // disconnect
+        do {
+            let joined = try await channel.join()
+            outcome = .success(try await body(joined.project, channel.emit, channel.applied))
+        } catch { outcome = .failure(error) }
+        await channel.close()
         return try outcome.get()
     }
 
-    /// Split an xhr-polling body into socket.io packets. Several packets come framed as
-    /// U+FFFD length U+FFFD packet …, where length counts UTF-16 code units (JavaScript's).
-    static func packets(_ body: String) -> [String] {
-        let u = Array(body.utf16), mark: UInt16 = 0xFFFD
-        guard u.first == mark else { return body.isEmpty ? [] : [body] }
-        var out: [String] = [], i = 0
-        while i < u.count, u[i] == mark {
-            var j = i + 1, n = 0
-            while j < u.count, (48...57).contains(u[j]) { n = n * 10 + Int(u[j]) - 48; j += 1 }
-            guard j < u.count, u[j] == mark else { break }
-            let start = j + 1, end = min(start + n, u.count)
-            out.append(String(decoding: u[start..<end], as: UTF16.self))
-            i = end
-        }
-        return out
-    }
+    /// Whether the connection `publicId` is or was one of this app's own: what it changed is no news, and it is no coauthor.
+    static func isOwn(_ publicId: String) -> Bool { cacheLock.withLock { own.contains(publicId) } }
+    static func claim(_ publicId: String) { cacheLock.withLock { _ = own.insert(publicId) } }
 }
 
 // MARK: - Project list and download (for "Open from Overleaf…")
