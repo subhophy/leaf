@@ -332,7 +332,8 @@ final class SyncEngine: ObservableObject {
                 }
                 let output = outputs.contains(p)
                 // Not built yet, or removed here; or typeset on another computer since: Overleaf's copy stays.
-                if output && (l == nil || l == b && r != nil) { continue }
+                // (That one doesn't come with the download, so `r` is nil then: see `LocalCopy.outputs`.)
+                if output && (l == nil || l == b) { continue }
 
                 // Missing here isn't deleted: such a file, if Overleaf still has it (l ≠ r, so r is there),
                 // comes back from it, as if only Overleaf had changed.
