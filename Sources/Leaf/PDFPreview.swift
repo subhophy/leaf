@@ -643,8 +643,8 @@ struct PDFPreview: NSViewRepresentable {
         // come back to returns where it was left; one seen for the first time starts fitted, at its top.
         if !another, let url, v.document != nil {
             c.loading = Task {
-                let doc = await PDFDocument.read(url)
-                guard !Task.isCancelled else { return }
+                // (Unreadable while the next typeset is writing it: the old pages stay.)
+                guard let doc = await PDFDocument.read(url), !Task.isCancelled else { return }
                 show(doc, at: v.spot, in: v, c)
                 pin(c.pins, in: v, c)
             }
