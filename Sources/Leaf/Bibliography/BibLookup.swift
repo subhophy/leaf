@@ -74,7 +74,7 @@ enum BibNumber: Equatable {
         defer { session.finishTasksAndInvalidate() }
         let (data, response) = try await session.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        if status == 404 { throw unknown }
+        if status == 404 || status == 400 { throw unknown }
         guard status == 200 else { throw Failure(reason: status == 429 ? "\(service) has had too many questions for now. Try again in a minute." : "\(service) couldn't answer (error \(status)). Try again later.") }
         return try read(data)
     }
@@ -102,9 +102,13 @@ private extension BibRecord {
         let text = { (name: String) in (work[name] as? String ?? (work[name] as? [String])?.first ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
         let raw = text("title")
         hasMathML = raw.contains("<mml:") || raw.contains("<math")
-        title = Self.oneLine(BibText.withoutWebFormatting(raw))
+        // The notices say this better.
+        title = Self.oneLine(BibText.withoutWebFormatting(raw)).replacingOccurrences(of: #"^(RETRACTED|WITHDRAWN)( ARTICLE)?: "#, with: "", options: .regularExpression)
         people = (work["author"] as? [[String: Any]] ?? []).compactMap { a in
-            (a["family"] as? String).map { Person(last: $0, first: a["given"] as? String ?? "", suffix: a["suffix"] as? String ?? "") }
+            guard let last = a["family"] as? String else { return nil }
+            // Some publishers send the whole name as the last one.
+            if a["given"] == nil, last.contains(" "), !BibNames.isOrganisation(last) { return Self.person(last) }
+            return Person(last: last, first: a["given"] as? String ?? "", suffix: a["suffix"] as? String ?? "")
         }
         journals = ["short-container-title", "container-title"].map { BibText.withoutWebFormatting(text($0)) }.filter { !$0.isEmpty }
         (volume, number, doi) = (text("volume"), text("issue"), text("DOI"))
@@ -191,10 +195,12 @@ struct BibComparison {
         compare(["author"], people.joined(separator: " and ")) { Self.samePeople($0, record.people) }
         let isPublished = ["journal", "journaltitle"].contains { file.value(entry, $0) != nil }
         if !isArXiv {
-            let usual = entry.type == "article", byYear = record.years.contains(record.volume)    // JHEP: the volume is the year, the issue the month
+            let usual = entry.type == "article", byYear = record.years.contains(record.volume)
             let abbreviates = (entry["journal"] ?? entry["journaltitle"]).map { file.value($0).contains(".") } ?? true
             compare(usual ? ["journal", "journaltitle"] : ["booktitle"], (abbreviates ? record.journals.first : record.journals.last) ?? "", adds: usual) { yours in record.journals.contains { Self.sameJournal(yours, $0) } }
-            compare(["volume"], byYear ? record.number : record.volume, adds: usual) { yours in [record.volume, record.number].contains { Self.plain($0) == Self.plain(yours) && !$0.isEmpty && ($0 == record.volume || byYear) } }
+// A journal whose volume is the year goes by its month, as `08` (JHEP) or `0408` (JSTAT).
+            let volumes = byYear ? [record.volume, record.number, record.volume.suffix(2) + record.number] : [record.volume]
+            compare(["volume"], byYear ? record.number : record.volume, adds: usual) { yours in volumes.contains { Self.plain($0) == Self.plain(yours) } }
             if !byYear { compare(["number", "issue"], record.number, adds: false) { Self.plain($0) == Self.plain(record.number) } }
             let first = { (s: String) in Self.plain(String(s.drop { !$0.isLetter && !$0.isNumber }.prefix { $0.isLetter || $0.isNumber })) }
             compare(["pages", "eid"], record.pages.first.map { $0.replacingOccurrences(of: #"\s*[-–]+\s*"#, with: "--", options: .regularExpression) } ?? "", adds: usual) { yours in record.pages.contains { first($0) == first(yours) } }
