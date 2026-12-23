@@ -81,7 +81,7 @@ extension BibChecks {
     func dashes(_ name: String) -> [BibProblem] {
         guard let f = entry[name], !f.isBare else { return [] }
         for c in BibHabits.compounds(in: file.value(f)) {
-            guard let other = habits.otherwise(c.word, isDash: c.isDash, isNames: c.isNames) else { continue }
+            guard let other = habits.otherwise(c.word, isDash: c.isDash) else { continue }
             let joint = NSRange(location: f.value.location + c.joint.location, length: c.joint.length)
             return [BibProblem(range: joint, message: "“\(c.shown)” has a \(c.isDash ? "dash" : "hyphen") here and a \(c.isDash ? "hyphen" : "dash") in “\(other)”", fixes: [[file.fix([(joint, c.isDash ? "-" : "--")], "Write", c.isDash ? "a hyphen" : "a dash")]], rank: .untidy, isGuess: true)]
         }

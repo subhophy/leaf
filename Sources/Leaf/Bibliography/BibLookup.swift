@@ -315,6 +315,8 @@ struct BibComparison {
         func shortens(_ s: String, _ l: String) -> Bool {
             // An acronym is short already: `A\&A` isn't `ARA\&A`.
             guard s.first == l.first, s == l || !acronyms.contains(l) else { return false }
+            // A long one only leaves out the end: `Hydrology` isn't `Hydrometeorology`.
+            if s.count > 5 { return l.hasPrefix(s) }
             var rest = l[...]
             return s.allSatisfy { c in guard let i = rest.firstIndex(of: c) else { return false }; rest = rest[rest.index(after: i)...]; return true }
         }

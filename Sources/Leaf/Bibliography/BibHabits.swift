@@ -8,6 +8,8 @@ struct BibHabits {
 
     /// The words that a title joins, by what they join: how many titles do it with a dash, and with a hyphen, and the first of each.
     private var joined: [String: [Bool: (count: Int, entry: String)]] = [:]
+    /// Those that some title writes in small letters, so that they aren't two people's names.
+    private var common: Set<String> = []
     /// Journals that give their year as the volume, or its month.
     private var volumes: [(journal: String, isYear: Bool, entry: String)] = []
     /// The last year from which a journal's article has a range of pages.
@@ -29,7 +31,10 @@ struct BibHabits {
                 }
             }
             if let title = e["title"], !title.isBare {
-                for c in Dictionary(grouping: Self.compounds(in: file.value(title)), by: \.word).values { joined[c[0].word, default: [:]][c[0].isDash, default: (0, e.key)].count += 1 }
+                for c in Dictionary(grouping: Self.compounds(in: file.value(title)), by: \.word).values {
+                    joined[c[0].word, default: [:]][c[0].isDash, default: (0, e.key)].count += 1
+                    if !c[0].isNames { common.insert(c[0].word) }
+                }
             }
             guard let j = Self.journal(e, file) else { continue }
             written[j, default: (0, e.key)].count += 1
@@ -111,9 +116,9 @@ struct BibHabits {
     private static let compound = try! NSRegularExpression(pattern: #"(?<![\p{L}\d\\$}–-])(\p{L}{2,})\}?(--|–|-)\{?(\p{L}{2,})(?![\p{L}\d{–-]|\}[–-])"#)
 
     /// The entry that joins this word the other way, if that is how most do; of as many, people's names have the dash.
-    func otherwise(_ word: String, isDash: Bool, isNames: Bool) -> String? {
+    func otherwise(_ word: String, isDash: Bool) -> String? {
         guard let all = joined[word], let own = all[isDash]?.count, let other = all[!isDash] else { return nil }
-        return other.count > own || other.count == own && isDash != isNames ? other.entry : nil
+        return other.count > own || other.count == own && isDash == common.contains(word) ? other.entry : nil
     }
 
     private static func better(_ journal: String, _ count: Int, _ all: [String: (count: Int, entry: String)]) -> (name: String, entry: String)? {
