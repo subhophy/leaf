@@ -361,10 +361,10 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         }
 
         /// Where a pane's row of controls `width` wide goes (see `rowSpan`): spread, from the
-        /// stretch's start; packed, at its end.
+        /// stretch's start; packed, at its end. Never past that end, even with too little room.
         private func row(_ width: CGFloat, full: NSRect, in parent: NSView) -> CGFloat {
             let span = rowSpan(full, lead: obstacles(in: parent).lead + TitlebarStrip<EmptyView>.spacing, in: parent)
-            return span.spreads ? span.from : span.to - width
+            return span.spreads ? min(span.from, span.to - width) : span.to - width
         }
 
         /// The window's panes that show, left to right, in `parent`'s coordinates; with none, this
