@@ -121,6 +121,8 @@ actor PreambleFormat {
                                                "-output-directory=\(Self.folder)", "&pdflatex", "mylatexformat.ltx",
                                                Self.folder + "/" + source.lastPathComponent],
                                   cwd: root, background: true)
+        // Edited meanwhile, it may be the format of either preamble: the next typeset has another made.
+        guard Self.preamble(of: main) == preamble else { return }
         let fls = String(textFile: dir.appendingPathComponent(stem + ".fls")) ?? ""
         let own = [main, source].map(\.standardizedFileURL)
         let inputs = FileStamp.of(Recorded.input.paths(fls).filter { !own.contains(root.resolving($0).standardizedFileURL) },
