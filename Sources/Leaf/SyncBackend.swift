@@ -2,8 +2,8 @@ import Foundation
 
 /// Anything that can hold the "online" copy of a project.
 ///
-/// The engine only needs three primitives: fetch a full snapshot, upload one file, and move one. It
-/// never deletes remotely: a file deleted here comes back from the remote copy.
+/// The engine only needs four primitives: fetch a full snapshot, upload one file, move one, and delete
+/// the files you said yes to deleting. Any other file missing here comes back from the remote copy.
 /// Swap implementations without touching the offline logic:
 ///   • `FolderBackend`        — mirrors to another folder; for testing the engine offline.
 ///   • `OverleafWebBackend`   — unofficial, uses your browser session (works on the free plan).
@@ -26,6 +26,11 @@ protocol SyncBackend: Sendable {
 
     /// Move a file or folder that is there to a place where nothing is, making the folders it needs.
     func move(_ move: FileMove) async throws
+
+    /// Delete files for good, and then those of `folders`, the outer ones first, that hold no file any more.
+    /// Each file is looked at again just before, and stays if it isn't as it was `seen`. Answers with those
+    /// that are gone, whoever deleted them.
+    func delete(_ files: [(path: String, seen: Seen)], folders: [String]) async throws -> Set<String>
 }
 
 /// The project as it is on this Mac, with the paths of its build output.
@@ -37,7 +42,7 @@ struct LocalCopy {
 /// Joins what is online now with the edits made here.
 typealias Merging = @MainActor (Data) throws -> Data
 
-/// What an upload may replace.
+/// What an upload may replace, or a deletion take away.
 enum Seen {
     case anything
     /// Only what the sync read there; nil if there was no such file.
@@ -107,5 +112,25 @@ struct FolderBackend: SyncBackend {
     func move(_ move: FileMove) async throws {
         try await reach()
         try FileManager.default.move(move, in: remoteRoot)
+    }
+
+    func delete(_ files: [(path: String, seen: Seen)], folders: [String]) async throws -> Set<String> {
+        try await reach()
+        let fm = FileManager.default
+        var gone = Set<String>()
+        for (path, seen) in files {
+            let file = remoteRoot.appendingPathComponent(path)
+            if file.isFolderOnDisk != nil {
+                if case .exactly(let old) = seen, try Data(contentsOf: file) != old { continue }
+                try fm.removeItem(at: file)
+            }
+            gone.insert(path)
+        }
+        for folder in folders.map({ remoteRoot.appendingPathComponent($0) }) where folder.isFolderOnDisk == true {
+            let holdsFile = try fm.subpathsOfDirectory(atPath: folder.path)
+                .contains { !$0.hasSuffix(".DS_Store") && folder.appendingPathComponent($0).isFolderOnDisk == false }
+            if !holdsFile { try fm.removeItem(at: folder) }
+        }
+        return gone
     }
 }

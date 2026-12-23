@@ -17,6 +17,7 @@ import Foundation
 ///              "joinProject" with the project, whose rootFolder[0]._id is the root folder id
 ///   move     : POST /project/{id}/{doc|file|folder}/{entity id}/move  {"folder_id":…}, ids from that tree
 ///   folder   : POST /project/{id}/folder  {"name":…,"parent_folder_id":…}  → {"_id":…}
+///   delete   : DELETE /project/{id}/{doc|file|folder}/{entity id}
 ///
 /// The root folder id can be set in Sync Settings; otherwise it is read from the real-time
 /// channel once per launch.
@@ -58,8 +59,8 @@ struct OverleafWebBackend: SyncBackend {
 
     func send(_ r: URLRequest) async throws -> Data { try await sendFull(r).0 }
 
-    /// `allowing`: a status to answer with as it is, for the caller to deal with.
-    func sendFull(_ r: URLRequest, allowing: Int? = nil) async throws -> (Data, HTTPURLResponse) {
+    /// `allowing`: statuses to answer with as they are, for the caller to deal with.
+    func sendFull(_ r: URLRequest, allowing: Set<Int> = []) async throws -> (Data, HTTPURLResponse) {
         let data: Data, resp: URLResponse
         do { (data, resp) = try await Self.session.data(for: r) }
         catch let e as URLError where [.notConnectedToInternet, .networkConnectionLost, .cannotFindHost,
@@ -67,10 +68,10 @@ struct OverleafWebBackend: SyncBackend {
             throw SyncError.offline
         }
         guard let http = resp as? HTTPURLResponse else { throw SyncError.remote("Bad response from Overleaf") }
-        if http.statusCode == allowing { return (data, http) }
+        if allowing.contains(http.statusCode) { return (data, http) }
         // An expired session is redirected to the login page rather than given a 401.
-        // A 403 on a POST is usually a CSRF or permission refusal, not a lapsed session.
-        if http.statusCode == 401 || (http.statusCode == 403 && r.httpMethod != "POST")
+        // A 403 to a change is usually a CSRF or permission refusal, not a lapsed session.
+        if http.statusCode == 401 || (http.statusCode == 403 && r.httpMethod == "GET")
             || http.url?.path.hasPrefix("/login") == true {
             throw SyncError.authExpired
         }
@@ -162,16 +163,11 @@ struct OverleafWebBackend: SyncBackend {
     }
 
     func move(_ move: FileMove) async throws {
-        let tree: [String: Any]? = try await withRealtime { project, _, _ in try rootFolder(of: project).tree }
+        let tree = try await withRealtime { project, _, _ in try rootFolder(of: project).tree }
+        let to = move.to.split(separator: "/")
+        guard let address = entity(at: move.from, in: tree)?.address else { throw SyncError.refused("Overleaf has no “\(move.from)”") }
 
-        let from = move.from.split(separator: "/"), to = move.to.split(separator: "/")
-        let holder = from.dropLast().reduce(tree) { named($1, $0?["folders"]) }
-        let kinds = [("doc", "docs"), ("file", "fileRefs"), ("folder", "folders")]
-        guard let within = holder, let name = from.last, name == to.last,
-              let (kind, id) = kinds.lazy.compactMap({ kind, list in (named(name, within[list])?["_id"] as? String).map { (kind, $0) } }).first
-        else { throw SyncError.refused("Overleaf has no “\(move.from)”") }
-
-        var folder: [String: Any]? = tree, target = tree?["_id"] as? String
+        var folder: [String: Any]? = tree, target = tree["_id"] as? String
         for name in to.dropLast() {
             folder = named(name, folder?["folders"])
             if let there = folder?["_id"] as? String { target = there; continue }
@@ -179,7 +175,7 @@ struct OverleafWebBackend: SyncBackend {
             target = (try? JSONSerialization.jsonObject(with: made) as? [String: Any])?["_id"] as? String
         }
         guard let place = target else { throw SyncError.refused("Overleaf did not make the folder for “\(move.to)”") }
-        _ = try await postJSON("/project/\(projectId)/\(kind)/\(id)/move", ["folder_id": place])
+        _ = try await postJSON("\(address)/move", ["folder_id": place])
         Self.cacheLock.withLock {                    // the moved files' versions go with them, for `holds`
             Self.fileVersions[projectId] = Self.fileVersions[projectId].map { versions in
                 Dictionary(versions.map { (move.moved($0.key) ?? $0.key, $0.value) }, uniquingKeysWith: { _, new in new })
@@ -187,24 +183,63 @@ struct OverleafWebBackend: SyncBackend {
         }
     }
 
+    func delete(_ files: [(path: String, seen: Seen)], folders: [String]) async throws -> Set<String> {
+        let gone = try await withRealtime { project, emit, _ in
+            let tree = try rootFolder(of: project).tree
+            var gone = Set<String>()
+            for (path, seen) in files {
+                if let address = entity(at: path, in: tree)?.address {
+                    if case .exactly(let old) = seen {
+                        let doc = try await self.doc(at: path, in: tree, emit)
+                        guard doc.map({ Data($0.text.utf8) == old }) ?? holds(old, at: path, in: tree) else { continue }
+                    }
+                    _ = try await change(request(address, method: "DELETE"))
+                }
+                gone.insert(path)
+            }
+            return gone
+        }
+        // Looked at afresh: someone may have added a file to one of them, which would go with it.
+        guard !folders.isEmpty else { return gone }
+        let tree = try await withRealtime { project, _, _ in try rootFolder(of: project).tree }
+        func isEmpty(_ folder: [String: Any]) -> Bool {
+            func list(_ kind: String) -> [[String: Any]] { folder[kind] as? [[String: Any]] ?? [] }
+            return list("docs").isEmpty && list("fileRefs").isEmpty && list("folders").allSatisfy(isEmpty)
+        }
+        var taken: [String] = []
+        for folder in folders where !taken.contains(where: { folder.hasPrefix($0 + "/") }) {
+            guard let found = entity(at: folder, in: tree), isEmpty(found.entry) else { continue }
+            _ = try await change(request(found.address, method: "DELETE"))
+            taken.append(folder)
+        }
+        return gone
+    }
+
     /// The text document at `path` as it is now, if there is one.
     private func doc(at path: String, in tree: [String: Any], _ emit: Emit) async throws -> OverleafDoc? {
-        guard let entry = entry(at: path, "docs", in: tree), let id = entry["_id"] as? String else { return nil }
-        return try await liveDocs([(path, id)], emit)[0]
+        guard let found = entity(at: path, in: tree), found.kind == "doc" else { return nil }
+        return try await liveDocs([(path, found.id)], emit)[0]
     }
 
     /// Whether what is at `path`, no text document, is as it was: the file of the last download, or with `old` nil, nothing.
-    private func holds(_ old: Data?, at path: String, in tree: [String: Any]) throws -> Bool {
-        guard old != nil else { return ["docs", "fileRefs", "folders"].allSatisfy { entry(at: path, $0, in: tree) == nil } }
-        guard let file = entry(at: path, "fileRefs", in: tree) else { return false }
-        return Self.version(file) == Self.cacheLock.withLock { Self.fileVersions[projectId]?[path] }
+    private func holds(_ old: Data?, at path: String, in tree: [String: Any]) -> Bool {
+        let found = entity(at: path, in: tree)
+        guard old != nil else { return found == nil }
+        guard let found, found.kind == "file" else { return false }
+        return Self.version(found.entry) == Self.cacheLock.withLock { Self.fileVersions[projectId]?[path] }
     }
 
-    /// What is at `path` in the tree, among the folder's "docs", "fileRefs" or "folders".
-    private func entry(at path: String, _ list: String, in tree: [String: Any]) -> [String: Any]? {
+    /// The "doc", "file" or "folder" at `path` in the tree, and the address it is moved and deleted by.
+    private func entity(at path: String, in tree: [String: Any]) -> (kind: String, id: String, entry: [String: Any], address: String)? {
         let parts = path.split(separator: "/")
-        let folder = parts.dropLast().reduce(tree as [String: Any]?) { named($1, $0?["folders"]) }
-        return parts.last.flatMap { named($0, folder?[list]) }
+        let holder = parts.dropLast().reduce(tree as [String: Any]?) { named($1, $0?["folders"]) }
+        guard let holder, let name = parts.last else { return nil }
+        for (kind, list) in [("doc", "docs"), ("file", "fileRefs"), ("folder", "folders")] {
+            if let entry = named(name, holder[list]), let id = entry["_id"] as? String {
+                return (kind, id, entry, "/project/\(projectId)/\(kind)/\(id)")
+            }
+        }
+        return nil
     }
 
     /// What tells one upload of a file that isn't a doc from the next: its entity id and its hash.
@@ -221,7 +256,7 @@ struct OverleafWebBackend: SyncBackend {
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
         r.setValue("application/json", forHTTPHeaderField: "Accept")
         r.httpBody = try JSONSerialization.data(withJSONObject: body)
-        return try await post(r)
+        return try await change(r)
     }
 
     /// POST a multipart form as Overleaf's own uploader sends it: `fields`, then one file as
@@ -244,7 +279,7 @@ struct OverleafWebBackend: SyncBackend {
         r.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         r.setValue("application/json", forHTTPHeaderField: "Accept")
         r.httpBody = body
-        let resp = try await post(r)
+        let resp = try await change(r)
         guard let json = try? JSONSerialization.jsonObject(with: resp) as? [String: Any],
               json["success"] as? Bool == true else {
             throw SyncError.remote("\(failure): \(String(decoding: resp.prefix(200), as: UTF8.self))")
@@ -252,17 +287,19 @@ struct OverleafWebBackend: SyncBackend {
         return json
     }
 
-    /// Send a POST with the `csrfToken`; a 403 may mean the token has changed, so then once more with a new one.
-    private func post(_ r: URLRequest) async throws -> Data {
+    /// Send a request that changes something, with the `csrfToken`. What is to be deleted may be gone
+    /// already (404). A 403 may mean the token has changed, so then once more with a new one.
+    private func change(_ r: URLRequest) async throws -> Data {
         var r = r
         r.setValue(try await csrfToken(), forHTTPHeaderField: "X-Csrf-Token")
-        let (data, http) = try await sendFull(r, allowing: 403)
+        let fine: Set<Int> = r.httpMethod == "DELETE" ? [404] : []
+        let (data, http) = try await sendFull(r, allowing: fine.union([403]))
         guard http.statusCode == 403 else { return data }
         r.setValue(try await csrfToken(fresh: true), forHTTPHeaderField: "X-Csrf-Token")
-        return try await send(r)
+        return try await sendFull(r, allowing: fine).0
     }
 
-    /// The token Overleaf's pages carry in <meta name="ol-csrfToken">, required on every POST. It belongs to
+    /// The token Overleaf's pages carry in <meta name="ol-csrfToken">, required on every change. It belongs to
     /// the sign-in, so it is read once: Overleaf's server lets an account open a project 15 times a minute.
     private func csrfToken(fresh: Bool = false) async throws -> String {
         if !fresh, let token = Self.cacheLock.withLock({ Self.csrfTokens[sessionCookie] }) { return token }
