@@ -246,9 +246,6 @@ struct LeafCommands: Commands {
             }
             .disabled(store?.root == nil)
         }
-        CommandMenu("Maintenance") {
-            Button("Show Warnings and Fixes") { store?.showIssues = true }.disabled(store?.hasIssuesOrTodos != true)
-        }
     }
 
     /// A menu item that sends an NSTextFinder action to the focused text view.

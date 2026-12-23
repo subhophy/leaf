@@ -49,6 +49,7 @@ private struct SeverityIcon: View {
 struct IssuesButton: View {
     @EnvironmentObject var store: ProjectStore
     @Environment(\.signals) private var signals
+    @State private var listShown = false
 
     private var counts: [(CompileIssue.Severity, Int)] {
         let all = CompileIssue.Severity.allCases.map { s in (s, store.issues.filter { $0.severity == s }.count) }
@@ -59,7 +60,7 @@ struct IssuesButton: View {
 
     var body: some View {
         if !store.issues.isEmpty || !store.todos.isEmpty {
-            Button { store.showIssues.toggle() } label: {
+            Button { listShown.toggle() } label: {
                 HStack(spacing: 8) {
                     ForEach(counts, id: \.0) { s, n in
                         HStack(spacing: 3) { SeverityIcon(severity: s); Text("\(n)").monospacedDigit() }
@@ -76,10 +77,9 @@ struct IssuesButton: View {
             }
             .buttonStyle(TitlebarButtonStyle())
             .help("Issues from the last typeset, and to-dos")
-            .titlebarPopover(isPresented: $store.showIssues) {
-                IssueList { store.showIssues = false }.environmentObject(store)
+            .titlebarPopover(isPresented: $listShown) {
+                IssueList { listShown = false }.environmentObject(store)
             }
-            .onDisappear { store.showIssues = false }          // not to open by itself with the next issue
         }
     }
 }
