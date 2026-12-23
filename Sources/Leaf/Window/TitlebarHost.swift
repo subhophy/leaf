@@ -520,7 +520,14 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         /// The width the controls may take, offered to them (see `TitlebarFit`); nil for any.
         /// Set before their size is asked for: the new room is laid out at once.
         var room: CGFloat? {
-            didSet { if room.map({ ($0 * 2).rounded() }) != oldValue.map({ ($0 * 2).rounded() }) { taken = nil; row.room = room } }
+            didSet {
+                // (Room to spare is any room to controls that keep their own width: they aren't laid out and
+                // measured again as it changes, in every frame of a drag. A row that spreads fills it.)
+                let offered = room.flatMap { !spreads && $0 > wanted + 1 ? nil : $0 }
+                guard offered.map({ ($0 * 2).rounded() }) != row.room.map({ ($0 * 2).rounded() }) else { return }
+                taken = nil
+                row.room = offered
+            }
         }
         /// Where the controls rest, in the title bar.
         var resting = NSRect.zero
