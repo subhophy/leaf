@@ -51,7 +51,12 @@ actor OverleafChannel {
             throw SyncError.remote("Unexpected answer from Overleaf's real-time server: \(hello.prefix(100))")
         }
         polling = Task { await self.listen() }
-        try await wait(until: { joined != nil }, "send the project's file tree")
+        do { try await wait(until: { joined != nil }, "send the project's file tree") }
+        catch SyncError.remote(let why) {
+            // It hangs up on a session it doesn't accept, often without a word of that: a page tells.
+            _ = try await backend.send(backend.request("/project"))
+            throw SyncError.remote(why)
+        }
         return joined!
     }
 

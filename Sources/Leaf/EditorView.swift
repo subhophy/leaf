@@ -1267,7 +1267,7 @@ struct EditorView: NSViewRepresentable {
                 tv.setSelectedRange(NSRange(location: min(caret.location, n), length: 0))
                 tv.restore(place)
             } else {                                   // a file opened for the first time: at its top
-                tv.scroll(.zero)
+                scroll.scrollToTop()
                 scroll.flashScrollers()                // show where you are in the new file
             }
             DispatchQueue.main.async { c.onLoad?() }

@@ -117,6 +117,7 @@ final class LeafSplitView: NSSplitView {
                                owner: self, userInfo: nil)
         addTrackingArea(t)
         tracking = t
+        if hovering, !dragging { lookForPointer() }         // the divider may have gone from under it, which no event tells
     }
 
     /// After both panes are shown again: the divider's place, as a share of the width, held
@@ -259,8 +260,12 @@ final class LeafSplitView: NSSplitView {
         dragging = true
         super.mouseDown(with: event)              // NSSplitView tracks the drag until the mouse goes up
         dragging = false
+        lookForPointer()                          // it may let go beside the divider
+    }
+
+    private func lookForPointer() {
         hovering = dividerRect.contains(convert(window?.mouseLocationOutsideOfEventStream ?? .zero, from: nil))
-        if !hovering { stopWatchingMoves(); leaveDivider() }   // let go beside the divider
+        if !hovering { stopWatchingMoves(); leaveDivider() }
     }
 }
 

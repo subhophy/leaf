@@ -112,8 +112,9 @@ enum Compiler {
                                            + "the bibliography Leaf builds. Rename or delete it to see your references"))
         }
         issues = locate(issues, root: root, main: relMain)
-        let written = (try? FileManager.default.attributesOfItem(atPath: pdf.path)[.modificationDate]) as? Date ?? .distantPast
-        return Output(pdf: written >= started.addingTimeInterval(-1) ? pdf : nil,      // a second's slack for coarse file times
+        // Written just now (with a second's slack for coarse file times), or left by latexmk as nothing has changed.
+        let written = pdf.modificationDate.map { $0 >= started.addingTimeInterval(-1) || pass == nil && result.ok } ?? false
+        return Output(pdf: written ? pdf : nil,
                       issues: CompileIssue.Severity.allCases.flatMap { s in issues.filter { $0.severity == s } },
                       log: result.ok ? log : result.combined + "\n\n" + log,
                       succeeded: result.ok)
