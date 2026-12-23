@@ -79,6 +79,12 @@ struct LineEdit: Equatable {
         return whole
     }
 
+    /// The edits that turn `a` into `b`, by word.
+    static func byWord(_ a: String, _ b: String) -> [LineEdit] {
+        let old = Array(a.utf16)
+        return between(a, b).flatMap { $0.trimmed(in: old).split(in: old) }
+    }
+
     /// The same edit without what `old` and `new` start and end with alike, in the text `text`.
     func trimmed(in text: [UInt16]) -> LineEdit {
         let a = text[old], b = Array(new.utf16), most = min(a.count, b.count)
@@ -90,36 +96,41 @@ struct LineEdit: Equatable {
         return LineEdit(old: (old.lowerBound + start)..<(old.upperBound - end), new: String(decoding: b[start..<(b.count - end)], as: UTF16.self))
     }
 
-    /// The same edit character by character, in the text `text`.
+    /// The same edit word by word, in the text `text`; what is no letter or digit counts alone, as does
+    /// a character outside Unicode's first plane.
     func split(in text: [UInt16]) -> [LineEdit] {
-        func characters(_ s: String.UnicodeScalarView) -> (ids: [Int], starts: [Int]) {
-            (s.map { Int($0.value) }, s.reduce(into: [0]) { $0.append($0.last! + UTF16.width($1)) })
+        var numbers: [String: Int] = [:]
+        func words(_ s: String) -> (ids: [Int], starts: [Int]) {
+            var ids: [Int] = [], starts = [0], word = ""
+            func end() {
+                guard !word.isEmpty else { return }
+                let number = numbers[word] ?? numbers.count
+                numbers[word] = number
+                ids.append(number)
+                starts.append(starts.last! + word.utf16.count)
+                word = ""
+            }
+            for c in s.unicodeScalars {
+                let joins = c.value < 0x10000 && c.properties.isAlphabetic || (48...57).contains(c.value)
+                if !joins { end() }
+                word.unicodeScalars.append(c)
+                if !joins { end() }
+            }
+            end()
+            return (ids, starts)
         }
-        let a = characters(String(decoding: text[old], as: UTF16.self).unicodeScalars), b = characters(new.unicodeScalars)
+        let a = words(String(decoding: text[old], as: UTF16.self)), b = words(new)
         let units = Array(new.utf16)
         return Self.changes(a.ids, b.ids, limit: 1000).map { change in
             LineEdit(old: (old.lowerBound + a.starts[change.old.lowerBound])..<(old.lowerBound + a.starts[change.old.upperBound]),
                      new: String(decoding: units[b.starts[change.new.lowerBound]..<b.starts[change.new.upperBound]], as: UTF16.self))
         }
     }
-
-    /// Where offset `i` of the old text is once `edits` are made: it moves with the text round it,
-    /// and in a replaced line it stays as far in as the new text goes.
-    static func moved(_ i: Int, by edits: [LineEdit]) -> Int {
-        var shift = 0
-        for e in edits {
-            if i < e.old.lowerBound || (i == e.old.lowerBound && !e.old.isEmpty) { break }
-            let length = e.new.utf16.count
-            if i < e.old.upperBound { return e.old.lowerBound + shift + min(i - e.old.lowerBound, length) }
-            shift += length - e.old.count
-        }
-        return i + shift
-    }
 }
 
-/// Three-way merge of text, by line.
+/// Three-way merge of text.
 enum Merge3 {
-    /// `base` with the changes of both sides, or nil when they changed the same lines or lines next
+    /// By line: `base` with the changes of both sides, or nil when they changed the same lines or lines next
     /// to each other (as `diff3` and git judge it).
     static func merge(mine: String, base: String, theirs: String) -> String? {
         if mine == base || mine == theirs { return theirs }
@@ -134,5 +145,14 @@ enum Merge3 {
             merged.replaceCharacters(in: NSRange(e.old), with: e.new)
         }
         return merged as String
+    }
+
+    /// By word, as live editing fits changes together (see `TextOp`): what both changed in one line is all kept.
+    static func fit(mine: String, base: String, theirs: String) -> String {
+        let old = Array(base.utf16), here = LineEdit.byWord(base, mine)
+        let there = LineEdit.byWord(base, theirs).filter { !here.contains($0) }
+        let text = NSMutableString(string: mine)
+        TextOp.transform(TextOp(here, in: old), TextOp(there, in: old)).theirs.apply(to: text)
+        return text as String
     }
 }

@@ -105,7 +105,7 @@ struct ConflictReview {
         var merged: String?
         let note: String
         if mine == nil {
-            note = "You deleted this file here, and Overleaf changed it. Leaf doesn't delete files on Overleaf, so either way it comes back here."
+            note = "You deleted this file here, and it was changed on Overleaf since. Use Overleaf's brings it back; Delete It deletes it on Overleaf too, for everyone in the project."
         } else if c.theirs == nil {
             note = "Overleaf deleted this file, and you changed it here. Use Overleaf's deletes it here too."
         } else if let baseText = b ?? nil {
@@ -135,13 +135,20 @@ struct ConflictSheet: View {
 
     private var current: SyncConflict? { store.overlap ?? sync.conflicts.first }
 
+    private func whatHappened(to c: SyncConflict) -> String {
+        if c.side == .disk { return "changed in the editor and on disk" }
+        if c.theirs == nil { return "changed here and was deleted on Overleaf" }
+        if let review, review.conflict == c, review.mine == nil { return "was deleted here and changed on Overleaf" }
+        return "changed here and on Overleaf"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let c = current {
                 let onDisk = c.side == .disk
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("\((c.path as NSString).lastPathComponent) changed \(onDisk ? "in the editor and on disk" : "here and on Overleaf")")
+                        Text("\((c.path as NSString).lastPathComponent) \(whatHappened(to: c))")
                             .font(.title3.weight(.medium))
                         Text(verbatim: c.path).font(.callout).foregroundStyle(.secondary)
                     }
@@ -177,7 +184,7 @@ struct ConflictSheet: View {
                     if !onDisk { Button("Decide Later") { dismiss() }.keyboardShortcut(.cancelAction) }
                     Spacer()
                     Group {
-                        Button("Keep Mine") { choose(review?.mine) }
+                        Button(review != nil && review?.mine == nil ? "Delete It" : "Keep Mine") { choose(review?.mine) }
                         Button(onDisk ? "Use the One on Disk" : "Use Overleaf's") { choose(c.theirs) }
                     }
                     .disabled(review?.conflict != c)

@@ -8,6 +8,8 @@ NS_ASSUME_NONNULL_BEGIN
 /// subclass bridges the whole string and each run's attributes on every call (measured: typing
 /// ten times slower on a 700-line file).
 @interface LeafTextStorage : NSTextStorage
+/// Told of each replacement right before it is made, whoever makes it: the range, what is there, and what comes.
+@property (nonatomic, copy, nullable) void (^willReplace)(NSRange range, NSString *old, NSString *replacement);
 @end
 
 NS_ASSUME_NONNULL_END

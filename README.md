@@ -141,9 +141,26 @@ An existing folder can also be linked in *Sync Settings…*; Leaf then asks abou
 **Sign‑in.** Overleaf's Git bridge needs a paid plan, so Leaf talks to Overleaf the way its web editor does.
 You sign in in Leaf's own window, on Overleaf's page, with your email and password or with Google. Google
 allows its sign‑in only in a real browser, so just Google's page opens in a small browser window of Leaf's
-own, which closes by itself when you're done and remembers this Mac until you disconnect. Leaf keeps only the session cookie. It uploads only changed files, never polls in the background, starts syncs at least 8 s apart, and waits longer when Overleaf asks it to.
-Leaf never deletes on Overleaf: a file deleted here comes back, and you delete it on Overleaf in the browser.
+own, which closes by itself when you're done and remembers this Mac until you disconnect. Leaf keeps only the session cookie. It uploads only changed files, holds one connection for each open project, starts syncs at least 8 s apart, and waits longer when Overleaf asks it to.
+Leaf deletes on Overleaf only what you delete in its sidebar and say yes to: right-click a file and choose *Delete…*.
+Your copy goes to the Trash. A file that goes missing any other way comes back from Overleaf.
 A file moved to another folder in the sidebar moves on Overleaf too.
+
+### Editing live with others
+
+The file open in the editor is edited live, as in Overleaf's own editor: what you type goes out at once, what
+others type appears as they type it, and their carets show with their names. Two people can type in the same line.
+Undo takes back only your own changes. When the connection drops you type on, and Leaf catches up when it is
+back. The project's other files go by sync, which also starts when one of them changes on Overleaf.
+Comments and tracked changes stay in the browser, and a file in Overleaf's newer document form goes by sync alone.
+*Sync Settings… ▸ Edit live with others* turns live editing off.
+
+Two changes $a$ and $b$ to the same text are fitted round each other by the server's own rule,
+$T(a,b)=(a',b')$ with $b'\circ a = a'\circ b$. Leaf has one change on its way at a time and gathers the rest;
+each change that arrives passes through both by $T$ before the editor shows it, and your Undo steps pass through
+it too. When a connection returns, Leaf reads what was changed since the version it had, or, if Overleaf no
+longer remembers, compares the texts. While a file is live no sync touches it, in any copy of Leaf, and $B$ below
+follows what Overleaf has confirmed, so that after a quit or a crash a sync finds just the edits not sent yet.
 
 ### How sync decides
 
@@ -152,7 +169,9 @@ Let $B$ be the file hashes at the last sync, $L$ the local ones and $R$ Overleaf
 | Condition | Meaning | Action |
 |---|---|---|
 | $L(p)=R(p)$ | in sync | none |
-| $L(p)=B(p)\neq R(p)$, or $L(p)=\varnothing\neq R(p)$ | edited on Overleaf, or deleted here | download |
+| $L(p)=B(p)\neq R(p)$, or $L(p)=\varnothing\neq R(p)$ | edited on Overleaf, or missing here | download |
+| $L(p)=\varnothing$, $R(p)=B(p)$, and you deleted $p$ in Leaf | deleted here | delete on Overleaf |
+| $L(p)=\varnothing$, $R(p)\neq B(p)$, and you deleted $p$ in Leaf | deleted here, edited there since | ask |
 | $R(p)=B(p)\neq L(p)$ | edited here | upload |
 | otherwise | edited on both sides | merge; ask if both changed the same lines |
 
@@ -236,8 +255,9 @@ let more of the desktop through, so they look best over a calm wallpaper in the 
 | Typesetting, PDF | `Compiler.swift`, `TypesetCache.swift`, `TeXLog.swift`, `IssueMarks.swift`, `IssueViews.swift`, `IssueFix.swift`, `PDFPreview.swift`, `PDFWindow.swift`, `PDFPresentation.swift`, `Shell.swift` |
 | Source ⇄ PDF | `SyncTeX.swift`, `LayoutAlign.swift`, `LayoutPage.swift`, `PDFStreamOrder.swift` (benchmark: `scripts/syncbench`) |
 | To-dos, macros | `Todos.swift`, `TodoViews.swift`, `Promote.swift`, `PromoteCard.swift` |
-| Project state | `ProjectStore.swift`, `FileNode.swift` (file tree, folder watching, `.leaf/` files), `Arrival.swift` (files dropped in), `FileMoves.swift` (moved files and the names that follow), `FileLock.swift` (turns between copies of Leaf; test: `scripts/share-test.sh`) |
-| Sync | `SyncEngine.swift`, `SyncState.swift`, `Snapshot.swift`, `Conflicts.swift`, `TextMerge.swift`, `SyncBackend.swift`, `OverleafWebBackend.swift`, `SyncViews.swift` |
+| Project state | `ProjectStore.swift`, `FileNode.swift` (file tree, folder watching, `.leaf/` files), `Arrival.swift` (files dropped in), `FileMoves.swift` (moved files and the names that follow), `FileLock.swift` (turns between copies of Leaf; test: `scripts/share-test.sh`; deleting: `scripts/delete-test.sh`) |
+| Sync | `SyncEngine.swift`, `SyncState.swift`, `Snapshot.swift`, `Conflicts.swift`, `TextMerge.swift`, `SyncBackend.swift`, `OverleafWebBackend.swift`, `OverleafDoc.swift`, `SyncViews.swift` |
+| Live editing | `LiveSession.swift`, `OverleafChannel.swift` (the connection), `TextOp.swift` and `LiveText.swift` (fitting changes together), `EditHistory.swift` (Undo), `CoauthorCaret.swift` |
 | Overleaf sign‑in | `OverleafLogin.swift`, `BrowserLogin.swift`, `OverleafProjectsView.swift`, `OverleafSession.swift` |
 
 ## License

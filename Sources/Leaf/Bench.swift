@@ -33,6 +33,7 @@ final class Bench: NSObject {
         guard let tv = await poll(timeout: 30, { self.textView() }) else { return finish("no editor") }
         results["launch_to_editor_ms"] = Self.processAge() * 1000
         if let name = UserDefaults.standard.string(forKey: "LeafShare") { return await share(tv, as: name) }
+        if let paths = UserDefaults.standard.string(forKey: "LeafDelete") { return await delete(paths.split(separator: ",").map(String.init)) }
         results["contrast"] = Self.contrastTable()
         let t0 = CACurrentMediaTime()
         guard let pdf = await poll(timeout: Self.typesetTimeout, { self.pdfView().flatMap { $0.document == nil ? nil : $0 } })
@@ -982,7 +983,7 @@ final class Bench: NSObject {
         tv.insertText(" \\se", replacementRange: tv.selectedRange())
         await act("autocomplete_open") { tv.insertText("c", replacementRange: tv.selectedRange()) }
         leaf.completer.close()
-        tv.undoManager?.removeAllActions()
+        tv.window?.undoManager?.removeAllActions()
 
         // The error card of the file's last issue, as a click on its mark opens it.
         if let issue = store.issues.last(where: { $0.isInProject && $0.line > 0 }) {
@@ -1121,7 +1122,7 @@ final class Bench: NSObject {
     /// its own, write into one open file at once (`scripts/share-test.sh` runs them and checks that
     /// nothing was lost). Under the line `% begin <name>` this copy types numbered lines a key at a
     /// time, with pauses such as a writer makes, for `-LeafShareSeconds`; then it lets the last saves
-    /// and syncs settle.
+    /// and syncs settle. With `-LeafShareUndo YES` it ends by undoing all of it, and nobody else's.
     private func share(_ tv: NSTextView, as name: String) async {
         // The first sync finds both sides the same; typing before it would be a change on both.
         _ = await poll(timeout: 30) { ProjectStore.current?.sync.lastSynced }
@@ -1156,9 +1157,29 @@ final class Bench: NSObject {
         results["answered"] = answered
         results["slowest_key_ms"] = slowest * 1000
         results["text"] = tv.string
+        if UserDefaults.standard.bool(forKey: "LeafShareUndo") {
+            while tv.window?.undoManager?.canUndo == true { tv.window?.undoManager?.undo() }
+            try? await Task.sleep(for: .seconds(5))
+            results["undone"] = tv.string
+        }
         results["conflicts"] = ProjectStore.current?.sync.conflicts.count ?? 0
         results["typeset_errors"] = ProjectStore.current?.issues.filter { $0.severity == .error }.count ?? 0
         results["pdf"] = ProjectStore.current?.pdfURL != nil
+        finish(nil)
+    }
+
+    // MARK: Deleting
+
+    /// `-LeafDelete <path,path,…>` instead of the timed phases: once the first sync is over, delete these
+    /// files and folders as the sidebar does after its warning, and sync again (`scripts/delete-test.sh`
+    /// checks what is left on both sides). With no paths, only the syncs.
+    private func delete(_ paths: [String]) async {
+        guard let store = ProjectStore.current, let root = store.root else { return finish("no project") }
+        try? await Task.sleep(for: .seconds(4))
+        do { _ = try store.sync.delete(paths, in: root) } catch { return finish(error.localizedDescription) }
+        await store.sync.sync()
+        try? await Task.sleep(for: .seconds(2))
+        results["conflicts"] = store.sync.conflicts.map(\.path)
         finish(nil)
     }
 

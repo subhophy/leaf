@@ -5,6 +5,7 @@ import Foundation
 /// a folder can't be locked (it is read-only, or its disk has no locks), everyone gets the lock.
 final class FileLock {
     private var file: Int32
+    private(set) var isHeld = true
 
     /// The lock, if no one else holds it.
     init?(_ name: String, root: URL) {
@@ -18,6 +19,7 @@ final class FileLock {
     func release() {
         if file >= 0 { close(file) }
         file = -1
+        isHeld = false
     }
 
     deinit { release() }

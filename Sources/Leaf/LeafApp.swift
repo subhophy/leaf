@@ -25,6 +25,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard store.giveUpText(canCancel: true) else { return .terminateCancel }
         }
         Projects.quitting = true             // the windows still open are the ones to reopen next time
+        // Say goodbye to Overleaf, for a second at most. Waiting with `.terminateLater` instead would never end
+        // when Leaf is told to quit from a task on the main thread.
+        let goodbyes = DispatchGroup()
+        for channel in Projects.stores.compactMap({ $0.sync.live.disconnect() }) {
+            goodbyes.enter()
+            Task.detached { await channel.close()?.value; goodbyes.leave() }
+        }
+        _ = goodbyes.wait(timeout: .now() + 1)
         return .terminateNow
     }
 }
@@ -78,6 +86,9 @@ struct ProjectWindow: View {
                 store.saveNow(quietly: true)
             }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                store.sync.cameToFront()
+            }
+            .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
                 store.sync.cameToFront()
             }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in

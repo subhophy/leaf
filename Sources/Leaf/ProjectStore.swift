@@ -10,7 +10,12 @@ final class ProjectStore: ObservableObject {
     @Published var root: URL?
     @Published var tree: [FileNode] = []
     /// The text file in the editor.
-    @Published var selection: URL? { didSet { refreshOutline() } }
+    @Published var selection: URL? {
+        didSet {
+            refreshOutline()
+            if selection != oldValue { sync.live.fileChanged() }
+        }
+    }
     /// A file the editor doesn't edit (an image, a PDF), shown in its place until a text file is
     /// chosen again; the editor keeps its text, caret and undo beneath it.
     @Published private(set) var shownFile: URL?
@@ -66,8 +71,8 @@ final class ProjectStore: ObservableObject {
     @Published var showConflicts = false
     /// The open file changed on disk on the lines you changed here: what `takeInDisk` leaves to you.
     @Published private(set) var overlap: SyncConflict?
-    /// Shows new text of a file in the editor, in place (see `EditorView`); false if it isn't there.
-    var showInEditor: ((URL, String) -> Bool)?
+    /// The editor, which shows the open file.
+    private weak var editor: EditorView.Coordinator?
     /// The document's outline, read as you type.
     let outline = Outline()
 
@@ -117,6 +122,7 @@ final class ProjectStore: ObservableObject {
         sync.onRemoteChange = { [weak self] in self?.applyRemoteChange() }
         sync.willSync = { [weak self] in self?.saveNow(quietly: true) }
         sync.onConflict = { [weak self] in self?.showConflicts = true }
+        sync.live.host = self
         outline.todosRead = { [weak self] in self?.todos = $0 }
     }
 
@@ -334,18 +340,14 @@ final class ProjectStore: ObservableObject {
                 guard self.root == root else { return }
                 var replacing = false
                 if !arrival.clashes.isEmpty {
-                    guard let answer = askToReplace(arrival.clashes) else { return }
+                    guard let answer = await askToReplace(arrival.clashes), self.root == root else { return }
                     replacing = answer
                 }
                 let placed = try LeafFolder.exclusively(root) { try arrival.place(replacing: replacing) }
                 if !placed.isEmpty {
                     refreshTree()
                     sync.noteSaved()
-                    let editor = window?.contentView?.firstSubview(LeafTextView.self)
-                    editor?.breakUndoCoalescing()                 // typing before and after stay steps of their own
-                    // Once Undo itself is done, as taking back may have something to say.
-                    editor?.undoManager?.registerUndo(withTarget: self) { store in Task { @MainActor in store.takeBack(placed) } }
-                    editor?.undoManager?.setActionName(items.count == 1 ? "Add “\(items[0].lastPathComponent)”" : "Add \(items.count) Items")
+                    offerUndo(items.count == 1 ? "Add “\(items[0].lastPathComponent)”" : "Add \(items.count) Items") { await $0.takeBack(placed) }
                 }
                 if !arrival.leftOut.isEmpty {
                     focus()
@@ -360,7 +362,7 @@ final class ProjectStore: ObservableObject {
     }
 
     /// Whether to replace `files` with those being added (true) or add only the others (false); nil: neither.
-    private func askToReplace(_ files: [URL]) -> Bool? {
+    private func askToReplace(_ files: [URL]) async -> Bool? {
         focus()
         let ask = NSAlert(), one = files.count == 1
         ask.messageText = "\(Self.list(files.map(\.lastPathComponent))) \(one ? "is" : "are") already in the project."
@@ -369,7 +371,7 @@ final class ProjectStore: ObservableObject {
         ask.addButton(withTitle: "Replace")
         ask.addButton(withTitle: "Cancel")
         ask.addButton(withTitle: one ? "Skip This File" : "Skip These Files")
-        switch ask.runModal() {
+        switch await ask.answer() {
         case .alertFirstButtonReturn: return true
         case .alertThirdButtonReturn: return false
         default: return nil
@@ -377,50 +379,98 @@ final class ProjectStore: ObservableObject {
     }
 
     /// Undo an `add`: what it added goes to the Trash, what it replaced comes back.
-    private func takeBack(_ placed: [Arrival.Placed]) {
-        remove(placed.filter(\.isNew).map(\.url))
-        guard let root else { return }
+    private func takeBack(_ placed: [Arrival.Placed]) async {
+        guard await delete(placed.filter(\.isNew).map(\.url), undoing: true), let root else { return }
         do { try LeafFolder.exclusively(root) { for p in placed where !p.isNew { try p.takeBack() } } }
         catch { alert("Couldn't bring back every file that was replaced.", error.localizedDescription) }
         refreshTree()
         sync.noteSaved()
     }
 
-    /// Move files or folders of the project to the Trash. One that is on Overleaf too stays: Leaf
-    /// doesn't delete there, so it would only come back.
-    func remove(_ urls: [URL]) {
-        guard let root, saveNow() else { return }
-        let online = urls.filter { relativePath($0).map(sync.isOnline) ?? false }
-        let going = urls.filter { !online.contains($0) && $0.isFolderOnDisk != nil }
-        func goes(_ file: URL?) -> Bool { file.map { f in going.contains { Projects.key(f) == Projects.key($0) || f.path(inside: $0) != nil } } ?? false }
+    /// Delete files or folders of the project, once you have said yes: to the Trash here, and for good on
+    /// Overleaf with the next sync. One step to undo.
+    func delete(_ urls: [URL]) { Task { await delete(urls, undoing: false) } }
+
+    /// `undoing` an `add` asks only about files that are online by now. Whether it was done.
+    private func delete(_ urls: [URL], undoing: Bool) async -> Bool {
+        guard !urls.isEmpty else { return true }
+        guard let root, saveNow() else { return false }
+        let paths = urls.filter { $0.isFolderOnDisk != nil }.compactMap(relativePath)
+        func goes(_ path: String) -> Bool { paths.contains { path == $0 || path.hasPrefix($0 + "/") } }
+        guard !sync.conflicts.contains(where: { goes($0.path) }) else {
+            alert("Choose a version first.", "A file you are deleting was changed here and on Overleaf. Once you have chosen what to keep, it can be deleted.")
+            return false
+        }
+        let online = paths.contains(where: sync.isOnline)
+        if online || !undoing {
+            let edits = await references(to: paths.map { FileMove(from: $0, to: ".deleted/" + $0) })
+            guard self.root == root, await askToDelete(paths, online: online, named: edits.filter { !$0.file.hasPrefix(".deleted/") }),
+                  self.root == root else { return false }
+        }
+        guard saveNow() else { return false }                 // typed since
+        let closes = selection.flatMap(relativePath).map(goes) ?? false, endsMain = mainFile.flatMap(relativePath).map(goes) ?? false
+        var trashed: [(path: String, trashed: URL)] = [], failure: Error?
         do {
-            let closes = goes(selection), endsMain = goes(mainFile)
-            try LeafFolder.exclusively(root) { for url in going { try FileManager.default.discard(url) } }
-            if endsMain {
-                mainFile = Compiler.detectMainFile(in: root)
-                configure { $0.mainFile = nil }
-            }
-            if closes {
-                closeFile()
-                if let mainFile { select(mainFile) }
-            }
-        } catch {
-            alert("Couldn't move everything to the Trash.", error.localizedDescription)
+            trashed = try sync.delete(paths, in: root)
+        } catch { failure = error }
+        if endsMain, mainFile?.isFolderOnDisk == nil {
+            mainFile = Compiler.detectMainFile(in: root)
+            configure { $0.mainFile = nil }
+        }
+        if closes, selection?.isFolderOnDisk == nil {
+            closeFile()
+            if let mainFile { select(mainFile) }
+        }
+        if !undoing, !trashed.isEmpty {
+            offerUndo("Delete \(Self.list(paths.map { ($0 as NSString).lastPathComponent }))") { [trashed] in $0.putBack(trashed) }
         }
         refreshTree()
         sync.noteSaved()
-        if !online.isEmpty { explainOnline(online) }
+        if let failure { alert("Couldn't move everything to the Trash.", failure.localizedDescription) }
+        return failure == nil
     }
 
-    private func explainOnline(_ urls: [URL]) {
-        let one = urls.count == 1, say = NSAlert()
-        say.messageText = "\(Self.list(urls.map(\.lastPathComponent))) \(one ? "is" : "are") on Overleaf too."
-        say.informativeText = "Leaf never deletes files on Overleaf. Delete \(one ? "it" : "them") there, and the next sync removes \(one ? "it" : "them") here."
-        say.addButton(withTitle: "OK")
-        let page = config.overleafProjectId.flatMap { URL(string: "https://www.overleaf.com/project/\($0)") }
-        if page != nil { say.addButton(withTitle: "Open Overleaf") }
-        if say.runModal() == .alertSecondButtonReturn, let page { NSWorkspace.shared.open(page) }
+    /// The warning before `paths` are deleted. `online`: on Overleaf too; `named`: where the sources name them.
+    private func askToDelete(_ paths: [String], online: Bool, named: [TodoEdit]) async -> Bool {
+        focus()
+        let ask = NSAlert(), one = paths.count == 1
+        let folder = one ? root?.appendingPathComponent(paths[0]) : nil, inside = folder?.isFolderOnDisk == true ? Snapshot.listFiles(folder!).count : 0
+        ask.alertStyle = .warning
+        ask.messageText = "Delete \(Self.list(paths.map { ($0 as NSString).lastPathComponent }))"
+            + (inside == 0 ? "?" : inside == 1 ? " and the file in it?" : " and the \(inside) files in it?")
+        var info = online ? ["This deletes \(one && inside == 0 ? "it" : "them") on Overleaf too, for everyone in the project. Your copy goes to the Trash."]
+            : ["\(one ? "It goes" : "They go") to the Trash."]
+        if let first = named.first {
+            info.append((named.count == 1 ? "“\(first.file)” still uses “\(first.old ?? "")”" : "\(named.count) places in the project still use what you are deleting, for example “\(first.old ?? "")” in “\(first.file)”")
+                + ", so LaTeX won't find it.")
+        }
+        ask.informativeText = info.joined(separator: "\n\n")
+        let delete = ask.addButton(withTitle: online ? "Delete Everywhere" : "Delete")
+        delete.hasDestructiveAction = true
+        if online { delete.keyEquivalent = "" }               // not by a stray Return
+        ask.addButton(withTitle: "Cancel")
+        return await ask.answer() == .alertFirstButtonReturn
     }
+
+    /// Undo a `delete`.
+    private func putBack(_ trashed: [(path: String, trashed: URL)]) {
+        guard let root else { return }
+        do { try sync.putBack(trashed, in: root) }
+        catch { alert("Couldn't put everything back.", error.localizedDescription) }
+        refreshTree()
+        sync.noteSaved()
+    }
+
+    /// A change to the project's files as one step to undo. If another file is about to open with it, the
+    /// editor drops its steps as that one comes in, so this one waits until then.
+    private func offerUndo(_ name: String, _ undo: @escaping @MainActor (ProjectStore) async -> Void) {
+        if let editor, editor.revision != textRevision { stepToOffer = { $0.offerUndo(name, undo) }; return }
+        editor?.textView?.breakUndoCoalescing()              // typing before and after stay steps of their own
+        // Once Undo itself is done, as taking back may have something to say.
+        window?.undoManager?.registerUndo(withTarget: self) { store in Task { @MainActor in await undo(store) } }
+        window?.undoManager?.setActionName(name)
+    }
+    private var stepToOffer: ((ProjectStore) -> Void)?
 
     // MARK: Moving files
 
@@ -445,18 +495,15 @@ final class ProjectStore: ObservableObject {
         if sync.conflicts.contains(where: { c in moves.contains { $0.moved(c.path) != nil } }) {
             return alert("Choose a version first.", "A file you are moving was changed here and on Overleaf. Once you have chosen what to keep, it can move.")
         }
-        let main = mainFile.flatMap(relativePath), open = selection.flatMap(relativePath), text = self.text
+        let main = mainFile.flatMap(relativePath)
         Task {
-            let edits = await Task.detached(priority: .userInitiated) { () -> [TodoEdit] in
-                let files = Snapshot.listFiles(root)
-                var sources: [String: String] = [:]
-                for f in files where ["tex", "ltx", "sty", "cls"].contains((f as NSString).pathExtension.lowercased()) {
-                    sources[f] = f == open ? text : String(textFile: root.appendingPathComponent(f))
-                }
-                return FileReferences.edits(for: moves, in: sources, files: Set(files), main: main)
-                    .map { TodoEdit(file: $0.file, range: $0.range, old: $0.old, new: $0.new) }
-            }.value
-            guard self.root == root, let update = edits.isEmpty ? false : updating ?? askToUpdate(edits, for: moves) else { return }
+            var edits = await references(to: moves), update = updating ?? false
+            if updating == nil, !edits.isEmpty {
+                guard self.root == root, let answer = await askToUpdate(edits, for: moves) else { return }
+                update = answer
+                edits = await references(to: moves)          // others may have written meanwhile
+            }
+            guard self.root == root else { return }
             do { try sync.move(moves, in: root) } catch {
                 alert("Couldn't move \(Self.list(moves.map { ($0.from as NSString).lastPathComponent })).", error.localizedDescription)
                 followMoves()
@@ -464,14 +511,26 @@ final class ProjectStore: ObservableObject {
             }
             followMoves()
             if let main, let new = moves.lazy.compactMap({ $0.moved(main) }).first { setMainFile(root.appendingPathComponent(new)) }
-            let editor = window?.contentView?.firstSubview(LeafTextView.self)
-            editor?.breakUndoCoalescing()
-            editor?.undoManager?.registerUndo(withTarget: self) { store in Task { @MainActor in store.moveBack(moves, updating: update) } }
-            editor?.undoManager?.setActionName("Move \(Self.list(moves.map { ($0.from as NSString).lastPathComponent }))")
+            offerUndo("Move \(Self.list(moves.map { ($0.from as NSString).lastPathComponent }))") { [update] in $0.moveBack(moves, updating: update) }
             if update { make(edits, name: "Update File Names", retypeset: false) }
             refreshTree()
             sync.noteSaved()
         }
+    }
+
+    /// The places in the sources that name files `moves` moves, and how they read after.
+    private func references(to moves: [FileMove]) async -> [TodoEdit] {
+        guard let root else { return [] }
+        let main = mainFile.flatMap(relativePath), open = selection.flatMap(relativePath), text = self.text
+        return await Task.detached(priority: .userInitiated) { () -> [TodoEdit] in
+            let files = Snapshot.listFiles(root)
+            var sources: [String: String] = [:]
+            for f in files where ["tex", "ltx", "sty", "cls"].contains((f as NSString).pathExtension.lowercased()) {
+                sources[f] = f == open ? text : String(textFile: root.appendingPathComponent(f))
+            }
+            return FileReferences.edits(for: moves, in: sources, files: Set(files), main: main)
+                .map { TodoEdit(file: $0.file, range: $0.range, old: $0.old, new: $0.new) }
+        }.value
     }
 
     private func moveBack(_ moves: [FileMove], updating: Bool) {
@@ -482,7 +541,7 @@ final class ProjectStore: ObservableObject {
     }
 
     /// Whether to change the names in the sources with the move; nil: don't move.
-    private func askToUpdate(_ edits: [TodoEdit], for moves: [FileMove]) -> Bool? {
+    private func askToUpdate(_ edits: [TodoEdit], for moves: [FileMove]) async -> Bool? {
         let ask = NSAlert(), one = edits.count == 1
         ask.messageText = one ? "One place in the project names what you are moving." : "\(edits.count) places in the project name what you are moving."
         ask.informativeText = "Leaf can change \(one ? "it" : "them") to the new location, for example “\(edits[0].old ?? "")” to “\(edits[0].new)”. "
@@ -490,7 +549,7 @@ final class ProjectStore: ObservableObject {
         ask.addButton(withTitle: "Move and Update")
         ask.addButton(withTitle: "Cancel")
         ask.addButton(withTitle: "Move Only")
-        switch ask.runModal() {
+        switch await ask.answer() {
         case .alertFirstButtonReturn: return true
         case .alertThirdButtonReturn: return false
         default: return nil
@@ -613,7 +672,7 @@ final class ProjectStore: ObservableObject {
         let a = NSAlert()
         a.messageText = message
         a.informativeText = info
-        a.runModal()
+        Task { await a.answer() }
     }
 
     private var scan: Task<Void, Never>?, scanAgain = false
@@ -684,7 +743,22 @@ final class ProjectStore: ObservableObject {
         open(url, s)
     }
 
-    /// The editor reports each edit here, yours and those `showInEditor` makes, so no work may scale
+    /// The editor's view is there: from now on it and the store's text change together.
+    func connect(_ editor: EditorView.Coordinator) {
+        let live = sync.live
+        self.editor = editor
+        editor.onChange = { [weak live] in live?.edited($0) }
+        editor.onLoad = { [weak self, weak live] in
+            live?.fileChanged()
+            guard let self, let offer = stepToOffer else { return }
+            stepToOffer = nil
+            offer(self)
+        }
+        editor.onCaret = { [weak live] in live?.tellCaret() }
+        DispatchQueue.main.async { live.start() }
+    }
+
+    /// The editor reports each edit here, yours and those others make, so no work may scale
     /// with the document (no string compares). One made in an earlier `revision` than the text here, as
     /// another file opens, is that text's no longer: the editor is about to show the new one.
     func edited(_ s: String, revision: Int) {
@@ -698,6 +772,7 @@ final class ProjectStore: ObservableObject {
     /// Replace the open file's text from outside the editor. The same text again is no change.
     private func load(_ s: String) {
         guard s != text else { return }
+        sync.live.leave()                                 // it followed the text that goes
         text = s
         textRevision += 1
     }
@@ -777,7 +852,7 @@ final class ProjectStore: ObservableObject {
                 dirty = false
             }
             saveFailed = false
-            if !dirty { sync.noteSaved() }
+            if !dirty { if relativePath(url).map(sync.live.has) == true { sync.live.rebase() } else { sync.noteSaved() } }
         } catch {
             let known = saveFailed
             saveFailed = true
@@ -816,7 +891,7 @@ final class ProjectStore: ObservableObject {
 
     /// Take what others (another copy of Leaf, a sync, any program) wrote to the open file into the
     /// editor, together with what you typed since Leaf last read or wrote it. False when both
-    /// changed the same lines: then nothing changes, on disk or here, until you choose (`overlap`).
+    /// changed the same lines and nobody edits the file live: then nothing changes, on disk or here, until you choose (`overlap`).
     /// A file that is there but can't be read is an error: taken for missing, it would be written over.
     @discardableResult
     private func takeInDisk() throws -> Bool {
@@ -827,7 +902,8 @@ final class ProjectStore: ObservableObject {
             if overlap != nil { overlap = nil }              // published: only when it changes
             return true
         }
-        guard let merged = dirty ? Merge3.merge(mine: text, base: savedText, theirs: disk) : disk else {
+        guard let merged = !dirty ? disk : Merge3.merge(mine: text, base: savedText, theirs: disk)
+                ?? (sync.live.isLive(path) ? Merge3.fit(mine: text, base: savedText, theirs: disk) : nil) else {
             overlap = SyncConflict(side: .disk, path: path, base: Data(savedText.utf8), theirs: Data(disk.utf8))
             showConflicts = true
             return false
@@ -840,7 +916,7 @@ final class ProjectStore: ObservableObject {
     /// Show `new` for the open file, whose contents on disk are `disk`.
     private func replaceText(_ new: String, saved disk: String) {
         if new != text, let selection {
-            _ = showInEditor?(selection, new)
+            _ = editor?.take(new, for: selection)
             load(new)                                      // unless the editor shows it now
         }
         savedText = disk
@@ -867,6 +943,13 @@ final class ProjectStore: ObservableObject {
 
     /// Sync brought files down from Overleaf: show them, in the PDF too.
     private func applyRemoteChange() {
+        followMoves()
+        // The open file was deleted there. With words of yours that aren't saved yet, it stays and is saved anew.
+        if !dirty, let file = selection, file.isFolderOnDisk == nil {
+            closeFile()
+            if let mainFile, mainFile.isFolderOnDisk == false { select(mainFile) }
+            flash("“\(file.lastPathComponent)” was deleted on Overleaf. Your copy is in the Trash.")
+        }
         refreshTree()
         _ = try? takeInDisk()
         retypesetIfShown()
@@ -1434,6 +1517,39 @@ final class ProjectStore: ObservableObject {
             sync.noteSaved()
             refreshTree()
             if retypeset, todoEdits == nil { retypesetIfShown() }
+        }
+    }
+}
+
+// MARK: Live editing
+
+extension ProjectStore: LiveHost {
+    private var liveView: LeafTextView? {
+        guard let editor, let selection, editor.document == selection, editor.revision == textRevision else { return nil }
+        return editor.textView
+    }
+
+    var livePath: String? { liveView == nil ? nil : selection.flatMap(relativePath) }
+    var liveText: String { liveView?.string ?? text }
+    var isComposing: Bool { liveView?.hasMarkedText() == true }
+    var isSaved: Bool { !dirty }
+    func take(_ op: TextOp) { liveView?.take(op, by: .coauthor) }
+    func saveLive() { saveNow(quietly: true) }
+    func show(_ carets: [Coauthor]) { editor?.textView?.show(carets) }
+    var liveCaret: (row: Int, column: Int)? {
+        guard let tv = editor?.textView else { return nil }
+        let caret = tv.selectedRange().location, line = tv.lines().line(at: caret) - 1
+        return (line, caret - tv.lines().starts[line])
+    }
+}
+
+private extension NSAlert {
+    /// Show it and wait for the answer. `runModal` right in a task would hold up all else on the main actor
+    /// until you answer: sync, live editing.
+    @MainActor @discardableResult
+    func answer() async -> NSApplication.ModalResponse {
+        await withCheckedContinuation { answered in
+            RunLoop.main.perform { MainActor.assumeIsolated { answered.resume(returning: self.runModal()) } }
         }
     }
 }

@@ -9,6 +9,8 @@ import Network
 ///     L(p) = R(p)                 → in sync
 ///     L(p) = B(p), R(p) ≠ B(p)    → remote edit   → write R into the local folder
 ///     R(p) = B(p), L(p) ≠ B(p)    → local edit    → upload L
+///     L(p) = ∅, p ∈ D, R(p) = B(p) → deleted here → delete it there (D: `SyncState.deletions`)
+///     L(p) = ∅, p ∉ D             → missing here  → write R into the local folder
 ///     otherwise                   → both edited   → a `SyncConflict`: nothing is written or sent;
 ///                                                   you pick yours, Overleaf's, or a merge
 ///
@@ -25,7 +27,8 @@ import Network
 /// Several copies of Leaf may have the folder open and sync it. One syncs at a time (`FileLock`),
 /// from its download to its last upload, starting from the state on disk as the last sync left it
 /// (`SyncState`). What it sends and receives is recorded as it goes, so a sync cut off anywhere
-/// goes on from there, in whichever copy syncs next.
+/// goes on from there, in whichever copy syncs next. A file edited live (`LiveSession`), by any
+/// copy, is no sync's business.
 @MainActor
 final class SyncEngine: ObservableObject {
     enum State: Equatable {
@@ -51,6 +54,9 @@ final class SyncEngine: ObservableObject {
     var onConflict: (() -> Void)?
     /// Called first thing in `sync()` so the editor can flush unsaved text to disk.
     var willSync: (() -> Void)?
+
+    /// Live editing of the open file.
+    let live = LiveSession()
 
     private(set) var root: URL?
     private var backend: SyncBackend?
@@ -87,12 +93,21 @@ final class SyncEngine: ObservableObject {
     private var waitingSince: Date?
 
     init() {
+        live.needsSync = { [weak self] in self?.syncSoon() }
+        live.isSyncing = { [weak self] in self?.busy == true }
+        live.log = { [weak self] line in if let self, let root = self.root { self.log(root, line) } }
+        live.rebased = { [weak self] in
+            guard let self, let root = self.root, let link = self.link, !self.busy else { return }
+            self.saved = SyncState.load(root, link: link)
+            self.refreshState()
+        }
         monitor.pathUpdateHandler = { [weak self] path in
             Task { @MainActor in
                 guard let self else { return }
                 let online = path.status == .satisfied
                 let cameBack = online && !self.isOnline
                 self.isOnline = online
+                if cameBack { self.live.hurry() }
                 if cameBack { await self.sync() } else { self.refreshState() }
             }
         }
@@ -105,6 +120,7 @@ final class SyncEngine: ObservableObject {
         self.root = root
         epoch += 1
         connect(root)
+        live.connect(root, link, backend)
         backoff = 0
         trouble = nil
         refreshState()
@@ -127,6 +143,7 @@ final class SyncEngine: ObservableObject {
 
     /// The window is closing: no more syncs, and a sync under way keeps its results to itself.
     func close() {
+        live.disconnect()
         epoch += 1
         debounce?.cancel()
         root = nil
@@ -136,12 +153,16 @@ final class SyncEngine: ObservableObject {
 
     deinit { monitor.cancel() }
 
-    /// Called after every save. No background polling: a sync runs 2 s after the last save, or 10 s after
-    /// the first one while you type on; when the network returns, on open, when you come back to Leaf, and
-    /// when you press Sync Now.
+    /// Called after every save, but for a file edited live. A sync runs 2 s after the last save, or 10 s after
+    /// the first one while you type on; as soon after a change that `live` hears of on Overleaf; when the network
+    /// returns, on open, when you come back to Leaf, and when you press Sync Now.
     func noteSaved() {
         if case .idle = state { state = .pending(1) }          // until they are counted
         refreshState()
+        syncSoon()
+    }
+
+    private func syncSoon() {
         let since = waitingSince ?? Date()
         waitingSince = since
         scheduleSync(after: min(2, since.addingTimeInterval(10).timeIntervalSinceNow))
@@ -149,6 +170,7 @@ final class SyncEngine: ObservableObject {
 
     /// You are back from another app, perhaps from Overleaf in the browser: fetch what changed there.
     func cameToFront() {
+        live.hurry()
         if !busy, link != nil, Date() > lastStart.addingTimeInterval(15) { scheduleSync(after: 0) }
     }
 
@@ -215,6 +237,7 @@ final class SyncEngine: ObservableObject {
         // Another copy of Leaf is syncing this folder: take a turn after it.
         guard let turn = FileLock("sync", root: root) else { scheduleSync(after: 3); return }
         defer { turn.release() }
+        let liveFiles = LiveFiles.held(root).union(live.held)   // one can go live only between syncs
         lastStart = started
         willSync?()
         debounce?.cancel()                                     // what it waited to send goes now
@@ -237,7 +260,7 @@ final class SyncEngine: ObservableObject {
             if let first = missing.first { log(root, "fetched the whole project: \(missing.count) file(s) not the same here, \(first) first") }
         } catch SyncError.offline {
             log(root, "offline: could not reach Overleaf")
-            state = .offline(await Self.pendingCount(root, saved)); return   // the network monitor will retry
+            state = .offline(await Self.pendingCount(root, saved, live.held)); return   // the network monitor will retry
         } catch {
             log(root, "download failed: \(error.localizedDescription)")
             show(error); retryLater(error); return
@@ -260,7 +283,7 @@ final class SyncEngine: ObservableObject {
             } catch {
                 guard epoch == self.epoch else { return }
                 log(root, "could not move \(move.from): \(error.localizedDescription)")
-                if case SyncError.offline = error { state = .offline(await Self.pendingCount(root, saved)); return }
+                if case SyncError.offline = error { state = .offline(await Self.pendingCount(root, saved, live.held)); return }
                 show(error); retryLater(error); return
             }
         }
@@ -270,16 +293,17 @@ final class SyncEngine: ObservableObject {
         let L = await Self.manifest(root)
         guard epoch == self.epoch else { return }
         // Taken at its word, a copy with nothing in it would send every file here to the Trash.
-        guard !R.isEmpty || saved.base.isEmpty else {
+        guard !R.isEmpty || saved.deletions.isSuperset(of: saved.base.keys) else {
             let error = SyncError.remote("Overleaf sent this project without any files, so Leaf left yours as they are.")
             log(root, error.localizedDescription)
             show(error); retryLater(error); return
         }
         let backfill = SyncState.makeCopiesFolder(root)
-        var uploads: [String] = [], pulls = 0, sent = 0, found = 0
+        var uploads: [String] = [], deletions: [String] = [], pulls = 0, sent = 0, found = 0
         var outputWait: TimeInterval?          // build output held back by `outputInterval`
 
         // All that needs no network, in one step: agreements, pulls and conflicts.
+        let unsent = live.unsent
         let compared = update(root, link) { s in
             guard s.moves.isEmpty else { again = true; return }      // moved since: the next sync compares
             func theirs(_ p: String) -> Data? { R[p] == nil ? nil : try? Data(contentsOf: remoteDir.appendingPathComponent(p)) }
@@ -287,22 +311,30 @@ final class SyncEngine: ObservableObject {
             s.sending = [:]
             /// The file here as it is now, with Overleaf's changes too; nil if both changed the same lines.
             func merged(_ p: String) -> Data? {
-                Self.merge(mine: try? Data(contentsOf: root.appendingPathComponent(p)), base: s.copy(of: p, root: root), theirs: theirs(p))
+                Self.merge(mine: try? Data(contentsOf: root.appendingPathComponent(p)), base: s.copy(of: p, root: root), theirs: theirs(p),
+                           fit: unsent.contains(p))
             }
             // Paths waiting for your choice stay exactly as they are until you make it.
             let held = Set(s.conflicts.map(\.path))
-            for p in Set(L.keys).union(R.keys).union(s.base.keys).sorted() where !held.contains(p) {
-                let b = s.base[p], l = L[p], r = R[p]
+            // A deleted file that is here again (Undo, or a new one of its name) is to stay.
+            s.deletions = s.deletions.filter { root.appendingPathComponent($0).isFolderOnDisk == nil }
+            var gone: [String: [String]] = [:], came: [String: [String]] = [:]      // on Overleaf, by hash
+            func isHeld(_ p: String) -> Bool { held.contains(p) || !liveFiles.isEmpty && liveFiles.contains(LiveFiles.lock(p)) }
+            for p in Set(L.keys).union(R.keys).union(s.base.keys).union(s.deletions).sorted() where !isHeld(p) {
+                let b = s.base[p], l = L[p], r = R[p], deleted = l == nil && s.deletions.contains(p)
+                // What is online of build output never matters, and may not have come with the download.
+                if deleted, outputs.contains(p) || (r == b && r != nil) { deletions.append(p); continue }
                 if l == r {
                     if b != r || backfill { s.agree(on: theirs(p), at: p, root: root) }
+                    if l == nil { s.deletions.remove(p) }      // gone on both sides
                     continue
                 }
                 let output = outputs.contains(p)
                 if output && l == nil { continue }        // not built yet, or removed here: Overleaf's copy stays
 
-                // Leaf never deletes on Overleaf: a file deleted here that Overleaf still has (l ≠ r, so
-                // r is there) comes back from it, as if only Overleaf had changed.
-                if !output && (l == b || l == nil) {      // only remote changed, or deleted here
+                // Missing here isn't deleted: such a file, if Overleaf still has it (l ≠ r, so r is there),
+                // comes back from it, as if only Overleaf had changed.
+                if !output && !deleted && (l == b || l == nil) {
                     let local = root.appendingPathComponent(p)
                     // Only if the file still holds what this sync read: it may have been saved since (typing
                     // while the sync ran). Then it is left alone, and the next sync sees both changes.
@@ -320,9 +352,13 @@ final class SyncEngine: ObservableObject {
                     s.agree(on: theirs(p), at: p, root: root)
                     pulls += 1
                     if l == nil && b != nil {
-                        log(root, "restored \(p) from Overleaf: Leaf doesn't delete files there")
-                        notes.append("“\(p)” came back from Overleaf: Leaf doesn't delete files there. Delete it on Overleaf in the browser.")
+                        log(root, "restored \(p) from Overleaf: it was missing here")
+                        notes.append("“\(p)” was missing here and came back from Overleaf. To delete it there too, delete it in Leaf's sidebar.")
+                    } else if let l, r == nil {
+                        gone[l, default: []].append(p)
+                        log(root, "moved \(p) to the Trash: it is gone on Overleaf")
                     } else {
+                        if l == nil, let r { came[r, default: []].append(p) }
                         log(root, "pulled \(p)")
                     }
                 } else if output || r == b {              // only local changed, or Leaf's own output
@@ -340,10 +376,18 @@ final class SyncEngine: ObservableObject {
                     log(root, "merged \(p): changed here and on Overleaf, on different lines")
                 } else {                                  // both changed the same lines: ask, touch nothing
                     s.conflicts.append(SyncConflict(path: p, base: s.copy(of: p, root: root), theirs: theirs(p)))
+                    s.deletions.remove(p)                 // your answer decides
                     found += 1
                     log(root, "conflict on \(p): changed here and on Overleaf; waiting for your choice")
                 }
             }
+            // The one file gone and the one that came with the same contents: it was renamed or moved there,
+            // so whoever has it open goes on in it under its new name.
+            let renamed = gone.compactMap { hash, old -> FileMove? in
+                guard old.count == 1, let new = came[hash], new.count == 1 else { return nil }
+                return FileMove(from: old[0], to: new[0])
+            }
+            if !renamed.isEmpty { renamed.record(root) }
         }
         if pulls > 0 { onRemoteChange?() }
         if found > 0 { onConflict?() }
@@ -351,6 +395,35 @@ final class SyncEngine: ObservableObject {
 
         uploads.sort { !outputs.contains($0) && outputs.contains($1) }       // your text never waits for a PDF
         var stop: SyncError?, failure: Error?, shown = pulls
+        if !deletions.isEmpty {
+            do {
+                let files = try deletions.map { p in
+                    try (path: p, seen: outputs.contains(p) ? Seen.anything : .exactly(Data(contentsOf: remoteDir.appendingPathComponent(p))))
+                }
+                // The folders that went with them.
+                let folders = Set(deletions.flatMap { p in
+                    sequence(first: (p as NSString).deletingLastPathComponent) { ($0 as NSString).deletingLastPathComponent }.prefix { !$0.isEmpty }
+                }).filter { root.appendingPathComponent($0).isFolderOnDisk == nil }.sorted()
+                let gone = try await backend.delete(files, folders: folders)
+                guard epoch == self.epoch else { return }
+                update(root, link) { s in for p in gone { s.agree(on: nil, at: p, root: root); s.deletions.remove(p) } }
+                for p in deletions { log(root, gone.contains(p) ? "deleted \(p) on Overleaf" : "did not delete \(p): it changed on Overleaf while this sync ran") }
+                if gone.count < deletions.count { failure = SyncError.changedMeanwhile }     // the next sync asks
+            } catch SyncError.offline {
+                guard epoch == self.epoch else { return }
+                state = .offline(await Self.pendingCount(root, saved, live.held)); return
+            } catch {                                          // what did go is found gone by the next sync
+                guard epoch == self.epoch else { return }
+                log(root, "could not delete on Overleaf: \(error.localizedDescription)")
+                notes.append("Couldn't delete on Overleaf: \(error.localizedDescription)")
+                failure = error
+                switch error {
+                case SyncError.rateLimited, SyncError.authExpired: stop = error as? SyncError
+                case SyncError.refused: update(root, link) { $0.deletions.subtract(deletions) }     // so they come back
+                default: break
+                }
+            }
+        }
         for p in uploads where stop == nil {
             guard epoch == self.epoch else { return }
             guard root.appendingPathComponent(p).isFolderOnDisk == false else { continue }   // taken away meanwhile
@@ -366,7 +439,7 @@ final class SyncEngine: ObservableObject {
                     var both: Data?
                     update(root, link) { s in
                         let local = root.appendingPathComponent(p)
-                        guard let merged = Self.merge(mine: try? Data(contentsOf: local), base: read, theirs: now),
+                        guard let merged = Self.merge(mine: try? Data(contentsOf: local), base: read, theirs: now, fit: self.live.unsent.contains(p)),
                               (try? merged.write(creatingFolderTo: local)) != nil else { return }
                         s.agree(on: now, at: p, root: root)
                         s.sending[p] = Snapshot.hash(merged)
@@ -386,12 +459,11 @@ final class SyncEngine: ObservableObject {
                 failure = SyncError.changedMeanwhile           // the next sync has both changes in view
             } catch SyncError.offline {
                 guard epoch == self.epoch else { return }
-                state = .offline(await Self.pendingCount(root, saved)); return
+                state = .offline(await Self.pendingCount(root, saved, live.held)); return
             } catch {                                          // its base stays, so it is sent again
                 log(root, "upload of \(p) failed: \(error.localizedDescription)")
-                notes.append(error.localizedDescription)
                 failure = error
-                trouble = trouble ?? Self.trouble(error)
+                if trouble == nil { trouble = Self.trouble(error) } else { notes.append(error.localizedDescription) }
                 switch error {                                 // stop uploading at once
                 case SyncError.rateLimited, SyncError.authExpired: stop = error as? SyncError
                 default: break
@@ -409,12 +481,20 @@ final class SyncEngine: ObservableObject {
         if let failure { retryLater(failure) } else if let outputWait, waitingSince == nil { scheduleSync(after: outputWait) }
         if let stop { show(stop) }
         else if !conflicts.isEmpty { state = .conflict(conflicts.map(\.path)) }      // else shown as the sync ends
+        if failure == nil {                                    // now the open file may be the same on both sides
+            live.synced(allBut: liveFiles)
+            live.connect(root, link, backend)
+            Task { live.start() }                              // once this sync has let go of the folder
+        }
     }
 
-    /// `mine` with the changes from `base` to `theirs` too; nil if both changed the same lines, or one isn't text.
-    nonisolated private static func merge(mine: Data?, base: Data?, theirs: Data?) -> Data? {
+    /// `mine` with the changes from `base` to `theirs` too; nil if one isn't text, or both changed the same lines,
+    /// unless they are to be fitted together (`LiveSession.unsent`).
+    nonisolated private static func merge(mine: Data?, base: Data?, theirs: Data?, fit: Bool) -> Data? {
         let texts = [mine, base, theirs].compactMap { $0.flatMap { String(data: $0, encoding: .utf8) } }
-        return texts.count < 3 ? nil : Merge3.merge(mine: texts[0], base: texts[1], theirs: texts[2]).map { Data($0.utf8) }
+        guard texts.count == 3 else { return nil }
+        let (mine, base, theirs) = (texts[0], texts[1], texts[2])
+        return (Merge3.merge(mine: mine, base: base, theirs: theirs) ?? (fit ? Merge3.fit(mine: mine, base: base, theirs: theirs) : nil)).map { Data($0.utf8) }
     }
 
     /// `SyncState.update`, keeping what it leaves as the state shown (unless the window has moved on).
@@ -426,11 +506,44 @@ final class SyncEngine: ObservableObject {
         return true
     }
 
-    /// Whether the online copy holds the file `path`, or files in the folder `path`, as far as is
-    /// known here. Such a file, taken away here, would come back. (Build output wouldn't.)
+    /// Whether the online copy holds the file `path`, or files in the folder `path`, as far as is known here.
     func isOnline(_ path: String) -> Bool {
         guard let root, let link else { return false }
-        return SyncState.load(root, link: link).isOnline(path, but: BuildOutputs.paths(root))
+        return !SyncState.load(root, link: link).online(path).isEmpty
+    }
+
+    /// Delete files or folders of the project: here they go to the Trash now, and online they go with the
+    /// next sync, which `noteSaved` starts. Answers with where each is in the Trash.
+    func delete(_ paths: [String], in root: URL) throws -> [(path: String, trashed: URL)] {
+        var trashed: [(path: String, trashed: URL)] = [], failure: Error?
+        func go(_ s: inout SyncState) {
+            for p in paths where failure == nil {
+                do {
+                    if let place = try FileManager.default.discard(root.appendingPathComponent(p)) { trashed.append((p, place)) }
+                    s.deletions.formUnion(s.online(p))
+                } catch { failure = error }
+            }
+        }
+        change(root, go)
+        if let failure { throw failure }
+        return trashed
+    }
+
+    /// Undo a `delete`: out of the Trash again. What has gone online meanwhile goes up as new.
+    func putBack(_ trashed: [(path: String, trashed: URL)], in root: URL) throws {
+        var failure: Error?
+        func go(_ s: inout SyncState) {
+            for (path, place) in trashed where failure == nil {
+                let url = root.appendingPathComponent(path)
+                do {
+                    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try FileManager.default.moveItem(at: place, to: url)
+                    s.keep(path)
+                } catch { failure = error }
+            }
+        }
+        change(root, go)
+        if let failure { throw failure }
     }
 
     /// Move files or folders of the project, here now and online with the next sync, which `noteSaved` starts.
@@ -439,21 +552,26 @@ final class SyncEngine: ObservableObject {
         func go(_ s: inout SyncState) {
             for m in moves where failure == nil {
                 do {
-                    let online = s.isOnline(m.from)
+                    let online = !s.online(m.from).isEmpty
                     try FileManager.default.move(m, in: root)
                     [m].record(root)
                     if online { s.moves.append(m) }
                 } catch { failure = error }
             }
         }
+        change(root, go)
+        if let failure { throw failure }
+    }
+
+    /// Change files of the project and what the next sync is to do about it, if the project is linked.
+    private func change(_ root: URL, _ go: (inout SyncState) -> Void) {
         if let link, root == self.root, let new = SyncState.update(root, link: link, go) { saved = new }
         else { LeafFolder.exclusively(root) { var none = SyncState(); go(&none) } }
-        if let failure { throw failure }
     }
 
     // MARK: Conflicts
 
-    /// Put `content` in the local file (nil deletes it) and take Overleaf's side as the last
+    /// Put `content` in the local file (nil deletes it, online too) and take Overleaf's side as the last
     /// common version, so the next sync uploads whatever you kept that differs from Overleaf's.
     /// If Overleaf changed the file again meanwhile, that sync raises a fresh conflict.
     /// False, with nothing done, if things aren't as you saw them when choosing: another copy of
@@ -469,6 +587,7 @@ final class SyncEngine: ObservableObject {
                 catch { return log(root, "could not write \(c.path): \(error.localizedDescription)") }
             }
             s.agree(on: c.theirs, at: c.path, root: root)
+            if content == nil, c.theirs != nil { s.deletions.insert(c.path) } else { s.deletions.remove(c.path) }
             s.conflicts.removeAll { $0 == c }
             done = true
         }
@@ -487,12 +606,13 @@ final class SyncEngine: ObservableObject {
     }
 
     /// Files whose content differs from the last sync. Missing build output isn't waiting for anything.
-    /// A move waiting counts as one.
-    nonisolated static func pendingCount(_ root: URL, _ state: SyncState) async -> Int {
+    /// A move waiting counts as one. Files edited live aren't counted.
+    nonisolated static func pendingCount(_ root: URL, _ state: SyncState, _ held: Set<String>) async -> Int {
         let L = await manifest(root), outputs = BuildOutputs.paths(root)
         let base = Dictionary(state.base.map { (state.moves.moved($0.key), $0.value) }, uniquingKeysWith: { a, _ in a })
-        return state.moves.count
-            + Set(L.keys).union(base.keys).filter { L[$0] != base[$0] && (L[$0] != nil || !outputs.contains($0)) }.count
+        let differ = Set(L.keys).union(base.keys).filter { L[$0] != base[$0] && (L[$0] != nil || !outputs.contains($0)) }
+        let live = differ.isEmpty ? [] : LiveFiles.held(root).union(held)
+        return state.moves.count + differ.filter { live.isEmpty || !live.contains(LiveFiles.lock($0)) }.count
     }
 
     private var refreshGeneration = 0
@@ -502,9 +622,9 @@ final class SyncEngine: ObservableObject {
         if busy { return }                                  // the running sync sets the state
         if !conflicts.isEmpty { state = .conflict(conflicts.map(\.path)); return }
         refreshGeneration += 1
-        let generation = refreshGeneration, saved = self.saved
+        let generation = refreshGeneration, saved = self.saved, held = live.held
         Task { [weak self] in
-            let n = await Self.pendingCount(root, saved)
+            let n = await Self.pendingCount(root, saved, held)
             guard let self, generation == self.refreshGeneration else { return }   // a newer refresh won
             if !self.conflicts.isEmpty { return }
             if self.busy { return }
@@ -591,7 +711,10 @@ struct ProjectConfig: Codable, Equatable {
         case .overleaf:
             guard let id = overleafProjectId, !id.isEmpty,
                   let cookie = OverleafSession.load() else { return nil }
-            return OverleafWebBackend(projectId: id, sessionCookie: cookie, rootFolderId: rootFolderId)
+            var overleaf = OverleafWebBackend(projectId: id, sessionCookie: cookie, rootFolderId: rootFolderId)
+            // `-LeafOverleafHost <url>`: a stand-in for Overleaf, in scripted runs only.
+            if Projects.scripted, let host = UserDefaults.standard.string(forKey: "LeafOverleafHost").flatMap(URL.init(string:)) { overleaf.host = host }
+            return overleaf
         }
     }
 
