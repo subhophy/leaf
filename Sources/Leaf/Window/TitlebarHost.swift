@@ -373,9 +373,12 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         /// where it will rest (see `follow`), not by way of a pane that goes or a frame laid out half way.
         private func panes(in parent: NSView, full: NSRect) -> [NSRect] {
             guard let split = window.flatMap(LeafSplitView.panes(of:)) else { return [full] }
-            let panes = split.settled()?.map { parent.convert($0.rect, from: split) }
+            var panes = split.settled()?.map { parent.convert($0.rect, from: split) }
                 ?? split.arrangedSubviews.filter { !$0.isHidden && $0.bounds.width > 0 }.map { parent.convert($0.bounds, from: $0) }
-            return panes.isEmpty ? [full] : panes
+            guard let last = panes.popLast() else { return [full] }
+            // The last one ends with the window, though the system may slide it along at its old width as the
+            // sidebar comes or goes: what stands at the window's end has no reason to move.
+            return panes + [NSRect(x: last.minX, y: last.minY, width: max(parent.bounds.maxX - last.minX, 0), height: last.height)]
         }
 
         /// Their two edges, gliding when their place jumps (a view changes, the sidebar comes or goes,
@@ -475,13 +478,20 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             let glides = shown != rounded, slides = glides && !host.spreads
             let frame = glides && !slides ? host.frame.union(shown).union(rounded) : rounded
             let moved = host.frame != frame, resized = host.frame.width != frame.width
-            if moved { host.frame = frame }
-            host.shown = glides ? shown : nil
-            if carried, let w = window { TitlebarTitle.of(w).carry(host) }
-            else { host.slideContent(!slides ? 0 : placement == .centre ? shown.midX - rounded.midX : shown.maxX - rounded.maxX) }
-            // The frame takes effect in this frame's drawing, the row's new span only at SwiftUI's
-            // next update: lay it out now, so both are drawn together.
-            if host.span(glides && !slides ? shown : nil, in: frame) || moved { host.layoutSubtreeIfNeeded() }
+            // At once, whatever is animating around this layout: the glide alone moves the controls, so one
+            // whose place stays the same never moves.
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0
+                context.allowsImplicitAnimation = false
+                CATransaction.setDisableActions(true)
+                if moved { host.frame = frame }
+                host.shown = glides ? shown : nil
+                if carried, let w = window { TitlebarTitle.of(w).carry(host) }
+                else { host.slideContent(!slides ? 0 : placement == .centre ? shown.midX - rounded.midX : shown.maxX - rounded.maxX) }
+                // The frame takes effect in this frame's drawing, the row's new span only at SwiftUI's
+                // next update: lay it out now, so both are drawn together.
+                if host.span(glides && !slides ? shown : nil, in: frame) || moved { host.layoutSubtreeIfNeeded() }
+            }
             guard moved else { return }
             if let w = window { NotificationCenter.default.post(name: .titlebarPaperMoved, object: w) }
             host.pointerMoved()                                           // moved under the pointer
@@ -535,7 +545,10 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         /// The room and spreading as the controls are shown them, and what they tell of their row.
         let row = TitlebarRowModel()
 
-        private func show() { rootView = AnyView(TitlebarHostedRow(row: row) { content }) }
+        private func show() {
+            // (Controls move only as they are placed, but the switcher's thumb slides.)
+            rootView = AnyView(TitlebarHostedRow(row: row, animates: placement == .centre) { content })
+        }
 
         /// Told by the controls' own layout (`TitlebarRoom`), which new content hasn't had yet.
         var wanted: CGFloat {
@@ -686,6 +699,8 @@ final class TitlebarRowModel: ObservableObject {
 /// A host's controls in their room, the row model passed down to `TitlebarFit`.
 private struct TitlebarHostedRow<Content: View>: View {
     @ObservedObject var row: TitlebarRowModel
+    /// Whether an animation around a change (the sidebar's, the switcher's) reaches the controls.
+    let animates: Bool
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -694,6 +709,7 @@ private struct TitlebarHostedRow<Content: View>: View {
             .environment(\.titlebarSpreads, row.spreads)       // (a value: the model stays the same object)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)   // from the frame's start, however wide it is meanwhile
             .coordinateSpace(.named(TitlebarCells.space))      // the host's: a gliding row lies further on in it
+            .transaction { if !animates { $0.animation = nil } }
     }
 }
 

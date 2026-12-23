@@ -620,9 +620,14 @@ final class Bench: NSObject {
         /// Where everything that moves is now; `page` is the PDF's page to follow.
         func places(_ page: PDFPage?) -> [String: Double] {
             var at: [String: Double] = [:]
-            // As drawn: what glides in the title bar is moved by its layers (`slideContent`).
+            // As drawn: what glides in the title bar is moved by its layers (`slideContent`), and an animation
+            // shows a layer elsewhere than where it is.
             func x(_ v: NSView, _ x: CGFloat) -> Double {
-                let slid = sequence(first: v, next: \.superview).reduce(CGFloat(0)) { $0 + ($1.layer?.sublayerTransform.m41 ?? 0) }
+                let slid = sequence(first: v, next: \.superview).reduce(CGFloat(0)) { sum, v in
+                    guard let layer = v.layer else { return sum }
+                    let animated = layer.animationKeys() == nil ? nil : layer.presentation()
+                    return sum + layer.sublayerTransform.m41 + (animated.map { $0.frame.minX - layer.frame.minX } ?? 0)
+                }
                 return Double(v.convert(NSPoint(x: x, y: 0), to: nil).x + slid)
             }
             if let side = outer.arrangedSubviews.first, side !== panes { at["sidebar edge"] = side.isHidden ? 0 : x(side, side.bounds.maxX) }
