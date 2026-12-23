@@ -55,6 +55,7 @@ extension BibChecks {
         } else if isBiblatex, entry.type == "article", let f = entry["date"], case let parts = file.value(f).trimmingCharacters(in: .whitespaces).components(separatedBy: "-"), Self.isPlaceholder(parts) {
             found.append(problem(f, "1 January is what a website writes when it knows only the year", parts[0], "Write", rank: .untidy).of(.details, isGuess: true))
         }
+        if let p = yearless() { found.append(p) }
         if let f = entry["isbn"], entry["issn"] == nil, isBiblatex, Self.isISSN(file.value(f)) {
             found.append(BibProblem(range: f.nameRange, message: "“\(file.value(f))” is the number of a journal, not of a book", fixes: [[file.fix([(f.nameRange, "issn")], "Call it", "issn")]], explains: "isbn"))
         }
@@ -69,10 +70,30 @@ extension BibChecks {
            flat.components(separatedBy: doi).count > 2, isBiblatex || has(#"\\(url|path|texttt)"#, printed) {
             found.append(BibProblem(range: f.nameRange, message: "The DOI is printed twice, as itself and as an address", fixes: [[file.removing(f, "the address")]], rank: .untidy))
         }
-        if entry.type == "article", let f = entry["number"], case let v = file.value(f), v.range(of: #"^0+[1-9]\d*$"#, options: .regularExpression) != nil, flat.contains(v) {
+        if entry.type == "article", BibHabits.countsYears(entry, file) != true, let f = entry["number"], case let v = file.value(f), v.range(of: #"^0+[1-9]\d*$"#, options: .regularExpression) != nil, flat.contains(v) {
             found.append(problem(f, "The number is printed with a zero in front", String(v.drop { $0 == "0" }), "Write", rank: .untidy))
         }
         return found
+    }
+
+    /// What it prints, without the addresses of its links.
+    private var unlinked: String { BibPrinted.flat(printed.replacingOccurrences(of: "%\n", with: "").replacingOccurrences(of: #"\\(href|url|path|Eprint)\s*(\\@noop\s*)?\{[^{}]*\}"#, with: "", options: .regularExpression)) }
+
+    /// An article printed without its year: REVTeX takes the volume of some journals for the year, by their names.
+    private func yearless() -> BibProblem? {
+        guard !isBiblatex, entry.type == "article", let journal = entry["journal"], let volume = entry["volume"], let year = BibHabits.year(entry, file).map(String.init), reads?.contains("year") != false,
+              case let text = unlinked,
+              text.contains(BibPrinted.flat(file.value(journal)) as String), !text.contains(year) else { return nil }
+        let name = file.value(journal), month = file.value(volume).trimmingCharacters(in: .whitespaces), number = file.value(entry, "number")
+        var fixes: [[IssueFix]] = []
+        // These two do count their volumes by the year.
+        if BibHabits.countsYears(entry, file) == false, number.map({ Int($0) == Int(month) }) != false, has(#"(?i)^(JHEP|JCAP|J(ournal)?\.? (of )?(High Energ|Cosmol))"#, name) {
+            let issue = entry["number"].map { ($0.value, month) } ?? file.insertion(of: [("number", month)], in: entry)
+            fixes.append([file.fix([(volume.value, year), issue], "Make it", "volume \(year), number \(month)")])
+        }
+        // In braces, the style no longer knows the name.
+        fixes.append([file.fix([(journal.value, journal.isBare ? "{{\(name)}}" : "{\(name)}")], "Keep the name in braces:", "{\(name)}")])
+        return BibProblem(range: volume.value, message: "The year \(year) isn't printed: this style takes the journal's volume for it", fixes: fixes)
     }
 
     private static func isPlaceholder(_ date: [String]) -> Bool { date.count == 3 && date[1...].allSatisfy { Int($0) == 1 } }
@@ -106,9 +127,12 @@ extension BibChecks {
             return [BibProblem(range: f.value, message: "This arXiv number is printed as a journal, and has no link", fixes: [[file.fix([(entry.typeRange, "misc"), (source, "eprint = {\(id)}, \(kind) = {arXiv}")], "Write", "eprint = {\(id)}")]], rank: .untidy)]
         }
         if let other = habits.volume(like: entry, file), let volume = entry["volume"], let year = BibHabits.year(entry, file) {
-            let isYear = file.value(volume).contains(String(year)), number = entry["number"], month = Int(file.value(isYear ? number! : volume)) ?? 0
+            let isYear = file.value(volume).contains(String(year))
+            // Where the volume is all that tells the year, it stays.
+            if !isBiblatex, isYear ? unlinked.components(separatedBy: String(year)).count < 3 : yearless() != nil { return [] }
+            let number = entry["number"], month = Int(file.value(isYear ? number! : volume)) ?? 0
             let new = isYear ? String(format: "%02d", month) : String(year)
-            let edits = [(volume.value, new)] + (isYear ? [(file.whole(number!), "")] : [number.map { ($0.value, String(month)) } ?? file.insertion(of: [("number", String(month))], in: entry)])
+            let edits = [(volume.value, new)] + (isYear ? [(file.whole(number!), "")] : [number.map { ($0.value, String(format: "%02d", month)) } ?? file.insertion(of: [("number", String(format: "%02d", month))], in: entry)])
             return [BibProblem(range: volume.value, message: "This journal's volume is \(isYear ? "the year here and the month" : "the month here and the year") in “\(other)”", fixes: [[file.fix(edits, "Make the volume", new)]], rank: .untidy)]
         }
         guard flat.contains(BibPrinted.flat(v) as String), let own = BibHabits.journal(entry, file) else { return [] }

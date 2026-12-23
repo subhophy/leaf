@@ -89,7 +89,7 @@ struct BibHabits {
     }
 
     /// Whether a volume is the year, or its month as in `JHEP 09 (2024)`; nil if it is a volume.
-    private static func countsYears(_ e: BibFile.Entry, _ file: BibFile) -> Bool? {
+    static func countsYears(_ e: BibFile.Entry, _ file: BibFile) -> Bool? {
         guard let v = file.value(e, "volume")?.trimmingCharacters(in: .whitespaces), let year = year(e, file) else { return nil }
         if v == String(year) { return file.value(e, "number").flatMap { Int($0) }.map { (1...12).contains($0) } == true ? true : nil }
         return v.count == 2 && (1...12).contains(Int(v) ?? 0) ? false : nil
@@ -123,10 +123,10 @@ struct BibHabits {
 
     private static func better(_ journal: String, _ count: Int, _ all: [String: (count: Int, entry: String)]) -> (name: String, entry: String)? {
         let low = journal.lowercased()
-        // `eLife` and `bioRxiv` begin small on purpose.
-        let capitals = { (s: String) in s.filter(\.isUppercase).count + (s.range(of: #"^\p{Ll}+\p{Lu}"#, options: .regularExpression) != nil ? 2 : 0) }
+        // Words with a capital in front, as `eLife` and `bioRxiv` have on purpose without one; then what most write (`Phys. ReV.` is a slip).
+        let capitals = { (s: String) in s.split(separator: " ").filter { $0.first!.isUppercase }.count + (s.range(of: #"^\p{Ll}+\p{Lu}"#, options: .regularExpression) != nil ? 2 : 0) }
         let same = all.filter { $0.key != journal && $0.key.lowercased() == low }
-        if let best = same.max(by: { (capitals($0.key), $0.value.count, $0.key) < (capitals($1.key), $1.value.count, $1.key) }) { return capitals(best.key) > capitals(journal) ? (best.key, best.value.entry) : nil }
+        if let best = same.max(by: { (capitals($0.key), $0.value.count, $0.key) < (capitals($1.key), $1.value.count, $1.key) }) { return (capitals(best.key), best.value.count) > (capitals(journal), count) ? (best.key, best.value.entry) : nil }
         let printed = { (s: String) in (BibPrinted.flat(s) as String).lowercased() }
         let rivals = all.filter { $0.key.lowercased().first == low.first && printed($0.key) != printed(journal) && BibComparison.sameJournal($0.key, journal) }
         guard let most = rivals.max(by: { ($0.value.count, $0.key) < ($1.value.count, $1.key) }), (most.value.count, most.key) > (count, journal) else { return nil }

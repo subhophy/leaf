@@ -120,7 +120,11 @@ struct Bibliography {
         for m in messages {
             if let key = m.key?.lowercased() {
                 if cut.contains(key) || m.isKnockOn && (explained[key] != nil || incomplete.contains(key)) { continue }
-                if let field = m.field, explained[key]?.contains(field) == true { continue }
+                // Without a journal there are no pages either.
+                if let field = m.field, let known = explained[key], known.contains(field) || field == "pages" && known.contains("journal") { continue }
+                // One of several is enough, and a book may have an editor for its author.
+                if let field = m.field, let (file, entry) = find(key), case let names = field.components(separatedBy: " and "), names.count > 1 || field == "author" && entry.type.hasSuffix("book"),
+                   (field == "author" ? ["editor"] : names).contains(where: { file.value(entry, $0) != nil }) { continue }
                 // Nothing to do about it, and nothing lost.
                 if let field = m.field, let (file, entry) = find(key), let p = checks(file, entry, key)?.missing(field), p.rank == .untidy, p.fixes.isEmpty { continue }
                 if let (file, entry) = find(key) {
@@ -369,7 +373,7 @@ struct Bibliography {
                     message.key = key
                     message.isKnockOn = true
                     if m[0] == "while executing" { message.failure = text.contains(" name ") || text.hasPrefix("Name ") ? "names" : Self.match(#"`(\w+)' is a missing field"#, text)?[0] }
-                    message.text = text.contains("ommas in name") ? "A name here has too many commas" : text.contains("comma at the end") ? "A name here ends with a comma" : "The style can't print this entry as it is"
+                    message.text = text.contains("ommas in name") ? "A name here has too many commas" : text.contains("comma at the end") ? "A name here ends with a comma" : "The style stumbles at this entry: see that it is printed in full"
                     message.isError = text.contains(" name ") || text.hasPrefix("Name ")
                 } else if text == "Repeated entry", let (file, range) = place(m[2], Int(m[1]) ?? 0) { message = repeated(file, near: range) }
                 else if let name = Self.match(#"^I couldn't open (?:database|style) file (.+)$"#, text)?[0] { message = unopened(name) }
@@ -391,10 +395,11 @@ struct Bibliography {
 
     private func warning(_ s: String, at place: (BibFile, NSRange)?) -> Message? {
         var out = Message(text: Self.quoted(s), file: place?.0, range: place?.1)
-        if let m = Self.match(#"^(?:empty|missing) (.+) in (\S+)$"#, s) {
+        // Quantum's style says more between the two.
+        if let m = Self.match(#"^(?:empty|missing|[Nn]o) ([^.]+)(?: in|\. .*) (\S+)$"#, s) {
             // REVTeX asks for an issue number, which its journals go without.
             guard m[0] != "number" else { return nil }
-            (out.text, out.key, out.field) = ("This reference has no \(m[0])", m[1], m[0])
+            (out.text, out.key, out.field) = ("This reference has no \(m[0])", m[1], m[0] == "journal name" ? "journal" : m[0])        // amsplain's words
         } else if let name = Self.match(#"^string name "(.+)" is undefined$"#, s)?[0] {
             return undefinedString(name)
         } else if let type = Self.match(#"^entry type for "(.+)" isn't"#, s)?[0], let (file, e) = find(type) {

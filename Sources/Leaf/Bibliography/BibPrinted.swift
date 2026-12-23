@@ -41,18 +41,25 @@ struct BibPrinted {
     private(set) var cut: Set<String> = []
 
     private mutating func add(_ key: String, _ text: String) {
+        // apacite writes a title twice, and prints the second.
+        let text = text.contains("\\APACref") ? text.replacingOccurrences(of: #"(\\APACref[ab]title\s*)\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}\s*(?=\{)"#, with: "$1", options: .regularExpression) : text
         if text.contains("\u{FFFD}") { cut.insert(key) }
         if entries.updateValue(text, forKey: key) == nil { keys.append(key) }
     }
 
     private static let biberEntry = try! NSRegularExpression(pattern: #"\\entry\{([^}]*)\}\{[^}]*\}\{[^}]*\}([\s\S]*?)\\endentry"#)
-    private static let bibitem = try! NSRegularExpression(pattern: #"\\bibitem(?![A-Za-z@])"#)
+    private static let bibitem = try! NSRegularExpression(pattern: #"\\(?:bib|harvard)item(?![A-Za-z@])"#)
 
-    /// Each `\bibitem[label]{key}`: where it starts, its label, and where its text does.
+    /// Each `\bibitem[label]{key}`, or `\harvarditem[short]{authors}{year}{key}`: where it starts, its label, and where its text does.
     static func items(in ns: NSString) -> [(start: Int, label: String?, key: String, body: Int)] {
         bibitem.matches(in: ns as String, range: NSRange(location: 0, length: ns.length)).compactMap { m in
             var i = NSMaxRange(m.range), label: String?
-            func skip() { while i < ns.length, TeXChar.isBlank(ns.character(at: i)) { i += 1 } }
+            /// Past white space and comments: ACM's style ends the label's line with one.
+            func skip() {
+                while i < ns.length, case let c = ns.character(at: i), TeXChar.isBlank(c) || c == TeXChar.percent {
+                    i = c == TeXChar.percent ? NSMaxRange(ns.lineRange(for: NSRange(location: i, length: 0))) : i + 1
+                }
+            }
             /// The text up to `close` outside braces.
             func argument(to close: UInt16) -> String? {
                 var depth = 0
@@ -68,8 +75,11 @@ struct BibPrinted {
             }
             skip()
             if i < ns.length, ns.character(at: i) == TeXChar.openBracket { label = argument(to: TeXChar.closeBracket); skip() }
+            if ns.substring(with: m.range) == "\\harvarditem" {
+                for _ in 0..<2 where i < ns.length && ns.character(at: i) == TeXChar.openBrace { label = argument(to: TeXChar.closeBrace); skip() }
+            }
             guard i < ns.length, ns.character(at: i) == TeXChar.openBrace, let key = argument(to: TeXChar.closeBrace) else { return nil }
-            return (m.range.location, label, key, i)
+            return (m.range.location, label, key.replacingOccurrences(of: "%\n", with: "").trimmingCharacters(in: .whitespacesAndNewlines), i)
         }
     }
 

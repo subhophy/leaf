@@ -257,7 +257,7 @@ enum TeXLog {
         return located
     }
 
-    private static let bibItem = re(#"\\bibitem\s*(?:\[[\s\S]*?\])?\s*\{([^}]+)\}"#)
+    private static let bibItem = re(#"\\bibitem\s*(?:\[[\s\S]*?\])?[\s%]*\{([^}]+)\}"#)
 
     /// An issue in the bibliography BibTeX wrote, moved to the entry it was written from.
     private static func inBibliography(_ issue: CompileIssue, bbl: [String], _ sources: ProjectSources) -> CompileIssue {

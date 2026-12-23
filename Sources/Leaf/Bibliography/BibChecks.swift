@@ -346,7 +346,13 @@ struct BibChecks {
             let v = file.value(f).trimmingCharacters(in: .whitespaces), first = v.prefix { $0.isLetter || $0.isNumber }
             guard !first.isEmpty, first.contains(where: \.isNumber), name == "pages" ? first.drop { $0 == "0" } != value.drop { $0 == "0" } : Int(first) != nil && Int(first) != Int(value) else { continue }
             // JHEP's volume is its year too, with the DOI's number as the issue.
-            if name == "volume", known.contains(where: { $0.name == "year" && $0.value == first }), file.value(entry, "number").flatMap({ Int($0) }) == Int(value) { continue }
+            if name == "volume", known.contains(where: { $0.name == "year" && $0.value == first }) {
+                guard let number = file.value(entry, "number") else {
+                    found.append(BibProblem(range: f.value, message: "The volume is the year here, and the issue isn't given: \(value), by the DOI", fixes: [[file.adding("number", value, to: entry)]], rank: .untidy))
+                    continue
+                }
+                if Int(number) == Int(value) { continue }
+            }
             let what = name == "pages" ? "page" : name
             found.append(problem(f, "The DOI is of \(what) \(value), and this says \(first)", value, "Make it"))
         }
@@ -425,7 +431,7 @@ struct BibChecks {
         if field == "booktitle", entry["journal"] != nil { fixes.append(retype("article")) }
         if field == "school", let f = entry["institution"] { fixes.append([file.fix([(f.nameRange, "school")], "Call it", "school")]) }
         if field == "institution", let f = entry["school"] { fixes.append([file.fix([(f.nameRange, "institution")], "Call it", "institution")]) }
-        return BibProblem(range: entry.keyRange, message: "This reference has no \(field)", fixes: fixes, rank: isPrinted ? .untidy : .misprints, kind: .missing, explains: field)
+        return BibProblem(range: entry.keyRange, message: "This reference has no \(field.replacingOccurrences(of: " and ", with: " or "))", fixes: fixes, rank: isPrinted ? .untidy : .misprints, kind: .missing, explains: field)
     }
 }
 
