@@ -255,7 +255,7 @@ let more of the desktop through, so they look best over a calm wallpaper in the 
 | Typesetting, PDF | `Compiler.swift`, `TypesetCache.swift`, `TeXLog.swift`, `IssueMarks.swift`, `IssueViews.swift`, `IssueFix.swift`, `PDFPreview.swift`, `PDFWindow.swift`, `PDFPresentation.swift`, `Shell.swift` |
 | Source ⇄ PDF | `SyncTeX.swift`, `LayoutAlign.swift`, `LayoutPage.swift`, `PDFStreamOrder.swift` (benchmark: `scripts/syncbench`) |
 | To-dos, macros | `Todos.swift`, `TodoViews.swift`, `Promote.swift`, `PromoteCard.swift` |
-| Project state | `ProjectStore.swift`, `FileNode.swift` (file tree, folder watching, `.leaf/` files), `Arrival.swift` (files dropped in), `FileMoves.swift` (moved files and the names that follow), `FileLock.swift` (turns between copies of Leaf; test: `scripts/share-test.sh`) |
+| Project state | `ProjectStore.swift`, `FileNode.swift` (file tree, folder watching, `.leaf/` files), `Arrival.swift` (files dropped in), `FileMoves.swift` (moved files and the names that follow), `FileLock.swift` (turns between copies of Leaf; test: `scripts/share-test.sh`; deleting: `scripts/delete-test.sh`) |
 | Sync | `SyncEngine.swift`, `SyncState.swift`, `Snapshot.swift`, `Conflicts.swift`, `TextMerge.swift`, `SyncBackend.swift`, `OverleafWebBackend.swift`, `OverleafDoc.swift`, `SyncViews.swift` |
 | Live editing | `LiveSession.swift`, `OverleafChannel.swift` (the connection), `TextOp.swift` and `LiveText.swift` (fitting changes together), `EditHistory.swift` (Undo), `CoauthorCaret.swift` |
 | Overleaf sign‑in | `OverleafLogin.swift`, `BrowserLogin.swift`, `OverleafProjectsView.swift`, `OverleafSession.swift` |

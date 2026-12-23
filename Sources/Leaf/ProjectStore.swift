@@ -347,10 +347,7 @@ final class ProjectStore: ObservableObject {
                 if !placed.isEmpty {
                     refreshTree()
                     sync.noteSaved()
-                    window?.contentView?.firstSubview(LeafTextView.self)?.breakUndoCoalescing()   // typing before and after stay steps of their own
-                    // Once Undo itself is done, as taking back may have something to say.
-                    window?.undoManager?.registerUndo(withTarget: self) { store in Task { @MainActor in await store.takeBack(placed) } }
-                    window?.undoManager?.setActionName(items.count == 1 ? "Add “\(items[0].lastPathComponent)”" : "Add \(items.count) Items")
+                    offerUndo(items.count == 1 ? "Add “\(items[0].lastPathComponent)”" : "Add \(items.count) Items") { await $0.takeBack(placed) }
                 }
                 if !arrival.leftOut.isEmpty {
                     focus()
@@ -411,15 +408,9 @@ final class ProjectStore: ObservableObject {
         }
         guard saveNow() else { return false }                 // typed since
         let closes = selection.flatMap(relativePath).map(goes) ?? false, endsMain = mainFile.flatMap(relativePath).map(goes) ?? false
-        var failure: Error?
+        var trashed: [(path: String, trashed: URL)] = [], failure: Error?
         do {
-            let trashed = try sync.delete(paths, in: root)
-            let editor = window?.contentView?.firstSubview(LeafTextView.self)
-            if !undoing, !trashed.isEmpty {
-                editor?.breakUndoCoalescing()
-                window?.undoManager?.registerUndo(withTarget: self) { store in Task { @MainActor in store.putBack(trashed) } }
-                window?.undoManager?.setActionName("Delete \(Self.list(paths.map { ($0 as NSString).lastPathComponent }))")
-            }
+            trashed = try sync.delete(paths, in: root)
         } catch { failure = error }
         if endsMain, mainFile?.isFolderOnDisk == nil {
             mainFile = Compiler.detectMainFile(in: root)
@@ -428,6 +419,9 @@ final class ProjectStore: ObservableObject {
         if closes, selection?.isFolderOnDisk == nil {
             closeFile()
             if let mainFile { select(mainFile) }
+        }
+        if !undoing, !trashed.isEmpty {
+            offerUndo("Delete \(Self.list(paths.map { ($0 as NSString).lastPathComponent }))") { [trashed] in $0.putBack(trashed) }
         }
         refreshTree()
         sync.noteSaved()
@@ -466,6 +460,17 @@ final class ProjectStore: ObservableObject {
         sync.noteSaved()
     }
 
+    /// A change to the project's files as one step to undo. If another file is about to open with it, the
+    /// editor drops its steps as that one comes in, so this one waits until then.
+    private func offerUndo(_ name: String, _ undo: @escaping @MainActor (ProjectStore) async -> Void) {
+        if let editor, editor.revision != textRevision { stepToOffer = { $0.offerUndo(name, undo) }; return }
+        editor?.textView?.breakUndoCoalescing()              // typing before and after stay steps of their own
+        // Once Undo itself is done, as taking back may have something to say.
+        window?.undoManager?.registerUndo(withTarget: self) { store in Task { @MainActor in await undo(store) } }
+        window?.undoManager?.setActionName(name)
+    }
+    private var stepToOffer: ((ProjectStore) -> Void)?
+
     // MARK: Moving files
 
     /// Whether `url` can go into `folder`: it isn't there already, and isn't that folder or one it is in.
@@ -500,9 +505,7 @@ final class ProjectStore: ObservableObject {
             }
             followMoves()
             if let main, let new = moves.lazy.compactMap({ $0.moved(main) }).first { setMainFile(root.appendingPathComponent(new)) }
-            window?.contentView?.firstSubview(LeafTextView.self)?.breakUndoCoalescing()
-            window?.undoManager?.registerUndo(withTarget: self) { store in Task { @MainActor in store.moveBack(moves, updating: update) } }
-            window?.undoManager?.setActionName("Move \(Self.list(moves.map { ($0.from as NSString).lastPathComponent }))")
+            offerUndo("Move \(Self.list(moves.map { ($0.from as NSString).lastPathComponent }))") { $0.moveBack(moves, updating: update) }
             if update { make(edits, name: "Update File Names", retypeset: false) }
             refreshTree()
             sync.noteSaved()
@@ -739,7 +742,12 @@ final class ProjectStore: ObservableObject {
         let live = sync.live
         self.editor = editor
         editor.onChange = { [weak live] in live?.edited($0) }
-        editor.onLoad = { [weak live] in live?.fileChanged() }
+        editor.onLoad = { [weak self, weak live] in
+            live?.fileChanged()
+            guard let self, let offer = stepToOffer else { return }
+            stepToOffer = nil
+            offer(self)
+        }
         editor.onCaret = { [weak live, weak editor] in
             live?.caretMoved {
                 guard let tv = editor?.textView else { return nil }
