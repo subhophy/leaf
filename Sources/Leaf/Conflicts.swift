@@ -135,13 +135,20 @@ struct ConflictSheet: View {
 
     private var current: SyncConflict? { store.overlap ?? sync.conflicts.first }
 
+    private func whatHappened(to c: SyncConflict) -> String {
+        if c.side == .disk { return "changed in the editor and on disk" }
+        if c.theirs == nil { return "changed here and was deleted on Overleaf" }
+        if let review, review.conflict == c, review.mine == nil { return "was deleted here and changed on Overleaf" }
+        return "changed here and on Overleaf"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let c = current {
                 let onDisk = c.side == .disk
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("\((c.path as NSString).lastPathComponent) changed \(onDisk ? "in the editor and on disk" : "here and on Overleaf")")
+                        Text("\((c.path as NSString).lastPathComponent) \(whatHappened(to: c))")
                             .font(.title3.weight(.medium))
                         Text(verbatim: c.path).font(.callout).foregroundStyle(.secondary)
                     }

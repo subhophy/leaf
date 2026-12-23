@@ -34,6 +34,7 @@ extension LeafTextView {
             let at = min(p.at, nsString.length)
             guard let last = coauthors.first(where: { $0.who.id == p.id }) else { return CoauthorCaret(who: p, at: at) }
             if last.who == p { return last }                          // it went along with the text since
+            if last.at == at { return CoauthorCaret(who: p, at: at, moved: last.moved, named: last.named) }     // told of having gone along
             let now = Date(), wasStill = now.timeIntervalSince(last.moved) > CoauthorCaret.still
             return CoauthorCaret(who: p, at: at, moved: now, named: wasStill ? now : last.named)
         }
