@@ -9,6 +9,9 @@ struct LookupSheet: View {
     @State private var phase = Phase.asking
     @State private var chosen: Set<String> = []
     @State private var changed = false
+    /// What the document lacks for the formulas in a field, and the fields it can't print.
+    @State private var needs: [String] = []
+    @State private var unprintable: Set<String> = []
 
     private enum Phase {
         case asking, failed(String)
@@ -40,7 +43,12 @@ struct LookupSheet: View {
         do {
             let record = try await query.number.lookUp()
             let comparison = BibComparison(query.entry, in: query.file, with: record, from: query.number)
-            chosen = Set(comparison.differences.filter(\.canTake).map(\.id))
+            let coded = comparison.differences.filter { $0.canTake && $0.theirs.contains("$") }
+            if !coded.isEmpty, let proof = await store.proof(of: coded.map(\.theirs)) {
+                needs = proof.needs
+                unprintable = Set(proof.failures.map { coded[$0].id })
+            }
+            chosen = Set(comparison.differences.filter { $0.canTake && !unprintable.contains($0.id) }.map(\.id))
             phase = .found(comparison, notices: record.notices)
         } catch { if !Task.isCancelled { phase = .failed(error.localizedDescription) } }
     }
@@ -54,7 +62,7 @@ struct LookupSheet: View {
                             Text(d.field).font(.body.weight(.medium))
                             if !d.yours.isEmpty { Text(d.yours).foregroundStyle(.secondary).strikethrough(chosen.contains(d.id)) }
                             Text(d.theirs)
-                            if !d.canTake { Text("Has formulas, so change it by hand.").font(.callout).foregroundStyle(.secondary) }
+                            if let note = note(d) { Text(note).font(.callout).foregroundStyle(.secondary) }
                         }
                         .fixedSize(horizontal: false, vertical: true)
                     }
@@ -68,6 +76,17 @@ struct LookupSheet: View {
         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.separator))
     }
 
+    private func note(_ d: BibComparison.Difference) -> String? {
+        if !d.canTake { return "Has a formula Leaf can’t write in LaTeX, so change it by hand." }
+        if unprintable.contains(d.id) { return "TeX can’t typeset this in your document as it is." }
+        return needs.isEmpty || !d.theirs.contains("$") ? nil : "Also adds \(needs.map(Preamble.loading).joined(separator: " and ")) to your document, for the formulas."
+    }
+
+    /// The packages that the chosen fields need.
+    private func packages(_ differences: [BibComparison.Difference]) -> [String] {
+        differences.contains { chosen.contains($0.id) && $0.theirs.contains("$") } ? needs : []
+    }
+
     private var footer: some View {
         HStack(spacing: 10) {
             if changed { Text("The file changed meanwhile. Look it up again.").font(.callout).foregroundStyle(.secondary) }
@@ -75,7 +94,7 @@ struct LookupSheet: View {
             if case .found(let comparison, _) = phase, !comparison.differences.isEmpty {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Update Entry") {
-                    if store.update(query, with: comparison.differences.filter { chosen.contains($0.id) }) { dismiss() } else { changed = true }
+                    if store.update(query, with: comparison.differences.filter { chosen.contains($0.id) }, loading: packages(comparison.differences)) { dismiss() } else { changed = true }
                 }
                 .keyboardShortcut(.defaultAction)
                 .disabled(chosen.isEmpty)

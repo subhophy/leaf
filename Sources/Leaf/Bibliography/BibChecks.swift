@@ -23,12 +23,16 @@ struct BibChecks {
     let reads: Set<String>?
     /// Whether the style shortens first names to initials.
     let abbreviates: Bool
+    /// Whether text has all of ASCII: TeX's first fonts lack `<`, `>` and `|`.
+    let hasASCII: Bool
+    /// Whether TeX stopped somewhere, as it does at a formula without `$`: a document's own command may bring its own.
+    let stops: Bool
     let names: ProperNames
 
     func problems() -> [BibProblem] {
         let unread = entry.fields.compactMap(unread)
         return [people("author"), people("editor"), capitals("title"), capitals("booktitle"), identifiers(), numbers(), strayDot(), fromDOI(besides: Set(unread.compactMap(\.explains)))].flatMap { $0 }
-            + entry.fields.compactMap(specials) + unread
+            + entry.fields.compactMap(formulas) + unread
     }
 
     private func problem(_ f: BibFile.Field, _ message: String, _ new: String, _ action: String, _ label: String? = nil, breaks: Bool = false) -> BibProblem {
@@ -43,7 +47,7 @@ struct BibChecks {
 
     /// Capitals that the style made small and that belong to a name, an acronym or a formula.
     private func capitals(_ name: String) -> [BibProblem] {
-        guard !isBiblatex, let f = entry[name], !f.isBare, BibText.withoutWebFormatting(file.value(f)) == file.value(f) else { return [] }
+        guard !isBiblatex, let f = entry[name], !f.isBare, Formulas(file.value(f)).slips.subtracting(hasASCII ? [.relation, .symbol] : [.symbol]).isEmpty else { return [] }
         let source = Array(file.value(f).utf16), lower = { (c: UInt16) in (65...90).contains(c) ? c + 32 : c }
         let (want, map) = BibPrinted.flat(file.value(f)) as (text: [UInt16], map: [Int])
         let got = BibPrinted.flat(printed) as (text: [UInt16], map: [Int])
@@ -51,24 +55,9 @@ struct BibChecks {
         let lost = Set(want.indices.filter { (65...90).contains(want[$0]) && got.text[at + $0] == want[$0] + 32 }.map { map[$0] })
         guard !lost.isEmpty else { return [] }
 
-        let pieces = Self.pieces(source), words = pieces.filter { !$0.isMath }
+        let groups = capitalised(source) { lost.contains($0) }
+        guard !groups.isEmpty else { return [] }
         let text = { (r: Range<Int>) in String(decoding: source[r], as: UTF16.self) }
-        // A title in small letters has its capitals on purpose; one all in capitals has none to keep.
-        let long = words.dropFirst().filter { $0.range.count > 3 }.map { text($0.range) }
-        guard words.contains(where: { text($0.range).contains { $0.isLowercase } }) else { return [] }
-        let small = long.filter { $0.first!.isLowercase }.count, isSentence = small > 0 && small * 2 >= long.count
-        let kept = pieces.enumerated().filter { k, p in
-            guard p.range.contains(where: lost.contains) else { return false }
-            let w = text(p.range)
-            return p.isMath || isSentence && lost.contains(p.range.lowerBound) || names.contains(w)
-        }.map(\.element)
-        guard !kept.isEmpty else { return [] }
-        // Neighbours joined by a hyphen or slash share one pair of braces.
-        var groups: [Range<Int>] = []
-        for p in kept {
-            if let last = groups.last, last.upperBound < p.range.lowerBound, source[last.upperBound..<p.range.lowerBound].allSatisfy({ $0 == 45 || $0 == 47 }) { groups[groups.count - 1] = last.lowerBound..<p.range.upperBound }
-            else { groups.append(p.range) }
-        }
         let edits = groups.map { (range: NSRange(location: f.value.location + $0.lowerBound, length: $0.count), new: "{\(text($0))}") }
         var first = groups[0]
         if first.count == 1 {                                       // the T of T-duality: say the whole word
@@ -78,6 +67,35 @@ struct BibChecks {
         let shown = String(decoding: got.text[(at + start)...(at + end)], as: UTF16.self)
         let more = groups.count > 1 ? ", and \(groups.count - 1) more" : ""
         return [BibProblem(range: edits[0].range, message: "“\(text(first))” is printed as “\(shown)”\(more)", fixes: [[file.fix(edits, "Keep the capitals:", edits.map(\.new).joined(separator: " "))]])]
+    }
+
+    /// The formulas, names and acronyms of a title whose capitals should stay, of those that a style makes small (`isLost`).
+    private func capitalised(_ source: [UInt16], _ isLost: (Int) -> Bool) -> [Range<Int>] {
+        let pieces = Self.pieces(source), words = pieces.filter { !$0.isMath }, text = { (r: Range<Int>) in String(decoding: source[r], as: UTF16.self) }
+        // A title in small letters has its capitals on purpose; one all in capitals has none to keep.
+        let long = words.dropFirst().filter { $0.range.count > 3 }.map { text($0.range) }
+        guard words.contains(where: { text($0.range).contains { $0.isLowercase } }) else { return [] }
+        let small = long.filter { $0.first!.isLowercase }.count, isSentence = small > 0 && small * 2 >= long.count
+        var groups: [Range<Int>] = []
+        for p in pieces where p.range.contains(where: isLost) {
+            let r = p.range
+            guard p.isMath || isSentence && isLost(r.lowerBound) || names.contains(text(r)) else { continue }
+            // Neighbours joined by a hyphen or slash share one pair of braces.
+            if let last = groups.last, last.upperBound < r.lowerBound, source[last.upperBound..<r.lowerBound].allSatisfy({ $0 == 45 || $0 == 47 }) { groups[groups.count - 1] = last.lowerBound..<r.upperBound }
+            else { groups.append(r) }
+        }
+        return groups
+    }
+
+    /// `title` with braces around those, for a style that makes capitals small.
+    private func shielded(_ title: String) -> String {
+        let source = Array(title.utf16), out = NSMutableString(string: title)
+        // The first letter stays, and so do those in braces.
+        for g in capitalised(source, { $0 > 0 && (65...90).contains(source[$0]) }).reversed() {
+            let r = NSRange(location: g.lowerBound, length: g.count)
+            out.replaceCharacters(in: r, with: "{" + out.substring(with: r) + "}")
+        }
+        return out as String
     }
 
     private static func find(_ needle: [UInt16], in all: [UInt16]) -> Int? {
@@ -241,17 +259,28 @@ struct BibChecks {
         return found
     }
 
-    // MARK: Characters
+    // MARK: Characters and formulas
 
-    /// Characters TeX reads as commands, and formatting copied from a web page.
-    private func specials(_ f: BibFile.Field) -> BibProblem? {
-        guard !BibFields.verbatim.contains(f.name), !f.isBare, case let old = file.value(f), old.contains(where: { "&%#_^<\\".contains($0) }),
-              flat.lowercased().contains((BibPrinted.flat(old) as String).lowercased()) else { return nil }
-        let web = BibText.withoutWebFormatting(old), (new, escaped) = BibText.escaped(web)
-        guard new != old else { return nil }
-        let message = web != old ? "Formatting from a web page is printed as it is" : escaped == "%" ? "“%” starts a comment here, so the rest of the line isn't printed"
-            : escaped == "u" ? "This address isn't printed as written: some of its characters are commands to TeX" : "“\(escaped ?? "&")” is a command to TeX here"
-        return problem(f, message, new, "Write", new.count > 60 ? String(new.prefix(58)) + "…" : new, breaks: escaped != nil)
+    /// Formulas and characters that aren't written as TeX needs them: what TeX stops at, and what it prints otherwise.
+    private func formulas(_ f: BibFile.Field) -> BibProblem? {
+        guard !BibFields.verbatim.contains(f.name), !f.isBare, case let old = file.value(f), case let coded = Formulas(old), let slip = coded.slip,
+              // TeX itself says which symbols its fonts lack, and later fonts have the `<`.
+              !coded.slips.isSubset(of: hasASCII ? [.symbol, .relation] : [.symbol]),
+              case let plain = BibPrinted.flat(old) as String, flat.lowercased().contains(plain.lowercased()) else { return nil }
+        let new = !isBiblatex && !flat.contains(plain) ? shielded(coded.tex) : coded.tex, what = slip.what.count > 40 ? String(slip.what.prefix(38)) + "…" : slip.what
+        guard new != old, slip.kind != .bare || stops else { return nil }
+        let message: String
+        switch slip.kind {
+        case .web: message = "Formatting from a web page is printed as it is"
+        case .address: message = "This address isn't printed as written: some of its characters are commands to TeX"
+        case .bare: message = "“\(what)” is known only in formulas, and needs $ around it"
+        case .script: message = what == "%" ? "“%” starts a comment here, so the rest of the line isn't printed" : what.count == 1 ? "“\(what)” is a command to TeX here" : "“\(what)” is a formula, and needs $ around it"
+        case .typed: message = "“\(what)” is printed as it is typed, not as a sign"
+        case .relation: message = "“\(what)” is printed as “\(["<": "¡", ">": "¿"][what] ?? "—")”: outside formulas this font has no such character"
+        case .display: message = "“$$” puts this formula on a line of its own"
+        case .symbol: return nil
+        }
+        return problem(f, message, new, "Write", Formulas.change(from: old, to: new), breaks: coded.slips.contains(where: \.breaks))
     }
 
     // MARK: Field names

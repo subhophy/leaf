@@ -29,14 +29,14 @@ struct Preamble {
 
     /// `line` after the last package loaded (or `first`, before the class): the number of the line
     /// there, and both lines as they should read. Nil if it is there already, or there is no preamble.
-    static func adding(_ line: String, to text: String, first: Bool = false) -> (number: Int, line: String)? {
+    static func adding(_ line: String, to text: String, first: Bool = false) -> (number: Int, line: String, text: String)? {
         let loads = Preamble(text).loads
         let end = (text as NSString).range(of: "\\begin{document}").location
         guard let at = first ? loads.first : loads.last,
               !(TeXChar.uncommented((text as NSString).substring(to: min(end, (text as NSString).length))).contains(line)) else { return nil }
         let lines = LineIndex(text as NSString), number = lines.line(at: first ? at.range.location : NSMaxRange(at.range) - 1)
-        let old = (text as NSString).substring(with: lines.range(ofLine: number)!)
-        return (number, first ? line + "\n" + old : old + "\n" + line)
+        let place = lines.range(ofLine: number)!, old = (text as NSString).substring(with: place), new = first ? line + "\n" + old : old + "\n" + line
+        return (number, new, (text as NSString).replacingCharacters(in: place, with: new))
     }
 
     /// The text without `load`'s naming of `package`: the whole command, and its line if nothing
@@ -53,6 +53,28 @@ struct Preamble {
 
     /// The text with `load` replaced.
     func replacing(_ load: Load, with command: String) -> String { (text as NSString).replacingCharacters(in: load.range, with: command) }
+
+    /// The text up to `\begin{document}`; nil if it isn't there.
+    static func alone(_ text: String) -> String? {
+        let end = (TeXChar.uncommented(text) as NSString).range(of: "\\begin{document}").location
+        return end == NSNotFound ? nil : (text as NSString).substring(to: end)
+    }
+
+    /// The line that loads `package`.
+    static func loading(_ package: String) -> String { package == "mhchem" ? "\\usepackage[version=4]{mhchem}" : "\\usepackage{\(package)}" }
+
+    /// The packages that define commands often written without them.
+    static let packages: [String: String] = {
+        var all: [String: String] = [:]
+        for (package, commands) in ["amsmath": "text dfrac tfrac binom boldsymbol eqref operatorname DeclareMathOperator overset underset iint iiint xrightarrow substack implies impliedby numberwithin",
+                                    "amssymb": "mathbb mathfrak lesssim gtrsim leqslant geqslant lessapprox gtrapprox leqq geqq square blacksquare Box Diamond lozenge varnothing nexists therefore because hslash ltimes rtimes rightleftarrows triangleq vDash",
+                                    "bm": "bm", "mathrsfs": "mathscr", "braket": "bra ket braket Bra Ket Braket", "siunitx": "SI si qty unit num ang SIrange", "mhchem": "ce", "slashed": "slashed", "cancel": "cancel",
+                                    "mathtools": "coloneqq DeclarePairedDelimiter", "dsfont": "mathds", "bbm": "mathbbm", "upgreek": "upmu uppi upalpha upbeta upgamma uptau uppsi",
+                                    "graphicx": "includegraphics", "hyperref": "href autoref", "url": "url", "xcolor": "textcolor color definecolor", "booktabs": "toprule midrule bottomrule", "multirow": "multirow", "cleveref": "cref Cref"] {
+            for c in commands.split(separator: " ") { all[String(c)] = package }
+        }
+        return all
+    }()
 
     static func command(_ names: [String], _ options: [String]) -> String {
         let given = options.isEmpty ? "" : "[\(options.joined(separator: ","))]"

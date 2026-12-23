@@ -82,6 +82,9 @@ options and pictures, and for packages that clash or load in the wrong order.
 **Bibliography.** Leaf compares each entry with what it prints, so it also finds mistakes that BibTeX and Biber don't mention:
 “Γ” printed as “γ”, “Bose” as “bose”, a name split in the wrong place, a DOI that belongs to another volume, the same paper
 listed twice. For what they do report, such as a missing comma or field, it opens the entry at the right place.
+Formulas in titles are checked the same way: a missing `$`, `$$`, symbols your font lacks, formatting copied from a web page, capitals
+that would turn small, and commands whose package isn't loaded.
+
 *Maintenance ▸ Check Bibliography…* typesets and lists only these.
 
 Before it shows a fix, Leaf tries it on a hidden copy of your project. You see only fixes that remove the problem without
@@ -190,6 +193,9 @@ Leaf asks Crossref about the entry's DOI, or arXiv about its arXiv number, and s
 or page, a missing author, a retraction or erratum, or a paper that has been published since. Tick what to take over. ⌘Z undoes it.
 
 Leaf sends only that number, and only when you choose this.
+
+Formulas come in LaTeX, however the publisher wrote them, and are tried in your document first. If one needs a package that isn't
+loaded, such as `amssymb`, Leaf adds it along with the change. A formula of yours that prints the same stays as you wrote it.
 
 ## Write out the bibliography
 

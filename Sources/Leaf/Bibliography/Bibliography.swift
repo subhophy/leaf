@@ -10,12 +10,15 @@ struct Bibliography {
     let blg: String
     /// The fields the style reads; nil if its file isn't known.
     let reads: Set<String>?
+    /// Whether the document's text has all of ASCII (see `BibChecks`).
+    private let hasASCII: Bool
     private let sources: ProjectSources
     /// Each entry by its key, in lower case, as BibTeX compares them: the first with that key.
     private let entries: [String: (file: Int, entry: Int)]
 
     /// Read what the last typeset left in `build`, its path without extension. Nil without a bibliography.
-    init?(build: URL, sources: ProjectSources, style: (String) async -> String?) async {
+    /// `file`: the text of a file by the name TeX finds it by.
+    init?(build: URL, sources: ProjectSources, file: (String) async -> String?) async {
         // latexmk puts these aside when TeX stumbles over them.
         let read = { (ext: String) in ["", "-SAVE-ERROR"].lazy.compactMap { try? Data(contentsOf: build.appendingPathExtension(ext + $0)) }.first.map { String(decoding: $0, as: UTF8.self) } }
         guard let blg = read("blg"), let bbl = read("bbl"), let aux = read("aux"), aux.contains("\\bibdata{") || BibPrinted.isBiblatex(aux: aux) else { return nil }
@@ -30,9 +33,16 @@ struct Bibliography {
             named = Self.groups(#"\\bibdata\{([^}]*)\}"#, in: aux).flatMap { $0[0].split(separator: ",") }.map { $0.hasSuffix(".bib") ? String($0) : $0 + ".bib" }
             let bst = Self.groups(#"\\bibstyle\{([^}]*)\}"#, in: aux).last?[0]
             var text: String?
-            if let bst { text = await style(bst) }
+            if let bst { text = await file(bst + ".bst") }
             reads = text.flatMap(Self.fields)
         }
+        // Another encoding, chosen by the document or its class, or by a TeX that reads Unicode.
+        let encodes = #"\\(?:usepackage|RequirePackage)\s*(?:\[[^\]]*T1[^\]]*\]\s*\{fontenc\}|(?:\[[^\]]*\])?\s*\{fontspec\})"#
+        var isEncoded = read("log")?.hasPrefix("This is pdfTeX") == false || !sources.places(of: encodes, extensions: ["tex", "sty", "cls"]).isEmpty
+        if !isEncoded, let p = sources.places(of: #"\\documentclass\s*(?:\[[^\]]*\])?\s*\{([^}]*)\}"#, in: sources.main).first, let line = sources.lines(p.file)?[p.line - 1] {
+            isEncoded = await file((line as NSString).substring(with: p.span) + ".cls")?.range(of: encodes, options: .regularExpression) != nil
+        }
+        hasASCII = isEncoded
         let used = Set(named.map { ($0 as NSString).standardizingPath })
         let all = sources.paths(["bib"]).map { path in BibFile(path: path, text: (sources.lines(path) ?? []).joined(separator: "\n")) }
         // A path as the document writes it, or the file of that name where BibTeX found it.
@@ -65,6 +75,7 @@ struct Bibliography {
 
     /// `tex`, TeX's own issues, with the bibliography's: TeX's that these explain are left out.
     func issues(with tex: [CompileIssue]) -> [CompileIssue] {
+        shared.stops = tex.contains { $0.severity == .error }
         var found: [CompileIssue] = [], ids = Set<String>()
         /// Entries that have a problem, and the missing fields it explains.
         var explained: [String: Set<String>] = [:]
@@ -102,13 +113,16 @@ struct Bibliography {
             let i = CompileIssue(severity: m.isError ? .error : .warning, file: "", line: 0, message: m.text)
             if ids.insert(i.id).inserted { found.append(i) }
         }
-        // What biblatex says of a run that an error here cut short.
-        let unfinished = #"^Empty bibliography|^biblatex: Please \(re\)run|^name\{cite\."#
+        // What biblatex says of a run that an error here cut short, and TeX of the formula it opened.
+        let unfinished = #"^Command \\\S+ invalid in math mode|^Empty bibliography|^biblatex: Please \(re\)run|^name\{cite\."#
         let breaks = found.contains { $0.severity == .error }
         var out: [CompileIssue] = []
         for var i in tex {
-            // TeX's stumbles over the characters of an entry, in the file BibTeX wrote.
-            if breaks, i.severity == .error, i.file.hasSuffix(".bib") || i.file.hasSuffix(".bbl") || Self.match(#"(\\(?:field|verb|name|list|entry|endcsname)\b)"#, i.message) != nil { continue }
+            // TeX's stumbles over the characters of an entry, in the file BibTeX wrote. What it doesn't know is no knock-on.
+            let isUnknown = i.file.hasSuffix(".bib") && Self.match(#"^(Undefined control sequence|.*Unicode character)"#, i.said ?? i.message) != nil
+            if breaks, !isUnknown, i.severity == .error, i.file.hasSuffix(".bib") || i.file.hasSuffix(".bbl") || Self.match(#"(\\(?:field|verb|name|list|entry|endcsname)\b)"#, i.message) != nil { continue }
+            // biblatex prints the entries where the document says, and TeX stops there.
+            if breaks, printed.isBiblatex, i.severity == .error, !isUnknown, let line = sources.lines(i.file)?.dropFirst(max(0, i.line - 1)).first, line.contains("\\printbibliography") || line.contains("\\end{document}") { continue }
             if breaks, i.message.range(of: unfinished, options: .regularExpression) != nil { continue }
             if let key = Self.match(#"[Cc]itation\s+[“'`]([^”']+)[”']\s+(?:on page \S+ )?undefined"#, i.message)?[0] {
                 // An error kept TeX from its last pass, or the entry comes after a slip.
@@ -133,7 +147,7 @@ struct Bibliography {
     }
 
     /// Worked out when the first entry is checked.
-    private final class Shared { var names: ProperNames?, abbreviates = false }
+    private final class Shared { var names: ProperNames?, abbreviates = false, stops = false }
     private let shared = Shared()
 
     private func checks(_ file: BibFile, _ entry: BibFile.Entry, _ key: String) -> BibChecks? {
@@ -143,7 +157,7 @@ struct Bibliography {
                                        authors: files.flatMap { f in f.entries.compactMap { f.value($0, "author") } })
             shared.abbreviates = !printed.isBiblatex && abbreviates
         }
-        return BibChecks(file: file, entry: entry, printed: text, flat: BibPrinted.flat(text), isBiblatex: printed.isBiblatex, reads: reads, abbreviates: shared.abbreviates, names: shared.names!)
+        return BibChecks(file: file, entry: entry, printed: text, flat: BibPrinted.flat(text), isBiblatex: printed.isBiblatex, reads: reads, abbreviates: shared.abbreviates, hasASCII: hasASCII, stops: shared.stops, names: shared.names!)
     }
 
     private func issue(_ p: BibProblem, in file: BibFile) -> CompileIssue {
@@ -234,11 +248,13 @@ struct Bibliography {
     private func character(_ issue: CompileIssue) -> [[IssueFix]] {
         guard let c = Self.match(#"Unicode character (\S) \(U\+"#, issue.said ?? issue.message)?[0].first, let file = files.first(where: { $0.path == issue.file }),
               let entry = file.entries.first(where: { file.lines.line(at: $0.range.location) <= issue.line && file.lines.line(at: NSMaxRange($0.range)) >= issue.line }) else { return [] }
-        let marks: [Character: String] = ["−": "$-$", "‐": "-", "‑": "-", "×": "$\\times$", "′": "$'$", "\u{2009}": "\\,", "\u{202F}": "\\,", "≤": "$\\leq$", "≥": "$\\geq$", "→": "$\\to$", "∼": "$\\sim$", "√": "$\\surd$"]
-        guard let tex = marks[c] ?? TeXOutline.symbols.first(where: { $0.value == String(c) }).map({ "$\\\($0.key)$" }) ?? BibText.accent(c) else { return [] }
+        guard let tex = Formulas.written(c) ?? BibText.accent(c) else { return [] }
         let edits = entry.fields.filter { !BibFields.verbatim.contains($0.name) }.compactMap { f -> (range: NSRange, new: String)? in
-            let v = file.value(f)
-            return v.contains(c) ? (f.value, v.replacingOccurrences(of: String(c), with: tex)) : nil
+            let v = file.value(f), coded = Formulas(v).tex
+            guard v.contains(c) else { return nil }
+            // A symbol goes with the formula it is part of.
+            let new = coded.contains(c) ? v.replacingOccurrences(of: String(c), with: tex) : coded
+            return (f.value, printed.isBiblatex ? new : Formulas.shielded(new))
         }
         return edits.isEmpty ? [] : [[file.fix(edits, "Write it as", tex)]]
     }

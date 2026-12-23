@@ -60,7 +60,7 @@ enum NameFixes {
     /// The name TeX couldn't find, as the line has it, and what kind of name that is.
     private static func missing(_ issue: CompileIssue) -> (String, ProjectNames.Kind)? {
         guard let token = issue.token else { return nil }
-        let m = issue.message
+        let m = issue.said ?? issue.message
         let ns = m as NSString
         if let env = environment.firstMatch(in: m, range: NSRange(location: 0, length: ns.length)) {
             return (ns.substring(with: env.range(at: env.range(at: 1).location != NSNotFound ? 1 : 2)), .environment)
@@ -69,7 +69,8 @@ enum NameFixes {
                                                     ("Reference ", .label), ("File ", .file)]
         guard let kind = kinds.first(where: { m.hasPrefix($0.0) })?.1 else { return nil }
         // The token is the name itself: the control sequence, or the term the message quotes.
-        return kind == .command ? (token.hasPrefix("\\") ? (String(token.dropFirst()), kind) : nil) : (token, kind)
+        // One that a package has isn't misspelt.
+        return kind == .command ? (token.hasPrefix("\\") && Preamble.packages[String(token.dropFirst())] == nil ? (String(token.dropFirst()), kind) : nil) : (token, kind)
     }
 }
 

@@ -1574,10 +1574,20 @@ extension ProjectStore {
         lookup = BibQuery(file: found.file, entry: found.entry, number: number)
     }
 
-    /// Make the entry say what its record says in `chosen`. False if its file changed since.
-    func update(_ query: BibQuery, with chosen: [BibComparison.Difference]) -> Bool {
+    /// How `texts` would print in the document.
+    func proof(of texts: [String]) async -> BibProof? {
+        guard let root, let main = mainFile, saveNow(), Compiler.missingTool(for: engine) == nil else { return nil }
+        return await BibProof.run(texts, main: main, root: root, engine: engine)
+    }
+
+    /// Make the entry say what its record says in `chosen`, and load the `packages` that takes. False if its file changed since.
+    func update(_ query: BibQuery, with chosen: [BibComparison.Difference], loading packages: [String]) -> Bool {
         let file = query.file
-        return rewrite([file.path: BibComparison.apply(chosen, to: query.entry, in: file)], from: [file.path: file.text as String], name: "Update Reference")
+        var old = [file.path: file.text as String], new = [file.path: BibComparison.apply(chosen, to: query.entry, in: file)]
+        if !packages.isEmpty, let root, let main = mainFile.flatMap(relativePath), saveNow(), let text = String(textFile: root.appendingPathComponent(main)) {
+            (old[main], new[main]) = (text, packages.reduce(text) { Preamble.adding(Preamble.loading($1), to: $0)?.text ?? $0 })
+        }
+        return rewrite(new, from: old, name: "Update Reference")
     }
 
     /// Put the references themselves into the document, in place of the command that reads the `.bib`

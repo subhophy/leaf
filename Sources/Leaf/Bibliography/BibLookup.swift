@@ -15,8 +15,8 @@ struct BibRecord {
     /// The years it may be dated by, the one to write first.
     var years: [String] = []
     var doi = ""
-    /// Its own title has formulas, which come as MathML: to read, not to copy.
-    var hasMathML = false
+    /// Its title has a formula that TeX can't be given: to read, not to copy.
+    var hasForeignMath = false
     /// A retraction or an erratum, and where to read it.
     var notices: [String] = []
 }
@@ -100,17 +100,17 @@ enum BibNumber: Equatable {
 private extension BibRecord {
     init(crossref work: [String: Any]) {
         let text = { (name: String) in (work[name] as? String ?? (work[name] as? [String])?.first ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
-        let raw = text("title")
-        hasMathML = raw.contains("<mml:") || raw.contains("<math")
+        let coded = Formulas(text("title"), published: true)
+        hasForeignMath = !coded.isWhole
         // The notices say this better.
-        title = Self.oneLine(BibText.withoutWebFormatting(raw)).replacingOccurrences(of: #"^(RETRACTED|WITHDRAWN)( ARTICLE)?: "#, with: "", options: .regularExpression)
+        title = coded.tex.replacingOccurrences(of: #"^(RETRACTED|WITHDRAWN)( ARTICLE)?: "#, with: "", options: .regularExpression)
         people = (work["author"] as? [[String: Any]] ?? []).compactMap { a in
             guard let last = a["family"] as? String else { return nil }
             // Some publishers send the whole name as the last one.
             if a["given"] == nil, last.contains(" "), !BibNames.isOrganisation(last) { return Self.person(last) }
             return Person(last: last, first: a["given"] as? String ?? "", suffix: a["suffix"] as? String ?? "")
         }
-        journals = ["short-container-title", "container-title"].map { BibText.withoutWebFormatting(text($0)) }.filter { !$0.isEmpty }
+        journals = ["short-container-title", "container-title"].map { Formulas(text($0), published: true).tex }.filter { !$0.isEmpty }
         (volume, number, doi) = (text("volume"), text("issue"), text("DOI"))
         pages = ["article-number", "page"].map(text).filter { !$0.isEmpty }
         years = ["published-print", "issued", "published-online"].compactMap { name in
@@ -129,7 +129,7 @@ private extension BibRecord {
         let texts = { (path: String) in ((try? entry.nodes(forXPath: path)) ?? []).compactMap { $0.stringValue.map(Self.oneLine) } }
         let text = { (name: String) in texts("*[local-name()='\(name)']").first ?? "" }
         guard !text("published").isEmpty, !text("id").contains("/api/errors"), text("title") != "Error" else { return nil }
-        title = text("title")
+        title = Formulas(text("title"), published: true).tex
         people = texts("*[local-name()='author']/*[local-name()='name']").map(Self.person)
         years = ["published", "updated"].map { String(text($0).prefix(4)) }
         doi = text("doi")
@@ -177,7 +177,7 @@ struct BibComparison {
         /// `field`, or one of its other names, against `theirs`.
         func compare(_ names: [String], _ theirs: String, adds: Bool = true, canWrite: Bool = true, _ agrees: (String) -> Bool) {
             guard !theirs.isEmpty else { return }
-            let theirs = names[0] == "doi" ? theirs : BibText.escaped(theirs).0
+            let theirs = names[0] == "doi" ? theirs : Formulas(theirs).tex
             let f = names.lazy.compactMap { entry[$0] }.first { !file.value($0).allSatisfy(\.isWhitespace) }
             guard let f else {
                 if adds, canWrite { found.append(Difference(field: names[0], yours: "", theirs: theirs, edit: nil)) }
@@ -190,7 +190,9 @@ struct BibComparison {
             found.append(Difference(field: f.name, yours: yours, theirs: theirs, edit: canWrite ? (f.value, new) : nil))
         }
 
-        compare(["title"], record.title, canWrite: !record.hasMathML) { Self.sameTitle($0, record.title) }
+        // The entry's own words and formulas stay where they print the same.
+        let title = entry["title"].flatMap { Formulas.matched(file.value($0), to: record.title) } ?? Formulas.shielded(record.title)
+        compare(["title"], title, canWrite: !record.hasForeignMath) { $0 == title || Self.plain($0) == Self.plain(title) && !record.title.contains("$") }
         let people = record.people.map { p in ([p.last] + [p.suffix, p.first].filter { !$0.isEmpty }).joined(separator: ", ") }
         compare(["author"], people.joined(separator: " and ")) { Self.samePeople($0, record.people) }
         let isPublished = ["journal", "journaltitle"].contains { file.value(entry, $0) != nil }
@@ -198,7 +200,7 @@ struct BibComparison {
             let usual = entry.type == "article", byYear = record.years.contains(record.volume)
             let abbreviates = (entry["journal"] ?? entry["journaltitle"]).map { file.value($0).contains(".") } ?? true
             compare(usual ? ["journal", "journaltitle"] : ["booktitle"], (abbreviates ? record.journals.first : record.journals.last) ?? "", adds: usual) { yours in record.journals.contains { Self.sameJournal(yours, $0) } }
-// A journal whose volume is the year goes by its month, as `08` (JHEP) or `0408` (JSTAT).
+            // A journal whose volume is the year goes by its month, as `08` (JHEP) or `0408` (JSTAT).
             let volumes = byYear ? [record.volume, record.number, record.volume.suffix(2) + record.number] : [record.volume]
             compare(["volume"], byYear ? record.number : record.volume, adds: usual) { yours in volumes.contains { Self.plain($0) == Self.plain(yours) } }
             if !byYear { compare(["number", "issue"], record.number, adds: false) { Self.plain($0) == Self.plain(record.number) } }
@@ -230,13 +232,6 @@ struct BibComparison {
         for (c, new) in ["ø": "o", "Ø": "o", "ł": "l", "Ł": "l", "ß": "ss", "æ": "ae", "Æ": "ae", "œ": "oe", "đ": "d", "ı": "i"] { t = t.replacingOccurrences(of: c, with: new) }
         t = t.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en")).lowercased().filter { $0.isLetter || $0.isNumber }
         return t.allSatisfy(\.isNumber) ? String(t.drop { $0 == "0" }) : t
-    }
-
-    /// Formulas are written in too many ways to compare: the words around them have to agree.
-    private static func sameTitle(_ a: String, _ b: String) -> Bool {
-        let math = #"(?s)\$[^$]*\$|\\\(.*?\\\)|<(mml:math|math|inline-formula)\b.*?</\1>"#
-        let forms = { (s: String) in Set([s, s.replacingOccurrences(of: math, with: "", options: .regularExpression)].map { plain($0.replacingOccurrences(of: #"<[^<>]*>"#, with: "", options: .regularExpression)) }) }
-        return !forms(a).isDisjoint(with: forms(b))
     }
 
     private static func samePeople(_ yours: String, _ theirs: [BibRecord.Person]) -> Bool {

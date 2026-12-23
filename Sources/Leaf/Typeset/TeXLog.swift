@@ -145,7 +145,7 @@ enum TeXLog {
             found.removeAll { match(abort, $0.message) != nil }
         }
         var seen = Set<String>()
-        return found.filter { seen.insert($0.id).inserted }
+        return found.filter { seen.insert($0.id + ($0.reading ?? "")).inserted }
     }
 
     /// An error from its first line at `start`: its message (with a package's continuation lines),
@@ -236,9 +236,14 @@ enum TeXLog {
             }
             let text = issue.isInProject ? sources.lines(issue.file) : nil
             if let text { issue = locate(issue, lines: text) }
+            // biblatex prints the entries from the document's own line.
+            if issue.message == "Undefined control sequence", let name = issue.reading, let text, !text[max(0, min(issue.line, text.count) - 1)...].prefix(1).contains(where: { $0.contains(name) }),
+               let p = sources.places(of: NSRegularExpression.escapedPattern(for: name) + "(?![A-Za-z])", extensions: ["bib"]).first {
+                (issue.file, issue.line, issue.span, issue.token) = (p.file, p.line, p.span, name)
+            }
             if issue.file.hasSuffix(".bbl"), let text { issue = inBibliography(issue, bbl: text, sources) }
             issue = Warnings.located(issue, in: sources)
-            if located.contains(where: { Warnings.same($0, issue) }) { continue }
+            if located.contains(where: { $0.id == issue.id || Warnings.same($0, issue) }) { continue }
             if issue.severity == .error, issue.isInProject, let text = sources.lines(issue.file) {
                 let para = paragraph(before: issue.line, in: text)
                 let echo = located.contains {
@@ -261,6 +266,11 @@ enum TeXLog {
               let entry = sources.entry(key) else { return issue }
         var issue = issue
         (issue.file, issue.line, issue.span) = (entry.file, entry.line, entry.span)
+        // A command stands in one of the entry's lines.
+        if let token = issue.token, token.hasPrefix("\\"), let lines = sources.lines(entry.file) {
+            let rest = lines[(entry.line - 1)...], end = rest.dropFirst().firstIndex { $0.hasPrefix("@") } ?? lines.count
+            if let at = rest[..<end].firstIndex(where: { $0.contains(token) }) { (issue.line, issue.span) = (at + 1, (lines[at] as NSString).range(of: token)) }
+        }
         issue.box?.above = 0
         issue.box?.rows = 0
         return issue

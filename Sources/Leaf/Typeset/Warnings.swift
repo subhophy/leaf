@@ -152,6 +152,9 @@ enum Warnings {
         return sources.places(of: #"\\(?:usepackage|RequirePackage)\s*(?:\[[^\]]*\])?\s*\{(?:[^}]*,)?\s*"# + name + #"\s*(?:,[^}]*)?\}"#, extensions: ["tex", "sty", "cls"], upTo: .max).last
     }
 
+    /// The package that defines the command an error is about.
+    private static func package(for m: Match) -> String? { m.issue.token.flatMap { $0.hasPrefix("\\") ? Preamble.packages[String($0.dropFirst())] : nil } }
+
     // MARK: The rules
 
     private static let rules: [Rule] = [
@@ -190,6 +193,13 @@ enum Warnings {
              says: { "\\maketitle has no \\\($0[1]) to print" },
              place: { _, s in s.places(of: #"\\maketitle(?![A-Za-z])"#).first },
              fixes: { m, s in [s.rewritten("\\\(m[1]){}\n" + s.line, "Leave it out on purpose:", "\\\(m[1]){}")] }),
+
+        // A command of a package that isn't there
+        Rule(#"^Undefined control sequence"#,
+             says: { m in package(for: m).map { "\(m.issue.token!) is defined by the package “\($0)”, which isn't loaded" } },
+             fixes: { m, s in
+                 package(for: m).map { [s.adding(Preamble.loading($0))] } ?? []
+             }),
 
         // Clashes between packages
         Rule(#"^Option clash for package ([^\s.]+)"#,
