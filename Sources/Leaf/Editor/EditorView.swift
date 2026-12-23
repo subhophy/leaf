@@ -390,9 +390,11 @@ struct EditorView: NSViewRepresentable {
             let first = max(1, number - IssueLine.reach), last = min(index.count, number + IssueLine.reach)
             let lines = (first...last).compactMap { n in index.range(ofLine: n).map { tv.nsString.substring(with: $0) } }
             return IssueLine(number: number, lines: lines, first: first) { [weak tv] fix in
-                // The line, if it still reads as it did.
-                guard let tv, lines.indices.contains(fix.number - first), let range = tv.lines().range(ofLine: fix.number),
-                      tv.nsString.substring(with: range) == lines[fix.number - first],
+                // The lines, if they still read as they did.
+                let old = (fix.number - first)..<(fix.number - first + fix.count)
+                guard let tv, lines.indices.contains(old.lowerBound), old.upperBound <= lines.count,
+                      let start = tv.lines().range(ofLine: fix.number), let end = tv.lines().range(ofLine: fix.number + fix.count - 1),
+                      case let range = NSUnionRange(start, end), tv.nsString.substring(with: range) == lines[old].joined(separator: "\n"),
                       tv.replace(range, with: fix.line, actionName: "Apply Fix") else { return NSSound.beep() }
                 tv.issueMarks.removeAll { $0.issue.id == mark.issue.id }
                 tv.setSelectedRange(NSRange(location: range.location + (fix.line as NSString).length, length: 0))

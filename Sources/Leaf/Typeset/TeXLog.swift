@@ -19,7 +19,11 @@ struct CompileIssue: Identifiable, Hashable {
     /// 1-based; 0 when the log names no line.
     var line: Int
     /// What went wrong, in TeX's words without its boilerplate.
-    let message: String
+    var message: String
+    /// TeX's words, where `message` puts them more plainly.
+    var said: String?
+    /// For a layout issue, what TeX says of the box.
+    var box: Box?
     /// The part of the line TeX had read when it stopped (its `l.N` context); the error is at its end.
     var readTo: String?
     /// For an argument TeX read to the end of a paragraph or file (a missing `}`): how it starts.
@@ -57,7 +61,11 @@ enum TeXLog {
     private static let warningLine = re(
         #"^((?:La|pdf|Xe|Lua)?TeX|LaTeX Font|LaTeX3|(?:Package|Class|Module) \S+) [Ww]arning(?: \([^)]*\))?: (.*)$"#)
     private static let boxLine = re(
-        #"^(Over|Under)full \\([hv])box \(([^)]*)\) (?:in paragraph at lines (\d+)--\d+|in alignment at lines (\d+)--\d+|detected at line (\d+)|has occurred while \\output is active)"#)
+        #"^(Over|Under)full \\([hv])box \(([^)]*)\) (?:in paragraph at lines (\d+)--(\d+)|in alignment at lines (\d+)--(\d+)|detected at line (\d+)|has occurred while \\output is active)"#)
+    private static let tallFloat = re(#"^LaTeX Warning: Float too large for page by ([\d.]+)pt on input line (\d+)"#)
+    private static let missingCharacter = re(#"^Missing character: There is no (\S+)(?: \([^)]*\))? in font (?:"|name:|file:|\[)*([^!:;\]"/]+)"#)
+    /// TeX prints `[4` as it finishes page 4.
+    private static let shippedPage = re(#"^\s*(?:\)\s*)*\[(\d+)"#)
     /// A message's continuation: `(hyperref)    more text`, or indented text.
     private static let continuation = re(#"^(?:\([^)\s]+\)\s+|\s{4,})(\S.*)$"#)
     private static let inputLine = re(#"\s*on input line (\d+)\.?"#)
@@ -85,6 +93,13 @@ enum TeXLog {
                 runaway = nil
                 found.append(issue)
                 i = next
+            } else if let m = match(tallFloat, line) {
+                found.append(CompileIssue(severity: .layout, file: current, line: Int(m[2]!) ?? 0, message: "Figure or table too tall for its page",
+                                          box: Box(over: true, horizontal: false, amount: Double(m[1]!) ?? 0)))
+                i += 1
+            } else if let m = match(missingCharacter, line) {
+                found.append(CompileIssue(severity: .warning, file: current, line: 0, message: "“\(m[1]!)” is missing from the PDF: the font \(m[2]!) doesn't have it"))
+                i += 1
             } else if let m = match(warningLine, line) {
                 var message = m[2]!
                 i += 1
@@ -95,16 +110,21 @@ enum TeXLog {
                 found.append(CompileIssue(severity: .warning, file: at > 0 ? current : "", line: at,
                                           message: source + plain(message)))
             } else if let m = match(boxLine, line) {
-                let at = [m[4], m[5], m[6]].compactMap { $0.flatMap(Int.init) }.first ?? 0
-                found.append(CompileIssue(severity: .layout, file: at > 0 ? current : "", line: at,
-                                          message: boxMessage(over: m[1] == "Over", horizontal: m[2] == "h", amount: m[3]!)))
+                let at = [m[4], m[6], m[8]].compactMap { $0.flatMap(Int.init) }.first ?? 0
+                let to = [m[5], m[7]].compactMap { $0.flatMap(Int.init) }.first ?? at
+                let over = m[1] == "Over", horizontal = m[2] == "h"
+                let amount = m[3]!.split(separator: " ").lazy.compactMap { Double($0.replacingOccurrences(of: "pt", with: "")) }.first ?? 0
+                var box = Box(over: over, horizontal: horizontal, amount: amount, inParagraph: m[4] != nil, rows: max(0, to - at))
                 // The box's contents follow, up to ` []` or a blank line: TeX's typeset text, whose
-                // parentheses are not files.
+                // parentheses are not files. (That of an empty line starts with a blank one.)
                 i += 1
                 while i < lines.count, !lines[i].isEmpty {
                     defer { i += 1 }
                     if lines[i].trimmingCharacters(in: .whitespaces) == "[]" { break }
+                    box.text += lines[i]
                 }
+                if !horizontal { box.page = lines[i...].lazy.compactMap { match(shippedPage, $0).flatMap { Int($0[1]!) } }.first }
+                found.append(CompileIssue(severity: .layout, file: at > 0 ? current : "", line: at, message: boxMessage(box), box: box))
             } else {
                 track(line, &open)
                 i += 1
@@ -172,14 +192,14 @@ enum TeXLog {
         return s
     }
 
-    private static func boxMessage(over: Bool, horizontal: Bool, amount: String) -> String {
-        let points = Double(amount.prefix { $0.isNumber || $0 == "." }) ?? 0
-        let pt = String(format: "%.1f pt", points)
-        switch (over, horizontal) {
+    /// The message of a box issue until `BoxScene` finds what it is about.
+    private static func boxMessage(_ box: Box) -> String {
+        let pt = String(format: "%.1f pt", box.amount), page = box.page.map { "Page \($0)" } ?? "Page"
+        switch (box.over, box.horizontal) {
         case (true, true):   return "Line too wide by \(pt)"
-        case (true, false):  return "Page content too tall by \(pt)"
-        case (false, true):  return "Line too loosely spaced (\(amount))"
-        case (false, false): return "Page too loosely filled (\(amount))"
+        case (true, false):  return "\(page) too tall by \(pt)"
+        case (false, true):  return "Line too loosely spaced"
+        case (false, false): return "\(page) stretched to fill its height"
         }
     }
 
@@ -219,6 +239,55 @@ enum TeXLog {
 
     // MARK: Pinning issues to characters
 
+    /// Pin each issue to the characters it is about, in its file as it is now. A path TeX printed
+    /// in full that lies in the project becomes relative to it; a runaway argument with no open
+    /// file ran to the end of the main one. An error at the very place of an earlier one, or
+    /// pinned to nothing at a paragraph's end after an earlier error in that paragraph, is its
+    /// echo (TeX's repair of the first, such as an inserted `$`, went wrong) and is left out; so is
+    /// a warning that only repeats another or sums others up.
+    static func locate(_ issues: [CompileIssue], in sources: ProjectSources) -> [CompileIssue] {
+        var located: [CompileIssue] = []
+        for var issue in issues where !Warnings.isSummary(issue) {
+            if issue.file.hasPrefix("/"), let rel = URL(fileURLWithPath: issue.file).path(inside: sources.root) { issue.file = rel }
+            if issue.file.isEmpty, issue.runaway != nil || issue.box != nil { issue.file = sources.main }
+            if issue.box?.page != nil, issue.line == 0 {              // a page's fix goes in the preamble
+                guard let start = sources.places(of: #"\\begin\{document\}"#, in: sources.main).first else { located.append(issue); continue }
+                (issue.line, issue.span) = (start.line, start.span)
+                located.append(issue)
+                continue
+            }
+            let text = issue.isInProject ? sources.lines(issue.file) : nil
+            if let text { issue = locate(issue, lines: text) }
+            if issue.file.hasSuffix(".bbl"), let text { issue = inBibliography(issue, bbl: text, sources) }
+            issue = Warnings.located(issue, in: sources)
+            if located.contains(where: { Warnings.same($0, issue) }) { continue }
+            if let text, issue.severity == .error {
+                let para = paragraph(before: issue.line, in: text)
+                let echo = located.contains {
+                    $0.severity == .error && $0.file == issue.file
+                        && (issue.span == nil ? para.contains($0.line - 1) : ($0.line, $0.span) == (issue.line, issue.span))
+                }
+                if echo { continue }
+            }
+            located.append(issue)
+        }
+        return located
+    }
+
+    private static let bibItem = re(#"\\bibitem\s*(?:\[[\s\S]*?\])?\s*\{([^}]+)\}"#)
+
+    /// An issue in the bibliography BibTeX wrote, moved to the entry it was written from.
+    private static func inBibliography(_ issue: CompileIssue, bbl: [String], _ sources: ProjectSources) -> CompileIssue {
+        guard issue.line > 0, let start = bbl[..<min(issue.line, bbl.count)].lastIndex(where: { $0.contains("\\bibitem") }),
+              let key = match(bibItem, bbl[start..<min(start + 4, bbl.count)].joined(separator: "\n"))?[1],
+              let entry = sources.entry(key) else { return issue }
+        var issue = issue
+        (issue.file, issue.line, issue.span) = (entry.file, entry.line, entry.span)
+        issue.box?.above = 0
+        issue.box?.rows = 0
+        return issue
+    }
+
     /// Each issue's `span` and `token`, from its file's lines: the term the message quotes or names
     /// (`\item`, “sec:intro”), where the line has it; else, for an error, the token TeX had just
     /// read (with its arguments) when it stopped; else the whole line.
@@ -236,7 +305,8 @@ enum TeXLog {
             }
             return issue
         }
-        guard issue.severity != .layout, issue.line > 0, issue.line <= lines.count else { return issue }
+        guard issue.line > 0, issue.line <= lines.count else { return issue }
+        if issue.box != nil { return BoxScene.located(issue, lines: lines) }
         let line = lines[issue.line - 1] as NSString
         // How far TeX had read: the end of its context in the line (it may start with "...").
         var stop: Int?

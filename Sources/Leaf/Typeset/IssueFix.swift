@@ -1,12 +1,28 @@
 import Foundation
 
-/// A fix for an issue: one line of its file rewritten.
-struct IssueFix: Equatable {
-    /// 1-based.
-    let number: Int
+/// A fix for an issue: a line of its file, or a few in a row, rewritten.
+struct IssueFix: Equatable, Sendable {
+    /// The file, when it isn't the issue's own.
+    var file: String?
+    /// The first line rewritten, 1-based.
+    var number: Int
+    var count = 1
+    /// What it (or they) become.
     let line: String
+    /// What the button says it does, in words, before `label`.
+    var action: String?
     /// What it puts in, to choose it by: the name, or the edited text around the change.
     let label: String
+    /// How many other issues of its kind it clears too.
+    var others = 0
+
+    /// `text` with the fix made; nil if it doesn't have those lines.
+    func applied(to text: String) -> String? {
+        var lines = text.components(separatedBy: "\n")
+        guard number >= 1, count >= 1, number + count - 1 <= lines.count else { return nil }
+        lines.replaceSubrange((number - 1)..<(number + count - 1), with: [line])
+        return lines.joined(separator: "\n")
+    }
 }
 
 /// Fixes for a name TeX couldn't find (a command, environment, label, citation key or file),

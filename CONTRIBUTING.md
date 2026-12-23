@@ -44,6 +44,7 @@ All paths are inside `Sources/Leaf` unless they start with `scripts` or `Resourc
 | Settings | `App/SettingsView.swift` |
 | What is highlighted in the source | `Editor/SyntaxHighlighter.swift` |
 | How LaTeX is run | `Typeset/Compiler.swift` |
+| What Leaf says about a warning, and its fixes | `Typeset/Warnings.swift`: one entry of `rules` for each kind. For lines, equations, pictures and tables that don't fit, `Typeset/BoxFixes.swift`. `Typeset/Trial.swift` tries each fix on a copy and keeps those that work. |
 | Which server Leaf syncs with | `server` and `domain` in `Sync/OverleafSession.swift`. Only overleaf.com has been tried. |
 | Sync with something else, such as Git | Write a type that follows `SyncBackend` (`Sync/SyncBackend.swift`): four functions, which download the project, upload a file, move a file and delete files. Return it from `makeBackend` in `Sync/SyncEngine.swift`. |
 

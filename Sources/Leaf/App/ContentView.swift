@@ -78,7 +78,7 @@ struct ContentView: View {
                            issues: store.issues(in: store.selection),
                            shownIssue: $store.shownIssue,
                            issueCard: { issue, line, close in
-                               AnyView(IssueCard(issue: issue, line: line, find: store.fixes, close: close)
+                               AnyView(IssueCard(issue: issue, line: line, find: store.fixes, applyElsewhere: store.apply, close: close)
                                            .environment(\.signals, look.palette.signals))
                            },
                            todos: store.todos(in: store.selection),

@@ -72,6 +72,16 @@ both places. Use this rather than Finder: a file removed in Finder comes back fr
 Errors and warnings are underlined in the text. Click one to read what TeX said. If Leaf can work out a fix, such as
 the right spelling of a command or a missing `$`, the card has a button for it. ⌘Z undoes a fix.
 
+**Overfull and underfull boxes.** Leaf says what sticks out and by how much, such as “Equation too wide by 36.5 pt”, and
+marks its line in the margin. The card offers edits for that spot: a break in the equation before a particular `+` or `=`, a
+picture as wide as its column, less space between a table's columns, or a place where a long formula or word may break.
+
+**Other warnings.** Leaf also has fixes for common warnings about floats, page headers, bookmarks, fonts, link names, class
+options and pictures. For a bibliography warning it opens the entry in your `.bib` file.
+
+Before it shows a fix, Leaf tries it on a hidden copy of your project. You see only fixes that remove the problem without
+adding an error or making another line worse. If nothing works for a line of text, rewording it usually does.
+
 ⌘' goes to the next problem and ⇧⌘' to the previous one. Click the numbers beside Typeset to see the whole list.
 
 After each typeset without errors, Leaf puts the PDF beside your main file, replacing the last one. TeX's other output
