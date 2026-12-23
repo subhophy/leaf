@@ -35,7 +35,7 @@ final class ProjectStore: ObservableObject {
     /// chosen, so sync never pulls Overleaf's copy there, even before the first typeset.
     @Published private(set) var mainFile: URL? {
         didSet {
-            if let root, let copy = pdfCopy, let rel = relativePath(copy) { BuildOutputs.claim(rel, root: root) }
+            if let root, let rel = mainFile.map(Compiler.pdfCopy).flatMap(relativePath) { BuildOutputs.claim(rel, root: root) }
             refreshOutline()
         }
     }
@@ -1064,7 +1064,7 @@ final class ProjectStore: ObservableObject {
             log = out.log
             if let pdf = out.pdf { pdfURL = pdf; pdfRevision += 1; placePins(); checkNoteMargins(main: main, root: root, engine: engine) }
             if out.pdf == nil && out.issues.isEmpty { showLog = true }   // nothing else says why
-            if let pdf = out.pdf, !out.issues.contains(where: { $0.severity == .error }) { keepCopy(of: pdf) }
+            if out.copied, root == self.root { sync.noteSaved() }            // to go to Overleaf
             // Once you pause, make sure no cached picture is out of date, and show any that was.
             figureCheck = Task {
                 try? await Task.sleep(for: .seconds(3))
@@ -1174,20 +1174,6 @@ final class ProjectStore: ObservableObject {
         guard let root, let mainFile else { return nil }
         let pdf = Compiler.pdf(for: mainFile, in: root)
         return FileManager.default.fileExists(atPath: pdf.path) ? pdf : nil
-    }
-
-    /// Where the project keeps a copy of the typeset PDF: beside the main .tex.
-    private var pdfCopy: URL? { mainFile?.deletingPathExtension().appendingPathExtension("pdf") }
-
-    /// Keep the copy beside the main .tex the PDF of the last typeset without errors, and let sync
-    /// send it to Overleaf. The preview shows every typeset's PDF, errors or not. Off the main
-    /// thread: it reads and compares whole PDFs, and may wait for another copy of Leaf.
-    private func keepCopy(of pdf: URL) {
-        guard let root, let copy = pdfCopy, let rel = relativePath(copy) else { return }
-        Task {
-            let changed = await Task.detached(priority: .userInitiated) { BuildOutputs.place(pdf, at: rel, root: root) }.value
-            if changed, root == self.root { sync.noteSaved() }
-        }
     }
 
     /// View ▸ Present PDF: full screen from the page in view; afterwards the PDF here shows the
