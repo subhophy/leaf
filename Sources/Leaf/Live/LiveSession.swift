@@ -92,11 +92,18 @@ final class LiveSession: ObservableObject {
         let path: String
         let hold: FileLock
         var text: LiveText
+        /// The connection it was joined on: on a new one, nothing is sent before it is joined again (`resume`).
+        weak var channel: OverleafChannel?
         /// It is being caught up after a lost connection: nothing is sent.
         var resuming = false
         /// How often in a row the server gave up on the document with a change from here on its way.
         var refused = 0
-        init(_ path: String, _ hold: FileLock, _ text: LiveText) { self.path = path; self.hold = hold; self.text = text }
+        init(_ path: String, _ hold: FileLock, _ text: LiveText, on channel: OverleafChannel) {
+            self.path = path
+            self.hold = hold
+            self.text = text
+            self.channel = channel
+        }
     }
     private var open: Open?
     private var starting = false
@@ -315,7 +322,7 @@ final class LiveSession: ObservableObject {
             guard let edits = doc.edits(to: both) else { return false }           // the sync says what is wrong with it
             held.insert(LiveFiles.lock(path))
             unsent.remove(path)
-            open = Open(path, hold, LiveText(doc, edits: TextOp(edits, in: Array(doc.text.utf16))))
+            open = Open(path, hold, LiveText(doc, edits: TextOp(edits, in: Array(doc.text.utf16))), on: channel)
             let old = Array(mine.utf16)
             host.take(TextOp(LineEdit.between(mine, both).map { $0.trimmed(in: old) }, in: old))
             log?("live: \(path)")
@@ -362,6 +369,7 @@ final class LiveSession: ObservableObject {
             let known = open.text.version == doc.version && open.text.server.isEqual(to: doc.text)
             if !known { host?.take(open.text.jumped(to: doc)) }
             open.resuming = false
+            open.channel = channel
             log?("live: \(path) again\(known ? "" : ", by comparison")")
             if let (op, before) = open.text.again(from: joined.publicId) { send(op, before: before) }
             caughtUp(open)
@@ -400,7 +408,7 @@ final class LiveSession: ObservableObject {
         if channel != nil { state = .listening }
         let settled = open.text.isSettled
         if !settled { unsent.insert(open.path) }
-        if open.text.sent != nil, channel != nil, let sent = open.text.withSent {
+        if open.text.sent != nil, let channel, open.channel === channel, let sent = open.text.withSent {
             // A change is on its way: once it is there, it isn't waiting to be sent any more. Until then
             // the file stays held, or a sync could send it a second time.
             let isSaved = host?.isSaved == true
@@ -447,7 +455,7 @@ final class LiveSession: ObservableObject {
     }
 
     private func flush() {
-        guard let open, !open.resuming, channel != nil, let joined, let op = open.text.next(from: joined.publicId) else { return }
+        guard let open, !open.resuming, let channel, open.channel === channel, let joined, let op = open.text.next(from: joined.publicId) else { return }
         send(op, before: [])
     }
 
