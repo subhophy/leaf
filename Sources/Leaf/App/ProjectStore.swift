@@ -68,6 +68,8 @@ final class ProjectStore: ObservableObject {
     @Published private(set) var pdfHighlight: SyncTeXTarget?
     @Published var statusMessage: String?
     @Published var showOverleafPicker = false
+    @Published var showCleanup = false
+    let cleanup = CodeCleanup()
     @Published var showConflicts = false
     /// The open file changed on disk on the lines you changed here: what `takeInDisk` leaves to you.
     @Published private(set) var overlap: SyncConflict?
@@ -706,10 +708,12 @@ final class ProjectStore: ObservableObject {
     }
 
     /// Go to an item of the outline: its file, at its line.
-    func goTo(_ item: OutlineItem) {
+    func goTo(_ item: OutlineItem) { goTo(file: item.file, line: item.line) }
+
+    func goTo(file: String, line: Int) {
         guard let root else { return }
-        select(root.appendingPathComponent(item.file))
-        jumpToLine = item.line
+        select(root.appendingPathComponent(file))
+        jumpToLine = line
     }
 
     /// Leave the open file, without saving it.
@@ -1490,6 +1494,37 @@ final class ProjectStore: ObservableObject {
             refreshTree()
             if retypeset, todoEdits == nil { retypesetIfShown() }
         }
+    }
+}
+
+// MARK: Code Cleanup
+
+extension ProjectStore {
+    /// Delete `items`, found in `sources`, as one step to undo; files nothing reads then go as from the
+    /// sidebar, once you have said yes. Nothing is deleted, and false returned, if a source changed since.
+    func remove(_ items: [CleanupItem], from sources: CleanupSources) -> Bool {
+        guard let root, let undo = window?.undoManager, saveNow(), Cleanup.read(root) == sources.texts else { return false }
+        let open = liveView, openPath = livePath
+        let cuts = sources.cuts(for: items), edits = sources.edits(without: items.filter { $0.kind != .file })
+        open?.breakUndoCoalescing()
+        undo.beginUndoGrouping()
+        for (file, text) in edits {
+            guard let text, let old = sources.texts[file] else { continue }
+            if let open, file == openPath {
+                for cut in cuts[file] ?? [] { _ = open.replace(cut, with: "", actionName: "Code Cleanup") }
+            } else { undo.swap(root.appendingPathComponent(file), from: old, to: text) }
+        }
+        undo.endUndoGrouping()
+        undo.setActionName("Code Cleanup")
+        open?.breakUndoCoalescing()
+        if !edits.isEmpty {
+            sync.noteSaved()
+            refreshTree()
+            retypesetIfShown()                                // the same PDF, but its lines have moved in the source
+        }
+        let files = items.filter { $0.kind == .file }.map { root.appendingPathComponent($0.file) }
+        if !files.isEmpty { delete(files) }
+        return true
     }
 }
 

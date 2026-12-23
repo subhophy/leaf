@@ -75,16 +75,7 @@ enum Compiler {
         var result: ShellResult
         if let pass { result = pass } else {
             _ = await FigureCache.extract(main: main, root: root)       // so latexmk's passes reuse them
-            let setup = ProjectRecipe.flags(root) + flags + [
-                "-outdir=\(buildDirName)",
-                // Run bibtex from the project folder, not from inside the build folder, so that
-                // relative paths such as \bibliography{../references} resolve as on Overleaf.
-                "-e", "$bibtex_fudge=0",
-                // TeX Live lets no program but TeX itself write into a hidden folder such as .leaf
-                // (openout_any=p). BibTeX and makeindex write only their own output, beside the .aux
-                // and .idx, so they are let through.
-                "-e", "$bibtex='env openout_any=a bibtex %O %S'; $makeindex='env openout_any=a makeindex %O -o %D %S'",
-            ]
+            let setup = latexmkSetup(root) + flags
             // latexmk doesn't rerun a tool that failed until the tool's sources change. A failure
             // under another setup (an older Leaf's, say) says nothing about this one: run them all.
             let stamp = (setup + env.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }).joined(separator: "\n")
@@ -126,6 +117,20 @@ enum Compiler {
                       issues: CompileIssue.Severity.allCases.flatMap { s in issues.filter { $0.severity == s } },
                       log: result.ok ? log : result.combined + "\n\n" + log,
                       succeeded: result.ok)
+    }
+
+    /// How latexmk builds the project in `root`, into its build folder.
+    static func latexmkSetup(_ root: URL) -> [String] {
+        ProjectRecipe.flags(root) + [
+            "-outdir=\(buildDirName)",
+            // Run bibtex from the project folder, not from inside the build folder, so that
+            // relative paths such as \bibliography{../references} resolve as on Overleaf.
+            "-e", "$bibtex_fudge=0",
+            // TeX Live lets no program but TeX itself write into a hidden folder such as .leaf
+            // (openout_any=p). BibTeX and makeindex write only their own output, beside the .aux
+            // and .idx, so they are let through.
+            "-e", "$bibtex='env openout_any=a bibtex %O %S'; $makeindex='env openout_any=a makeindex %O -o %D %S'",
+        ]
     }
 
     /// What TeX says in one quick pass over `main`, writing no PDF, with what the last typeset

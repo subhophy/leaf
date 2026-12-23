@@ -161,6 +161,23 @@ press its fix. It sets the width of the notes and leaves the text where it is.
    places to tick the ones to replace.
 4. Press *Promote*. Leaf writes the `\newcommand` and replaces every ticked place. One ⌘Z undoes all of it.
 
+## Clean up unused code
+
+*Maintenance ▸ Code Cleanup…* lists the code that never reaches your PDF: commands and environments you defined and don't
+use, packages nothing needs, bibliography entries nobody cites, labels nobody refers to, and files no document reads.
+Tick what you want to delete. ⌘Z brings the code back, and files go to the Trash.
+
+Before it deletes anything, Leaf typesets a hidden copy of your project without the ticked pieces and compares the PDFs.
+Looking through a project takes from a few seconds to a minute or more, and your own typesetting goes on as usual. Your
+documents have to typeset without errors first.
+
+Some pieces start unticked because you may still want them: labels, files, code that is written in text the PDF doesn't
+show, and packages without which the pages look the same but the PDF file differs. If the project is on Overleaf, deletions
+go there too.
+
+*Clashes* lists commands that are defined twice without a warning from LaTeX, by two packages or by a package and you, and
+says which definition you get.
+
 ## Change how it looks
 
 The palette beside the file name, or *View ▸ Appearance*, has the theme (light, dark or matching macOS), eight color

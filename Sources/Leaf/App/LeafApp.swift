@@ -246,6 +246,9 @@ struct LeafCommands: Commands {
             }
             .disabled(store?.root == nil)
         }
+        CommandMenu("Maintenance") {
+            Button("Code Cleanup…") { store?.showCleanup = true }.disabled(store?.mainFile == nil)
+        }
     }
 
     /// A menu item that sends an NSTextFinder action to the focused text view.
