@@ -185,13 +185,14 @@ final class LeafSplitView: NSSplitView {
             around = now
             let left = newSize.width - dividerThickness - arrangedSubviews[1].frame.width
             let least = delegate?.splitView?(self, constrainMinCoordinate: 0, ofSubviewAt: 0) ?? 0
-            let holds = sidebarMoved && left >= least && settled() == nil && heldShare == nil
+            holdsTrailing = sidebarMoved && left >= least && settled() == nil && heldShare == nil
                 && !arrangedSubviews.contains(where: \.isHidden)
-            let priority = NSLayoutConstraint.Priority(NSLayoutConstraint.Priority.defaultLow.rawValue + (holds ? 1 : 0))
-            if holdingPriorityForSubview(at: 1) != priority { setHoldingPriority(priority, forSubviewAt: 1) }
         }
-        super.setFrameSize(newSize)
+        super.setFrameSize(newSize)               // resizes the panes, asking the delegate which
+        holdsTrailing = false
     }
+    /// Whether the trailing pane keeps its width as this is resized.
+    private(set) var holdsTrailing = false
     /// The widths of the window and its sidebar when this last changed its own.
     private var around: (window: CGFloat, sidebar: CGFloat)?
 
@@ -419,6 +420,10 @@ struct SplitPane<Left: View, Right: View>: NSViewRepresentable {
         /// No divider while a pane is hidden.
         func splitView(_ s: NSSplitView, shouldHideDividerAt i: Int) -> Bool {
             s.arrangedSubviews.contains(where: \.isHidden)
+        }
+
+        func splitView(_ s: NSSplitView, shouldAdjustSizeOfSubview v: NSView) -> Bool {
+            !((s as? LeafSplitView)?.holdsTrailing ?? false) || v !== s.arrangedSubviews.last
         }
 
         /// The divider can be grabbed a little into the trailing pane (see `LeafSplitView`).
