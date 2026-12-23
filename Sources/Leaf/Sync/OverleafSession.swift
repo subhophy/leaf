@@ -4,11 +4,14 @@ import Foundation
 /// of backups. It is not in the Keychain because macOS ties a Keychain item to one exact build of
 /// an app that has no Apple developer team, so every rebuild of Leaf would ask for your password.
 enum OverleafSession {
-    /// The cookie's name on overleaf.com.
+    /// The Overleaf server, and the domain its pages and cookies belong to.
+    static let server = URL(string: "https://www.overleaf.com")!
+    static let domain = "overleaf.com"
+    /// The session cookie's name there.
     static let cookieName = "overleaf_session2"
 
     /// Whether `host` (or a cookie's domain) is Overleaf's: overleaf.com or a name under it, not one that only ends alike.
-    static func isOverleaf(host: String) -> Bool { ("." + host.lowercased()).hasSuffix(".overleaf.com") }
+    static func isOverleaf(host: String) -> Bool { ("." + host.lowercased()).hasSuffix("." + domain) }
 
     /// Whether `url` is a page of Overleaf's, over a secure connection. Every step of the sign-in asks this.
     static func isOverleaf(_ url: URL) -> Bool { url.scheme?.lowercased() == "https" && isOverleaf(host: url.host ?? "") }
