@@ -133,9 +133,12 @@ import SwiftUI
         offset = shown - text.minX
         carried.allObjects.forEach { $0.slideContent(offset) }
         // The control before it, one for one (by the toolbar's item that holds it).
-        if let mark, let item = leadChain.last(where: { $0.bounds.width < bar.bounds.width }) {
+        // As the bar takes its size, another view may be that item: the one before goes back to its place.
+        if let mark {
+            let item = leadChain.last { $0.bounds.width < bar.bounds.width }
             let lead = goal == nil && offset == 0 ? nil : Self.known.lead
-            item.slideContent(lead.map { shown - $0 - bar.convert(mark.bounds, from: mark).midX } ?? 0)
+            let dx = lead.map { shown - $0 - bar.convert(mark.bounds, from: mark).midX } ?? 0
+            for v in leadChain where v === item || !chain.contains(v) { v.slideContent(v === item ? dx : 0) }
         }
 
         let place = Place(field: field, text: text, ahead: text.minX - x, room: room), rested = rests
