@@ -49,14 +49,33 @@ import SwiftUI
     }
     private weak var found: NSTextField?
 
-    /// The whole text's width, measured once per title and font (AppKit gives a new field its font later).
+    /// The widest the title may be: up to what else is on the bar, set as that is placed
+    /// (`TitlebarHost`). AppKit knows only the window's end.
+    var limit = CGFloat.infinity { didSet { if limit != oldValue { _ = place() } } }
+
+    /// The text's width as shown, measured once per title, font and limit (AppKit gives a new field
+    /// its font later). A longer one is shortened in its middle, which keeps a file's extension, and
+    /// is whole in its tooltip.
     private func width(of field: NSTextField) -> CGFloat {
-        if measured?.text != field.stringValue || measured?.font != field.font {
-            measured = (field.stringValue, field.font, field.attributedStringValue.size().width)
+        if let m = measured, m.field === field, m.text == field.stringValue, m.font == field.font, m.limit == limit { return m.width }
+        let text = field.attributedStringValue, whole = text.size().width, line = CTLineCreateWithAttributedString(text)
+        let dots = CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: text.length > 0 ? text.attributes(at: 0, effectiveRange: nil) : nil))
+        let short = whole > limit ? CTLineCreateTruncatedLine(line, limit, .middle, dots) : nil
+        let width = short.map { CGFloat(CTLineGetTypographicBounds($0, nil, nil, nil)) } ?? whole
+        measured = (field, field.stringValue, field.font, limit, width)
+        field.lineBreakMode = .byTruncatingMiddle
+        field.toolTip = short == nil ? nil : field.stringValue
+        if narrows?.firstItem !== field {
+            narrows?.isActive = false
+            narrows = field.widthAnchor.constraint(lessThanOrEqualToConstant: 0)
         }
-        return measured?.width ?? 0
+        // (The field has a little room of its own around the text.)
+        narrows?.constant = (width + field.intrinsicContentSize.width - whole).rounded(.up)
+        narrows?.isActive = short != nil
+        return width
     }
-    private var measured: (text: String, font: NSFont?, width: CGFloat)?
+    private var measured: (field: NSTextField, text: String, font: NSFont?, limit: CGFloat, width: CGFloat)?
+    private var narrows: NSLayoutConstraint?
 
     /// The control before the title, and its middle where it rests or will, in the title bar's coordinates.
     func leading() -> CGFloat? {
