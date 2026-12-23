@@ -180,9 +180,9 @@ project starts from $B=\varnothing$, so the first sync never deletes. Merges are
 the last synced text. Each file is looked at again just before it goes up, and an edit made on Overleaf since
 $R$ was read is merged in then. Text goes up as edits, the way Overleaf's own editor sends them, so what a
 coauthor types in the meantime stays; failures back off from 30 s to 30 min; each sync logs one line to `.leaf/sync.log`.
-The PDF Leaf writes beside the main `.tex` is build output and goes one way: whenever $L(p)\neq R(p)$ and
-$L(p)\neq\varnothing$ it is uploaded, whatever $B$ and $R$ say, at most once every two minutes. It is never
-downloaded, deleted or held as a conflict, so the local copy always wins.
+The PDF Leaf writes beside the main `.tex` is build output and goes one way: a newly typeset one ($L(p)\neq B(p)$)
+replaces whatever Overleaf has, at most once every two minutes. It is never downloaded, deleted or held as a conflict.
+So with Leaf on two computers, Overleaf holds the PDF of whichever typeset last.
 
 ### Several copies at once
 

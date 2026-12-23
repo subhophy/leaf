@@ -17,9 +17,10 @@ import Network
 /// So the offline queue is implicit: it is { p : L(p) ≠ B(p) }, which survives quits and
 /// crashes with no journal. Edits made offline just wait until the next successful sync.
 ///
-/// Leaf's build output (`BuildOutputs`, the typeset PDF) goes one way: whenever L(p) ≠ R(p) and
-/// L(p) exists, L is uploaded, whatever B and R say. It is never pulled, deleted or held as a
-/// conflict, and it goes up at most once per `outputInterval`, so big PDFs don't upload on every typeset.
+/// Leaf's build output (`BuildOutputs`, the typeset PDF) goes one way: a new L(p) is uploaded, whatever R(p)
+/// says. It is never pulled, deleted or held as a conflict, and it goes up at most once per `outputInterval`,
+/// so big PDFs don't upload on every typeset. While L(p) = B(p), the one there is another computer's, and
+/// stays: two that each put their own back would do so forever, as no two typesets give the same bytes.
 ///
 /// Beside the hashes, `.leaf/base/` keeps the text of each text file as of the last sync: the
 /// common ancestor a three-way merge needs.
@@ -330,7 +331,8 @@ final class SyncEngine: ObservableObject {
                     continue
                 }
                 let output = outputs.contains(p)
-                if output && l == nil { continue }        // not built yet, or removed here: Overleaf's copy stays
+                // Not built yet, or removed here; or typeset on another computer since: Overleaf's copy stays.
+                if output && (l == nil || l == b && r != nil) { continue }
 
                 // Missing here isn't deleted: such a file, if Overleaf still has it (l ≠ r, so r is there),
                 // comes back from it, as if only Overleaf had changed.
