@@ -128,7 +128,10 @@ final class LiveSession: ObservableObject {
         connecting = Task { [weak self] in await self?.stayConnected(web) }
     }
 
-    func disconnect() {
+    /// Answers with the connection given up, which says goodbye on its own (`OverleafChannel.close`).
+    @discardableResult
+    func disconnect() -> OverleafChannel? {
+        let last = channel
         leave()
         unsent = []
         connecting?.cancel()
@@ -137,15 +140,7 @@ final class LiveSession: ObservableObject {
         link = nil
         backend = nil
         state = .off
-    }
-
-    var isConnected: Bool { channel != nil }
-
-    /// Leaf quits: tell the server.
-    func sayGoodbye() async {
-        let channel = channel
-        disconnect()
-        await channel?.close()?.value
+        return last
     }
 
     private func stayConnected(_ web: OverleafWebBackend) async {
