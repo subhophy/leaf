@@ -1180,10 +1180,14 @@ final class ProjectStore: ObservableObject {
     private var pdfCopy: URL? { mainFile?.deletingPathExtension().appendingPathExtension("pdf") }
 
     /// Keep the copy beside the main .tex the PDF of the last typeset without errors, and let sync
-    /// send it to Overleaf. The preview shows every typeset's PDF, errors or not.
+    /// send it to Overleaf. The preview shows every typeset's PDF, errors or not. Off the main
+    /// thread: it reads and compares whole PDFs, and may wait for another copy of Leaf.
     private func keepCopy(of pdf: URL) {
         guard let root, let copy = pdfCopy, let rel = relativePath(copy) else { return }
-        if BuildOutputs.place(pdf, at: rel, root: root) { sync.noteSaved() }
+        Task {
+            let changed = await Task.detached(priority: .userInitiated) { BuildOutputs.place(pdf, at: rel, root: root) }.value
+            if changed, root == self.root { sync.noteSaved() }
+        }
     }
 
     /// View ▸ Present PDF: full screen from the page in view; afterwards the PDF here shows the
