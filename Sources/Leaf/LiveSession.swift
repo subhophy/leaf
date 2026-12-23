@@ -136,6 +136,15 @@ final class LiveSession: ObservableObject {
         state = .off
     }
 
+    var isConnected: Bool { channel != nil }
+
+    /// Leaf quits: tell the server.
+    func sayGoodbye() async {
+        let channel = channel
+        disconnect()
+        await channel?.close()?.value
+    }
+
     private func stayConnected(_ web: OverleafWebBackend) async {
         var failures = 0, unjoined = 0
         while !Task.isCancelled {
@@ -213,7 +222,7 @@ final class LiveSession: ObservableObject {
             open.refused += 1
             if open.refused > 1 { log?("live: Overleaf refuses the changes to \(open.path): \(first ?? "?")"); stop() }
         case "clientTracking.clientUpdated":
-            guard let c = first as? [String: Any], let id = c["id"] as? String, id != joined?.publicId else { return }
+            guard let c = first as? [String: Any], let id = c["id"] as? String, !OverleafWebBackend.isOwn(id) else { return }
             place(Coauthor(id: id, name: c["name"] as? String ?? "", person: c["user_id"] as? String ?? id,
                            doc: c["doc_id"] as? String, row: c["row"] as? Int ?? 0, column: c["column"] as? Int ?? 0))
         case "clientTracking.clientDisconnected":
@@ -361,7 +370,7 @@ final class LiveSession: ObservableObject {
             guard open === self.open, channel === self.channel else { return }
             switch error {
             case LiveText.Trouble.lost, SyncError.refused: break
-            default: return await channel.close()                                  // the next connection resumes
+            default: _ = await channel.close(); return                                  // the next connection resumes
             }
             log?("live: can't catch up with \(open.path), starting over")
             stop()
@@ -501,7 +510,7 @@ final class LiveSession: ObservableObject {
         guard let ack = try? await channel.emit([("clientTracking.getConnectedUsers", [])])[0], ack.count > 1,
               let users = ack[1] as? [[String: Any]], channel === self.channel else { return }
         for u in users {
-            guard let id = u["client_id"] as? String, id != joined?.publicId, !coauthors.contains(where: { $0.id == id }),
+            guard let id = u["client_id"] as? String, !OverleafWebBackend.isOwn(id), !coauthors.contains(where: { $0.id == id }),
                   let at = u["cursorData"] as? [String: Any] else { continue }     // without: a connection that only syncs
             let name = [u["first_name"], u["last_name"]].compactMap { $0 as? String }.filter { !$0.isEmpty }.joined(separator: " ")
             place(Coauthor(id: id, name: name, person: u["user_id"] as? String ?? id,

@@ -282,7 +282,7 @@ struct OverleafWebBackend: SyncBackend {
     private static let cacheLock = NSLock()
     private static var csrfTokens: [String: String] = [:]                // by session
     private static var rootFolderCache: [String: String] = [:]
-    private static var passing: Set<String> = []                         // the public names of connections for syncs
+    private static var own: Set<String> = []                             // the public names of this app's connections
     /// Each project's files that aren't docs, by path, with their `version` at the last download.
     private static var fileVersions: [String: [String: String]] = [:]
 
@@ -361,15 +361,15 @@ struct OverleafWebBackend: SyncBackend {
         let outcome: Result<T, Error>
         do {
             let joined = try await channel.join()
-            Self.cacheLock.withLock { _ = Self.passing.insert(joined.publicId) }
             outcome = .success(try await body(joined.project, channel.emit, channel.applied))
         } catch { outcome = .failure(error) }
         await channel.close()
         return try outcome.get()
     }
 
-    /// Whether the connection `publicId` was one of this app's own for a sync: what it changed is no news.
-    static func isOwn(_ publicId: String) -> Bool { cacheLock.withLock { passing.contains(publicId) } }
+    /// Whether the connection `publicId` is or was one of this app's own: what it changed is no news, and it is no coauthor.
+    static func isOwn(_ publicId: String) -> Bool { cacheLock.withLock { own.contains(publicId) } }
+    static func claim(_ publicId: String) { cacheLock.withLock { _ = own.insert(publicId) } }
 }
 
 // MARK: - Project list and download (for "Open from Overleaf…")

@@ -34,7 +34,7 @@ actor OverleafChannel {
     /// Why the connection ended.
     private var ended: Error?
     private var waiting: [CheckedContinuation<Void, Never>] = []
-    private var polling: Task<Void, Never>?
+    private var polling: Task<Void, Never>?, goodbye: Task<Void, Never>?
     /// When the server last answered; it does so at least every 20 s or so, unless the connection is gone.
     private var answered = Date()
 
@@ -58,17 +58,26 @@ actor OverleafChannel {
     /// End the connection if the server has been silent for too long, as after the Mac slept: waiting for
     /// the request under way to fail takes longer.
     func check() async {
-        if joined != nil, Date().timeIntervalSince(answered) > 30 { await close() }
+        if joined != nil, Date().timeIntervalSince(answered) > 30 { close() }
     }
 
-    /// Leave. What waits for an answer is told so.
-    func close() async {
-        guard !sid.isEmpty else { return }
+    /// Leave. What waits for an answer is told so. The server is told goodbye, or others would see the caret here
+    /// for another half minute: also when the task that ends is cancelled, and again if the network is gone just now.
+    @discardableResult
+    func close() -> Task<Void, Never>? {
+        guard !sid.isEmpty else { return goodbye }
         let bye = packet("0::")
         sid = ""
         end(CancellationError())
         polling?.cancel()
-        _ = try? await backend.send(bye)
+        goodbye = Task.detached { [backend] in
+            for wait in [0, 3, 6, 12] {
+                try? await Task.sleep(for: .seconds(wait))
+                do { _ = try await backend.send(bye); return }
+                catch SyncError.offline {} catch { return }
+            }
+        }
+        return goodbye
     }
 
     /// Emit events, each with its arguments; answers with their acks.
@@ -183,7 +192,9 @@ actor OverleafChannel {
             switch name {
             case "joinProjectResponse":
                 guard let answer = args.first as? [String: Any], let project = answer["project"] as? [String: Any] else { return }
-                joined = Joined(project: project, publicId: answer["publicId"] as? String ?? "", level: answer["permissionsLevel"] as? String ?? "")
+                let me = answer["publicId"] as? String ?? ""
+                OverleafWebBackend.claim(me)
+                joined = Joined(project: project, publicId: me, level: answer["permissionsLevel"] as? String ?? "")
             case "otUpdateApplied":
                 if let edit = args.first as? [String: Any], edit["op"] == nil, let doc = edit["doc"] as? String { made.insert(doc) }
             case "otUpdateError":                          // it hangs up on everyone in the document
