@@ -13,26 +13,45 @@ enum OverleafSession {
     /// Whether `url` is a page of Overleaf's, over a secure connection. Every step of the sign-in asks this.
     static func isOverleaf(_ url: URL) -> Bool { url.scheme?.lowercased() == "https" && isOverleaf(host: url.host ?? "") }
 
-    private static var file: URL { AppCopy.folder.appendingPathComponent("overleaf-session") }
+    private static let file = PrivateFile(name: "overleaf-session")
 
     /// The saved cookie; nil when signed out.
-    static func load() -> String? {
-        guard let cookie = try? String(contentsOf: file, encoding: .utf8), !cookie.isEmpty else { return nil }
-        return cookie
+    static func load() -> String? { file.load() }
+    static func save(_ cookie: String) { file.save(cookie) }
+    static func delete() { file.delete() }
+}
+
+/// The token for Overleaf's Git integration, kept as the session cookie is. Overleaf ends one after a year.
+enum OverleafGitToken {
+    /// Where tokens are made.
+    static let page = URL(string: "https://www.overleaf.com/user/settings")!
+    private static let file = PrivateFile(name: "overleaf-git-token")
+
+    static func load() -> String? { file.load() }
+    static func save(_ token: String) { file.save(token) }
+}
+
+/// A secret in a file of this copy of Leaf that only your macOS account can read, left out of backups.
+private struct PrivateFile {
+    let name: String
+    private var url: URL { AppCopy.folder.appendingPathComponent(name) }
+
+    func load() -> String? {
+        guard let secret = try? String(contentsOf: url, encoding: .utf8), !secret.isEmpty else { return nil }
+        return secret
     }
 
-    static func save(_ cookie: String) {
+    func save(_ secret: String) {
         let fm = FileManager.default
         try? fm.createDirectory(at: AppCopy.folder, withIntermediateDirectories: true)
         delete()                                            // so the file is always created private
-        fm.createFile(atPath: file.path, contents: Data(cookie.utf8), attributes: [.posixPermissions: 0o600])
-        var values = URLResourceValues()
+        fm.createFile(atPath: url.path, contents: Data(secret.utf8), attributes: [.posixPermissions: 0o600])
+        var values = URLResourceValues(), url = self.url
         values.isExcludedFromBackup = true
-        var url = file
         try? url.setResourceValues(values)
     }
 
-    static func delete() { try? FileManager.default.removeItem(at: file) }
+    func delete() { try? FileManager.default.removeItem(at: url) }
 }
 
 /// Tells the app you use from other copies of Leaf, such as test builds, which have a bundle id of

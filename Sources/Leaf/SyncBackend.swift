@@ -2,14 +2,15 @@ import Foundation
 
 /// Anything that can hold the "online" copy of a project.
 ///
-/// The engine only needs four primitives: fetch a full snapshot, upload one file, move one, and delete
+/// The engine only needs four primitives: fetch a full snapshot, upload files, move one, and delete
 /// the files you said yes to deleting. Any other file missing here comes back from the remote copy.
 /// Swap implementations without touching the offline logic:
 ///   • `FolderBackend`        — mirrors to another folder; for testing the engine offline.
 ///   • `OverleafWebBackend`   — unofficial, uses your browser session (works on the free plan).
-///   • A Git backend can be added later if you move to a plan with Overleaf's Git bridge.
+///   • `OverleafGitBackend`   — Overleaf's own Git integration (the project's owner needs a paid plan).
 protocol SyncBackend: Sendable {
     var displayName: String { get }
+    var pace: SyncPace { get }
 
     /// Write the complete current remote project into the empty directory `dir`. A file that is the same
     /// in the copy `here` may be taken from there instead of being fetched, and build output that isn't
@@ -18,11 +19,11 @@ protocol SyncBackend: Sendable {
     @discardableResult
     func downloadSnapshot(into dir: URL, here: LocalCopy?) async throws -> [String]
 
-    /// Create or overwrite one file. `relativePath` uses "/" separators, e.g. "chapters/intro.tex".
-    /// It is looked at again just before. Text someone changed there since it was `seen` goes to `merging`,
+    /// Create or overwrite files: one, or with `pace.together` all or none of several.
+    /// Each is looked at again just before. Text someone changed there since it was `seen` goes to `merging`,
     /// which answers with what to send in place of `data`; any other change throws `SyncError.changedMeanwhile`.
     /// What someone types in a text while it is being sent must stay.
-    func upload(relativePath: String, data: Data, over seen: Seen, merging: Merging) async throws
+    func upload(_ files: [Upload], merging: Merging) async throws
 
     /// Move a file or folder that is there to a place where nothing is, making the folders it needs.
     func move(_ move: FileMove) async throws
@@ -39,8 +40,34 @@ struct LocalCopy {
     let outputs: Set<String>
 }
 
-/// Joins what is online now with the edits made here.
-typealias Merging = @MainActor (Data) throws -> Data
+/// A file to send. `path` uses "/" separators, e.g. "chapters/intro.tex".
+struct Upload {
+    let path: String, data: Data, seen: Seen
+}
+
+/// Joins what is online now at a path with the edits made here.
+typealias Merging = @MainActor (_ path: String, _ now: Data) throws -> Data
+
+/// How often an online copy may be asked, and how it takes files.
+struct SyncPace {
+    /// The shortest time from one sync's start to the next's, unless you ask for one.
+    var interval: TimeInterval
+    /// The shortest time between two uploads of build output; a newer PDF waits for the next slot.
+    var outputInterval: TimeInterval
+    /// All files of a sync go up at once, as one change.
+    var together = false
+
+    /// Overleaf's server lets an account join a project 45 times a minute and download its zip 10 times; a sync
+    /// that sends one file joins twice, and two copies of Leaf may be at it.
+    static let files = SyncPace(interval: 8, outputInterval: 120)
+    /// Overleaf limits automatic Git use without saying to how much, and keeps every PDF ever sent in the
+    /// project's history, which it wants below 100 MB.
+    static let git = SyncPace(interval: 30, outputInterval: 1800, together: true)
+}
+
+extension SyncBackend {
+    var pace: SyncPace { .files }
+}
 
 /// What an upload may replace, or a deletion take away.
 enum Seen {
@@ -62,7 +89,7 @@ enum SyncError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .offline: return "No connection to Overleaf."
-        case .authExpired: return "Your Overleaf session has expired. Sign in again in Sync Settings."
+        case .authExpired: return "Overleaf no longer accepts this sign-in. Sign in again, or paste a new Git token, in Sync Settings."
         case .rateLimited: return "Overleaf asked Leaf to slow down. Your edits are saved here and go up a little later."
         case .remote(let msg), .refused(let msg): return msg
         case .changedMeanwhile: return "The file was just changed on Overleaf."
@@ -98,15 +125,17 @@ struct FolderBackend: SyncBackend {
         return []
     }
 
-    func upload(relativePath: String, data: Data, over seen: Seen, merging: Merging) async throws {
+    func upload(_ files: [Upload], merging: Merging) async throws {
         try await reach()
-        let file = remoteRoot.appendingPathComponent(relativePath), now = try? Data(contentsOf: file)
-        var data = data
-        if case .exactly(let old) = seen, now != old {
-            guard old != nil, let now else { throw SyncError.changedMeanwhile }
-            data = try await merging(now)
+        for upload in files {
+            let file = remoteRoot.appendingPathComponent(upload.path), now = try? Data(contentsOf: file)
+            var data = upload.data
+            if case .exactly(let old) = upload.seen, now != old {
+                guard old != nil, let now else { throw SyncError.changedMeanwhile }
+                data = try await merging(upload.path, now)
+            }
+            try data.write(creatingFolderTo: file)
         }
-        try data.write(creatingFolderTo: file)
     }
 
     func move(_ move: FileMove) async throws {

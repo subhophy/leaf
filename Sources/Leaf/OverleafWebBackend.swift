@@ -1,6 +1,6 @@
 import Foundation
 
-/// UNOFFICIAL adapter for Overleaf's web app, for accounts without the Git bridge (free plan).
+/// UNOFFICIAL adapter for Overleaf's web app: works on every plan, and is what live editing needs.
 ///
 /// It calls the same HTTP endpoints the Overleaf editor uses, authenticated with the
 /// `overleaf_session2` cookie copied from your browser. Overleaf does not document these
@@ -127,7 +127,12 @@ struct OverleafWebBackend: SyncBackend {
     /// All that an upload needs is fetched before the file is looked at again, so that hardly any time
     /// is left between the look and the upload. A text document there is edited, not uploaded over, so
     /// what others type in that time stays too.
-    func upload(relativePath: String, data: Data, over seen: Seen, merging: Merging) async throws {
+    func upload(_ files: [Upload], merging: Merging) async throws {
+        for file in files { try await upload(file, merging) }
+    }
+
+    private func upload(_ file: Upload, _ merging: Merging) async throws {
+        let relativePath = file.path, data = file.data
         let folder = try await rootFolder()
         _ = try await csrfToken()
         let name = (relativePath as NSString).lastPathComponent
@@ -139,13 +144,13 @@ struct OverleafWebBackend: SyncBackend {
                                    file: (name, "application/octet-stream", data),
                                    failure: "Overleaf did not accept \(relativePath)")
         }
-        guard case .exactly(let old) = seen else { return try await send() }
+        guard case .exactly(let old) = file.seen else { return try await send() }
         try await withRealtime { project, emit, applied in
             guard let old, let doc = try await doc(at: relativePath, in: rootFolder(of: project).tree, emit) else {
                 guard try holds(old, at: relativePath, in: rootFolder(of: project).tree) else { throw SyncError.changedMeanwhile }
                 return try await send()
             }
-            let now = Data(doc.text.utf8), new = now == old ? data : try await merging(now)
+            let now = Data(doc.text.utf8), new = now == old ? data : try await merging(relativePath, now)
             guard let text = String(data: new, encoding: .utf8) else {
                 throw SyncError.refused("“\(relativePath)” is no longer text in UTF-8, so Leaf can't send it to Overleaf's document.")
             }
