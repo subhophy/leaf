@@ -24,7 +24,7 @@ final class OverleafLogin: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var browserStep: Task<Void, Never>?
     private let observers = Observers()
 
-    static let loginURL = URL(string: "https://www.overleaf.com/login")!
+    static let loginURL = OverleafSession.server.appendingPathComponent("login")
 
     /// Opens the sign-in window; with a `provider` ("google", "orcid"…) it goes straight on
     /// through that provider's button on Overleaf's page.
