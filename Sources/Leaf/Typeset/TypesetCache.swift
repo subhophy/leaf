@@ -227,7 +227,7 @@ enum SinglePass {
 /// environment begins and ends (tcolorbox's frames, a document's own) is left out: its `\begin` is on
 /// the very line of that environment's. Some correct pictures still can't be taken that way (one with
 /// \verb in a node, say), so errors that a typeset with the cache brings up are tried without it, and
-/// the cache stays off for a document that has fewer then (`suspect`, `turnOff`, `settle`).
+/// the cache stays off for a document that has fewer then (`Compiler.compile`).
 enum FigureCache {
     static let hook = #"\makeatletter\AddToHook{begindocument/before}{\IfFileExists{\#(off)}{}{\IfPackageLoadedTF{pgfcore}{\IfPackageLoadedTF{memoize}{}"#
         + #"{\IfFileExists{memoize.sty}{\RequirePackage[extract=no]{memoize}\mmzset{mkdir=false,prefix=\#(folder)/,"#
@@ -257,19 +257,9 @@ enum FigureCache {
         FileManager.default.fileExists(atPath: root.appendingPathComponent(Compiler.buildDirName).appendingPathComponent(off).path)
     }
 
-    /// The errors last seen to be the document's own.
-    private static func ownName(_ main: URL) -> String {
-        "build/" + main.deletingPathExtension().lastPathComponent + ".errors.json"
-    }
-
-    private static func errors(_ issues: [CompileIssue]) -> [String] { issues.filter { $0.severity == .error }.map(\.message) }
-
-    /// Whether the cache may have caused one of the errors of a typeset begun at `started`: it was in
-    /// use, and they aren't all known to be the document's own.
-    static func suspect(_ issues: [CompileIssue], main: URL, root: URL, since started: Date) -> Bool {
-        let found = errors(issues)
-        guard !found.isEmpty, !isOff(root), let used = record(main, root).modificationDate, used >= started.addingTimeInterval(-1) else { return false }
-        return !Set(found).isSubset(of: LeafFolder.load(Set<String>.self, ownName(main), root: root) ?? [])
+    /// Whether the typeset of `main` begun at `started` had the cache.
+    static func isInUse(main: URL, root: URL, since started: Date) -> Bool {
+        !isOff(root) && record(main, root).modificationDate.map { $0 >= started.addingTimeInterval(-1) } ?? false
     }
 
     static func turnOff(main: URL, root: URL) {
@@ -277,10 +267,7 @@ enum FigureCache {
         try? Data("\\relax\n".utf8).write(to: root.appendingPathComponent(Compiler.buildDirName).appendingPathComponent(off))
     }
 
-    /// After a typeset with the cache and one without: it stays off if it caused errors.
-    static func settle(cached: [CompileIssue], uncached: [CompileIssue], main: URL, root: URL) {
-        guard errors(uncached).count >= errors(cached).count else { return }
-        LeafFolder.save(Set(errors(cached)), ownName(main), root: root)
+    static func turnOn(root: URL) {
         try? FileManager.default.removeItem(at: root.appendingPathComponent(Compiler.buildDirName).appendingPathComponent(off))
     }
 

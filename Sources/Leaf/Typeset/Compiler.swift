@@ -72,6 +72,7 @@ enum Compiler {
         let fmt = format.map { ["-fmt=\($0)"] } ?? []
         let flags = ["-interaction=nonstopmode", "-file-line-error", "-synctex=1"]
         let passArguments = fmt + flags + ["-recorder", "-output-directory=\(buildDirName)", relMain]
+        let stampName = "build/" + main.deletingPathExtension().lastPathComponent + ".setup.json"
         /// `afresh`: every pass latexmk makes, whatever it thinks is done.
         func typeset(afresh: Bool = false) async -> (result: ShellResult, byLatexmk: Bool) {
             if !afresh, let pass = await SinglePass.run(main: main, engine: engine, root: root, env: env, arguments: passArguments) {
@@ -91,7 +92,6 @@ enum Compiler {
             // latexmk doesn't rerun a tool that failed until the tool's sources change. A failure
             // under another setup (an older Leaf's, say) says nothing about this one: run them all.
             let stamp = (setup + env.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }).joined(separator: "\n")
-            let stampName = "build/" + main.deletingPathExtension().lastPathComponent + ".setup.json"
             let force = afresh || LeafFolder.load(String.self, stampName, root: root) != stamp
             let result = await Shell.run("latexmk", [engine.latexmkFlag] + (force ? ["-g"] : [])
                 + (format == nil ? [] : ["-\(engine.rawValue)=\(([engine.rawValue] + fmt).joined(separator: " ")) %O %S"])
@@ -113,12 +113,24 @@ enum Compiler {
 
         var (result, byLatexmk) = await typeset()
         var (log, issues) = read(result)
-        if format != nil, FigureCache.suspect(issues, main: main, root: root, since: started) {
-            FigureCache.turnOff(main: main, root: root)
-            let cached = issues
-            (result, byLatexmk) = await typeset(afresh: true)
-            (log, issues) = read(result)
-            FigureCache.settle(cached: cached, uncached: issues, main: main, root: root)
+        // New errors can come from what Leaf keeps of earlier typesets: try again without it.
+        if !KnownErrors.of(issues).isSubset(of: KnownErrors.load(main: main, root: root)) {
+            if BuildLeftovers.failed(in: issues) {
+                BuildLeftovers.remove(root: root)
+                (result, byLatexmk) = await typeset(afresh: true)
+                (log, issues) = read(result)
+            }
+            var own = KnownErrors.of(issues)
+            if !own.isEmpty, format != nil, FigureCache.isInUse(main: main, root: root, since: started) {
+                FigureCache.turnOff(main: main, root: root)
+                (result, byLatexmk) = await typeset(afresh: true)
+                (log, issues) = read(result)
+                let left = KnownErrors.of(issues)
+                if left.count < own.count { own = left } else { FigureCache.turnOn(root: root) }
+            }
+            KnownErrors.save(own, main: main, root: root)
+        } else if !issues.contains(where: { $0.severity == .error }) {
+            KnownErrors.save([], main: main, root: root)
         }
         if format == nil {
             Task.detached(priority: .utility) { await PreambleFormat.shared.prepare(main: main, engine: engine, root: root) }
@@ -126,6 +138,12 @@ enum Compiler {
 
         let pdf = Self.pdf(for: main, in: root)
         issues += (String(textFile: build.appendingPathExtension("blg")).map(TeXLog.bibliographyIssues) ?? [])
+        // Biber's part still to do at the end means it couldn't run. latexmk tries a failed tool again only when made to.
+        if byLatexmk, !issues.contains(where: { $0.severity == .error }), issues.contains(where: { $0.message.contains("(re)run Biber") }) {
+            issues.append(CompileIssue(severity: .error, file: "", line: 0, message: "Biber, which makes the bibliography, didn't run, "
+                                           + "so citations are missing. Updating it in TeX Live usually helps: sudo tlmgr update --self biber"))
+            LeafFolder.remove(stampName, root: root)
+        }
         // TeX looks in the project folder before the build folder, so a leftover <main>.bbl
         // next to the .tex silently replaces the bibliography Leaf just built.
         let strayBbl = main.deletingPathExtension().appendingPathExtension("bbl")
@@ -198,6 +216,40 @@ enum Compiler {
             if !echo { located.append(issue) }
         }
         return located
+    }
+}
+
+/// The errors last seen to be a document's own, not from what Leaf keeps of earlier typesets.
+private enum KnownErrors {
+    static func of(_ issues: [CompileIssue]) -> Set<String> {
+        Set(issues.filter { $0.severity == .error }.map { $0.file + ": " + $0.message })
+    }
+
+    private static func name(_ main: URL) -> String { "build/" + main.deletingPathExtension().lastPathComponent + ".errors.json" }
+    static func load(main: URL, root: URL) -> Set<String> { LeafFolder.load(Set<String>.self, name(main), root: root) ?? [] }
+    static func save(_ errors: Set<String>, main: URL, root: URL) {
+        if errors.isEmpty { LeafFolder.remove(name(main), root: root) } else { LeafFolder.save(errors, name(main), root: root) }
+    }
+}
+
+/// What TeX and its tools wrote for the next pass to read (`.aux`, `.toc`, `.bbl`…). A package that is
+/// gone since (biblatex, say) can leave commands there that nothing defines any more, and as TeX stops
+/// before it writes them anew, every typeset would fail.
+private enum BuildLeftovers {
+    static func failed(in issues: [CompileIssue]) -> Bool {
+        issues.contains { issue in issue.severity == .error && FileNode.buildEndings.contains { issue.file.hasSuffix($0) } }
+    }
+
+    static func remove(root: URL) {
+        let build = root.appendingPathComponent(Compiler.buildDirName)
+        guard let files = FileManager.default.enumerator(at: build, includingPropertiesForKeys: nil) else { return }
+        for case let file as URL in files {
+            if [PreambleFormat.folder, Compiler.buildDirName + "/" + FigureCache.folder].contains(where: { file.path.hasSuffix("/" + $0) }) {
+                files.skipDescendants()
+            } else if FileNode.isHidden(file) {
+                try? FileManager.default.removeItem(at: file)
+            }
+        }
     }
 }
 
