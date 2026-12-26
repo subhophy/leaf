@@ -462,6 +462,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
                 }
                 if placement == .trailing { r.origin.x = row(r.width, full: full, in: parent) }
                 if placement == .centre || placement == .besideTitle { r.origin.x = fit(r.minX, width: r.width, full: full, in: parent).x }
+                if placement.followsTitle, let title { r.origin.x -= title.behind }
             }
             // On whole device pixels, as the system's own buttons are (a half point on Retina).
             let rounded = parent.backingAlignedRect(r, options: .alignAllEdgesNearest)

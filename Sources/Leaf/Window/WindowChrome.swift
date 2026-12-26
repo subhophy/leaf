@@ -110,14 +110,14 @@ struct TitlebarBacking: NSViewRepresentable {
                                                                     options: .alignAllEdgesNearest).minX }
                     return r.insetBy(dx: TitlebarHover.room, dy: 0)
                 }
-            backLeading(title, in: bar)
+            backLeading(title, behind: at?.behind ?? 0, in: bar)
             guard let minX = ink.map(\.minX).min().map({ $0 - icon }),
                   let maxX = ink.map(\.maxX).max().map({ $0 + icon }) else {
                 pill.isHidden = true; return
             }
             if pill.superview !== bar { bar.addSubview(pill, positioned: .below, relativeTo: nil) }
             let h = TitlebarHover.size.height
-            pill.frame = bar.backingAlignedRect(NSRect(x: minX, y: bar.bounds.midY - h / 2, width: maxX - minX, height: h),
+            pill.frame = bar.backingAlignedRect(NSRect(x: minX - (at?.behind ?? 0), y: bar.bounds.midY - h / 2, width: maxX - minX, height: h),
                                                 options: .alignAllEdgesNearest)
             pill.isHidden = false
             title.carry(pill)
@@ -126,13 +126,13 @@ struct TitlebarBacking: NSViewRepresentable {
         }
 
         /// The pill under the control before the title, as high as the others, on its centre.
-        private func backLeading(_ title: TitlebarTitle, in bar: NSView) {
+        private func backLeading(_ title: TitlebarTitle, behind: CGFloat, in bar: NSView) {
             guard let x = title.leading() else {
                 leading.isHidden = true; return
             }
             if leading.superview !== bar { bar.addSubview(leading, positioned: .below, relativeTo: nil) }
             let size = TitlebarHover.size
-            leading.frame = bar.backingAlignedRect(NSRect(x: x - size.width / 2, y: bar.bounds.midY - size.height / 2,
+            leading.frame = bar.backingAlignedRect(NSRect(x: x - behind - size.width / 2, y: bar.bounds.midY - size.height / 2,
                                                           width: size.width, height: size.height), options: .alignAllEdgesNearest)
             leading.isHidden = false
             title.carry(leading)
