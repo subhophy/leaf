@@ -48,6 +48,9 @@ final class LeafSplitView: NSSplitView {
     /// How far the shade reaches into the editor, and how dark it starts at the page's edge. It
     /// falls off as (1 - x)², like a soft shadow, so no line shows where it starts or ends.
     static let seamWidth: CGFloat = 8, seamStrength = 0.07
+    /// How far it fades out at the top and bottom, so it meets the window's edge (`WindowEdge`)
+    /// without a step.
+    static let seamEnds: CGFloat = 16
     private lazy var shade: CAGradientLayer = {
         let l = CAGradientLayer()
         l.zPosition = 0.5                           // over the panes, under the highlight (1)
@@ -56,12 +59,15 @@ final class LeafSplitView: NSSplitView {
         let steps = (0...8).map { Double($0) / 8 }
         l.locations = steps.map { NSNumber(value: $0) }
         l.colors = steps.map { NSColor.black.withAlphaComponent(Self.seamStrength * (1 - $0) * (1 - $0)).cgColor }
+        let ends = CAGradientLayer()                // top to bottom by default, alike both ways
+        ends.colors = [CGColor.clear, .black, .black, .clear]
+        l.mask = ends
         wantsLayer = true
         layer?.addSublayer(l)
         return l
     }()
-    /// The shade on the page's edge, over the panes' height less the window's edge (`WindowEdge`)
-    /// at top and bottom; it fades with the gap as a pane comes or goes.
+    /// The shade on the page's edge, over the panes' height; it fades with the gap as a pane comes
+    /// or goes.
     private func placeSeam() {
         let gap = dividerRect
         CATransaction.begin()
@@ -71,8 +77,13 @@ final class LeafSplitView: NSSplitView {
         guard !shade.isHidden else { return }
         let edge = gap.minX + dividerThickness
         shade.opacity = Float(min(1, dividerThickness / Self.gap))
-        shade.frame = backingAlignedRect(NSRect(x: edge - Self.seamWidth, y: gap.minY + 1, width: Self.seamWidth,
-                                                height: gap.height - 2), options: .alignAllEdgesNearest)
+        shade.frame = backingAlignedRect(NSRect(x: edge - Self.seamWidth, y: gap.minY, width: Self.seamWidth,
+                                                height: gap.height), options: .alignAllEdgesNearest)
+        if let ends = shade.mask as? CAGradientLayer {
+            ends.frame = shade.bounds
+            let share = NSNumber(value: Double(min(0.5, Self.seamEnds / max(gap.height, 1))))
+            ends.locations = [0, share, NSNumber(value: 1 - share.doubleValue), 1]
+        }
     }
 
     private var tracking: NSTrackingArea?
