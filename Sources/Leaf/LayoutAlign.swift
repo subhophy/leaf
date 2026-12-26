@@ -17,8 +17,8 @@ import Foundation
 /// and each matched glyph inherits the line of the source character it matched. Repeated
 /// material (identical align rows, a "3" in every denominator) is placed correctly because a
 /// source character can be used only once and the alignment is monotone. Glyphs printed out of
-/// order (footnotes, floats) are rescued by best similarity; unmatched glyphs (theorem numbers,
-/// list labels) take the line of their neighbours.
+/// order (footnotes, floats) are rescued by best similarity; glyphs unmatched, or matched only
+/// here and there (theorem numbers, "Figure 1:", list labels), take the line of their neighbours.
 enum LayoutAlign {
 
     // MARK: Source rendering
@@ -309,12 +309,15 @@ enum LayoutAlign {
             swap(&Dprev, &Dcur); swap(&Mprev, &Mcur)
         }
         var match = [Int?](repeating: nil, count: m)
+        /// Glyphs matched together with a neighbour, as neighbours in the source too.
+        var held = Set<Int>()
         var i = m, j = n, inM = false
         while i > 0, j > 0 {
             let b = back[i * (n + 1) + j]
             if inM {
                 match[i - 1] = sLine[j - 1]
                 inM = b & 4 != 0
+                if inM { held.insert(pOwner[i - 1]); held.insert(pOwner[i - 2]) }
                 i -= 1; j -= 1
             } else {
                 switch b & 3 {
@@ -333,12 +336,13 @@ enum LayoutAlign {
             while k < m, pOwner[k] == owner { if let l = match[k] { votes[l, default: 0] += 1 }; k += 1 }
             glyphLine[owner] = votes.max { $0.value < $1.value || ($0.value == $1.value && $0.key > $1.key) }?.key
         }
-        return refine(glyphs: g, glyphLine: glyphLine, lines: lines)
+        return refine(glyphs: g, glyphLine: glyphLine, held: held, lines: lines)
     }
 
-    /// Run-level clean-up: rescue out-of-order runs, give unmatched runs their neighbours' line,
+    /// Run-level clean-up: rescue out-of-order runs, give runs unmatched or matched by chance their
+    /// neighbours' line,
     /// and let a lone glyph that disagrees with the rest of its run follow the run.
-    private static func refine(glyphs g: [Glyph], glyphLine: [Int?], lines: [SourceLine]) -> [Int?] {
+    private static func refine(glyphs g: [Glyph], glyphLine: [Int?], held: Set<Int>, lines: [SourceLine]) -> [Int?] {
         let rs = runs(g)
         var runLine: [Int?] = rs.map { r in
             var votes: [Int: Int] = [:]
@@ -365,24 +369,29 @@ enum LayoutAlign {
             if let best, best.1 >= 0.75, best.1 - cur >= 0.25 { runLine[r] = best.0; rescued.insert(r) }
         }
 
-        // 2. Unmatched runs: nearest assigned run on the same text line, preferring the next one.
+        // 2. Runs with no match, or one by chance: most of their glyphs matched on their own (a
+        // number or a label TeX supplies, picking up letters here and there). They take the
+        // nearest run with a line on the same text line, preferring the next one.
+        let chance = rs.indices.map { r in
+            !rescued.contains(r) && rs[r].glyphs.filter(held.contains).count * 2 < rs[r].glyphs.count
+        }
         let filled: [Int?] = runLine.indices.map { r in
-            if let l = runLine[r] { return l }
+            if !chance[r], let l = runLine[r] { return l }
             let order = runLine.indices.filter { $0 != r && abs($0 - r) <= 12 }
                 .sorted { (abs($0 - r), $0 < r ? 1 : 0) < (abs($1 - r), $1 < r ? 1 : 0) }
             for q in order {
-                guard let l = runLine[q] else { continue }
+                guard !chance[q], let l = runLine[q] else { continue }
                 let a = rs[r].rect, b = rs[q].rect
                 if abs(a.midY - b.midY) < max(a.height, b.height) { return l }
             }
-            return nil
+            return runLine[r]
         }
 
         // 3. Per glyph.
         var out = [Int?](repeating: nil, count: g.count)
         for (r, run) in rs.enumerated() {
             for k in run.glyphs {
-                guard let own = glyphLine[k], !rescued.contains(r) else { out[k] = filled[r]; continue }
+                guard let own = glyphLine[k], !rescued.contains(r), !chance[r] else { out[k] = filled[r]; continue }
                 let prevSame = k > run.glyphs.lowerBound && glyphLine[k - 1] == own
                 let nextSame = k + 1 < run.glyphs.upperBound && glyphLine[k + 1] == own
                 out[k] = (prevSame || nextSame || filled[r] == nil || filled[r] == own) ? own : filled[r]
@@ -412,17 +421,16 @@ enum LayoutAlign {
 
     // MARK: Which source lines can appear on a page
 
-    /// Rendered candidate lines `range` of `text`; on a title page, the preamble first.
+    /// Rendered candidate lines `range` of `text`; on a title page, all lines before them first.
     static func sourceLines(_ text: String, range: ClosedRange<Int>, _ ctx: RenderContext) -> [SourceLine] {
         let src = text.components(separatedBy: "\n")
         var out: [SourceLine] = []
         let lo = max(1, range.lowerBound), hi = min(src.count, range.upperBound)
         guard lo <= hi else { return [] }
         let body = src[(lo - 1)..<hi].map(stripComment).joined(separator: "\n")
-        // A title page prints what the preamble declares (\title, \author, \date, …).
-        if body.range(of: #"\\(titlepage|maketitle)\b"#, options: .regularExpression) != nil,
-           let begin = src.firstIndex(where: { $0.contains("\\begin{document}") }) {
-            for n in 1...max(1, begin) where n < lo {
+        // A title page prints what the lines before it declare (\title, \author, \date, …).
+        if body.range(of: #"\\(titlepage|maketitle)\b"#, options: .regularExpression) != nil {
+            for n in 1..<lo {
                 let r = render(src[n - 1], ctx)
                 if !r.isEmpty { out.append(SourceLine(line: n, scalars: r)) }
             }
