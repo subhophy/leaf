@@ -762,6 +762,10 @@ final class ShortScroller: NSScroller {
         }
     }
 
+    /// No track: under the pointer, macOS widens the knob and lays a pale strip behind it, as
+    /// high as the pane. The knob still widens; the strip isn't drawn.
+    override func drawKnobSlot(in slotRect: NSRect, highlight flag: Bool) {}
+
     /// Follow the pointer over the whole of `view`, the scroll view this scroller belongs to.
     func watchPointer(in view: NSScrollView) {
         view.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect],
