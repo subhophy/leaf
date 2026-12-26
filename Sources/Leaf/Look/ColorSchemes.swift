@@ -38,14 +38,14 @@ enum EditorColors: String, CaseIterable, Identifiable {
     private static func hex(_ v: UInt32) -> NSColor { EditorPalette.hex(v) }
 
     // Classic: plain white or black paper and neutral greys, with the colours most code editors
-    // use by default: blue commands, violet environments, red (dark: orange) maths, green comments. Its
-    // PDF pages lie on grey, as in Preview, to stand apart from the white paper.
+    // use by default: blue commands, violet environments, red (dark: orange) maths, green comments. On
+    // black, its PDF pages lie on grey, as in Preview.
     private static let classicLight = EditorPalette(
         name: "classic-light", isDark: false,
         background: hex(0xFFFFFF), text: hex(0x1F1F1F), command: hex(0x0058D4),
         environment: hex(0x8D1EBE), math: hex(0xB91218), brace: hex(0x5F5F5F),
         comment: hex(0x357A3A), heading: hex(0x000000),
-        selection: hex(0xD1E7FF), cursor: hex(0x0058D4), pdfGround: hex(0xDADADA))
+        selection: hex(0xD1E7FF), cursor: hex(0x0058D4))
     private static let classicDark = EditorPalette(
         name: "classic-dark", isDark: true,
         background: hex(0x000000), text: hex(0xDEDEDE), command: hex(0x8CC4FF),
