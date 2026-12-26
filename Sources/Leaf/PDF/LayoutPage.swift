@@ -14,7 +14,7 @@ struct LayoutPage {
     /// `selection(for:)`, since `characterBounds(at:)` drifts from the string's indices where
     /// PDFKit inserts line breaks); PDFKit's own order is a reading order, so we re-sort by the
     /// order in which the content stream draws them (`PDFStreamOrder`).
-    static func glyphs(on page: PDFPage) -> (glyphs: [LayoutAlign.Glyph], offsets: [Int: Int]) {
+    static func glyphs(on page: PDFPage, drawn: [CGSize]) -> (glyphs: [LayoutAlign.Glyph], offsets: [Int: Int]) {
         guard let s = page.string else { return ([], [:]) }
         let ns = s as NSString
         var out: [LayoutAlign.Glyph] = [], offsets: [Int: Int] = [:]
@@ -30,7 +30,7 @@ struct LayoutPage {
             out.append(LayoutAlign.Glyph(scalars: LayoutAlign.normalize(ch), rect: rect))
         }
         guard let cg = page.pageRef else { return (out, offsets) }
-        let stream = PDFStreamOrder.read(page: cg)
+        let stream = PDFStreamOrder.read(page: cg, drawn: drawn)
         guard !stream.glyphs.isEmpty || !stream.pictures.isEmpty else { return (out, offsets) }
         let rank = PDFStreamOrder.streamRank(of: out.map(\.rect), stream: stream.glyphs)
         // A picture is one symbol, whatever text it holds: its glyphs give way to it.
@@ -71,7 +71,7 @@ struct LayoutPage {
             let end = environments.filter { $0.name != "document" && $0.begin <= t && t <= $0.end }.map(\.end).min() ?? t
             return recorded.intersects(integersIn: t...LayoutAlign.lineRead(after: end, in: manuscript.lines)) ? t : nil
         }
-        let (g, offsets) = glyphs(on: page)
+        let (g, offsets) = glyphs(on: page, drawn: manuscript.drawn)
         let src = LayoutAlign.sourceLines(manuscript, candidates, title: title) + LayoutAlign.closingLines(manuscript, candidates)
         let box = page.bounds(for: .mediaBox)
         if let list = manuscript.unnamedReferences { blocks += records.references.map { .init(rect: $0, lines: list) } }

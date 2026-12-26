@@ -19,8 +19,9 @@ enum PDFStreamOrder {
     /// A picture put on the page (\includegraphics): its box, and which glyphs are its own.
     struct Picture { let rect: CGRect; let glyphs: Range<Int> }
 
-    static func read(page: CGPDFPage) -> (glyphs: [Glyph], pictures: [Picture]) {
-        let state = State()
+    /// A picture of one of the sizes `drawn` is one the document draws itself: its glyphs are the page's own.
+    static func read(page: CGPDFPage, drawn: [CGSize]) -> (glyphs: [Glyph], pictures: [Picture]) {
+        let state = State(drawn: drawn)
         let cs = CGPDFContentStreamCreateWithPage(page)
         state.scan(cs)
         CGPDFContentStreamRelease(cs)
@@ -34,7 +35,22 @@ enum PDFStreamOrder {
         var twoByte = false
     }
 
+    /// The sizes of the pictures that `pdf` shows from memoize's cache (see `FigureCache`), listed in
+    /// `<main>.mmz` beside it.
+    static func drawn(in pdf: URL) -> [CGSize] {
+        guard let list = String(textFile: pdf.deletingPathExtension().appendingPathExtension("mmz")) else { return [] }
+        let files = cached.matches(in: list, range: NSRange(location: 0, length: list.utf16.count)).map { (list as NSString).substring(with: $0.range(at: 1)) }
+        return Set(files).compactMap { file in
+            CGPDFDocument(pdf.deletingLastPathComponent().appendingPathComponent(file + ".pdf") as CFURL)?.page(at: 1)?.getBoxRect(.mediaBox).size
+        }
+    }
+    /// A picture taken from the cache, named as its file but for the number of the page in it.
+    private static let cached = try! NSRegularExpression(pattern: #"\\mmzUsedExtern\s*\{([^}]*?)(?:-\d+)?\.pdf\}"#)
+
     fileprivate final class State {
+        let drawn: [CGSize]
+        init(drawn: [CGSize]) { self.drawn = drawn }
+
         var ctm = CGAffineTransform.identity
         var saved: [CGAffineTransform] = []
         var tm = CGAffineTransform.identity, tlm = CGAffineTransform.identity
@@ -234,7 +250,8 @@ enum PDFStreamOrder {
             CGPDFContentStreamRelease(cs)
             // pdfTeX and LuaTeX name what a document includes Im…, and boxes TeX made itself Fm….
             var bounds: CGPDFArrayRef?
-            if name.hasPrefix("Im"), CGPDFDictionaryGetArray(dict, "BBox", &bounds), let bounds, let b = PDFStreamOrder.numbers(bounds, 4) {
+            if name.hasPrefix("Im"), CGPDFDictionaryGetArray(dict, "BBox", &bounds), let bounds, let b = PDFStreamOrder.numbers(bounds, 4),
+               !self.drawn.contains(where: { abs($0.width - (b[2] - b[0])) < 0.01 && abs($0.height - (b[3] - b[1])) < 0.01 }) {
                 // One picture, whatever others it holds.
                 pictures.removeSubrange(drawn...)
                 pictures.append(Picture(rect: CGRect(x: b[0], y: b[1], width: b[2] - b[0], height: b[3] - b[1]).applying(ctm), glyphs: start..<out.count))
