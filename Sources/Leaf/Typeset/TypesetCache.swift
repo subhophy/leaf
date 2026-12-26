@@ -222,10 +222,16 @@ enum SinglePass {
 /// far beyond its size, though: an overlay (a page grid, a background, a watermark) has no size at
 /// all. Whatever shows on the page lies within a page's width and height of the picture, so the
 /// padding is the larger of the two and a cached picture keeps all it draws on the page.
+///
+/// Memoize takes a picture's code up to an `\end{tikzpicture}` in the text, so one that another
+/// environment begins and ends (tcolorbox's frames, a document's own) is left out: its `\begin` is on
+/// the very line of that environment's.
 enum FigureCache {
-    static let hook = #"\AddToHook{begindocument/before}{\IfPackageLoadedTF{pgfcore}{\IfPackageLoadedTF{memoize}{}"#
+    static let hook = #"\makeatletter\AddToHook{begindocument/before}{\IfPackageLoadedTF{pgfcore}{\IfPackageLoadedTF{memoize}{}"#
         + #"{\IfFileExists{memoize.sty}{\RequirePackage[extract=no]{memoize}\mmzset{mkdir=false,prefix=\#(folder)/,"#
-        + #"padding=\ifdim\paperwidth>\paperheight\paperwidth\else\paperheight\fi}}{}}}{}}"#
+        + #"padding=\ifdim\paperwidth>\paperheight\paperwidth\else\paperheight\fi}"#
+        + #"\def\LeafWhole{\edef\LeafLine{\on@line}\ifx\LeafLine\@currenvline\else\mmz@auto@rc@if@memoization@possible\fi}"#
+        + #"\IfPackageLoadedT{tikz}{\mmzset{auto={tikzpicture}{run conditions=\LeafWhole}}}}{}}}{}}\makeatother"#
 
     /// The cache, in the build folder; Leaf makes it, as memoize may not run programs.
     static let folder = "figures"
