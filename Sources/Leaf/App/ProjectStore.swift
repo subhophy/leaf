@@ -1292,6 +1292,17 @@ final class ProjectStore: ObservableObject {
                 flash("No source location here. Typeset (⌘B) and try again."); return
             }
             let (file, line) = hit
+            // A list TeX writes itself (contents, references): the source of the entry.
+            if let list = WrittenList(rawValue: file.pathExtension) {
+                let main = mainFile.flatMap(relativePath) ?? "", text = contents(of: main) as String? ?? ""
+                let outline = outline.items
+                guard let place = await Task.detached(priority: .userInitiated, operation: {
+                    list.origin(ofLine: line, in: file, outline: outline, main: main, text: text, root: root)
+                }).value else { flash("No source location here."); return }
+                select(root.appendingPathComponent(place.file))
+                jumpToLine = place.line
+                return
+            }
             select(file)
             // The glyph under the pointer, via the page's text alignment.
             if let model = await layoutPage(pageIndex, pdf: pdf, root: root, file: file),
@@ -1316,9 +1327,6 @@ final class ProjectStore: ObservableObject {
     private var pageRecordsKey = ""
 
     /// The aligned model of a page, built once per PDF revision and source text.
-    /// The source range is every line SyncTeX records on the page, widened to
-    /// whole frames, displays and blocks, and back to the start of the first paragraph (SyncTeX credits a
-    /// paragraph's text to the line where the paragraph ends, so the true lines can lie before).
     func layoutPage(_ pageIndex: Int, pdf: URL, root: URL, file: URL) async -> LayoutPage? {
         let key = "\(pdfRevision)|\(Projects.key(file))|\(text.hashValue)"
         if key != layoutCacheKey { layoutCache = [:]; layoutCacheKey = key }
@@ -1359,20 +1367,11 @@ final class ProjectStore: ObservableObject {
                 return out
             }
         }
-        guard var lo = found.min(), var hi = found.max() else { return nil }
+        guard let lo = found.min(), let hi = found.max() else { return nil }
         // Off the main thread: these read the whole file.
         let model = await Task.detached(priority: .userInitiated) { () -> LayoutPage? in
-            let environments = SyncTeX.environments(in: text)
-            let blocks = records?.blocks(environments) ?? []
-            let whole = environments.filter { SyncTeX.collectingEnvironments.contains($0.name) }
-                .map { $0.begin...$0.end } + blocks.map(\.lines)
-            for s in whole {
-                if s.contains(lo) { lo = s.lowerBound }
-                if s.contains(hi) { hi = s.upperBound }
-            }
-            lo = SyncTeX.paragraphStart(of: lo, in: text)
             guard let d = PDFDocument(url: pdf), let pg = d.page(at: pageIndex) else { return nil }
-            return LayoutPage.build(page: pg, pageIndex: pageIndex, text: text, range: lo...hi, blocks: blocks)
+            return LayoutPage.build(page: pg, pageIndex: pageIndex, text: text, found: lo...hi, records: records)
         }.value
         if key == layoutCacheKey, let model { layoutCache[pageIndex] = model }
         return model

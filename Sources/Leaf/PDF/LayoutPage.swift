@@ -39,13 +39,30 @@ struct LayoutPage {
         return (order.map { out[$0] }, offsets.mapValues { newIndex[$0] })
     }
 
-    /// Align `page` against source lines `range` of `text`. What prints inside a block is aligned
-    /// with the block's own lines, and the rest with the rest, since TeX may have moved the block
-    /// away from its place in the source. Nil if the page is too large to align.
-    static func build(page: PDFPage, pageIndex: Int, text: String, range: ClosedRange<Int>,
-                      blocks: [SyncTeX.PageBlock] = []) -> LayoutPage? {
+    /// Align `page` against the source lines of `text` that can print on it: `found`, what SyncTeX
+    /// records there, widened to whole frames, displays and blocks, and back to the start of the
+    /// first paragraph (SyncTeX credits a paragraph's text to the line where it ends, so the true
+    /// lines can lie before). What prints inside a block is aligned with the block's own lines,
+    /// and the rest with the rest, since TeX may have moved the block away from its place in the
+    /// source. Nil if the page is too large to align.
+    static func build(page: PDFPage, pageIndex: Int, text: String, found: ClosedRange<Int>,
+                      records: SyncTeX.PageRecords?) -> LayoutPage? {
+        let environments = SyncTeX.environments(in: text)
+        let blocks = records?.blocks(environments) ?? []
+        var lo = found.lowerBound, hi = found.upperBound
+        for s in environments.filter({ SyncTeX.collectingEnvironments.contains($0.name) }).map({ $0.begin...$0.end })
+            + blocks.map(\.lines) {
+            if s.contains(lo) { lo = s.lowerBound }
+            if s.contains(hi) { hi = s.upperBound }
+        }
+        lo = SyncTeX.paragraphStart(of: lo, in: text)
+        // The title is on this page if its command, or the end of the environment around it, is.
+        let title = LayoutAlign.titleLine(text, in: lo...hi).map { t in
+            let end = environments.filter { $0.name != "document" && $0.begin <= t && t <= $0.end }.map(\.end).min() ?? t
+            return records?.lines.contains { t <= $0 && $0 <= end } ?? true
+        } ?? false
         let (g, offsets) = glyphs(on: page)
-        let src = LayoutAlign.sourceLines(text, range: range, LayoutAlign.context(for: text))
+        let src = LayoutAlign.sourceLines(text, range: lo...hi, LayoutAlign.context(for: text), title: title)
         let box = page.bounds(for: .mediaBox)
         let inner = blocks.sorted { $0.rect.width * $0.rect.height < $1.rect.width * $1.rect.height }
         // Each glyph belongs to the smallest block around it, each line to the shortest one.

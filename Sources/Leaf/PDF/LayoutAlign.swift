@@ -25,8 +25,17 @@ enum LayoutAlign {
 
     struct SourceLine { let line: Int; let scalars: [UInt32] }
 
+    /// A macro's body and how many arguments it takes, the first with a value of its own if left out.
+    struct Macro {
+        var arguments = 0
+        var first: String?
+        var body: String
+    }
+
     struct RenderContext {
-        var macros: [String: String] = [:]
+        /// The document's own macros, and the two of the bra-ket packages.
+        var macros: [String: Macro] = ["ket": Macro(arguments: 1, body: #"|#1\rangle"#),
+                                       "bra": Macro(arguments: 1, body: #"\langle#1|"#)]
         var theorems: [String: String] = LayoutAlign.defaultTheorems
     }
 
@@ -95,7 +104,7 @@ enum LayoutAlign {
         return line
     }
 
-    /// Zero-argument macros and theorem names declared in `text`.
+    /// Macros and theorem names declared in `text`.
     static func context(for text: String) -> RenderContext {
         let t = TeXChar.uncommented(text)
         var ctx = RenderContext()
@@ -106,11 +115,30 @@ enum LayoutAlign {
                 body((1..<m.numberOfRanges).map { m.range(at: $0).location == NSNotFound ? "" : ns.substring(with: m.range(at: $0)) })
             }
         }
-        let body = #"\{((?:[^{}]|\{[^{}]*\})*)\}"#
-        each(#"\\(?:re)?newcommand\*?\{?\\([A-Za-z]+)\}?\s*"# + body) { ctx.macros[$0[0]] = $0[1] }
-        each(#"\\def\\([A-Za-z]+)\s*"# + body) { ctx.macros[$0[0]] = $0[1] }
-        each(#"\\DeclareMathOperator\*?\{\\([A-Za-z]+)\}\{([^{}]*)\}"#) { ctx.macros[$0[0]] = $0[1] }
-        each(#"\\(?:re)?newcommand\*?\{?\\([A-Za-z]+)\}?\s*\["#) { ctx.macros[$0[0]] = nil }   // takes arguments
+        let u = Array(t.utf16)
+        /// The macros `pattern` finds, up to the `{` of their body: name, arguments, first's value.
+        func macros(_ pattern: String) {
+            guard let re = try? NSRegularExpression(pattern: pattern) else { return }
+            let ns = t as NSString
+            for m in re.matches(in: t, range: NSRange(location: 0, length: ns.length)) {
+                func group(_ k: Int) -> String? { k >= m.numberOfRanges || m.range(at: k).location == NSNotFound ? nil : ns.substring(with: m.range(at: k)) }
+                let start = NSMaxRange(m.range)
+                var end = start, level = 1
+                while end < u.count {
+                    if u[end] == TeXChar.backslash { end += 2; continue }
+                    if u[end] == TeXChar.openBrace { level += 1 } else if u[end] == TeXChar.closeBrace { level -= 1 }
+                    if level == 0 { break }
+                    end += 1
+                }
+                guard level == 0, let name = group(1) else { continue }
+                // "[2]", or "#1#2" after \def
+                let count = group(2).map { Int($0) ?? $0.filter { $0 == "#" }.count } ?? 0
+                ctx.macros[name] = Macro(arguments: count, first: group(3), body: ns.substring(with: NSRange(start..<end)))
+            }
+        }
+        macros(#"\\(?:newcommand|renewcommand|providecommand)\*?\s*\{?\s*\\([A-Za-z]+)\s*\}?\s*(?:\[(\d)\])?\s*(?:\[([^\]]*)\])?\s*\{"#)
+        macros(#"\\def\s*\\([A-Za-z]+)\s*((?:#\d)*)\s*\{"#)
+        each(#"\\DeclareMathOperator\*?\{\\([A-Za-z]+)\}\{([^{}]*)\}"#) { ctx.macros[$0[0]] = Macro(body: $0[1]) }
         each(#"\\newtheorem\*?\{([^}]*)\}(?:\[[^\]]*\])?\{([^}]*)\}"#) { ctx.theorems[$0[0]] = $0[1] }
         return ctx
     }
@@ -120,7 +148,7 @@ enum LayoutAlign {
         normalize(renderRaw(Array(stripComment(line)), ctx, depth: 0))
     }
 
-    private static func skipGroup(_ s: [Character], _ start: Int) -> Int {
+    static func skipGroup(_ s: [Character], _ start: Int) -> Int {
         var d = 0, i = start
         while i < s.count {
             if s[i] == "\\" { i += 2; continue }
@@ -148,6 +176,35 @@ enum LayoutAlign {
             return skipOptional(s, k + 1)
         }
         return start
+    }
+
+    /// The body of `m`, used at `start` in `s`, with its arguments filled in, and the index after them.
+    private static func expand(_ m: Macro, _ s: [Character], _ start: Int) -> (body: [Character], end: Int) {
+        guard m.arguments > 0 else { return (Array(m.body), start) }
+        var values: [[Character]] = [], k = start
+        while values.count < m.arguments {
+            var q = k
+            while q < s.count, s[q] == " " { q += 1 }
+            if values.isEmpty, let first = m.first {
+                if q < s.count, s[q] == "[", let close = s[q...].firstIndex(of: "]") {
+                    values.append(Array(s[(q + 1)..<close])); k = close + 1
+                } else { values.append(Array(first)) }
+                continue
+            }
+            guard q < s.count else { values.append([]); continue }     // it goes on in the next line
+            var e = q + 1
+            if s[q] == "{" { e = min(skipGroup(s, q), s.count) }
+            else if s[q] == "\\" { e = min(q + 2, s.count); while e < s.count, s[e - 1].isLetter, s[e].isLetter { e += 1 } }
+            values.append(Array(s[q..<e])); k = e
+        }
+        var out: [Character] = [], body = Array(m.body)[...]
+        while let c = body.popFirst() {
+            if c == "#", let n = body.first?.wholeNumberValue, (1...values.count).contains(n) {
+                body.removeFirst()
+                out += ["{"] + values[n - 1] + ["}"]
+            } else { out.append(c) }
+        }
+        return (out, k)
     }
 
     private static func renderRaw(_ s: [Character], _ ctx: RenderContext, depth: Int) -> String {
@@ -200,7 +257,8 @@ enum LayoutAlign {
                     i = k; continue
                 }
                 if let m = ctx.macros[name], depth < 4 {
-                    out += renderRaw(Array(m), ctx, depth: depth + 1); i = k
+                    let (body, end) = expand(m, s, k)
+                    out += renderRaw(body, ctx, depth: depth + 1); i = end
                 } else if let sym = symbols[name] {
                     out += sym; i = k
                 } else if delimiters.contains(name) {
@@ -383,8 +441,8 @@ enum LayoutAlign {
 
         // 2. Runs with no match, or one by chance: most of their glyphs matched on their own (a
         // number or a label TeX supplies, picking up letters here and there). They take the
-        // nearest run with a line on the same text line, preferring the next one; one by chance
-        // only from the text right beside it, since a lone symbol in a drawing can be a match.
+        // nearest run with a line on the same text line, preferring the next one; a lone symbol
+        // matched by itself only from the text right beside it, since it can well be a match.
         let chance = rs.indices.map { r in
             !rescued.contains(r) && rs[r].glyphs.filter(held.contains).count * 2 < rs[r].glyphs.count
         }
@@ -396,7 +454,7 @@ enum LayoutAlign {
                 guard !chance[q], let l = runLine[q] else { continue }
                 let a = rs[r].rect, b = rs[q].rect
                 let h = max(a.height, b.height), gap = max(a.minX - b.maxX, b.minX - a.maxX)
-                if abs(a.midY - b.midY) < h, runLine[r] == nil || gap < 2 * h { return l }
+                if abs(a.midY - b.midY) < h, runLine[r] == nil || rs[r].glyphs.count > 1 || gap < 2 * h { return l }
             }
             return runLine[r]
         }
@@ -435,24 +493,43 @@ enum LayoutAlign {
 
     // MARK: Which source lines can appear on a page
 
-    /// Rendered candidate lines `range` of `text`; on a title page, all lines before them first.
-    static func sourceLines(_ text: String, range: ClosedRange<Int>, _ ctx: RenderContext) -> [SourceLine] {
+    /// The line of the command that prints the title, if `range` has one.
+    static func titleLine(_ text: String, in range: ClosedRange<Int>) -> Int? {
+        text.components(separatedBy: "\n").enumerated().first { n, l in
+            range.contains(n + 1) && l.contains("title")
+                && stripComment(l).range(of: #"\\(maketitle\b|titlepage\b|begin\{titlepage\})"#, options: .regularExpression) != nil
+        }.map { $0.offset + 1 }
+    }
+
+    /// The commands whose arguments the title prints, in the usual classes.
+    private static let titleParts = try! NSRegularExpression(pattern: #"\\(?:title|subtitle|author|date|address|curraddr|email|urladdr|"#
+        + #"affiliation|altaffiliation|affil|institute|institution|thanks|dedicatory|dedication|keywords|subjclass|abstract|"#
+        + #"collaboration|homepage|preprint|pacs|logo|titlehead|subject|publishers)\b\*?\s*(?:\[[^\]]*\]\s*)*\{"#)
+
+    /// Rendered candidate lines `range` of `text`; for a page with the title on it, first what the
+    /// lines before them declare (\title, \author, \date, …): in the preamble, those commands' lines
+    /// alone, since the rest of it prints nothing.
+    static func sourceLines(_ text: String, range: ClosedRange<Int>, _ ctx: RenderContext, title: Bool) -> [SourceLine] {
         let src = text.components(separatedBy: "\n")
-        var out: [SourceLine] = []
         let lo = max(1, range.lowerBound), hi = min(src.count, range.upperBound)
         guard lo <= hi else { return [] }
-        let body = src[(lo - 1)..<hi].map(stripComment).joined(separator: "\n")
-        // A title page prints what the lines before it declare (\title, \author, \date, …).
-        if body.range(of: #"\\(titlepage|maketitle)\b"#, options: .regularExpression) != nil {
-            for n in 1..<lo {
-                let r = render(src[n - 1], ctx)
-                if !r.isEmpty { out.append(SourceLine(line: n, scalars: r)) }
+        var numbers = Array(lo...hi)
+        if title, lo > 1 {
+            let begin = src.firstIndex { stripComment($0).contains("\\begin{document}") } ?? 0      // 0-based
+            let preamble = src[..<min(begin, lo - 1)].map(stripComment).joined(separator: "\n")
+            let u = Array(preamble), index = LineIndex(preamble as NSString)
+            var declared = IndexSet()
+            for m in titleParts.matches(in: preamble, range: NSRange(preamble.startIndex..., in: preamble)) {
+                guard let r = Range(m.range, in: preamble) else { continue }
+                let brace = preamble.distance(from: preamble.startIndex, to: r.upperBound) - 1
+                let length = String(u[brace..<min(skipGroup(u, brace), u.count)]).utf16.count
+                declared.insert(integersIn: index.line(at: m.range.location)...index.line(at: NSMaxRange(m.range) + length - 2))
             }
+            numbers = declared.filter { $0 < lo } + (begin + 1 < lo ? Array((begin + 1)..<lo) : []) + numbers
         }
-        for n in lo...hi {
+        return numbers.compactMap { n in
             let r = render(src[n - 1], ctx)
-            if !r.isEmpty { out.append(SourceLine(line: n, scalars: r)) }
+            return r.isEmpty ? nil : SourceLine(line: n, scalars: r)
         }
-        return out
     }
 }
