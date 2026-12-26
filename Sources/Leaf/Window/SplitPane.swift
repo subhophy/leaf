@@ -48,14 +48,17 @@ final class LeafSplitView: NSSplitView {
     /// Whether the panes are as white as a page, so the page's edge doesn't show beside the
     /// editor: a soft shade then falls from the page onto the editor, as from a sheet lying on it.
     var seam = false { didSet { if seam != oldValue { placeSeam() } } }
-    /// How far the shade reaches into the editor, and how dark it starts at the page's edge.
-    static let seamWidth: CGFloat = 6, seamStrength = 0.07
+    /// How far the shade reaches into the editor, and how dark it starts at the page's edge. It
+    /// falls off as (1 - x)², like a soft shadow, so no line shows where it starts or ends.
+    static let seamWidth: CGFloat = 8, seamStrength = 0.07
     private lazy var shade: CAGradientLayer = {
         let l = CAGradientLayer()
         l.zPosition = 0.5                           // over the panes, under the highlight (1)
         l.startPoint = CGPoint(x: 1, y: 0.5)
         l.endPoint = CGPoint(x: 0, y: 0.5)
-        l.colors = [NSColor.black.withAlphaComponent(Self.seamStrength).cgColor, NSColor.black.withAlphaComponent(0).cgColor]
+        let steps = (0...8).map { Double($0) / 8 }
+        l.locations = steps.map { NSNumber(value: $0) }
+        l.colors = steps.map { NSColor.black.withAlphaComponent(Self.seamStrength * (1 - $0) * (1 - $0)).cgColor }
         wantsLayer = true
         layer?.addSublayer(l)
         return l
