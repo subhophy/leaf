@@ -72,7 +72,7 @@ struct LayoutPage {
             return recorded.intersects(integersIn: t...LayoutAlign.lineRead(after: end, in: manuscript.lines)) ? t : nil
         }
         let (g, offsets) = glyphs(on: page)
-        let src = LayoutAlign.sourceLines(manuscript, candidates, title: title)
+        let src = LayoutAlign.sourceLines(manuscript, candidates, title: title) + LayoutAlign.closingLines(manuscript, candidates)
         let box = page.bounds(for: .mediaBox)
         if let list = manuscript.unnamedReferences { blocks += records.references.map { .init(rect: $0, lines: list) } }
         let inner = blocks.sorted { $0.rect.width * $0.rect.height < $1.rect.width * $1.rect.height }

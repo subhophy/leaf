@@ -42,9 +42,11 @@ enum LayoutAlign {
     }
 
     struct RenderContext {
-        /// The document's own macros, and the two of the bra-ket packages.
-        var macros: [String: Macro] = ["ket": Macro(arguments: 1, body: #"|#1\rangle"#),
-                                       "bra": Macro(arguments: 1, body: #"\langle#1|"#)]
+        /// The document's own macros, the two of the bra-ket packages, and the headings that the
+        /// commands which print a list set above it.
+        var macros: [String: Macro] = WrittenList.headingNames.merging([
+            "ket": Macro(arguments: 1, body: #"|#1\rangle"#), "bra": Macro(arguments: 1, body: #"\langle#1|"#),
+        ]) { $1 }
         var theorems: [String: String] = LayoutAlign.defaultTheorems
         /// Environments whose braced arguments print: beamer's, and those the document defines.
         var titled: Set<String> = ["frame", "block", "alertblock", "exampleblock"]
@@ -75,7 +77,8 @@ enum LayoutAlign {
         "Vert": "‖", "|": "‖", "ldots": "...", "cdots": "···", "dots": "...", "sqrt": "√",
         "{": "{", "}": "}", "%": "%", "&": "&", "_": "_", "#": "#", "$": "$",
         "ker": "ker", "det": "det", "dim": "dim", "sin": "sin", "cos": "cos", "tan": "tan", "exp": "exp",
-        "log": "log", "ln": "ln", "lim": "lim", "max": "max", "min": "min", "sup": "sup", "inf": "inf",
+        "log": "log", "ln": "ln", "mod": "mod", "bmod": "mod", "pmod": "mod",
+        "lim": "lim", "max": "max", "min": "min", "sup": "sup", "inf": "inf",
         "tr": "tr", "Tr": "Tr", "Re": "Re", "Im": "Im", "deg": "deg", "arg": "arg",
         "spadesuit": "♠", "heartsuit": "♡", "diamondsuit": "♢", "clubsuit": "♣",
         "LaTeX": "LaTeX", "TeX": "TeX", "S": "§", "P": "¶", "ss": "ß", "o": "ø", "O": "Ø", "ae": "æ", "AE": "Æ",
@@ -103,7 +106,7 @@ enum LayoutAlign {
         "includegraphics": 1, "color": 1, "textcolor": 1, "colorbox": 1, "fcolorbox": 2, "setbeamercolor": 2,
         "setbeamertemplate": 1, "setbeamerfont": 2, "setlength": 2, "setcounter": 2, "addtocounter": 2,
         "rotatebox": 1, "scalebox": 1, "resizebox": 2, "biblink": 1, "hyperlink": 1, "hypertarget": 1, "href": 1,
-        "bibliography": 1, "nobibliography": 1, "bibliographystyle": 1, "usepackage": 1, "graphicspath": 1,
+        "nobibliography": 1, "bibliographystyle": 1, "usepackage": 1, "graphicspath": 1,
         "usetheme": 1, "usecolortheme": 1, "input": 1, "include": 1, "documentclass": 1, "newcommand": 2,
         "renewcommand": 2, "DeclareMathOperator": 2, "newtheorem": 2, "bibentry": 1, "pgfmathsetmacro": 2,
         "usetikzlibrary": 1, "tikzset": 1, "hypersetup": 1, "phantom": 1, "hphantom": 1, "vphantom": 1, "end": 1,
@@ -379,12 +382,15 @@ enum LayoutAlign {
     private static let dropped: Set<UInt32> = [0x2022, 0x25B6, 0x25BA, 0x25C6, 0x25A0, 0x25A1, 0xFFFD, 0x2219,
                                                0x00B8, 0x02D8, 0x02C6, 0x02DC, 0x00A8, 0x00B4, 0x02D9, 0x02DA, 0x02C7, 0x00AF]
 
-    /// Canonical scalars: decomposed, without spaces, marks, private-use glyphs (pieces of big
-    /// delimiters) and bullets; a few look-alikes unified.
+    /// What large brackets are put together from: no source says it.
+    private static let bracketPieces: ClosedRange<UInt32> = 0x239B...0x23B3
+
+    /// Canonical scalars: decomposed, without spaces, marks, pieces of large brackets and
+    /// bullets; a few look-alikes unified.
     static func normalize(_ s: String) -> [UInt32] {
         var out: [UInt32] = []
         for u in s.decomposedStringWithCanonicalMapping.unicodeScalars {
-            if u.properties.isWhitespace || dropped.contains(u.value) { continue }
+            if u.properties.isWhitespace || dropped.contains(u.value) || bracketPieces.contains(u.value) { continue }
             switch u.properties.generalCategory {
             case .nonspacingMark, .enclosingMark, .format, .control, .privateUse, .modifierSymbol, .surrogate, .unassigned:
                 continue
@@ -559,6 +565,7 @@ enum LayoutAlign {
         let windows = candidates.map { [$0] } + zip(lines, lines.dropFirst()).map { [$0, $1] }
         let texts = windows.map { $0.flatMap(\.scalars) }, smallTexts = capitals.isEmpty ? [] : texts.map { $0.map(lowercase) }
         let profiles = texts.map(Profile.init), smallProfiles = smallTexts.map(Profile.init)
+        let printed = Dictionary(lines.map { ($0.line, $0.scalars) }, uniquingKeysWith: { a, _ in a })
         var glyphLine = glyphLine, held = held, rescued = Set<Int>(), found = Set<Int>()
         /// For a run moved to two lines: the second, and the glyph it starts at.
         var second: [Int: (line: Int, start: Int)] = [:]
@@ -577,6 +584,9 @@ enum LayoutAlign {
                 }
                 let whole = having(lines.indices, Set(matched).contains)
                 var line = majority(matched.filter(whole.contains))
+                // A long one with all but its start or its end there has something in it that prints otherwise.
+                if line == nil, w.count >= 8, let likely = majority(matched), let source = printed[likely],
+                   [w.dropFirst(w.count / 4), w.dropLast(w.count / 4)].contains(where: { source.firstRange(of: $0) != nil }) { continue }
                 if line == nil {
                     let anywhere = having(candidates.indices) { _ in true }
                     if anywhere.count == 1 { line = anywhere.first; found.insert(r) }
@@ -626,10 +636,19 @@ enum LayoutAlign {
         // nearest run with a line on the same text line, preferring the next one; a lone symbol
         // matched by itself only from the text right beside it, since it can well be a match. A run
         // that is all its line prints is one.
-        let whole = Dictionary(lines.map { ($0.line, $0.scalars) }, uniquingKeysWith: { a, _ in a })
+        /// Whether run `r` is a label ("Figure 1.", "2.4.") beside text of another line, and its own
+        /// line neither makes it (as \begin{theorem} does) nor says it just before that text.
+        func isLabel(_ r: Int) -> Bool {
+            guard r + 1 < rs.count, let own = runLine[r], let next = runLine[r + 1], own != next else { return false }
+            let a = rs[r].rect, b = rs[r + 1].rect, h = max(a.height, b.height), t = rs[r].glyphs.flatMap { g[$0].scalars }
+            guard abs(a.midY - b.midY) < h, b.minX > a.maxX, b.minX - a.maxX < 2 * h,
+                  String(String.UnicodeScalarView(t.compactMap(UnicodeScalar.init))).range(of: #"^\p{L}*\d+(\.\d+)*[.:]$"#, options: .regularExpression) != nil else { return false }
+            return !(printed[own].map { t.starts(with: $0) || own < next && $0.reversed().starts(with: t.reversed()) } ?? false)
+        }
         let chance = rs.indices.map { r in
-            !rescued.contains(r) && !found.contains(r) && rs[r].glyphs.filter(held.contains).count * 2 < rs[r].glyphs.count
-                && !(runLine[r].map { whole[$0] == rs[r].glyphs.flatMap { g[$0].scalars } } ?? false)
+            isLabel(r) || !rescued.contains(r) && !found.contains(r)
+                && rs[r].glyphs.filter(held.contains).count * 2 < rs[r].glyphs.filter { !g[$0].scalars.isEmpty }.count
+                && !(runLine[r].map { printed[$0] == rs[r].glyphs.flatMap { g[$0].scalars } } ?? false)
         }
         let filled: [Int?] = runLine.indices.map { r in
             if !chance[r], let l = runLine[r] { return l }
@@ -654,7 +673,7 @@ enum LayoutAlign {
             // that one matched by chance.
             var beside = run.glyphs.first { glyphLine[$0] != nil }.flatMap { held.contains($0) ? glyphLine[$0] : nil }
             for k in run.glyphs {
-                if let second = second[r], k >= second.start { out[k] = second.line; continue }
+                if !chance[r], let second = second[r], k >= second.start { out[k] = second.line; continue }
                 guard !rescued.contains(r), !chance[r] else { out[k] = filled[r]; continue }
                 guard let own = glyphLine[k] else { out[k] = beside ?? filled[r]; continue }
                 beside = held.contains(k) ? own : nil
@@ -716,6 +735,18 @@ enum LayoutAlign {
     /// The commands whose arguments pages print at their head or foot or a class prints elsewhere:
     /// what the title says, the headings, and what is set for every page.
     private static let repeating = command(titleNames + "|part|chapter|(?:sub){0,2}section|markboth|markright|[lcr](?:head|foot)|fancy(?:head|foot|hf)|[io](?:head|foot)")
+
+    private static let addresses = command("address|curraddr|email|urladdr")
+    private static let amsClass = try! NSRegularExpression(pattern: #"\\documentclass\s*(?:\[[^\]]*\])?\s*\{ams(?:art|book|proc)\}"#)
+
+    /// The lines of the authors' addresses, if the class prints them where the document ends and
+    /// that is among `numbers`.
+    static func closingLines(_ manuscript: Manuscript, _ numbers: IndexSet) -> [SourceLine] {
+        guard let end = manuscript.environments.first(where: { $0.name == "document" })?.end, numbers.contains(end),
+              manuscript.lines.prefix(50).contains(where: { amsClass.firstMatch(in: $0, range: NSRange($0.startIndex..., in: $0)) != nil }) else { return [] }
+        return IndexSet(manuscript.commands(addresses).flatMap(\.lines)).subtracting(numbers)
+            .compactMap { SourceLine($0, manuscript.lines[$0 - 1], manuscript.context) }
+    }
 
     /// The lines of `manuscript` that can print on any page, their short forms in brackets included.
     static func repeatedLines(_ manuscript: Manuscript) -> [SourceLine] {

@@ -22,15 +22,20 @@ struct Manuscript: Sendable {
     private let text: String
     private let index: LineIndex
 
-    /// `main` is a path inside `root`; `open` is one file's text as the editor has it, newer than the disk's.
-    init(root: URL, main: String, open: (path: String, text: String)?) {
-        self.init(main: main) { $0 == open?.path ? open?.text : String(textFile: root.appendingPathComponent($0)) }
+    /// `main` is a path inside `root`, typeset as `pdf`; `open` is one file's text as the editor has
+    /// it, newer than the disk's.
+    init(root: URL, main: String, pdf: URL, open: (path: String, text: String)?) {
+        // TeX reads its lists from the folder it writes to, else from the one it runs in.
+        let job = pdf.deletingPathExtension()
+        self.init(main: main, jobs: [job.path(inside: root), job.lastPathComponent].compactMap { $0 }) {
+            $0 == open?.path ? open?.text : String(textFile: root.appendingPathComponent($0))
+        }
     }
 
     /// A document in one file.
-    init(text: String) { self.init(main: "") { $0.isEmpty ? text : nil } }
+    init(text: String) { self.init(main: "", jobs: []) { $0.isEmpty ? text : nil } }
 
-    private init(main: String, contents: (String) -> String?) {
+    private init(main: String, jobs: [String], contents: (String) -> String?) {
         var out: (lines: [String], places: [Place], numbers: [String: [Int]]) = ([], [], [:])
         func read(_ file: String, _ text: String) {
             out.numbers[file] = []
@@ -39,7 +44,7 @@ struct Manuscript: Sendable {
                 out.lines.append(code)
                 out.places.append(Place(file: file, line: n + 1))
                 out.numbers[file]!.append(out.lines.count)
-                for names in Self.filesRead(by: code, in: file, main: main) {
+                for names in Self.filesRead(by: code, in: file, jobs: jobs) {
                     for name in names where out.numbers[name] == nil {
                         if let text = contents(name) { read(name, text); break }
                     }
@@ -124,14 +129,15 @@ struct Manuscript: Sendable {
 
     private static let reads = try! NSRegularExpression(pattern: #"\\(?:(?:input|include|subfile)\s*(?:\{([^}]+)\}|\s([^\s\\{}]+))|(import|subimport)\s*\{([^}]*)\}\s*\{([^}]+)\}|([A-Za-z]+))"#)
 
-    /// The files that a line of `file` has TeX read, in order, each as the paths it may be at.
-    private static func filesRead(by code: String, in file: String, main: String) -> [[String]] {
+    /// The files that a line of `file` has TeX read, in order, each as the paths it may be at; `jobs`
+    /// are those of the document's own files, without their endings.
+    private static func filesRead(by code: String, in file: String, jobs: [String]) -> [[String]] {
         guard code.contains("\\") else { return [] }
         let ns = code as NSString
         return reads.matches(in: code, range: NSRange(location: 0, length: ns.length)).compactMap { m in
             func group(_ k: Int) -> String? { m.range(at: k).location == NSNotFound ? nil : ns.substring(with: m.range(at: k)) }
             if let command = group(6) {
-                return WrittenList.commands[command].map { [(main as NSString).deletingPathExtension + "." + $0.rawValue] }
+                return WrittenList.commands[command].map { list in jobs.map { $0 + "." + list.rawValue } }
             }
             var path = (group(1) ?? group(2) ?? group(5) ?? "").trimmingCharacters(in: .whitespaces)
             if let folder = group(4) {

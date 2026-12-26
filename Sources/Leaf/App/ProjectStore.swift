@@ -1255,7 +1255,7 @@ final class ProjectStore: ObservableObject {
         Task {
             // SyncTeX credits a collecting environment (a display, a frame) whole, to its \end line:
             // ask about that line.
-            let manuscript = await manuscript(root: root)
+            let manuscript = await manuscript(root: root, pdf: pdf)
             let here = relativePath(file).flatMap { manuscript.number($0, line) }
             let spans = manuscript.environments.filter { s in
                 SyncTeX.collectingEnvironments.contains(s.name) && here.map { s.begin <= $0 && $0 <= s.end } ?? false
@@ -1290,7 +1290,7 @@ final class ProjectStore: ObservableObject {
     func inverseSearch(pageIndex: Int, x: Double, y: Double) {
         guard let root, let pdf = pdfURL else { return }
         Task {
-            let manuscript = await manuscript(root: root), model = await layoutPage(pageIndex, pdf: pdf, root: root)
+            let manuscript = await manuscript(root: root, pdf: pdf), model = await layoutPage(pageIndex, pdf: pdf, root: root)
             guard let place = await SyncTeX.place(pageIndex: pageIndex, x: x, y: y, pdf: pdf, root: root,
                                                   manuscript: manuscript, model: model) else {
                 flash("No source location here. Typeset (⌘B) and try again."); return
@@ -1309,18 +1309,18 @@ final class ProjectStore: ObservableObject {
     private var recordsCache: (revision: Int, places: [Manuscript.Place], pages: [Int: SyncTeX.PageRecords])?
 
     /// The document as TeX reads it, with the open file as the editor has it.
-    private func manuscript(root: URL) async -> Manuscript {
+    private func manuscript(root: URL, pdf: URL) async -> Manuscript {
         let main = mainFile.flatMap(relativePath) ?? "", open = selection.flatMap(relativePath).map { ($0, text) }
         let key = "\(pdfRevision)|\(root.path)|\(main)|\(open?.0 ?? "")|\(text.hashValue)"
         if let read = manuscriptRead, read.key == key { return read.manuscript }
-        let manuscript = await Task.detached(priority: .userInitiated) { Manuscript(root: root, main: main, open: open) }.value
+        let manuscript = await Task.detached(priority: .userInitiated) { Manuscript(root: root, main: main, pdf: pdf, open: open) }.value
         manuscriptRead = (key, manuscript)
         return manuscript
     }
 
     /// The aligned model of a page, built once per PDF revision and text of the document.
     private func layoutPage(_ pageIndex: Int, pdf: URL, root: URL) async -> LayoutPage? {
-        let manuscript = await manuscript(root: root), revision = pdfRevision
+        let manuscript = await manuscript(root: root, pdf: pdf), revision = pdfRevision
         if layoutCache?.revision != revision || layoutCache?.lines != manuscript.lines { layoutCache = (revision, manuscript.lines, [:]) }
         if let model = layoutCache?.pages[pageIndex] { return model }
         if recordsCache?.revision != revision || recordsCache?.places != manuscript.places {
