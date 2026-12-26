@@ -113,11 +113,12 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
                     guard let self, let ew = e.window, ew === self.window || ew === self.host.window else { return }
                     if e.type == .leftMouseDown || e.type == .rightMouseDown {
                         self.ensureOnTop()
-                        self.host.press(at: e.locationInWindow)
+                        self.host.press(e)
                     }
                     sent = e.moved(by: -self.host.grip)
                     if e.type == .leftMouseDown { self.pressed = self.host.cell(at: sent.locationInWindow) }
                     if e.type == .rightMouseDown { self.pressed = nil }
+                    if e.type == .leftMouseUp { TitlebarPress.ended() }
                 }
                 return sent
             }
@@ -210,6 +211,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         }
 
         private func menuClosed() {
+            TitlebarPress.ended()                     // (the menu took the button's release)
             watch?.invalidate()
             watch = nil
             host.pointerMoved()
@@ -461,6 +463,19 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         }
         private var goal: (x: CGFloat, since: CFTimeInterval)?
 
+        /// Whether the centrepiece, which shows, has just lost its `room`: it stays as it is until the lack has lasted a
+        /// moment. As a view changes, the row beside it may not have its new size yet, and the switcher was dropped and
+        /// made again on the way, deaf to clicks as it came back.
+        private func isShort(_ room: CGFloat?) -> Bool {
+            guard let room, room < host.wanted, let had = host.room, had >= host.wanted else { short = nil; return false }
+            let now = CACurrentMediaTime()
+            if let short { return now - short < TitlebarTitle.still }
+            short = now
+            DispatchQueue.main.asyncAfter(deadline: .now() + TitlebarTitle.still) { [weak self] in self?.needsLayout = true }
+            return true
+        }
+        private var short: CFTimeInterval?
+
         /// Whether `place` is under way: what it announces (`titlebarControlsMoved`) comes back to
         /// it, and is not for it then.
         private var placing = false
@@ -484,7 +499,14 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             placed = title
             defer { placed = nil }
             // The room first (it can change their size), where it is limited: in the title bar.
-            if parent !== self { host.room = fit(0, width: 0, full: full, in: parent).room } else { host.room = nil; host.spreads = false }
+            if parent !== self {
+                let room = fit(0, width: 0, full: full, in: parent).room
+                if placement == .centre, isShort(room) { return }
+                host.room = room
+            } else {
+                host.room = nil
+                host.spreads = false
+            }
             let size = host.incoming ?? host.size
             // (In full screen, where the controls stay here, as in the title bar: by their panes.)
             let x = switch placement {
@@ -645,18 +667,23 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         /// drawn, so its events are moved back by this onto their frame, all alike, so that a click stays one while
         /// they move on under it.
         private(set) var grip: CGFloat = 0
-        private var held = false
 
-        /// The button goes down, at this point of the window.
-        func press(at p: NSPoint) {
-            held = abs(carried) > 1 && window != nil && bounds.contains(convert(NSPoint(x: p.x - carried, y: p.y), from: nil))
-            grip = held ? carried : 0
+        /// The button goes down: on these controls, if they are drawn there and no others have taken it (those have
+        /// moved the event already).
+        func press(_ e: NSEvent) {
+            TitlebarPress.begins(e)
+            let p = convert(NSPoint(x: e.locationInWindow.x - carried, y: e.locationInWindow.y), from: nil)
+            let hit = window != nil && !isHidden && (abs(carried) > 1 ? bounds.contains(p) : cells.contains { $0.contains(topLeft(p)) })
+            if hit, TitlebarPress.on == nil { TitlebarPress.on = self }
+            grip = TitlebarPress.on === self ? carried : 0
         }
 
-        /// Controls drawn away from their frame leave the clicks there to what shows there (the status's frame lies
-        /// over the sidebar button as the sidebar goes).
+        /// A click on controls is theirs alone: the frame of others on their way may lie over them (a row that
+        /// spreads, over the switcher). And controls drawn away from their frame leave the clicks there to what shows
+        /// there (the status's frame lies over the sidebar button as the sidebar goes).
         override func hitTest(_ point: NSPoint) -> NSView? {
-            abs(carried) > 1 && !held ? nil : super.hitTest(point)
+            if let on = TitlebarPress.on, on.window === window { return on === self ? super.hitTest(point) : nil }
+            return abs(carried) > 1 ? nil : super.hitTest(point)
         }
 
         // The control under the pointer is lit. It is taken from where the pointer is, not from
@@ -920,6 +947,23 @@ extension Notification.Name {
     /// Title bar controls other than the centrepiece moved (see `TitlebarHost`); the object is
     /// the window.
     static let titlebarControlsMoved = Notification.Name("LeafTitlebarControlsMoved")
+}
+
+/// The controls the button is down on (see `TitlebarHost.Host.press`).
+@MainActor private enum TitlebarPress {
+    static weak var on: NSView?
+    private static var time: TimeInterval = 0
+
+    /// Every host hears of the same press.
+    static func begins(_ e: NSEvent) {
+        if time != e.timestamp { on = nil }
+        time = e.timestamp
+    }
+    /// The button is up again: once the controls have had that.
+    static func ended() {
+        let was = time
+        DispatchQueue.main.async { if time == was { on = nil } }
+    }
 }
 
 /// The views `TitlebarHost` puts into the title bar, whatever their content.

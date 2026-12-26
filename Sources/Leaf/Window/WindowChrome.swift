@@ -64,9 +64,39 @@ struct TitlebarBacking: NSViewRepresentable {
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+        private var monitor: Any?
+        /// The control before the title that the button went down on, on its way.
+        private weak var held: MarkView?
+
+        /// Whether this event is of a click on the control before the title while that is drawn away from its place,
+        /// carried with the title, or about to be: the system has other views there, or has moved it on before the
+        /// button is up. The click counts as the button goes up.
+        private func pressed(_ e: NSEvent) -> Bool {
+            guard let w = window, e.window === w else { return false }
+            if e.type == .leftMouseUp {
+                defer { held = nil }
+                held?.press()
+                return held != nil
+            }
+            held = nil
+            let shift = TitlebarTitle.of(w).leadOffset
+            guard abs(shift) > 1 || LeafSplitView.panes(of: w)?.settled() != nil,
+                  let mark = TitlebarBacking.mark(in: w) as? MarkView else { return false }
+            let r = mark.convert(mark.bounds, to: nil).offsetBy(dx: shift, dy: 0), size = TitlebarHover.size
+            guard abs(e.locationInWindow.x - r.midX) <= size.width / 2, abs(e.locationInWindow.y - r.midY) <= size.height / 2 else { return false }
+            held = mark
+            return true
+        }
+
+        deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             observers.removeAll()
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = window == nil ? nil : NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) { [weak self] e in
+                MainActor.assumeIsolated { self?.pressed(e) == true } ? nil : e
+            }
             guard let w = window else { [pill, leading].forEach { $0.removeFromSuperview() }; titleViews = []; titleChanges = []; return }
             keyState.watch(w)                     // in the title bar SwiftUI takes it as inactive
             // What it backs moves with the sidebar and the toolbar; the hosts announce each move.
@@ -190,13 +220,16 @@ struct TitlebarBacking: NSViewRepresentable {
     /// Marks the control a `Room` is for, to measure its pill.
     struct Mark: NSViewRepresentable {
         let room: Room
+        /// What the control does, for a click on it on its way (see `Anchor.pressed`).
+        let press: () -> Void
         func makeNSView(context: Context) -> MarkView { MarkView() }
-        func updateNSView(_ v: MarkView, context: Context) { v.room = room }
+        func updateNSView(_ v: MarkView, context: Context) { v.room = room; v.press = press }
         @MainActor fileprivate static let views = NSHashTable<MarkView>.weakObjects()
     }
 
     final class MarkView: NSView {
         weak var room: Room?
+        var press: () -> Void = {}
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
         override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); Mark.views.add(self); moved() }
         override func setFrameOrigin(_ p: NSPoint) { super.setFrameOrigin(p); moved() }

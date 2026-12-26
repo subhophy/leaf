@@ -118,6 +118,8 @@ import SwiftUI
     }
     /// How far what is carried is drawn from its place.
     private var offset: CGFloat = 0
+    /// How far the control before the title is drawn from its place.
+    private(set) var leadOffset: CGFloat = 0
 
     /// Where the title rests or will; and shows it on its way there. Asked as the bar is laid out,
     /// each frame of a glide, and as AppKit moves the title.
@@ -151,6 +153,7 @@ import SwiftUI
             let item = leadChain.last { $0.bounds.width < bar.bounds.width }
             let lead = goal == nil && offset == 0 ? nil : Self.known.lead
             let dx = lead.map { shown - $0 - bar.convert(mark.bounds, from: mark).midX } ?? 0
+            leadOffset = dx
             for v in leadChain where v === item || !chain.contains(v) { v.slideContent(v === item ? dx : 0) }
         }
 
