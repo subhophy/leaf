@@ -215,7 +215,8 @@ final class LeafSplitView: NSSplitView {
             if let first = arrangedSubviews.first, abs(first.frame.width - x) > 0.5 { setPosition(x, ofDividerAt: 0) }
         } else if let share = heldShare, Date() < holdUntil, !arrangedSubviews.contains(where: \.isHidden) {
             let x = ((bounds.width - dividerThickness) * share).rounded()
-            if let first = arrangedSubviews.first, abs(first.frame.width - x) > 0.5 { setPosition(x, ofDividerAt: 0) }
+            // Exactly there: left half a point off, the text would be laid out again for that.
+            if let first = arrangedSubviews.first, abs(first.frame.width - x) > 0.1 { setPosition(x, ofDividerAt: 0) }
         } else {
             heldShare = nil
         }
