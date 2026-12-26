@@ -66,14 +66,18 @@ enum Compiler {
         try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
 
         let relMain = main.path(inside: root) ?? main.path
+        async let sources = Manuscript.sources(root: root, main: relMain)
         let format = PreambleFormat.current(main: main, engine: engine, root: root)
         let env = TeXLog.environment.merging(PreambleFormat.environment(root)) { $1 }
         let fmt = format.map { ["-fmt=\($0)"] } ?? []
         let flags = ["-interaction=nonstopmode", "-file-line-error", "-synctex=1"]
         let passArguments = fmt + flags + ["-recorder", "-output-directory=\(buildDirName)", relMain]
-        let pass = await SinglePass.run(main: main, engine: engine, root: root, env: env, arguments: passArguments)
-        var result: ShellResult
-        if let pass { result = pass } else {
+        let stampName = "build/" + main.deletingPathExtension().lastPathComponent + ".setup.json"
+        /// `afresh`: every pass latexmk makes, whatever it thinks is done.
+        func typeset(afresh: Bool = false) async -> (result: ShellResult, byLatexmk: Bool) {
+            if !afresh, let pass = await SinglePass.run(main: main, engine: engine, root: root, env: env, arguments: passArguments) {
+                return (await withNewPictures(pass), false)
+            }
             _ = await FigureCache.extract(main: main, root: root)       // so latexmk's passes reuse them
             let setup = ProjectRecipe.flags(root) + flags + [
                 "-outdir=\(buildDirName)",
@@ -88,26 +92,64 @@ enum Compiler {
             // latexmk doesn't rerun a tool that failed until the tool's sources change. A failure
             // under another setup (an older Leaf's, say) says nothing about this one: run them all.
             let stamp = (setup + env.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }).joined(separator: "\n")
-            let stampName = "build/" + main.deletingPathExtension().lastPathComponent + ".setup.json"
-            let force = LeafFolder.load(String.self, stampName, root: root) != stamp
-            result = await Shell.run("latexmk", [engine.latexmkFlag] + (force ? ["-g"] : [])
+            let force = afresh || LeafFolder.load(String.self, stampName, root: root) != stamp
+            let result = await Shell.run("latexmk", [engine.latexmkFlag] + (force ? ["-g"] : [])
                 + (format == nil ? [] : ["-\(engine.rawValue)=\(([engine.rawValue] + fmt).joined(separator: " ")) %O %S"])
                 + setup + [relMain], cwd: root, env: env)
             LeafFolder.save(stamp, stampName, root: root)
             SinglePass.latexmkFinished(main: main, engine: engine, root: root, succeeded: result.ok)
+            return (await withNewPictures(result), true)
         }
-        if await FigureCache.extract(main: main, root: root) {
-            result = await Shell.run(engine.rawValue, passArguments, cwd: root, env: env)
+        /// One more pass, if that typeset drew pictures for the cache.
+        func withNewPictures(_ result: ShellResult) async -> ShellResult {
+            guard await FigureCache.extract(main: main, root: root) else { return result }
+            return await Shell.run(engine.rawValue, passArguments, cwd: root, env: env)
         }
+        let build = outDir.appendingPathComponent(main.deletingPathExtension().lastPathComponent)
+        func read(_ result: ShellResult) -> (log: String, issues: [CompileIssue]) {
+            let log = String(textFile: build.appendingPathExtension("log")) ?? result.combined
+            return (log, TeXLog.issues(in: log))
+        }
+
+        var (result, byLatexmk) = await typeset()
+        var (log, issues) = read(result)
+        // Errors can come from what Leaf keeps of earlier typesets: when they change, try again without it.
+        let known = KnownErrors.load(main: main, root: root)
+        var own = KnownErrors.of(issues)
+        let leftover = KnownErrors.of(issues.filter(BuildLeftovers.isSource))
+        if own != known, !leftover.isEmpty {
+            BuildLeftovers.remove(root: root)
+            (result, byLatexmk) = await typeset(afresh: true)
+            (log, issues) = read(result)
+            own = KnownErrors.of(issues)
+        }
+        if !own.isSubset(of: known), format != nil, FigureCache.isInUse(main: main, root: root, since: started) {
+            FigureCache.turnOff(main: main, root: root)
+            (result, byLatexmk) = await typeset(afresh: true)
+            (log, issues) = read(result)
+            let left = KnownErrors.of(issues)
+            // One error can hide others, so it is not their number that tells.
+            if own.isSubset(of: left) { FigureCache.turnOn(root: root) }
+            own = left
+        } else if own.isEmpty, !known.isEmpty {
+            // Now that the document's own errors are gone, the cache can show whether it was at fault.
+            FigureCache.turnOn(root: root)
+        }
+        // An error of the document's own (in a heading, say) comes back in these files by itself.
+        if !own.isEmpty { own.formUnion(leftover) }
+        if own != known { KnownErrors.save(own, main: main, root: root) }
         if format == nil {
             Task.detached(priority: .utility) { await PreambleFormat.shared.prepare(main: main, engine: engine, root: root) }
         }
 
         let pdf = Self.pdf(for: main, in: root)
-        let build = outDir.appendingPathComponent(main.deletingPathExtension().lastPathComponent)
-        let log = String(textFile: build.appendingPathExtension("log")) ?? result.combined
-        var issues = TeXLog.issues(in: log)
-            + (String(textFile: build.appendingPathExtension("blg")).map(TeXLog.bibliographyIssues) ?? [])
+        issues += (String(textFile: build.appendingPathExtension("blg")).map(TeXLog.bibliographyIssues) ?? [])
+        // Biber's part still to do at the end means it couldn't run. latexmk tries a failed tool again only when made to.
+        if byLatexmk, !issues.contains(where: { $0.severity == .error }), issues.contains(where: { $0.message.contains("(re)run Biber") }) {
+            issues.append(CompileIssue(severity: .error, file: "", line: 0, message: "Biber, which makes the bibliography, didn't run, "
+                                           + "so citations are missing. Updating it in TeX Live usually helps: sudo tlmgr update --self biber"))
+            LeafFolder.remove(stampName, root: root)
+        }
         // TeX looks in the project folder before the build folder, so a leftover <main>.bbl
         // next to the .tex silently replaces the bibliography Leaf just built.
         let strayBbl = main.deletingPathExtension().appendingPathExtension("bbl")
@@ -118,7 +160,9 @@ enum Compiler {
         }
         issues = locate(issues, root: root, main: relMain)
         // Written just now (with a second's slack for coarse file times), or left by latexmk as nothing has changed.
-        let written = pdf.modificationDate.map { $0 >= started.addingTimeInterval(-1) || pass == nil && result.ok } ?? false
+        let written = pdf.modificationDate.map { $0 >= started.addingTimeInterval(-1) || byLatexmk && result.ok } ?? false
+        let texts = await sources
+        if written { Manuscript.keep(texts, for: pdf) }
         // The copy is of the last typeset without errors, made before another can write the PDF.
         let copied = written && !issues.contains { $0.severity == .error }
             && pdfCopy(for: main).path(inside: root).map { BuildOutputs.place(pdf, at: $0, root: root) } ?? false
@@ -178,6 +222,40 @@ enum Compiler {
             if !echo { located.append(issue) }
         }
         return located
+    }
+}
+
+/// The errors last seen to be a document's own, not from what Leaf keeps of earlier typesets.
+private enum KnownErrors {
+    static func of(_ issues: [CompileIssue]) -> Set<String> {
+        Set(issues.filter { $0.severity == .error }.map { $0.file + ": " + $0.message })
+    }
+
+    private static func name(_ main: URL) -> String { "build/" + main.deletingPathExtension().lastPathComponent + ".errors.json" }
+    static func load(main: URL, root: URL) -> Set<String> { LeafFolder.load(Set<String>.self, name(main), root: root) ?? [] }
+    static func save(_ errors: Set<String>, main: URL, root: URL) {
+        if errors.isEmpty { LeafFolder.remove(name(main), root: root) } else { LeafFolder.save(errors, name(main), root: root) }
+    }
+}
+
+/// What TeX and its tools wrote for the next pass to read (`.aux`, `.toc`, `.bbl`…). A package that is
+/// gone since (biblatex, say) can leave commands there that nothing defines any more, and as TeX stops
+/// before it writes them anew, every typeset would fail.
+private enum BuildLeftovers {
+    static func isSource(of issue: CompileIssue) -> Bool {
+        FileNode.buildEndings.contains { issue.file.hasSuffix($0) }
+    }
+
+    static func remove(root: URL) {
+        let build = root.appendingPathComponent(Compiler.buildDirName)
+        guard let files = FileManager.default.enumerator(at: build, includingPropertiesForKeys: nil) else { return }
+        for case let file as URL in files {
+            if [PreambleFormat.folder, Compiler.buildDirName + "/" + FigureCache.folder].contains(where: { file.path.hasSuffix("/" + $0) }) {
+                files.skipDescendants()
+            } else if FileNode.isHidden(file) {
+                try? FileManager.default.removeItem(at: file)
+            }
+        }
     }
 }
 

@@ -67,6 +67,8 @@ final class SyncEngine: ObservableObject {
         didSet { if saved.conflicts != conflicts { conflicts = saved.conflicts } }
     }
     private let monitor = NWPathMonitor()
+    /// Whether Overleaf answered when last asked, by a sync or live. macOS can report a network that doesn't lead there.
+    private var isReached = true
     private var debounce: Task<Void, Never>?
     /// Consecutive failures; the wait before an automatic retry doubles each time (30 s … 30 min).
     private var backoff = 0
@@ -102,6 +104,11 @@ final class SyncEngine: ObservableObject {
             self.saved = SyncState.load(root, link: link)
             self.refreshState()
         }
+        live.reached = { [weak self] reached in
+            guard let self, reached != self.isReached else { return }
+            self.isReached = reached
+            self.refreshState()
+        }
         monitor.pathUpdateHandler = { [weak self] path in
             Task { @MainActor in
                 guard let self else { return }
@@ -124,6 +131,7 @@ final class SyncEngine: ObservableObject {
         live.connect(root, link, backend)
         backoff = 0
         trouble = nil
+        isReached = true
         refreshState()
         if !conflicts.isEmpty { onConflict?() }
         Task { await sync() }
@@ -204,10 +212,18 @@ final class SyncEngine: ObservableObject {
         case SyncError.changedMeanwhile: scheduleSync(after: 0)        // nothing is wrong: someone is writing there
         default:
             backoff += 1
-            let wait = min(30 * pow(2, Double(backoff - 1)), 1800)
+            var wait = min(30 * pow(2, Double(backoff - 1)), 1800)
+            if case SyncError.offline = error { wait = min(wait, 60) }      // costs Overleaf nothing
             if case SyncError.rateLimited = error { slowUntil = Date().addingTimeInterval(2 * wait) }  // saves wait too
             scheduleSync(after: wait)
         }
+    }
+
+    /// Overleaf can't be reached, which ended a sync. It is tried again by itself: macOS may not notice when it can be.
+    private func showOffline(_ root: URL) async {
+        isReached = false
+        retryLater(SyncError.offline)
+        state = .offline(await Self.pendingCount(root, saved, live.held))
     }
 
     /// Show the failure that ended a sync.
@@ -248,7 +264,7 @@ final class SyncEngine: ObservableObject {
         if SyncState.adopt(link, root: root) {
             log(root, "linked to a different online copy: starting afresh (nothing is deleted on a first sync)")
         }
-        state = .syncing
+        if isReached { state = .syncing }                      // else it says Offline until Overleaf answers
         notes = toldBefore
         toldBefore = []
         trouble = nil
@@ -259,11 +275,16 @@ final class SyncEngine: ObservableObject {
         do {
             let missing = try await backend.downloadSnapshot(into: remoteDir, here: LocalCopy(root: root, outputs: BuildOutputs.paths(root)))
             if let first = missing.first { log(root, "fetched the whole project: \(missing.count) file(s) not the same here, \(first) first") }
+            guard epoch == self.epoch else { return }
+            if !isReached { isReached = true; state = .syncing }
         } catch SyncError.offline {
             log(root, "offline: could not reach Overleaf")
-            state = .offline(await Self.pendingCount(root, saved, live.held)); return   // the network monitor will retry
+            guard epoch == self.epoch else { return }
+            await showOffline(root); return
         } catch {
             log(root, "download failed: \(error.localizedDescription)")
+            guard epoch == self.epoch else { return }
+            isReached = true                                       // it answered, but not with the project
             show(error); retryLater(error); return
         }
 
@@ -284,7 +305,7 @@ final class SyncEngine: ObservableObject {
             } catch {
                 guard epoch == self.epoch else { return }
                 log(root, "could not move \(move.from): \(error.localizedDescription)")
-                if case SyncError.offline = error { state = .offline(await Self.pendingCount(root, saved, live.held)); return }
+                if case SyncError.offline = error { await showOffline(root); return }
                 show(error); retryLater(error); return
             }
         }
@@ -414,7 +435,7 @@ final class SyncEngine: ObservableObject {
                 if gone.count < deletions.count { failure = SyncError.changedMeanwhile }     // the next sync asks
             } catch SyncError.offline {
                 guard epoch == self.epoch else { return }
-                state = .offline(await Self.pendingCount(root, saved, live.held)); return
+                await showOffline(root); return
             } catch {                                          // what did go is found gone by the next sync
                 guard epoch == self.epoch else { return }
                 log(root, "could not delete on Overleaf: \(error.localizedDescription)")
@@ -462,7 +483,7 @@ final class SyncEngine: ObservableObject {
                 failure = SyncError.changedMeanwhile           // the next sync has both changes in view
             } catch SyncError.offline {
                 guard epoch == self.epoch else { return }
-                state = .offline(await Self.pendingCount(root, saved, live.held)); return
+                await showOffline(root); return
             } catch {                                          // its base stays, so it is sent again
                 log(root, "upload of \(p) failed: \(error.localizedDescription)")
                 failure = error
@@ -631,7 +652,7 @@ final class SyncEngine: ObservableObject {
             guard let self, generation == self.refreshGeneration else { return }   // a newer refresh won
             if !self.conflicts.isEmpty { return }
             if self.busy { return }
-            if !self.isOnline { self.state = .offline(n) }
+            if !self.isOnline || !self.isReached { self.state = .offline(n) }
             else { self.state = n == 0 ? .idle : self.trouble ?? .pending(n) }
         }
     }

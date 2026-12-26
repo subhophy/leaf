@@ -71,6 +71,8 @@ final class LiveSession: ObservableObject {
     var isSyncing: (() -> Bool)?
     /// The base of the open file is newer.
     var rebased: (() -> Void)?
+    /// Overleaf answered, or could not be reached.
+    var reached: ((Bool) -> Void)?
     var log: ((String) -> Void)?
 
     /// Whether live editing is on (Sync Settings); otherwise files go by sync alone.
@@ -165,6 +167,7 @@ final class LiveSession: ObservableObject {
                 self.channel = channel
                 self.joined = joined
                 unjoined = 0
+                reached?(true)
                 files = RemoteFiles(joined.project)
                 state = .listening
                 Task { let _ = await channel.untilEnded(); heard.finish() }
@@ -181,6 +184,7 @@ final class LiveSession: ObservableObject {
             state = .connecting
             log?("live: \(why.localizedDescription)")
             if case SyncError.authExpired = why { stop(); connecting = nil; state = .off; return }     // a sync that gets through starts anew
+            if unjoined > 0, case SyncError.offline = why { reached?(false) }        // one that got lost may be back at once
             if Date().timeIntervalSince(began) > 10 { failures = 0 }
             failures += 1
             // Out of reach, Leaf waits with the file held; but if only this connection can't be made, sync takes over.

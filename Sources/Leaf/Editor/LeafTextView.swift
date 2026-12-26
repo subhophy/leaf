@@ -271,8 +271,14 @@ final class LeafTextView: NSTextView {
     }
 
     func restore(_ p: Place) {
-        guard let scroll = enclosingScrollView, let y = scrollY(for: p) else { return }
-        scrollClip(to: y)
+        guard let scroll = enclosingScrollView else { return }
+        // Going there can lay out text above the row, which moves it, and AppKit then scrolls by
+        // its own anchor: go again until the row stays.
+        for _ in 0..<4 {
+            guard let y = scrollY(for: p) else { return }
+            if abs(scroll.contentView.bounds.minY - y.rounded()) < 0.5 { break }
+            scrollClip(to: y)
+        }
         kept = (p, scroll.readable.minY)
     }
 
@@ -346,6 +352,7 @@ final class LeafTextView: NSTextView {
         }
     }
 
+    /// The room beside the text, for what is drawn there. A new width reflows the text: your place is kept.
     func fitInsets() {
         barsWidth = guideColors == nil ? 0
             : Self.barStep * CGFloat(min(structureBlocks().map(\.depth).max() ?? 0, Self.barLevels - 1))
@@ -357,9 +364,11 @@ final class LeafTextView: NSTextView {
         }
         let side = margin + g / 2
         guard g != gutter || textContainerInset.width != side else { return fitMarginView() }
+        let place = place()
         gutter = g
         textContainerInset = NSSize(width: side, height: textContainerInset.height)
         fitMarginView()
+        if let place { restore(place) }
         marginView.needsDisplay = true
     }
 
@@ -853,6 +862,7 @@ final class LeafTextView: NSTextView {
         string = text
         texStorage.willReplace = told
         history.close()
+        holding = nil                                         // a place in the text before
         setSelectedRange(NSRange(location: 0, length: 0))
     }
 

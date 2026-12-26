@@ -64,6 +64,7 @@ files until they have synced.
 **Delete files.** Right-click a file or folder in the sidebar and choose *Delete…*. If the project is on Overleaf, this
 deletes it there too, for everyone, and Leaf asks you first. Your copy goes to the Trash, and ⌘Z brings the file back in
 both places. Use this rather than Finder: a file removed in Finder comes back from Overleaf.
+To rename a file, do it on Overleaf and Leaf follows; one renamed in Finder comes back under its old name as well.
 
 ## Typeset and fix errors
 

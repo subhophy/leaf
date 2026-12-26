@@ -114,7 +114,7 @@ struct ContentView: View {
             }
             .ignoresSafeArea(.container, edges: .top)
             .modifier(StatusNotice(store: store))
-            .modifier(WindowEdge(look: look))
+            .modifier(WindowEdge(look: look, grounds: [store.shownFile == nil ? nil : look.palette.pdfGround, look.palette.pdfGround]))
             // The view switcher, over the panes it switches: centred over the first (the editor, in
             // Editor and PDF), never across the edge between them (`TitlebarHost`), so it moves
             // with the sidebar and the divider.

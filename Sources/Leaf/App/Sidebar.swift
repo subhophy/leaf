@@ -40,7 +40,7 @@ private struct SidebarList: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = OverlayScrollView(frame: .zero)
-        scroll.hasVerticalScroller = true
+        scroll.wholePoints = true
         scroll.drawsBackground = false
         scroll.documentView = context.coordinator.view
         return scroll
@@ -51,13 +51,14 @@ private struct SidebarList: NSViewRepresentable {
     }
 }
 
-/// The sidebar's colours, from the editor's: names in the text colour, headers, kinds and icons
-/// halfway to the comment colour, numbers and places a quarter of the way from the comment colour
-/// to the text's (the sidebar's glass is lighter than the editor's paper, so the comment colour
-/// itself falls just short of the 4.5:1 floor there), and the open file's or the caret's row marked
-/// in the cursor colour.
+/// The sidebar's colours, from the editor's: names in the text colour, file icons and section
+/// numbers in the command colour (as Finder's sidebar icons take the accent), headers and kinds
+/// halfway to the comment colour, places a quarter of the way from the comment colour to the
+/// text's (the sidebar's glass is lighter than the editor's paper, so the comment colour itself
+/// falls just short of the 4.5:1 floor there), and the open file's or the caret's row marked in
+/// the cursor colour.
 struct SidebarInk: Equatable {
-    let primary, secondary, tertiary: Color
+    let primary, secondary, tertiary, icon: Color
     let here: NSColor
     let signals: Signals
 
@@ -65,6 +66,7 @@ struct SidebarInk: Equatable {
         primary = Color(nsColor: p.text)
         secondary = Color(nsColor: p.text.blended(withFraction: 0.5, of: p.comment) ?? p.comment)
         tertiary = Color(nsColor: p.comment.blended(withFraction: 0.25, of: p.text) ?? p.comment)
+        icon = Color(nsColor: p.command)
         here = p.cursor
         signals = p.signals
     }
@@ -582,6 +584,7 @@ private struct RowView: View {
     private var primary: AnyShapeStyle { ink.map { AnyShapeStyle($0.primary) } ?? AnyShapeStyle(.primary) }
     private var secondary: AnyShapeStyle { ink.map { AnyShapeStyle($0.secondary) } ?? AnyShapeStyle(.secondary) }
     private var tertiary: AnyShapeStyle { ink.map { AnyShapeStyle($0.tertiary) } ?? AnyShapeStyle(.tertiary) }
+    private var icon: AnyShapeStyle { ink.map { AnyShapeStyle($0.icon) } ?? AnyShapeStyle(.tint) }
 
     /// A name or title, which dims in a window in the background, as in any sidebar.
     private func main(_ text: String) -> some View {
@@ -594,7 +597,7 @@ private struct RowView: View {
             line { Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(secondary) }
         case .file(let name, let symbol, let isMain):
             line(.center) {
-                Image(systemName: symbol).foregroundStyle(secondary).frame(width: 16)
+                Image(systemName: symbol).foregroundStyle(icon).frame(width: 16)
                 main(name)
                 if isMain {
                     Spacer()
@@ -604,7 +607,7 @@ private struct RowView: View {
             }
         case .heading(let number, let title, let file):
             line {
-                Text(number).font(.callout.monospacedDigit()).foregroundStyle(tertiary)
+                Text(number).font(.callout.monospacedDigit()).foregroundStyle(icon)
                     .frame(width: 24, alignment: .leading)
                 main(title)
                 trailing(file)
