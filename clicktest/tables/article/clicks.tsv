@@ -1,4 +1,6 @@
 page	word	x	y	file	line	gave
+1	Contents	157	358	main.tex	24	main.tex:24
+1	List of Figures	177	542	main.tex	25	main.tex:25
 1	ziripik	212	180	main.tex	15	main.tex:15
 1	sterogron	271	180	main.tex	15	main.tex:15
 1	lefeflom	392	180	main.tex	15	main.tex:15
@@ -33,6 +35,7 @@ page	word	x	y	file	line	gave
 1	plot	219	594	main.tex	177	main.tex:177
 1	sadriklir	158	614	main.tex	16	main.tex:16
 1	university	198	614	main.tex	16	main.tex:16
+2	List of Tables	173	137	main.tex	26	main.tex:26
 2	kogastet	186	162	main.tex	121	main.tex:121
 2	top	260	162	main.tex	121	main.tex:121
 2	vogapur	186	175	main.tex	202	main.tex:202
@@ -108,11 +111,11 @@ page	word	x	y	file	line	gave
 2	1942	233	662	main.tex	56	main.tex:56
 2	rutozas	355	662	main.tex	56	main.tex:56
 2	ditto	388	662	main.tex	56	main.tex:56
-2	flestaston	385	510	main.tex	47	main.tex:47
-2	vabradir	245	460	main.tex	44	main.tex:44
-2	mifopem	319	510	main.tex	47	main.tex:47
-2	grusezan	261	480	main.tex	46	main.tex:46
 2	drastonon	171	460	main.tex	44	main.tex:44
+2	flestaston	385	510	main.tex	47	main.tex:47
+2	grusezan	261	480	main.tex	46	main.tex:46
+2	mifopem	319	510	main.tex	47	main.tex:47
+2	vabradir	245	460	main.tex	44	main.tex:44
 3	stevomak	148	138	main.tex	57	main.tex:57
 3	between	193	138	main.tex	57	main.tex:57
 3	rows	245	138	main.tex	57	main.tex:57
@@ -546,9 +549,9 @@ page	word	x	y	file	line	gave
 7	stomuffik	448	657	main.tex	319	main.tex:319
 7	taliklun	509	522	main.tex	302	main.tex:302
 7	tubrufas	518	538	main.tex	302	main.tex:302
+7	gimizir	331	389	main.tex	287	main.tex:287
 7	grasukir	196	603	main.tex	312	main.tex:312
 7	somutrar	468	603	main.tex	313	main.tex:313
-7	gimizir	331	389	main.tex	287	main.tex:287
 7	zataflen	375	603	main.tex	313	main.tex:313
 8	migetrar	283	433	main.tex	188	main.tex:188
 8	7396	283	355	main.tex	188	main.tex:188
@@ -636,6 +639,7 @@ page	word	x	y	file	line	gave
 9	lomikot	320	657	main.tex	359	main.tex:359
 9	dureklem	364	657	main.tex	360	main.tex:360
 9	9258	453	657	main.tex	360	main.tex:360
+10	References	163	230	main.tex	366	main.tex:366
 10	ffupotrus	147	138	main.tex	360	main.tex:360
 10	bastidum	186	171	main.tex	363	main.tex:363
 10	appendix	257	171	main.tex	363	main.tex:363

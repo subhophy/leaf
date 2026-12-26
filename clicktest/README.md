@@ -1,4 +1,4 @@
 Made-up documents that try Cmd-click on many kinds of LaTeX. All words are invented.
 - `python3 make.py OUT [SEED]` writes one folder per document; its first line names the engine, and biber where it needs it. Another seed gives other words and numbers.
-- Build each `img….src` to `img….pdf` (pdflatex, output name img…), then `main.tex` with -synctex=1 (and biber) until it settles.
+- Build each `img….src` to `img….pdf` (pdflatex, output name img…), then `main.tex` into `.leaf/build`, as Leaf's `Compiler.swift` does: `latexmk -pdf|-xelatex|-lualatex -synctex=1 -outdir=.leaf/build main.tex` in the document's folder. Built beside the sources, the lists TeX writes (contents, references, index) are found where Leaf doesn't have them, and the test misses their faults.
 - `click.swift` + Leaf's PDF sources, TeXText, Shell, FileNode and FileMoves: `click OUT/article` prints each wrong click and the count; `-v` also the source words not found in the PDF.

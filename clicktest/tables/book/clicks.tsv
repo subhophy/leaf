@@ -9,6 +9,7 @@ page	word	x	y	file	line	gave
 3	ditto	159	262	main.tex	17	main.tex:17
 4	kludolut	258	99	main.tex	16	main.tex:16
 4	vutrastok	322	694	main.tex	10	main.tex:10
+5	Contents	157	207	main.tex	18	main.tex:18
 5	kludolut	127	272	main.tex	16	main.tex:16
 5	zatrodrit	151	306	main.tex	20	main.tex:20
 5	part	194	306	main.tex	20	main.tex:20
@@ -138,15 +139,15 @@ page	word	x	y	file	line	gave
 10	nenezim	262	669	chapters/first.tex	79	chapters/first.tex:79
 10	zirestek	412	669	chapters/first.tex	79	chapters/first.tex:79
 10	vutrastok	324	694	main.tex	10	main.tex:10
-10	kusilit	244	513	chapters/first.tex	58	chapters/first.tex:58
-10	voneplik	217	501	chapters/first.tex	56	chapters/first.tex:56
-10	modanus	328	513	chapters/first.tex	58	chapters/first.tex:58
-10	ffezalus	258	609	chapters/first.tex	70	chapters/first.tex:70
-10	sebiflot	214	513	chapters/first.tex	57	chapters/first.tex:57
-10	fligeplar	307	609	chapters/first.tex	70	chapters/first.tex:70
-10	tolostak	460	609	chapters/first.tex	71	chapters/first.tex:71
 10	bipladir	473	513	chapters/first.tex	59	chapters/first.tex:59
+10	ffezalus	258	609	chapters/first.tex	70	chapters/first.tex:70
+10	fligeplar	307	609	chapters/first.tex	70	chapters/first.tex:70
+10	kusilit	244	513	chapters/first.tex	58	chapters/first.tex:58
+10	modanus	328	513	chapters/first.tex	58	chapters/first.tex:58
+10	sebiflot	214	513	chapters/first.tex	57	chapters/first.tex:57
+10	tolostak	460	609	chapters/first.tex	71	chapters/first.tex:71
 10	vekedram	473	501	chapters/first.tex	57	chapters/first.tex:57
+10	voneplik	217	501	chapters/first.tex	56	chapters/first.tex:56
 11	rilaplot	391	99	chapters/first.tex	35	chapters/first.tex:35
 11	long	435	99	chapters/first.tex	35	chapters/first.tex:35
 11	femusam	167	131	chapters/first.tex	81	chapters/first.tex:81
@@ -317,3 +318,4 @@ page	word	x	y	file	line	gave
 16	gogotrak	470	131	chapters/second.tex	76	chapters/second.tex:76
 16	zuplaguk	180	143	chapters/second.tex	76	chapters/second.tex:76
 16	vutrastok	321	694	main.tex	10	main.tex:10
+17	Index	138	184	main.tex	24	main.tex:24
