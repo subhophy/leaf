@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import PDFKit
 
 /// Where to flash a highlight in the PDF after a forward search.
 /// `rects` are in PDFKit page space (points, origin bottom-left of the media box).
@@ -48,6 +49,27 @@ enum SyncTeX {
         return nil
     }
 
+    /// The place in the source of what a page shows at (`x`, `y`), in SyncTeX coordinates: that of
+    /// the glyph there, from the page's text alignment `model`, else what SyncTeX itself says (for a
+    /// frame or display, which it credits to the `\end`, where that starts). Nil in a file TeX wrote.
+    static func place(pageIndex: Int, x: Double, y: Double, pdf: URL, root: URL, manuscript: Manuscript,
+                      model: LayoutPage?) async -> Manuscript.Place? {
+        var number: Int?
+        if let model, let page = PDFDocument(url: pdf)?.page(at: pageIndex) {
+            let box = page.bounds(for: .mediaBox)
+            number = model.line(at: CGPoint(x: box.minX + x, y: box.maxY - y), on: page)
+        }
+        if number == nil {
+            guard let (file, line) = await inverse(pageIndex: pageIndex, x: x, y: y, pdf: pdf, root: root) else { return nil }
+            let path = file.path(inside: root) ?? file.path
+            guard let found = manuscript.number(path, line) else {
+                return file.deletingPathExtension() == pdf.deletingPathExtension() ? nil : .init(file: path, line: line)
+            }
+            number = manuscript.environments.first { $0.end == found && collectingEnvironments.contains($0.name) }?.begin ?? found
+        }
+        return number.map { WrittenList.origin(of: $0, in: manuscript, root: root) ?? manuscript.places[$0 - 1] }
+    }
+
     /// PDF location → source file and line. `x`, `y` are SyncTeX coordinates (top-left origin).
     static func inverse(pageIndex: Int, x: Double, y: Double, pdf: URL, root: URL) async -> (URL, Int)? {
         let r = await Shell.run("synctex", ["edit", "-o", "\(pageIndex + 1):\(x):\(y):\(pdf.path)"], cwd: root)
@@ -89,15 +111,10 @@ extension SyncTeX {
 
     struct EnvSpan { let name: String; let begin: Int; let end: Int }   // 1-based lines
 
-    /// All collecting environments in `text`, outermost first for equal starts.
-    static func collectingSpans(in text: String) -> [EnvSpan] {
-        environments(in: text).filter { collectingEnvironments.contains($0.name) }
-    }
-
     /// All environments in `text`, outermost first for equal starts: one pass of one pattern over
-    /// the text with its comments blanked, whatever its length.
+    /// `text` (without its comments), whatever its length.
     static func environments(in text: String) -> [EnvSpan] {
-        let code = TeXChar.uncommented(text) as NSString
+        let code = text as NSString
         let index = LineIndex(code)
         let re = try! NSRegularExpression(pattern: #"\\(begin|end)\{([^}\n]+)\}"#)
         var stack: [(String, Int)] = [], spans: [EnvSpan] = []
@@ -113,48 +130,21 @@ extension SyncTeX {
         return spans.sorted { $0.begin < $1.begin || ($0.begin == $1.begin && $0.end > $1.end) }
     }
 
-    /// Inverse search landed on `line`; if that is the `\end` of a collecting environment,
-    /// return the environment's line range to refine within.
-    static func refinementRange(forResultLine line: Int, in text: String) -> ClosedRange<Int>? {
-        collectingSpans(in: text).first { $0.end == line }.map { $0.begin...$0.end }
-    }
-
-    /// The first line of the paragraph that contains `line`. TeX breaks a paragraph into lines only
-    /// when it ends, so SyncTeX credits all of its text to the line where it ends (a display, a
-    /// blank line); the text itself can start several lines earlier. Walk back over text lines,
-    /// stopping at a blank line or an `\end{…}` (the previous block is over), or after a line that
-    /// opens the paragraph (`\begin{…}`, `\item`, a heading).
-    static func paragraphStart(of line: Int, in text: String) -> Int {
-        let src = text.components(separatedBy: "\n")
-        let opens = #"^\s*\\(begin|item|(sub)*section|chapter|paragraph|par\b|noindent|maketitle|frametitle)"#
-        func code(_ n: Int) -> String { LayoutAlign.stripComment(src[n - 1]) }
-        var lo = min(max(line, 1), src.count)
-        while lo > 1, code(lo).range(of: opens, options: .regularExpression) == nil {
-            let prev = code(lo - 1)
-            if prev.trimmingCharacters(in: .whitespaces).isEmpty
-                || prev.range(of: #"^\s*\\end\b"#, options: .regularExpression) != nil { break }
-            lo -= 1
-        }
-        return lo
-    }
-
-    /// What SyncTeX records of one source file on one page, in the order TeX shipped it out.
+    /// What SyncTeX records of the document's files on one page, in the order TeX shipped it out.
     struct PageRecords {
-        /// The source line of every record.
+        /// The line of every record, numbered as in the manuscript.
         var lines: [Int32] = []
         /// The vertical boxes, inner ones first.
         var boxes: [Box] = []
+        /// The recorded lines, each with those before it that no page has a record of: TeX credits
+        /// what it reads as a whole to the line where that ends.
+        var printed = IndexSet()
+        /// The lines of the references, if TeX prints them from memory (see `WrittenList.references`).
+        var references: [CGRect] = []
 
         /// `rect` in big points from the page's top-left corner; `records` are the box's own
         /// (the first) and those inside it.
         struct Box { let rect: CGRect; let records: Range<Int> }
-
-        var range: ClosedRange<Int>? { Self.range(lines[...]) }
-
-        private static func range(_ s: ArraySlice<Int32>) -> ClosedRange<Int>? {
-            guard let lo = s.min(), let hi = s.max() else { return nil }
-            return Int(lo)...Int(hi)
-        }
 
         /// The boxes that hold all an environment prints here: a float (which TeX moves away
         /// from the text around it), a minipage, a table. TeX credits a box to the line where it
@@ -163,11 +153,12 @@ extension SyncTeX {
         /// apart, and one with lines recorded elsewhere on the page too is only partly in the box.
         func blocks(_ environments: [EnvSpan]) -> [PageBlock] {
             let ending = Dictionary(grouping: environments, by: \.end)
+            // What TeX makes as it ships the page out (a leader's box) gets the page's own line.
+            let shipped = lines.first
             return boxes.compactMap { box in
-                let end = Int(lines[box.records.lowerBound])
-                guard let candidates = ending[end], let inside = Self.range(lines[box.records]),
-                      inside.lowerBound < end, inside.upperBound == end,
-                      let env = candidates.filter({ $0.begin <= inside.lowerBound }).max(by: { $0.begin < $1.begin })
+                let end = Int(lines[box.records.lowerBound]), inside = lines[box.records].filter { $0 != shipped || $0 == lines[box.records.lowerBound] }
+                guard let candidates = ending[end], let first = inside.min().map(Int.init), first < end, Int(inside.max()!) == end,
+                      let env = candidates.filter({ $0.begin <= first && $0.name != "document" }).max(by: { $0.begin < $1.begin })
                 else { return nil }
                 func strays(_ s: ArraySlice<Int32>) -> Bool { s.contains { env.begin < $0 && $0 < env.end } }
                 guard !strays(lines[..<box.records.lowerBound]), !strays(lines[box.records.upperBound...]) else { return nil }
@@ -179,10 +170,9 @@ extension SyncTeX {
     /// A box on a page (big points from its top-left corner) and the source lines that print in it.
     struct PageBlock { let rect: CGRect; let lines: ClosedRange<Int> }
 
-    /// What SyncTeX records of `file` on each page (0-based), read straight from the
-    /// `.synctex(.gz)` next to `pdf`. Exact, unlike sampling points with `synctex edit`, which
-    /// can miss a display at the top of the page.
-    static func pageRecords(pdf: URL, file: URL, root: URL) async -> [Int: PageRecords] {
+    /// What SyncTeX records of `manuscript`'s lines on each page (0-based), read straight from the
+    /// `.synctex(.gz)` next to `pdf`.
+    static func pageRecords(pdf: URL, manuscript: Manuscript, root: URL) async -> [Int: PageRecords] {
         let base = pdf.deletingPathExtension()
         let gz = base.appendingPathExtension("synctex.gz"), plain = base.appendingPathExtension("synctex")
         let body: String
@@ -194,13 +184,14 @@ extension SyncTeX {
             body = s
         } else { return [:] }
         // A .synctex runs to millions of lines: read its bytes, not Characters.
-        let wanted = file.standardizedFileURL.resolvingSymlinksInPath().path
         let b = Array(body.utf8), n = b.count
-        var tags = Set<Int>(), page = -1, out: [Int: PageRecords] = [:]
+        /// The files of the manuscript, by the number SyncTeX gives them.
+        var files: [Int: String] = [:], page = -1, out: [Int: PageRecords] = [:]
         var current = PageRecords()
         /// The boxes still open: where each begins in `current.lines`, and its place if it is a
-        /// vertical box of `file`.
+        /// vertical box of one of the files, or a line of the references.
         var open: [(start: Int, rect: CGRect?)] = []
+        let printing = manuscript.unnamedReferences.map { $0.lowerBound - 1 }
         let point = 65536 * 72.27 / 72      // TeX's units in a big point
         /// The number at `i` (digits only) and the index after it.
         func number(at i: Int) -> (Int, Int)? {
@@ -227,9 +218,8 @@ extension SyncTeX {
             if end - start > input.count, Array(b[start..<start + input.count]) == input {
                 // "Input:<tag>:<path>"
                 if let (tag, k) = number(at: start + input.count), k < end, b[k] == 58,
-                   URL(fileURLWithPath: String(decoding: b[(k + 1)..<end], as: UTF8.self))
-                       .standardizedFileURL.resolvingSymlinksInPath().path == wanted {
-                    tags.insert(tag)
+                   let path = URL(fileURLWithPath: String(decoding: b[(k + 1)..<end], as: UTF8.self), relativeTo: root).path(inside: root) {
+                    files[tag] = path
                 }
                 continue
             }
@@ -243,20 +233,31 @@ extension SyncTeX {
                 continue
             }
             if c == 93 || c == 41 {                                                           // ] )
-                if let box = open.popLast(), let rect = box.rect {
-                    current.boxes.append(.init(rect: rect, records: box.start..<current.lines.count))
+                guard let box = open.popLast(), let rect = box.rect else { continue }
+                let records = box.start..<current.lines.count
+                if c == 93 {
+                    current.boxes.append(.init(rect: rect, records: records))
+                } else if current.lines[records].allSatisfy({ Int($0) == printing }) {
+                    current.references.append(rect)
                 }
                 continue
             }
             guard page >= 0, records.contains(c) else { continue }
             if c == 91 || c == 40 { open.append((current.lines.count, nil)) }                 // [ (
             // "<type><tag>,<line>:…"
-            guard let (tag, k) = number(at: start + 1), k < end, b[k] == 44, tags.contains(tag),
-                  let (line, after) = number(at: k + 1), line > 0 else { continue }
+            guard let (tag, k) = number(at: start + 1), k < end, b[k] == 44, let file = files[tag],
+                  let (written, after) = number(at: k + 1), let line = manuscript.number(file, written) else { continue }
             current.lines.append(Int32(clamping: line))
-            if c == 91 { open[open.count - 1].rect = rect(at: after, end) }
+            if c == 91 || line == printing && c == 40 { open[open.count - 1].rect = rect(at: after, end) }
         }
-        return out
+        let recorded = IndexSet(out.values.flatMap { Set($0.lines) }.map { Int($0) })
+        return out.mapValues { page in
+            var page = page
+            for line in Set(page.lines).map({ Int($0) }) {
+                page.printed.insert(integersIn: (recorded.integerLessThan(line) ?? line - 1) + 1...line)
+            }
+            return page
+        }
     }
 }
 

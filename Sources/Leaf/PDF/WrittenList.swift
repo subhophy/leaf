@@ -1,64 +1,114 @@
 import Foundation
 
-/// A list that TeX or BibTeX writes to a file of its own and prints from there, by the file's
-/// ending. SyncTeX names a line of that file; the user wants what the entry was made from.
+/// A list that TeX, BibTeX or makeindex writes to a file of its own and prints from there, by the
+/// file's ending. SyncTeX names a line of that file; the user wants what the entry was made from.
 enum WrittenList: String {
-    case contents = "toc", figures = "lof", tables = "lot", references = "bbl"
+    case contents = "toc", figures = "lof", tables = "lot", algorithms = "loa", listings = "lol", references = "bbl", index = "ind"
 
-    /// The file (a path inside `root`) and line in the source that the entry on `line` of `list`
-    /// comes from: its heading or float in the `outline`, its entry in a `.bib` file, else the
-    /// command in the main file `main` (which reads `text`) that prints the references: their
-    /// heading is no heading of the source.
-    func origin(ofLine line: Int, in list: URL, outline: [OutlineItem], main: String, text: String,
-                root: URL) -> (file: String, line: Int)? {
-        guard let written = String(textFile: list) else { return nil }
-        let lines = written.components(separatedBy: "\n")
-        let entry = lines[..<min(line, lines.count)]
-        if self == .references {
-            if let key = Self.key(in: entry.joined(separator: "\n")), let place = Self.entry(key, loaded: Self.databases(in: text), root: root) { return place }
-        } else if let last = entry.last(where: { $0.contains("\\contentsline") }), let title = Self.title(of: last),
-                  let item = best(title, among: outline) {
-            return (item.file, item.line)
+    /// The commands that print them.
+    static let commands: [String: WrittenList] = [
+        "tableofcontents": .contents, "listoffigures": .figures, "listoftables": .tables, "listofalgorithms": .algorithms,
+        "lstlistoflistings": .listings, "bibliography": .references, "printbibliography": .references, "printindex": .index,
+    ]
+
+    /// The place in the source that a list's line at `number` in `manuscript` comes from: the
+    /// command that made the entry, a reference's entry in a `.bib` file, else the command that
+    /// prints the list. Nil for a line of any other file.
+    static func origin(of number: Int, in manuscript: Manuscript, root: URL) -> Manuscript.Place? {
+        let place = manuscript.places[number - 1]
+        guard let list = WrittenList(rawValue: (place.file as NSString).pathExtension),
+              let first = manuscript.number(place.file, 1), first > 1 else { return nil }
+        let entry = Array(manuscript.lines[(first - 1)..<number])
+        if list == .references {
+            if let key = key(in: entry.joined(separator: "\n")),
+               let found = Self.entry(key, loaded: databases(in: manuscript), root: root) { return found }
+        } else if let line = list.source(of: entry, in: manuscript) {
+            return manuscript.places[line - 1]
         }
-        let code = TeXChar.uncommented(text) as NSString
-        let command = code.range(of: #"\\(bibliography|printbibliography|begin\s*\{thebibliography\})(?![A-Za-z])"#, options: .regularExpression)
-        return command.location == NSNotFound ? nil : (main, LineIndex(code).line(at: command.location))
+        return manuscript.places[first - 2]
     }
 
-    /// The outline's item that reads most like `title`, number included, if one does.
-    private func best(_ title: String, among outline: [OutlineItem]) -> OutlineItem? {
-        let t = LayoutAlign.normalize(title), profile = LayoutAlign.Profile(t)
-        let scored = outline.filter {
-            switch self {
-            case .contents: $0.isHeading
-            case .figures: $0.kind == .figure
-            case .tables: $0.kind == .table
-            case .references: false
-            }
-        }.map { item in
-            // A float's number isn't in the outline: its caption alone.
-            let s = LayoutAlign.normalize((item.number ?? "") + item.title)
-            return (item, min(LayoutAlign.similarity(t, LayoutAlign.Profile(s)), LayoutAlign.similarity(s, profile)))
+    /// The commands whose text an entry of the list shows.
+    private var sources: NSRegularExpression {
+        switch self {
+        case .contents: Self.headings
+        case .index: Self.indexed
+        default: Self.captions
         }
-        return scored.max { $0.1 < $1.1 }.flatMap { $0.1 >= 0.6 ? $0.0 : nil }
+    }
+    private static let headings = LayoutAlign.command(#"part|chapter|(?:sub){0,2}section|(?:sub)?paragraph|addchap|addsec|addcontentsline\s*\{toc\}\s*\{\w+\}"#)
+    private static let captions = LayoutAlign.command(#"caption|captionof\s*\{\w+\}"#, or: #"\bcaption\s*=(?=\s*\{)"#)
+    private static let indexed = LayoutAlign.command("index")
+
+    /// The line of the command that made the last of the list's lines `written`: the one that reads
+    /// most like it. Of several that read the same, the one that comes as late among them as the
+    /// entry does among its own like.
+    private func source(of written: [String], in manuscript: Manuscript) -> Int? {
+        func parts(_ line: String) -> [[UInt32]] {
+            // An index entry stands before its page numbers, any other in one of its command's groups.
+            let texts = self == .index ? [line.components(separatedBy: ", ")[0]] : Self.groups(of: line)
+            return texts.map { LayoutAlign.render($0, manuscript.context) }.filter { !$0.isEmpty }
+        }
+        guard let entry = written.last(where: { !parts($0).isEmpty }) else { return nil }
+        let texts = parts(entry).map(LayoutAlign.Profile.init)
+        let other: String? = self == .figures ? "table" : self == .tables ? "figure" : nil
+        let scored = manuscript.commands(sources).filter { !$0.starred }.compactMap { made -> (line: Int, score: Double)? in
+            if let other, manuscript.environments.contains(where: { $0.begin <= made.lines.lowerBound && made.lines.upperBound <= $0.end && $0.name.contains(other) }) { return nil }
+            let s = LayoutAlign.Profile(LayoutAlign.render(made.short ?? made.text, manuscript.context))
+            let score = texts.map { min(LayoutAlign.similarity($0, s), LayoutAlign.similarity(s, $0)) }.max() ?? 0
+            return (made.lines.lowerBound, score)
+        }
+        guard let best = scored.map(\.score).max(), best >= 0.6 else { return nil }
+        let alike = scored.filter { $0.score == best }, place = written.filter { $0 == entry || parts($0) == parts(entry) }.count
+        return alike[min(place, alike.count) - 1].line
     }
 
-    /// The entry of `\contentsline{kind}{entry}{page}…`, as it reads.
-    private static func title(of line: String) -> String? {
+    /// What stands in the brace groups of `line`, outermost ones only.
+    private static func groups(of line: String) -> [String] {
         let s = Array(line)
         var groups: [String] = [], i = 0
-        while i < s.count, groups.count < 2 {
+        while i < s.count {
             guard s[i] == "{" else { i += 1; continue }
             let end = min(LayoutAlign.skipGroup(s, i), s.count)
             groups.append(String(s[i..<end]))
             i = end
         }
-        return groups.count == 2 ? TeXOutline.plain(groups[1]) : nil
+        return groups
     }
 
-    /// The key of the last `\bibitem` in `text`. Its label, in brackets, can be long and nested.
+    /// The entries of `list`, biblatex's in `manuscript`, that these `glyphs` show: from the first to
+    /// the last that a word of them is in and no other entry is. Each is one line, what its fields
+    /// say, under the number of its first.
+    static func references(in list: ClosedRange<Int>, of manuscript: Manuscript, on glyphs: [LayoutAlign.Glyph]) -> [LayoutAlign.SourceLine] {
+        let starts = list.filter { manuscript.lines[$0 - 1].contains("\\entry{") }
+        let entries = zip(starts, starts.dropFirst() + [list.upperBound + 1]).compactMap { start, next in
+            let said = manuscript.lines[(start - 1)..<(next - 1)].compactMap { line -> String? in
+                let ns = line as NSString
+                guard let m = field.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)) else { return nil }
+                return ns.substring(with: m.range(at: m.range(at: 1).location == NSNotFound ? 2 : 1))
+            }
+            return LayoutAlign.SourceLine(start, said.joined(separator: " "), manuscript.context)
+        }
+        let words = LayoutAlign.runs(glyphs).flatMap { LayoutAlign.words($0, glyphs) }.map { $0.flatMap { glyphs[$0].scalars } }
+        let shown = words.filter { $0.count >= 6 }.compactMap { word -> Int? in
+            guard let k = entries.firstIndex(where: { $0.scalars.firstRange(of: word) != nil }),
+                  entries.lastIndex(where: { $0.scalars.firstRange(of: word) != nil }) == k else { return nil }
+            return k
+        }
+        guard let first = shown.min(), let last = shown.max() else { return [] }
+        return Array(entries[first...last])
+    }
+
+    /// A line of a biblatex `.bbl` that says something the reference prints: a name, a field, an
+    /// item of a list, an address; not what it sorts and labels by.
+    private static let field = try! NSRegularExpression(pattern:
+        #"^\s*(?:(?:family|given)=|\\field\{(?!sort|extra|label|single)\w+\}|)\{(.*)\}[,%]?$|^\s*\\verb (.*)$"#)
+
+    /// The key of the last entry begun in `text`, by BibTeX or by biblatex. A label before it, in
+    /// brackets, can be long and nested.
     private static func key(in text: String) -> String? {
-        guard let start = text.range(of: "\\bibitem", options: .backwards)?.upperBound else { return nil }
+        let starts = ["\\bibitem", "\\entry"].compactMap { text.range(of: $0, options: .backwards)?.upperBound }
+        guard let start = starts.max() else { return nil }
         let s = Array(text[start...])
         var i = 0, label = 0
         while i < s.count {
@@ -77,18 +127,17 @@ enum WrittenList: String {
         return nil
     }
 
-    /// The `.bib` files `text` loads, by name, in order.
-    private static func databases(in text: String) -> [String] {
-        let code = TeXChar.uncommented(text) as NSString
-        let command = try! NSRegularExpression(pattern: #"\\(?:bibliography|addbibresource)\s*(?:\[[^\]]*\])?\s*\{([^}]*)\}"#)
-        return command.matches(in: code as String, range: NSRange(location: 0, length: code.length))
-            .flatMap { code.substring(with: $0.range(at: 1)).split(separator: ",") }
+    private static let loading = LayoutAlign.command("bibliography|addbibresource")
+
+    /// The `.bib` files the document loads, by name, in order.
+    private static func databases(in manuscript: Manuscript) -> [String] {
+        manuscript.commands(loading).flatMap { $0.text.split(separator: ",") }
             .map { (($0.trimmingCharacters(in: .whitespacesAndNewlines) as NSString).lastPathComponent as NSString).deletingPathExtension }
     }
 
     /// Where a `.bib` file in the project has the entry `key`: BibTeX takes the first of the
     /// files the document loads that has it; any other only if none of them does.
-    private static func entry(_ key: String, loaded: [String], root: URL) -> (file: String, line: Int)? {
+    private static func entry(_ key: String, loaded: [String], root: URL) -> Manuscript.Place? {
         let pattern = #"@\w+\s*[{(]\s*"# + NSRegularExpression.escapedPattern(for: key) + #"\s*,"#
         let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
         let bibs = (files?.compactMap { $0 as? URL } ?? []).filter { $0.pathExtension == "bib" }
@@ -96,7 +145,7 @@ enum WrittenList: String {
         for (url, _) in bibs.sorted(by: { ($0.place, $0.url.path) < ($1.place, $1.url.path) }) {
             guard let text = String(textFile: url), let path = url.path(inside: root) else { continue }
             let found = (text as NSString).range(of: pattern, options: [.regularExpression, .caseInsensitive])
-            if found.location != NSNotFound { return (path, LineIndex(text as NSString).line(at: found.location)) }
+            if found.location != NSNotFound { return .init(file: path, line: LineIndex(text as NSString).line(at: found.location)) }
         }
         return nil
     }

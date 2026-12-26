@@ -1252,30 +1252,32 @@ final class ProjectStore: ObservableObject {
         guard let pdf = pdfURL else { return flash("No PDF yet. Typeset (⌘B), then ⌘-click again.") }
         saveNow()
         let heights = PDFPageHeights(url: pdf)
-        let text = self.text
         Task {
             // SyncTeX credits a collecting environment (a display, a frame) whole, to its \end line:
-            // ask about that line. The environments are read off the main thread (the whole file).
-            let spans = await Task.detached(priority: .userInitiated) { SyncTeX.collectingSpans(in: text) }.value
-            let span = spans.last { $0.begin <= line && line <= $0.end }
-            let anchor = spans.first { $0.begin <= line && line <= $0.end }?.end ?? line
-            guard let t = await SyncTeX.forward(file: file, line: anchor, pdf: pdf, root: root,
-                                                pageHeight: heights.height(of:)) else {
+            // ask about that line.
+            let manuscript = await manuscript(root: root)
+            let here = relativePath(file).flatMap { manuscript.number($0, line) }
+            let spans = manuscript.environments.filter { s in
+                SyncTeX.collectingEnvironments.contains(s.name) && here.map { s.begin <= $0 && $0 <= s.end } ?? false
+            }
+            let anchor = spans.first.map { manuscript.places[$0.end - 1] }
+            guard let t = await SyncTeX.forward(file: anchor.map { root.appendingPathComponent($0.file) } ?? file, line: anchor?.line ?? line,
+                                                pdf: pdf, root: root, pageHeight: heights.height(of:)) else {
                 flash("No PDF location for line \(line). Typeset (⌘B) and try again."); return
             }
             let pages = t.pages.isEmpty ? [t.pageIndex] : t.pages
             // 1. The line's own glyphs, on the first page (overlay) that shows them.
             for p in pages {
-                if let model = await layoutPage(p, pdf: pdf, root: root, file: file) {
-                    let r = model.rects(for: line)
+                if let here, let model = await layoutPage(p, pdf: pdf, root: root) {
+                    let r = model.rects(for: here)
                     if !r.isEmpty { pdfHighlight = SyncTeXTarget(pageIndex: p, rects: r, pages: pages); return }
                 }
             }
             // 2. A line that prints nothing: the nearest following (else preceding) line that does.
-            if let p = pages.first, let model = await layoutPage(p, pdf: pdf, root: root, file: file) {
+            if let here, let p = pages.first, let model = await layoutPage(p, pdf: pdf, root: root) {
                 let shown = model.shownLines
-                let hi = span?.end ?? line + 40, lo = span?.begin ?? line - 40
-                if let next = shown.filter({ $0 > line && $0 <= hi }).min() ?? shown.filter({ $0 < line && $0 >= lo }).max() {
+                let hi = spans.last?.end ?? here + 40, lo = spans.last?.begin ?? here - 40
+                if let next = shown.filter({ $0 > here && $0 <= hi }).min() ?? shown.filter({ $0 < here && $0 >= lo }).max() {
                     pdfHighlight = SyncTeXTarget(pageIndex: p, rects: model.rects(for: next), pages: pages); return
                 }
             }
@@ -1288,92 +1290,49 @@ final class ProjectStore: ObservableObject {
     func inverseSearch(pageIndex: Int, x: Double, y: Double) {
         guard let root, let pdf = pdfURL else { return }
         Task {
-            guard let hit = await SyncTeX.inverse(pageIndex: pageIndex, x: x, y: y, pdf: pdf, root: root) else {
+            let manuscript = await manuscript(root: root), model = await layoutPage(pageIndex, pdf: pdf, root: root)
+            guard let place = await SyncTeX.place(pageIndex: pageIndex, x: x, y: y, pdf: pdf, root: root,
+                                                  manuscript: manuscript, model: model) else {
                 flash("No source location here. Typeset (⌘B) and try again."); return
             }
-            let (file, line) = hit
-            // A list TeX writes itself (contents, references): the source of the entry.
-            if let list = WrittenList(rawValue: file.pathExtension) {
-                let main = mainFile.flatMap(relativePath) ?? "", text = contents(of: main) as String? ?? ""
-                let outline = outline.items
-                guard let place = await Task.detached(priority: .userInitiated, operation: {
-                    list.origin(ofLine: line, in: file, outline: outline, main: main, text: text, root: root)
-                }).value else { flash("No source location here."); return }
-                select(root.appendingPathComponent(place.file))
-                jumpToLine = place.line
-                return
-            }
-            select(file)
-            // The glyph under the pointer, via the page's text alignment.
-            if let model = await layoutPage(pageIndex, pdf: pdf, root: root, file: file),
-               let doc = PDFDocument(url: pdf), let page = doc.page(at: pageIndex) {
-                let box = page.bounds(for: .mediaBox)
-                let p = CGPoint(x: box.minX + x, y: box.maxY - y)
-                if let l = model.line(at: p, on: page) { jumpToLine = l; return }
-            }
-            // No alignment for this page: SyncTeX's own answer, or the start of the frame/display it names.
-            let text = self.text
-            jumpToLine = await Task.detached(priority: .userInitiated) {
-                SyncTeX.refinementRange(forResultLine: line, in: text)?.lowerBound ?? line
-            }.value
+            select(root.appendingPathComponent(place.file))
+            jumpToLine = place.line
         }
     }
 
     // MARK: Page text alignment
 
-    private var layoutCache: [Int: LayoutPage] = [:]
-    private var layoutCacheKey = ""
-    private var pageRecords: [Int: SyncTeX.PageRecords] = [:]
-    private var pageRecordsKey = ""
+    /// The document as last read, with what of the project it was read from.
+    private var manuscriptRead: (key: String, manuscript: Manuscript)?
+    /// The aligned pages and SyncTeX's records, for the PDF revision and the manuscript they were made for.
+    private var layoutCache: (revision: Int, lines: [String], pages: [Int: LayoutPage])?
+    private var recordsCache: (revision: Int, places: [Manuscript.Place], pages: [Int: SyncTeX.PageRecords])?
 
-    /// The aligned model of a page, built once per PDF revision and source text.
-    func layoutPage(_ pageIndex: Int, pdf: URL, root: URL, file: URL) async -> LayoutPage? {
-        let key = "\(pdfRevision)|\(Projects.key(file))|\(text.hashValue)"
-        if key != layoutCacheKey { layoutCache = [:]; layoutCacheKey = key }
-        if let m = layoutCache[pageIndex] { return m }
-        let text = self.text
-        guard let doc = PDFDocument(url: pdf), let page = doc.page(at: pageIndex) else { return nil }
-        let box = page.bounds(for: .mediaBox)
-        let glyphs = LayoutPage.glyphs(on: page).glyphs
-        let real = glyphs.indices.filter { !glyphs[$0].scalars.isEmpty && glyphs[$0].rect.width > 0 }
-        guard !real.isEmpty else { return nil }
-        // Every line SyncTeX records on this page, from the .synctex file itself (once per PDF);
-        // else, if that can't be read, what `synctex edit` says for a sample of the page's glyphs.
-        // They depend on the PDF and the file only, not on edits since.
-        let recordsKey = "\(pdfRevision)|\(Projects.key(file))"
-        if pageRecordsKey != recordsKey {
-            pageRecords = await SyncTeX.pageRecords(pdf: pdf, file: file, root: root)
-            pageRecordsKey = recordsKey
+    /// The document as TeX reads it, with the open file as the editor has it.
+    private func manuscript(root: URL) async -> Manuscript {
+        let main = mainFile.flatMap(relativePath) ?? "", open = selection.flatMap(relativePath).map { ($0, text) }
+        let key = "\(pdfRevision)|\(root.path)|\(main)|\(open?.0 ?? "")|\(text.hashValue)"
+        if let read = manuscriptRead, read.key == key { return read.manuscript }
+        let manuscript = await Task.detached(priority: .userInitiated) { Manuscript(root: root, main: main, open: open) }.value
+        manuscriptRead = (key, manuscript)
+        return manuscript
+    }
+
+    /// The aligned model of a page, built once per PDF revision and text of the document.
+    private func layoutPage(_ pageIndex: Int, pdf: URL, root: URL) async -> LayoutPage? {
+        let manuscript = await manuscript(root: root), revision = pdfRevision
+        if layoutCache?.revision != revision || layoutCache?.lines != manuscript.lines { layoutCache = (revision, manuscript.lines, [:]) }
+        if let model = layoutCache?.pages[pageIndex] { return model }
+        if recordsCache?.revision != revision || recordsCache?.places != manuscript.places {
+            recordsCache = (revision, manuscript.places, await SyncTeX.pageRecords(pdf: pdf, manuscript: manuscript, root: root))
         }
-        let records = pageRecords[pageIndex]
-        var found: [Int] = records?.range.map { [$0.lowerBound, $0.upperBound] } ?? []
-        if found.isEmpty {
-            let n = 16
-            var picks = Set([real.first!, real.last!])
-            for q in 0..<n { picks.insert(real[q * (real.count - 1) / (n - 1)]) }
-            let samples = picks.sorted().map { glyphs[$0].rect }
-            let wanted = file.standardizedFileURL.resolvingSymlinksInPath().path
-            found = await withTaskGroup(of: Int?.self) { group in
-                for r in samples {
-                    group.addTask {
-                        let hit = await SyncTeX.inverse(pageIndex: pageIndex, x: Double(r.midX - box.minX),
-                                                        y: Double(box.maxY - r.midY), pdf: pdf, root: root)
-                        guard let hit, hit.0.standardizedFileURL.resolvingSymlinksInPath().path == wanted else { return nil }
-                        return hit.1
-                    }
-                }
-                var out: [Int] = []
-                for await l in group { if let l { out.append(l) } }
-                return out
-            }
-        }
-        guard let lo = found.min(), let hi = found.max() else { return nil }
-        // Off the main thread: these read the whole file.
+        guard let records = recordsCache?.pages[pageIndex] else { return nil }
+        // Off the main thread: these read the whole document.
         let model = await Task.detached(priority: .userInitiated) { () -> LayoutPage? in
-            guard let d = PDFDocument(url: pdf), let pg = d.page(at: pageIndex) else { return nil }
-            return LayoutPage.build(page: pg, pageIndex: pageIndex, text: text, found: lo...hi, records: records)
+            guard let page = PDFDocument(url: pdf)?.page(at: pageIndex) else { return nil }
+            return LayoutPage.build(page: page, pageIndex: pageIndex, manuscript: manuscript, records: records)
         }.value
-        if key == layoutCacheKey, let model { layoutCache[pageIndex] = model }
+        if layoutCache?.revision == revision, layoutCache?.lines == manuscript.lines { layoutCache?.pages[pageIndex] = model }
         return model
     }
 

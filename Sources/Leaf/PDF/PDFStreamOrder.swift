@@ -16,12 +16,15 @@ enum PDFStreamOrder {
     /// A glyph's baseline origin and the end of its advance, in PDF user space (= PDFKit page space).
     struct Glyph { let x0: CGFloat; let x1: CGFloat; let y: CGFloat; let size: CGFloat }
 
-    static func glyphs(page: CGPDFPage) -> [Glyph] {
+    /// A picture put on the page (\includegraphics): its box, and which glyphs are its own.
+    struct Picture { let rect: CGRect; let glyphs: Range<Int> }
+
+    static func read(page: CGPDFPage) -> (glyphs: [Glyph], pictures: [Picture]) {
         let state = State()
         let cs = CGPDFContentStreamCreateWithPage(page)
         state.scan(cs)
         CGPDFContentStreamRelease(cs)
-        return state.out
+        return (state.out, state.pictures)
     }
 
     fileprivate struct Font {
@@ -39,7 +42,7 @@ enum PDFStreamOrder {
         var font = Font()
         var fonts: [String: Font] = [:]
         var streams: [CGPDFContentStreamRef] = []
-        var out: [Glyph] = []
+        var out: [Glyph] = [], pictures: [Picture] = []
         var depth = 0
 
         lazy var table: CGPDFOperatorTableRef = {
@@ -206,16 +209,20 @@ enum PDFStreamOrder {
             return f
         }
 
-        /// Text inside form XObjects (rare in TeX output, but e.g. reused logos or headers).
+        /// Pictures, and text inside form XObjects (reused logos or headers).
         func drawForm(_ name: String) {
             guard depth < 8, let obj = resource("XObject", name) else { return }
             var stream: CGPDFStreamRef?
             guard CGPDFObjectGetValue(obj, .stream, &stream), let stream,
                   let dict = CGPDFStreamGetDictionary(stream) else { return }
             var sub: UnsafePointer<CChar>?
-            guard CGPDFDictionaryGetName(dict, "Subtype", &sub), let sub, String(cString: sub) == "Form" else { return }
+            guard CGPDFDictionaryGetName(dict, "Subtype", &sub), let sub, String(cString: sub) == "Form" else {
+                pictures.append(Picture(rect: CGRect(x: 0, y: 0, width: 1, height: 1).applying(ctm), glyphs: out.count..<out.count))
+                return
+            }
             var res: CGPDFDictionaryRef?
             _ = CGPDFDictionaryGetDictionary(dict, "Resources", &res)
+            let start = out.count, drawn = pictures.count
             let saveCTM = ctm, saveTM = tm, saveTLM = tlm, saveFont = font, saveFS = fs
             var m: CGPDFArrayRef?
             if CGPDFDictionaryGetArray(dict, "Matrix", &m), let m, let t = PDFStreamOrder.matrix(from: m) { ctm = t.concatenating(ctm) }
@@ -225,6 +232,13 @@ enum PDFStreamOrder {
             scan(cs)
             depth -= 1
             CGPDFContentStreamRelease(cs)
+            // pdfTeX and LuaTeX name what a document includes Im…, and boxes TeX made itself Fm….
+            var bounds: CGPDFArrayRef?
+            if name.hasPrefix("Im"), CGPDFDictionaryGetArray(dict, "BBox", &bounds), let bounds, let b = PDFStreamOrder.numbers(bounds, 4) {
+                // One picture, whatever others it holds.
+                pictures.removeSubrange(drawn...)
+                pictures.append(Picture(rect: CGRect(x: b[0], y: b[1], width: b[2] - b[0], height: b[3] - b[1]).applying(ctm), glyphs: start..<out.count))
+            }
             ctm = saveCTM; tm = saveTM; tlm = saveTLM; font = saveFont; fs = saveFS
         }
     }
@@ -236,10 +250,14 @@ enum PDFStreamOrder {
     }
 
     fileprivate static func matrix(from a: CGPDFArrayRef) -> CGAffineTransform? {
-        guard CGPDFArrayGetCount(a) == 6 else { return nil }
-        var v = [CGPDFReal](repeating: 0, count: 6)
-        for k in 0..<6 { guard CGPDFArrayGetNumber(a, k, &v[k]) else { return nil } }
-        return CGAffineTransform(a: v[0], b: v[1], c: v[2], d: v[3], tx: v[4], ty: v[5])
+        numbers(a, 6).map { v in CGAffineTransform(a: v[0], b: v[1], c: v[2], d: v[3], tx: v[4], ty: v[5]) }
+    }
+
+    fileprivate static func numbers(_ a: CGPDFArrayRef, _ count: Int) -> [CGPDFReal]? {
+        guard CGPDFArrayGetCount(a) == count else { return nil }
+        var v = [CGPDFReal](repeating: 0, count: count)
+        for k in 0..<count { guard CGPDFArrayGetNumber(a, k, &v[k]) else { return nil } }
+        return v
     }
 
     /// Order PDFKit's glyphs (with their true boxes) as the content stream draws them: each takes
@@ -253,6 +271,8 @@ enum PDFStreamOrder {
         for (k, g) in stream.enumerated() { bands[Int((g.y / 2).rounded(.down)), default: []].append(k) }
         var last = -1.0
         for (i, r) in boxes.enumerated() {
+            // The letters of a ligature share its box, and its one glyph.
+            if i > 0, r == boxes[i - 1] { rank[i] = rank[i - 1]; continue }
             var best: (Int, CGFloat)?
             if r.width > 0 || r.height > 0 {
                 let lo = Int(((r.minY - 1) / 2).rounded(.down)), hi = Int(((r.maxY + 1) / 2).rounded(.down))
