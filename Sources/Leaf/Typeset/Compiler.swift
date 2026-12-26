@@ -72,9 +72,11 @@ enum Compiler {
         let fmt = format.map { ["-fmt=\($0)"] } ?? []
         let flags = ["-interaction=nonstopmode", "-file-line-error", "-synctex=1"]
         let passArguments = fmt + flags + ["-recorder", "-output-directory=\(buildDirName)", relMain]
-        let pass = await SinglePass.run(main: main, engine: engine, root: root, env: env, arguments: passArguments)
-        var result: ShellResult
-        if let pass { result = pass } else {
+        /// `afresh`: every pass latexmk makes, whatever it thinks is done.
+        func typeset(afresh: Bool = false) async -> (result: ShellResult, byLatexmk: Bool) {
+            if !afresh, let pass = await SinglePass.run(main: main, engine: engine, root: root, env: env, arguments: passArguments) {
+                return (await withNewPictures(pass), false)
+            }
             _ = await FigureCache.extract(main: main, root: root)       // so latexmk's passes reuse them
             let setup = ProjectRecipe.flags(root) + flags + [
                 "-outdir=\(buildDirName)",
@@ -90,25 +92,40 @@ enum Compiler {
             // under another setup (an older Leaf's, say) says nothing about this one: run them all.
             let stamp = (setup + env.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }).joined(separator: "\n")
             let stampName = "build/" + main.deletingPathExtension().lastPathComponent + ".setup.json"
-            let force = LeafFolder.load(String.self, stampName, root: root) != stamp
-            result = await Shell.run("latexmk", [engine.latexmkFlag] + (force ? ["-g"] : [])
+            let force = afresh || LeafFolder.load(String.self, stampName, root: root) != stamp
+            let result = await Shell.run("latexmk", [engine.latexmkFlag] + (force ? ["-g"] : [])
                 + (format == nil ? [] : ["-\(engine.rawValue)=\(([engine.rawValue] + fmt).joined(separator: " ")) %O %S"])
                 + setup + [relMain], cwd: root, env: env)
             LeafFolder.save(stamp, stampName, root: root)
             SinglePass.latexmkFinished(main: main, engine: engine, root: root, succeeded: result.ok)
+            return (await withNewPictures(result), true)
         }
-        if await FigureCache.extract(main: main, root: root) {
-            result = await Shell.run(engine.rawValue, passArguments, cwd: root, env: env)
+        /// One more pass, if that typeset drew pictures for the cache.
+        func withNewPictures(_ result: ShellResult) async -> ShellResult {
+            guard await FigureCache.extract(main: main, root: root) else { return result }
+            return await Shell.run(engine.rawValue, passArguments, cwd: root, env: env)
+        }
+        let build = outDir.appendingPathComponent(main.deletingPathExtension().lastPathComponent)
+        func read(_ result: ShellResult) -> (log: String, issues: [CompileIssue]) {
+            let log = String(textFile: build.appendingPathExtension("log")) ?? result.combined
+            return (log, TeXLog.issues(in: log))
+        }
+
+        var (result, byLatexmk) = await typeset()
+        var (log, issues) = read(result)
+        if format != nil, FigureCache.suspect(issues, main: main, root: root, since: started) {
+            FigureCache.turnOff(main: main, root: root)
+            let cached = issues
+            (result, byLatexmk) = await typeset(afresh: true)
+            (log, issues) = read(result)
+            FigureCache.settle(cached: cached, uncached: issues, main: main, root: root)
         }
         if format == nil {
             Task.detached(priority: .utility) { await PreambleFormat.shared.prepare(main: main, engine: engine, root: root) }
         }
 
         let pdf = Self.pdf(for: main, in: root)
-        let build = outDir.appendingPathComponent(main.deletingPathExtension().lastPathComponent)
-        let log = String(textFile: build.appendingPathExtension("log")) ?? result.combined
-        var issues = TeXLog.issues(in: log)
-            + (String(textFile: build.appendingPathExtension("blg")).map(TeXLog.bibliographyIssues) ?? [])
+        issues += (String(textFile: build.appendingPathExtension("blg")).map(TeXLog.bibliographyIssues) ?? [])
         // TeX looks in the project folder before the build folder, so a leftover <main>.bbl
         // next to the .tex silently replaces the bibliography Leaf just built.
         let strayBbl = main.deletingPathExtension().appendingPathExtension("bbl")
@@ -119,9 +136,9 @@ enum Compiler {
         }
         issues = locate(issues, root: root, main: relMain)
         // Written just now (with a second's slack for coarse file times), or left by latexmk as nothing has changed.
-        let written = pdf.modificationDate.map { $0 >= started.addingTimeInterval(-1) || pass == nil && result.ok } ?? false
-        let read = await sources
-        if written { Manuscript.keep(read, for: pdf) }
+        let written = pdf.modificationDate.map { $0 >= started.addingTimeInterval(-1) || byLatexmk && result.ok } ?? false
+        let texts = await sources
+        if written { Manuscript.keep(texts, for: pdf) }
         // The copy is of the last typeset without errors, made before another can write the PDF.
         let copied = written && !issues.contains { $0.severity == .error }
             && pdfCopy(for: main).path(inside: root).map { BuildOutputs.place(pdf, at: $0, root: root) } ?? false

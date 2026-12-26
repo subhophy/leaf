@@ -225,16 +225,21 @@ enum SinglePass {
 ///
 /// Memoize takes a picture's code up to an `\end{tikzpicture}` in the text, so one that another
 /// environment begins and ends (tcolorbox's frames, a document's own) is left out: its `\begin` is on
-/// the very line of that environment's.
+/// the very line of that environment's. Some correct pictures still can't be taken that way (one with
+/// \verb in a node, say), so errors that a typeset with the cache brings up are tried without it, and
+/// the cache stays off for a document that has fewer then (`suspect`, `turnOff`, `settle`).
 enum FigureCache {
-    static let hook = #"\makeatletter\AddToHook{begindocument/before}{\IfPackageLoadedTF{pgfcore}{\IfPackageLoadedTF{memoize}{}"#
+    static let hook = #"\makeatletter\AddToHook{begindocument/before}{\IfFileExists{\#(off)}{}{\IfPackageLoadedTF{pgfcore}{\IfPackageLoadedTF{memoize}{}"#
         + #"{\IfFileExists{memoize.sty}{\RequirePackage[extract=no]{memoize}\mmzset{mkdir=false,prefix=\#(folder)/,"#
         + #"padding=\ifdim\paperwidth>\paperheight\paperwidth\else\paperheight\fi}"#
         + #"\def\LeafWhole{\edef\LeafLine{\on@line}\ifx\LeafLine\@currenvline\else\mmz@auto@rc@if@memoization@possible\fi}"#
-        + #"\IfPackageLoadedT{tikz}{\mmzset{auto={tikzpicture}{run conditions=\LeafWhole}}}}{}}}{}}\makeatother"#
+        + #"\IfPackageLoadedTF{tikz}{\mmzset{auto={tikzpicture}{run conditions=\LeafWhole}}}{}}{}}}{}}}\makeatother"#
 
     /// The cache, in the build folder; Leaf makes it, as memoize may not run programs.
     static let folder = "figures"
+
+    /// The file that keeps the cache off, until there is a new preamble.
+    private static let off = folder + "/off.tex"
 
     /// The files of the cache (memos and pictures, in `folder`) and memoize's record of new pictures.
     static let extensions: Set<String> = ["memo", "mmz"]
@@ -245,6 +250,46 @@ enum FigureCache {
         try? FileManager.default.removeItem(at: dir)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     }
+
+    // MARK: Documents that don't bear it
+
+    private static func isOff(_ root: URL) -> Bool {
+        FileManager.default.fileExists(atPath: root.appendingPathComponent(Compiler.buildDirName).appendingPathComponent(off).path)
+    }
+
+    /// The errors last seen to be the document's own.
+    private static func ownName(_ main: URL) -> String {
+        "build/" + main.deletingPathExtension().lastPathComponent + ".errors.json"
+    }
+
+    private static func errors(_ issues: [CompileIssue]) -> [String] { issues.filter { $0.severity == .error }.map(\.message) }
+
+    /// Whether the cache may have caused one of the errors of a typeset begun at `started`: it was in
+    /// use, and they aren't all known to be the document's own.
+    static func suspect(_ issues: [CompileIssue], main: URL, root: URL, since started: Date) -> Bool {
+        let found = errors(issues)
+        guard !found.isEmpty, !isOff(root), let used = record(main, root).modificationDate, used >= started.addingTimeInterval(-1) else { return false }
+        return !Set(found).isSubset(of: LeafFolder.load(Set<String>.self, ownName(main), root: root) ?? [])
+    }
+
+    static func turnOff(main: URL, root: URL) {
+        try? FileManager.default.removeItem(at: record(main, root))
+        try? Data("\\relax\n".utf8).write(to: root.appendingPathComponent(Compiler.buildDirName).appendingPathComponent(off))
+    }
+
+    /// After a typeset with the cache and one without: it stays off if it caused errors.
+    static func settle(cached: [CompileIssue], uncached: [CompileIssue], main: URL, root: URL) {
+        guard errors(uncached).count >= errors(cached).count else { return }
+        LeafFolder.save(Set(errors(cached)), ownName(main), root: root)
+        try? FileManager.default.removeItem(at: root.appendingPathComponent(Compiler.buildDirName).appendingPathComponent(off))
+    }
+
+    /// Memoize's record of the pictures in the last typeset of `main`.
+    private static func record(_ main: URL, _ root: URL) -> URL {
+        root.appendingPathComponent(Compiler.buildDirName).appendingPathComponent(main.deletingPathExtension().lastPathComponent + ".mmz")
+    }
+
+    // MARK: Its pictures
 
     private static let newPicture = try! NSRegularExpression(
         pattern: #"\\mmzNewExtern\s*\{([^}]*)\.pdf\}\{(\d+)\}\{([^}]*)\}\{([^}]*)\}"#)
@@ -288,7 +333,7 @@ enum FigureCache {
     static func check(main: URL, root: URL, engine: TeXEngine) async -> Bool {
         let fm = FileManager.default
         let build = root.appendingPathComponent(Compiler.buildDirName), cache = build.appendingPathComponent(folder)
-        guard let format = PreambleFormat.current(main: main, engine: engine, root: root), let rel = main.path(inside: root),
+        guard !isOff(root), let format = PreambleFormat.current(main: main, engine: engine, root: root), let rel = main.path(inside: root),
               let cached = try? fm.contentsOfDirectory(atPath: cache.path), cached.contains(where: { $0.hasSuffix(".pdf") })
         else { return false }
         guard let turn = FileLock("figure-check", root: root) else { return false }     // another copy of Leaf is at it
