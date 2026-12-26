@@ -66,6 +66,7 @@ enum Compiler {
         try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
 
         let relMain = main.path(inside: root) ?? main.path
+        async let sources = Manuscript.sources(root: root, main: relMain)
         let format = PreambleFormat.current(main: main, engine: engine, root: root)
         let env = TeXLog.environment.merging(PreambleFormat.environment(root)) { $1 }
         let fmt = format.map { ["-fmt=\($0)"] } ?? []
@@ -119,6 +120,8 @@ enum Compiler {
         issues = locate(issues, root: root, main: relMain)
         // Written just now (with a second's slack for coarse file times), or left by latexmk as nothing has changed.
         let written = pdf.modificationDate.map { $0 >= started.addingTimeInterval(-1) || pass == nil && result.ok } ?? false
+        let read = await sources
+        if written { Manuscript.keep(read, for: pdf) }
         // The copy is of the last typeset without errors, made before another can write the PDF.
         let copied = written && !issues.contains { $0.severity == .error }
             && pdfCopy(for: main).path(inside: root).map { BuildOutputs.place(pdf, at: $0, root: root) } ?? false
