@@ -113,30 +113,31 @@ enum Compiler {
 
         var (result, byLatexmk) = await typeset()
         var (log, issues) = read(result)
-        // New errors can come from what Leaf keeps of earlier typesets: try again without it.
+        // Errors can come from what Leaf keeps of earlier typesets: when they change, try again without it.
         let known = KnownErrors.load(main: main, root: root)
-        if !KnownErrors.of(issues).isSubset(of: known) {
-            if BuildLeftovers.failed(in: issues) {
-                BuildLeftovers.remove(root: root)
-                (result, byLatexmk) = await typeset(afresh: true)
-                (log, issues) = read(result)
-            }
-            var own = KnownErrors.of(issues)
-            if !own.isEmpty, format != nil, FigureCache.isInUse(main: main, root: root, since: started) {
-                FigureCache.turnOff(main: main, root: root)
-                (result, byLatexmk) = await typeset(afresh: true)
-                (log, issues) = read(result)
-                let left = KnownErrors.of(issues)
-                // One error can hide others, so it is not their number that tells.
-                if own.isSubset(of: left) { FigureCache.turnOn(root: root) }
-                own = left
-            }
-            KnownErrors.save(own, main: main, root: root)
-        } else if KnownErrors.of(issues).isEmpty, !known.isEmpty {
+        var own = KnownErrors.of(issues)
+        let leftover = KnownErrors.of(issues.filter(BuildLeftovers.isSource))
+        if own != known, !leftover.isEmpty {
+            BuildLeftovers.remove(root: root)
+            (result, byLatexmk) = await typeset(afresh: true)
+            (log, issues) = read(result)
+            own = KnownErrors.of(issues)
+        }
+        if !own.isSubset(of: known), format != nil, FigureCache.isInUse(main: main, root: root, since: started) {
+            FigureCache.turnOff(main: main, root: root)
+            (result, byLatexmk) = await typeset(afresh: true)
+            (log, issues) = read(result)
+            let left = KnownErrors.of(issues)
+            // One error can hide others, so it is not their number that tells.
+            if own.isSubset(of: left) { FigureCache.turnOn(root: root) }
+            own = left
+        } else if own.isEmpty, !known.isEmpty {
             // Now that the document's own errors are gone, the cache can show whether it was at fault.
             FigureCache.turnOn(root: root)
-            KnownErrors.save([], main: main, root: root)
         }
+        // An error of the document's own (in a heading, say) comes back in these files by itself.
+        if !own.isEmpty { own.formUnion(leftover) }
+        if own != known { KnownErrors.save(own, main: main, root: root) }
         if format == nil {
             Task.detached(priority: .utility) { await PreambleFormat.shared.prepare(main: main, engine: engine, root: root) }
         }
@@ -241,8 +242,8 @@ private enum KnownErrors {
 /// gone since (biblatex, say) can leave commands there that nothing defines any more, and as TeX stops
 /// before it writes them anew, every typeset would fail.
 private enum BuildLeftovers {
-    static func failed(in issues: [CompileIssue]) -> Bool {
-        issues.contains { issue in issue.severity == .error && FileNode.buildEndings.contains { issue.file.hasSuffix($0) } }
+    static func isSource(of issue: CompileIssue) -> Bool {
+        FileNode.buildEndings.contains { issue.file.hasSuffix($0) }
     }
 
     static func remove(root: URL) {

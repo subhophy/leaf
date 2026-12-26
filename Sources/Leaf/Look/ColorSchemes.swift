@@ -11,8 +11,8 @@ import AppKit
 /// on a deep ground of the scheme's own.
 ///
 /// Every colour keeps the legibility floors of `Contrast` on its paper (text and headings 7:1 and
-/// APCA Lc 75, code colours 5.5:1 and Lc 68, comments and braces 4.5:1 and Lc 60) and at least
-/// 4:1 on the selection. The colours below are
+/// APCA Lc 75, code colours 5.5:1 and Lc 68, comments and braces 4.5:1 and Lc 60), and on the
+/// selection 4:1 (comments and braces 3:1). The colours below are
 /// the Opaque look; `Contrast` adapts them to each background, only as far as the floors need.
 enum EditorColors: String, CaseIterable, Identifiable {
     case classic, paper, seaside, coral, picnic, fern, blossom, lavender
@@ -75,16 +75,16 @@ enum EditorColors: String, CaseIterable, Identifiable {
     // night. Comments are warm grey so they never read as the lagoon's teal.
     private static let seasideLight = EditorPalette(
         name: "seaside-light", isDark: false,
-        background: hex(0xDFF5FF), text: hex(0x395367), command: hex(0x00669D),
-        environment: hex(0x006D68), math: hex(0x905200), brace: hex(0x5B707B),
+        background: hex(0xDFF5FF), text: hex(0x395367), command: hex(0x2662A1),
+        environment: hex(0x166D56), math: hex(0x905200), brace: hex(0x5B707B),
         comment: hex(0x746A5C), heading: hex(0x193E5A),
-        selection: hex(0xF6E5BC), cursor: hex(0x00669D))
+        selection: hex(0xF6E5BC), cursor: hex(0x2662A1))
     private static let seasideDark = EditorPalette(
         name: "seaside-dark", isDark: true,
-        background: hex(0x031E2E), text: hex(0xD4E4EE), command: hex(0x77CBFF),
-        environment: hex(0x54DDCC), math: hex(0xF7BF63), brace: hex(0xA6B8C2),
+        background: hex(0x031E2E), text: hex(0xD4E4EE), command: hex(0x94C6FF),
+        environment: hex(0x5FDEB7), math: hex(0xF7BF63), brace: hex(0xA6B8C2),
         comment: hex(0xBEB2A3), heading: hex(0xE4F3F9),
-        selection: hex(0x154257), cursor: hex(0x77CBFF))
+        selection: hex(0x154257), cursor: hex(0x94C6FF))
 
     // Coral: a reef: coral commands, lagoon environments, anemone-violet maths and rosewood ink on
     // shell-pink paper; a wine night.
@@ -93,7 +93,7 @@ enum EditorColors: String, CaseIterable, Identifiable {
         background: hex(0xFFEEEB), text: hex(0x5A373A), command: hex(0xBE1B03),
         environment: hex(0x006C71), math: hex(0x7F48A5), brace: hex(0x7F6867),
         comment: hex(0x82685A), heading: hex(0x4C1B24),
-        selection: hex(0xFFDDBC), cursor: hex(0xBE1B03))
+        selection: hex(0xFFD7AA), cursor: hex(0xBE1B03))
     private static let coralDark = EditorPalette(
         name: "coral-dark", isDark: true,
         background: hex(0x2C0E12), text: hex(0xEFDFDC), command: hex(0xFFAC9B),
@@ -108,7 +108,7 @@ enum EditorColors: String, CaseIterable, Identifiable {
         background: hex(0xFFF6D5), text: hex(0x4C382D), command: hex(0x0A7400),
         environment: hex(0xC21800), math: hex(0x0060C2), brace: hex(0x7C6D5D),
         comment: hex(0x7B6E59), heading: hex(0x43241C),
-        selection: hex(0xFFDFE7), cursor: hex(0x0A7400))
+        selection: hex(0xFFDBEA), cursor: hex(0x0A7400))
     private static let picnicDark = EditorPalette(
         name: "picnic-dark", isDark: true,
         background: hex(0x111733), text: hex(0xEAE4D5), command: hex(0x86E07C),
@@ -123,7 +123,7 @@ enum EditorColors: String, CaseIterable, Identifiable {
         background: hex(0xE9FAE5), text: hex(0x2E4636), command: hex(0x097324),
         environment: hex(0x905410), math: hex(0x0B6B90), brace: hex(0x647466),
         comment: hex(0x6C725B), heading: hex(0x133621),
-        selection: hex(0xD1F1B4), cursor: hex(0x097324))
+        selection: hex(0xCDEFAB), cursor: hex(0x097324))
     private static let fernDark = EditorPalette(
         name: "fern-dark", isDark: true,
         background: hex(0x091E14), text: hex(0xDCE6DA), command: hex(0x81D788),
@@ -138,7 +138,7 @@ enum EditorColors: String, CaseIterable, Identifiable {
         background: hex(0xFFECF2), text: hex(0x4E3343), command: hex(0xB61968),
         environment: hex(0x0C702D), math: hex(0x3F5AB2), brace: hex(0x7C6770),
         comment: hex(0x7A6778), heading: hex(0x481C33),
-        selection: hex(0xFFD8E8), cursor: hex(0xB61968))
+        selection: hex(0xFEC9E0), cursor: hex(0xB61968))
     private static let blossomDark = EditorPalette(
         name: "blossom-dark", isDark: true,
         background: hex(0x29111F), text: hex(0xECDFE4), command: hex(0xFFA8C7),
@@ -153,7 +153,7 @@ enum EditorColors: String, CaseIterable, Identifiable {
         background: hex(0xF4EDFF), text: hex(0x413B55), command: hex(0x7047B9),
         environment: hex(0x1B6D55), math: hex(0xA4365F), brace: hex(0x6E6A7D),
         comment: hex(0x666B81), heading: hex(0x322755),
-        selection: hex(0xE8DCFF), cursor: hex(0x7047B9))
+        selection: hex(0xDFD0FF), cursor: hex(0x7047B9))
     private static let lavenderDark = EditorPalette(
         name: "lavender-dark", isDark: true,
         background: hex(0x1D1530), text: hex(0xE4E0ED), command: hex(0xD0B7FF),

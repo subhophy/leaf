@@ -23,8 +23,9 @@ enum Contrast {
 
     static let textTarget = 7.0, codeTarget = 5.5, otherTarget = 4.5
     static let textLc = 75.0, codeLc = 68.0, otherLc = 60.0
-    /// Every colour on the selection keeps this ratio against it.
-    static let selectionTarget = 4.0
+    /// Every colour on the selection keeps this ratio against it: text and code 4:1, comments and
+    /// braces, which recede, 3:1 (WCAG's floor for incidental text).
+    static let selectionTarget = 4.0, selectionMutedTarget = 3.0
     /// No glow: on a dark theme no colour is moved past OKLCH lightness 0.92.
     static let darkMaxLightness = 0.92
     /// `palette` tuned for a pane of opacity `alpha` (1 = opaque) over each of `desktops` (sRGB).
@@ -91,16 +92,19 @@ enum Contrast {
         // The selection keeps its contrast with the paper (its Opaque step) against the pane as
         // shown, even where the desktop brings the pane nearest the selection (the material's far
         // end: lightest behind a dark theme, darkest behind a light one), but never so far that a
-        // colour on it falls under `selectionTarget`. On the paper itself it stays as designed.
+        // colour on it falls under `selectionTarget` (`selectionMutedTarget` for comments and
+        // braces). On the paper itself it stays as designed.
         let m = dark ? materialRange(dark: dark).upperBound : materialRange(dark: dark).lowerBound
         let shown: RGB = alpha >= 1 || desktops.isEmpty ? bg : (alpha * bg.r + (1 - alpha) * m, alpha * bg.g + (1 - alpha) * m, alpha * bg.b + (1 - alpha) * m)
         let selection: NSColor = {
             let paperY = luminance(palette.background), shownY = luminance(shown.r, shown.g, shown.b)
             guard abs(shownY - paperY) > 0.0005 else { return palette.selection }
             let step = ratio(luminance(palette.selection), paperY)
-            let inkY = ([text, heading, cursor] + accents + muted).map { luminance($0) }
-            let y = dark ? min((shownY + 0.05) * step, (inkY.min()! + 0.05) / selectionTarget) - 0.05
-                         : max((shownY + 0.05) / step, (inkY.max()! + 0.05) * selectionTarget) - 0.05
+            let inkY = ([text, heading, cursor] + accents).map { luminance($0) }, mutedY = muted.map { luminance($0) }
+            let y = dark ? min((shownY + 0.05) * step, (inkY.min()! + 0.05) / selectionTarget,
+                               (mutedY.min()! + 0.05) / selectionMutedTarget) - 0.05
+                         : max((shownY + 0.05) / step, (inkY.max()! + 0.05) * selectionTarget,
+                               (mutedY.max()! + 0.05) * selectionMutedTarget) - 0.05
             let s = ink(palette.selection)
             var lo = 0.0, hi = 1.0                          // the lightness that gives luminance y
             for _ in 0..<30 { let mid = (lo + hi) / 2; let c = rgb(s, mid); if luminance(c.r, c.g, c.b) < y { lo = mid } else { hi = mid } }
@@ -133,8 +137,9 @@ enum Contrast {
     /// the theme's tint at every transparency rather than fading toward grey as it gets clearer.
     /// Over the material in the theme's tone (`material`), it shows `paper` itself where the pane
     /// can; where it can't (a pane at a third strength can't lift white material to a pastel
-    /// paper, or darken black material to a deep ground) it keeps the paper's hue and chroma and
-    /// comes as near its lightness as it can, giving up chroma only if no lightness will do.
+    /// paper, or darken black material to a deep ground) it keeps the paper's hue and comes as
+    /// near the paper as it can, trading lightness against chroma with chroma weighed three times: a
+    /// deep ground gives up some tint rather than turn pale, which would cost the text on it.
     ///
     /// No tinted pane turns grey: the more of the desktop shows through, the further the paper's
     /// chroma is raised toward `seeThroughTint` (the palest papers read as grey otherwise), at most
@@ -147,18 +152,24 @@ enum Contrast {
         let C0 = C + (1 - alpha) * max(0, min(2 * C, seeThroughTint(dark: dark)) - C)
         let lo = (1 - alpha) * d, hi = lo + alpha              // what the pane can show, per channel
         let toward: Double = oklch(d, d, d).0 > L0 ? 1 : -1     // the material's side of the paper
-        for k in 0...20 {
-            let chroma = C0 * Double(20 - k) / 20
+        // For each chroma, the nearest lightness the pane can show; of those, the one nearest the
+        // paper, a step in chroma counting three times a step in lightness.
+        var best: (cost: Double, shown: RGB)?
+        for k in 0...40 {
+            let chroma = C0 * Double(40 - k) / 40
+            if let best, 3 * (C0 - chroma) >= best.cost { break }
             for i in 0...500 {
                 let L = L0 + toward * Double(i) * 0.002
                 guard (0...1).contains(L) else { break }
                 let t = fromOKLCH(L, chroma, h)
-                if [t.r, t.g, t.b].allSatisfy({ $0 >= lo - 1e-9 && $0 <= hi + 1e-9 }) {
-                    return color(((t.r - lo) / alpha, (t.g - lo) / alpha, (t.b - lo) / alpha), alpha: paper.alphaComponent)
-                }
+                guard [t.r, t.g, t.b].allSatisfy({ $0 >= lo - 1e-9 && $0 <= hi + 1e-9 }) else { continue }
+                let cost = hypot(L - L0, 3 * (chroma - C0))
+                if cost < best?.cost ?? .infinity { best = (cost, t) }
+                break
             }
         }
-        return paper
+        guard let t = best?.shown else { return paper }
+        return color(((t.r - lo) / alpha, (t.g - lo) / alpha, (t.b - lo) / alpha), alpha: paper.alphaComponent)
     }
 
     // MARK: Measures
