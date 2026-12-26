@@ -114,7 +114,8 @@ enum Compiler {
         var (result, byLatexmk) = await typeset()
         var (log, issues) = read(result)
         // New errors can come from what Leaf keeps of earlier typesets: try again without it.
-        if !KnownErrors.of(issues).isSubset(of: KnownErrors.load(main: main, root: root)) {
+        let known = KnownErrors.load(main: main, root: root)
+        if !KnownErrors.of(issues).isSubset(of: known) {
             if BuildLeftovers.failed(in: issues) {
                 BuildLeftovers.remove(root: root)
                 (result, byLatexmk) = await typeset(afresh: true)
@@ -126,10 +127,14 @@ enum Compiler {
                 (result, byLatexmk) = await typeset(afresh: true)
                 (log, issues) = read(result)
                 let left = KnownErrors.of(issues)
-                if left.count < own.count { own = left } else { FigureCache.turnOn(root: root) }
+                // One error can hide others, so it is not their number that tells.
+                if own.isSubset(of: left) { FigureCache.turnOn(root: root) }
+                own = left
             }
             KnownErrors.save(own, main: main, root: root)
-        } else if !issues.contains(where: { $0.severity == .error }) {
+        } else if KnownErrors.of(issues).isEmpty, !known.isEmpty {
+            // Now that the document's own errors are gone, the cache can show whether it was at fault.
+            FigureCache.turnOn(root: root)
             KnownErrors.save([], main: main, root: root)
         }
         if format == nil {

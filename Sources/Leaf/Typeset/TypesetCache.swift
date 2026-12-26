@@ -227,7 +227,7 @@ enum SinglePass {
 /// environment begins and ends (tcolorbox's frames, a document's own) is left out: its `\begin` is on
 /// the very line of that environment's. Some correct pictures still can't be taken that way (one with
 /// \verb in a node, say), so errors that a typeset with the cache brings up are tried without it, and
-/// the cache stays off for a document that has fewer then (`Compiler.compile`).
+/// the cache stays off for a document that is rid of one then (`Compiler.compile`).
 enum FigureCache {
     static let hook = #"\makeatletter\AddToHook{begindocument/before}{\IfFileExists{\#(off)}{}{\IfPackageLoadedTF{pgfcore}{\IfPackageLoadedTF{memoize}{}"#
         + #"{\IfFileExists{memoize.sty}{\RequirePackage[extract=no]{memoize}\mmzset{mkdir=false,prefix=\#(folder)/,"#
