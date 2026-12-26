@@ -36,7 +36,7 @@ private struct PDFWindowContent: View {
     var body: some View {
         let look = settings.look
         PDFPane(store: store, controls: store.windowPDF, colors: settings.prefs.colors,
-                ground: look.palette.pdfGround,
+                ground: look.palette.pdfGround, shadesPages: look.panesLikePaper,
                 onCommandClick: { store.inverseSearch(pageIndex: $0, x: $1, y: $2); store.focus() })
             .modifier(StatusNotice(store: store))
             .modifier(WindowEdge(look: look, grounds: [look.palette.pdfGround]))

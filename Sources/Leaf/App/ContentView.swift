@@ -115,7 +115,8 @@ struct ContentView: View {
                 .overlay {
                     if let file = store.shownFile {
                         FileView(url: file, revision: store.shownFileRevision, controls: store.filePDF,
-                                 ground: look.palette.pdfGround, besidePDF: layout.showsEditor && layout.showsPDF)
+                                 ground: look.palette.pdfGround, shadesPages: look.panesLikePaper,
+                                 besidePDF: layout.showsEditor && layout.showsPDF)
                     }
                 }
                 // Run under the title bar, as macOS 26 windows do: the text scrolls beneath it,
@@ -125,7 +126,8 @@ struct ContentView: View {
                 .environmentObject(store)       // each pane is its own hosting view
             } right: {
                 PDFPane(store: store, controls: store.panePDF, colors: settings.prefs.colors,
-                        ground: look.palette.pdfGround, besideEditor: layout.showsEditor && layout.showsPDF,
+                        ground: look.palette.pdfGround, shadesPages: look.panesLikePaper,
+                        besideEditor: layout.showsEditor && layout.showsPDF,
                         onCommandClick: { store.inverseSearch(pageIndex: $0, x: $1, y: $2) })
                     .environmentObject(store)
             }
@@ -327,6 +329,8 @@ struct PDFPane: View {
     let colors: EditorColors
     /// What the pages lie on, when not the window's paper (`EditorPalette.pdfGround`).
     var ground: NSColor?
+    /// See `LeafPDFView.shadesPages`.
+    var shadesPages = false
     /// The PDF shares its window with the editor (see `LeafPDFView.holdsFit`).
     var besideEditor = false
     var onCommandClick: (Int, Double, Double) -> Void
@@ -335,7 +339,8 @@ struct PDFPane: View {
 
     var body: some View {
         PDFPreview(url: store.pdfURL, revision: store.pdfRevision, highlight: store.pdfHighlight,
-                   controls: controls, underTitlebar: !focus, holdsFit: besideEditor, onCommandClick: onCommandClick,
+                   controls: controls, underTitlebar: !focus, holdsFit: besideEditor, shadesPages: shadesPages,
+                   onCommandClick: onCommandClick,
                    pins: showsPins ? store.todoPins : [], pinColor: colors.pin, onPin: { id in store.todos.item(id).map(store.reveal) })
             .background { if let ground { Color(nsColor: ground) } }
             .overlay {
@@ -372,11 +377,13 @@ struct FileView: View {
     @ObservedObject var controls: PDFControls
     /// What the pages lie on, as the PDF's do (`PDFPane.ground`).
     var ground: NSColor?
+    /// See `LeafPDFView.shadesPages`.
+    var shadesPages = false
     /// The file shares the window with the PDF, and holds its fit as the PDF does there.
     var besidePDF = false
 
     var body: some View {
-        PDFPreview(url: url, revision: revision, controls: controls, holdsFit: besidePDF)
+        PDFPreview(url: url, revision: revision, controls: controls, holdsFit: besidePDF, shadesPages: shadesPages)
             .background { if let ground { Color(nsColor: ground) } }
             .overlay { if controls.pageCount == 0 { Text("No preview").foregroundStyle(.tertiary) } }
     }

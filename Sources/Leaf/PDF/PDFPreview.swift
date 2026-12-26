@@ -356,6 +356,7 @@ final class LeafPDFView: PDFView {
     /// counted again.
     private func pagesMoved() {
         restOnBottom()
+        placeShades()
         scrollView?.titlebarHaze?.limit(to: sheets)
         if let w = window { NotificationCenter.default.post(name: .titlebarPaperMoved, object: w) }
         onPagesMoved?()
@@ -372,6 +373,36 @@ final class LeafPDFView: PDFView {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: again)
     }
     private var settled: DispatchWorkItem?
+
+    /// Whether what the pages lie on is as white as they are (`Look.panesLikePaper`): each page
+    /// then has a soft shade round it, as at the editor's edge (`LeafSplitView.seam`).
+    var shadesPages = false { didSet { if shadesPages != oldValue { placeShades() } } }
+
+    /// The shades of the pages in view and one more either way, whose shade may reach into view.
+    private var shades: [CALayer] = []
+    private func placeShades() {
+        guard let pages = documentView, let layer = pages.layer, let doc = document else { return }
+        let shown = shadesPages ? visiblePages.map { doc.index(for: $0) } : []
+        let near = shown.isEmpty ? [] : Array(max(0, shown.min()! - 1)...min(doc.pageCount - 1, shown.max()! + 1))
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        while shades.count < near.count {
+            let shade = CALayer()
+            shade.zPosition = -10_000           // under the pages (PDFKit has them at -1100)
+            shade.shadowOpacity = Float(LeafSplitView.seamStrength * 2)   // half of it at the edge
+            shade.shadowRadius = LeafSplitView.seamWidth * 0.44           // falls off as the seam does
+            shade.shadowOffset = .zero
+            shades.append(shade)
+        }
+        for (i, shade) in shades.enumerated() {
+            shade.isHidden = i >= near.count
+            guard !shade.isHidden, let page = doc.page(at: near[i]) else { continue }
+            if shade.superlayer !== layer { layer.addSublayer(shade) }
+            shade.frame = pages.convertToLayer(pages.convert(frame(of: page), from: nil))
+            shade.shadowPath = CGPath(rect: shade.bounds, transform: nil)
+        }
+    }
 
     /// The page at the top of what can be read: just below the title bar, not under it.
     var pageInView: PDFPage? {
@@ -579,6 +610,8 @@ struct PDFPreview: NSViewRepresentable {
     var underTitlebar = true
     /// See `LeafPDFView.holdsFit`.
     var holdsFit = true
+    /// See `LeafPDFView.shadesPages`.
+    var shadesPages = false
     var onCommandClick: ((Int, Double, Double) -> Void)?
     /// To-dos the PDF doesn't typeset, pinned at their lines, and what a click on one does.
     var pins: [TodoPin] = []
@@ -615,6 +648,7 @@ struct PDFPreview: NSViewRepresentable {
         v.onPin = onPin
         v.underTitlebar = underTitlebar
         v.holdsFit = holdsFit
+        v.shadesPages = shadesPages
         reloadIfNeeded(v, context.coordinator)
         pin(pins, in: v, context.coordinator)
         // PDFKit's own scroll view paints a grey backdrop even with a clear backgroundColor;
