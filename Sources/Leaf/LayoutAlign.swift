@@ -303,11 +303,11 @@ enum LayoutAlign {
         var Mprev = [Int32](repeating: NEG, count: n + 1), Mcur = Mprev
         var back = [UInt8](repeating: 0, count: (m + 1) * (n + 1))
         for i in 1...m {
-            let p = P[i - 1], S = capitals.contains(pOwner[i - 1]) ? small : S
+            let p = P[i - 1], source = capitals.contains(pOwner[i - 1]) ? small : S
             Dcur[0] = 0; Mcur[0] = NEG
             for j in 1...n {
                 var mv = NEG
-                if S[j - 1] == p {
+                if source[j - 1] == p {
                     let fromD = Dprev[j - 1] + 2, fromM = Mprev[j - 1] > NEG ? Mprev[j - 1] + 3 : NEG
                     if fromM >= fromD { mv = fromM; back[i * (n + 1) + j] |= 4 } else { mv = fromD }
                 }
