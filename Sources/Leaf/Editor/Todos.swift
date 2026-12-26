@@ -43,7 +43,6 @@ struct Todo: Identifiable, Hashable, Sendable {
 
     var id: String { "\(file):\(range.location)" }
     var isComment: Bool { package == .comment }
-    var isFigure: Bool { command == "missingfigure" }
 
     /// Whether its own option can show or hide it. todonotes' `\todo` and fixme's notes (not a
     /// fatal one: fixme stops a final typeset there) have one; a comment can become a `\todo`

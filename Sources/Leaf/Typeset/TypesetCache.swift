@@ -111,6 +111,8 @@ actor PreambleFormat {
         let dir = root.appendingPathComponent(Self.folder)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let preamble = Self.preamble(of: main), started = Date().timeIntervalSince1970
+        // What is known of the format it replaces goes first, or taking an edit back would find it, and the wrong format.
+        LeafFolder.remove(Self.recordName(main), root: root)
         // The format is made from the main file with the figure cache's hook before it.
         FigureCache.clear(root: root)
         let source = dir.appendingPathComponent(stem + "-leaf.tex")
@@ -119,6 +121,8 @@ actor PreambleFormat {
                                                "-output-directory=\(Self.folder)", "&pdflatex", "mylatexformat.ltx",
                                                Self.folder + "/" + source.lastPathComponent],
                                   cwd: root, background: true)
+        // Edited meanwhile, it may be the format of either preamble: the next typeset has another made.
+        guard Self.preamble(of: main) == preamble else { return }
         let fls = String(textFile: dir.appendingPathComponent(stem + ".fls")) ?? ""
         let own = [main, source].map(\.standardizedFileURL)
         let inputs = FileStamp.of(Recorded.input.paths(fls).filter { !own.contains(root.resolving($0).standardizedFileURL) },

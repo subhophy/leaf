@@ -28,9 +28,14 @@ enum Compiler {
             .appendingPathComponent(main.deletingPathExtension().lastPathComponent + ".pdf")
     }
 
+    /// Where the project keeps a copy of it, which sync sends to Overleaf: beside `main`.
+    static func pdfCopy(for main: URL) -> URL { main.deletingPathExtension().appendingPathExtension("pdf") }
+
     struct Output {
         /// The PDF, if this typeset wrote one (TeX writes it despite most errors).
         let pdf: URL?
+        /// Whether the project's copy of it (`pdfCopy`) changed.
+        let copied: Bool
         let issues: [CompileIssue]
         let log: String
         let succeeded: Bool
@@ -114,7 +119,10 @@ enum Compiler {
         issues = locate(issues, root: root, main: relMain)
         // Written just now (with a second's slack for coarse file times), or left by latexmk as nothing has changed.
         let written = pdf.modificationDate.map { $0 >= started.addingTimeInterval(-1) || pass == nil && result.ok } ?? false
-        return Output(pdf: written ? pdf : nil,
+        // The copy is of the last typeset without errors, made before another can write the PDF.
+        let copied = written && !issues.contains { $0.severity == .error }
+            && pdfCopy(for: main).path(inside: root).map { BuildOutputs.place(pdf, at: $0, root: root) } ?? false
+        return Output(pdf: written ? pdf : nil, copied: copied,
                       issues: CompileIssue.Severity.allCases.flatMap { s in issues.filter { $0.severity == s } },
                       log: result.ok ? log : result.combined + "\n\n" + log,
                       succeeded: result.ok)

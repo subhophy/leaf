@@ -616,7 +616,7 @@ struct PDFPreview: NSViewRepresentable {
         v.underTitlebar = underTitlebar
         v.holdsFit = holdsFit
         reloadIfNeeded(v, context.coordinator)
-        pin(in: v, context.coordinator)
+        pin(pins, in: v, context.coordinator)
         // PDFKit's own scroll view paints a grey backdrop even with a clear backgroundColor;
         // turn it off so the window's pane background shows around the pages.
         if let sv = v.documentView?.enclosingScrollView, sv.drawsBackground {
@@ -637,34 +637,45 @@ struct PDFPreview: NSViewRepresentable {
         c.loadedRevision = revision
         c.loadedURL = url
 
-        // The page count and the view's visibility follow what loaded, nothing included: an empty
-        // PDFView paints a white backdrop, and setting no document again posts no change.
-        defer {
-            v.isHidden = v.document == nil
-            controls.refresh()
+        c.loading?.cancel()
+        // The same file again (rewritten) stays where the reader is, and the pages on show stay
+        // until the new ones are read, off the main thread: a book's worth takes a while. A file
+        // come back to returns where it was left; one seen for the first time starts fitted, at its top.
+        if !another, let url, v.document != nil {
+            c.loading = Task {
+                // (Unreadable while the next typeset is writing it: the old pages stay.)
+                guard let doc = await PDFDocument.read(url), !Task.isCancelled else { return }
+                show(doc, at: v.spot, in: v, c)
+                pin(c.pins, in: v, c)
+            }
+        } else {
+            show(url.flatMap(PDFDocument.open), at: url.flatMap { c.spots[$0] } ?? .start, in: v, c)
         }
-        guard let url, let doc = PDFDocument.open(url) else { v.document = nil; return }
-        // The same file again (rewritten) stays where the reader is; a file come back to returns
-        // where it was left; a file seen for the first time starts fitted, at its top.
-        v.show(doc, at: another ? c.spots[url] ?? .start : v.spot)
+    }
+
+    /// The page count and the view's visibility follow what loaded, nothing included: an empty
+    /// PDFView paints a white backdrop, and setting no document again posts no change.
+    private func show(_ doc: PDFDocument?, at spot: LeafPDFView.Spot, in v: LeafPDFView, _ c: Coordinator) {
+        if let doc { v.show(doc, at: spot) } else { v.document = nil }
+        v.isHidden = v.document == nil
+        controls.refresh()
     }
 
     /// Put the pins on their pages: again for a new document, which has none. The view draws
     /// again when any page's pins changed (PDFKit's `annotationsChanged(on:)` redraws nothing for
     /// a page's own drawing).
-    private func pin(in v: LeafPDFView, _ c: Coordinator) {
+    private func pin(_ pins: [TodoPin], in v: LeafPDFView, _ c: Coordinator) {
         if LeafPDFPage.ink != pinColor.cgColor { LeafPDFPage.ink = pinColor.cgColor; v.needsDisplay = true }
-        guard let doc = v.document, c.pins != pins || c.pinned !== doc else { return }
+        let had = c.pinned === v.document ? c.pins : []
+        c.pins = pins
+        guard let doc = v.document, c.pinned !== doc || had != pins else { return }
+        c.pinned = doc
         let byPage = Dictionary(grouping: pins, by: \.pageIndex)
-        var changed = false
-        for i in 0..<doc.pageCount {
+        for i in Set(had.map(\.pageIndex)).union(byPage.keys) where (0..<doc.pageCount).contains(i) {
             guard let page = doc.page(at: i) as? LeafPDFPage, page.pins != byPage[i] ?? [] else { continue }
             page.pins = byPage[i] ?? []
-            changed = true
+            v.needsDisplay = true
         }
-        if changed { v.needsDisplay = true }
-        c.pins = pins
-        c.pinned = doc
     }
 
     private func flash(_ target: SyncTeXTarget, in v: LeafPDFView, coordinator: Coordinator) {
@@ -695,6 +706,8 @@ struct PDFPreview: NSViewRepresentable {
     final class Coordinator {
         var loadedRevision = -1
         var loadedURL: URL?
+        /// The file, typeset again, being read.
+        var loading: Task<Void, Never>?
         /// Where each file left for another was (`LeafPDFView.Spot`).
         var spots: [URL: LeafPDFView.Spot] = [:]
         var shownHighlight: UUID?
@@ -769,6 +782,14 @@ extension PDFDocument {
         guard let image = NSImage(contentsOf: url), let page = PDFPage(image: image) else { return nil }
         let doc = ImageDocument()
         doc.insert(page, at: 0)
+        return doc
+    }
+
+    /// `open`, off the main thread, with every page and its size already read (laying the pages
+    /// out asks for them all).
+    nonisolated static func read(_ url: URL) async -> PDFDocument? {
+        guard let doc = open(url) else { return nil }
+        for i in 0..<doc.pageCount { _ = doc.page(at: i)?.bounds(for: .cropBox) }
         return doc
     }
 }

@@ -25,7 +25,7 @@ struct OverleafWebBackend: SyncBackend {
     let projectId: String
     let sessionCookie: String
     let rootFolderId: String?
-    var host = URL(string: "https://www.overleaf.com")!
+    var host = OverleafSession.server
 
     var displayName: String { "Overleaf (web session, unofficial)" }
 

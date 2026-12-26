@@ -36,10 +36,11 @@ private struct SyncBadgeContent: View {
             }
         }
 
-        /// The room for the word: the widest of those that come and go as you work, so the pill
-        /// keeps its width. A local project only ever says so.
-        @MainActor var width: CGFloat? { self == .local ? nil : Self.widest }
-        @MainActor private static let widest = [synced, edited, syncing, offline, conflict]
+        /// The room for the word: its own, except that the three that follow one another at every save
+        /// share the widest one's, so nothing in the title bar moves while you type.
+        @MainActor var width: CGFloat? { Self.saving.contains(self) ? Self.widest : nil }
+        private static let saving = [synced, edited, syncing]
+        @MainActor private static let widest = saving
             .map { ($0.rawValue as NSString).size(withAttributes: [.font: TitlebarHover.statusFont]).width.rounded(.up) }.max()
     }
 
@@ -64,6 +65,7 @@ private struct SyncBadgeContent: View {
 
     /// The dot sits beside the menu, not in its label: a menu's label shows only text and images.
     /// The whole badge is one control: a click on the dot opens the menu too (see `TitlebarHost`).
+    /// It is as wide as what it shows, so the pill has the same room at both ends.
     private func badge(worded: Bool) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: worded ? 6 : 0) {
             // Centred on the label's lowercase letters, as a bullet is; a ring while syncing.
@@ -71,10 +73,11 @@ private struct SyncBadgeContent: View {
                 .alignmentGuide(.firstTextBaseline) { $0.height / 2 + TitlebarHover.statusFont.xHeight / 2 }
             menu(worded ? status.rawValue : " ")            // (a menu with no label is no control)
                 .frame(minWidth: worded ? status.width : nil, alignment: .leading)
+                .frame(width: worded ? nil : 0)
                 .accessibilityLabel(status.rawValue)
         }
         .padding(.horizontal, TitlebarHover.room)
-        .modifier(TitlebarHover(minWidth: 0))           // the dot alone as far from the title as with its word
+        .modifier(TitlebarHover(minWidth: 0))           // as wide as its ink, also as the dot alone
         .modifier(TitlebarGlass(pill: false))           // on the title's pill
         .help(help)
     }

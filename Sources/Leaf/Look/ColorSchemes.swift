@@ -17,37 +17,20 @@ enum EditorColors: String, CaseIterable, Identifiable {
     case classic, paper, seaside, coral, picnic, fern, blossom, lavender
     var id: String { rawValue }
 
-    var label: String {
-        switch self {
-        case .classic: return "Classic"
-        case .paper: return "Paper"
-        case .seaside: return "Seaside"
-        case .coral: return "Coral"
-        case .picnic: return "Picnic"
-        case .fern: return "Fern"
-        case .blossom: return "Blossom"
-        case .lavender: return "Lavender"
-        }
-    }
+    var label: String { rawValue.capitalized }
 
-    func palette(dark: Bool) -> EditorPalette {
-        switch (self, dark) {
-        case (.classic, false): return Self.classicLight
-        case (.classic, true): return Self.classicDark
-        case (.paper, false): return Self.paperLight
-        case (.paper, true): return Self.paperDark
-        case (.seaside, false): return Self.seasideLight
-        case (.seaside, true): return Self.seasideDark
-        case (.coral, false): return Self.coralLight
-        case (.coral, true): return Self.coralDark
-        case (.picnic, false): return Self.picnicLight
-        case (.picnic, true): return Self.picnicDark
-        case (.fern, false): return Self.fernLight
-        case (.fern, true): return Self.fernDark
-        case (.blossom, false): return Self.blossomLight
-        case (.blossom, true): return Self.blossomDark
-        case (.lavender, false): return Self.lavenderLight
-        case (.lavender, true): return Self.lavenderDark
+    func palette(dark: Bool) -> EditorPalette { dark ? palettes.dark : palettes.light }
+
+    private var palettes: (light: EditorPalette, dark: EditorPalette) {
+        switch self {
+        case .classic:  return (Self.classicLight, Self.classicDark)
+        case .paper:    return (Self.paperLight, Self.paperDark)
+        case .seaside:  return (Self.seasideLight, Self.seasideDark)
+        case .coral:    return (Self.coralLight, Self.coralDark)
+        case .picnic:   return (Self.picnicLight, Self.picnicDark)
+        case .fern:     return (Self.fernLight, Self.fernDark)
+        case .blossom:  return (Self.blossomLight, Self.blossomDark)
+        case .lavender: return (Self.lavenderLight, Self.lavenderDark)
         }
     }
 

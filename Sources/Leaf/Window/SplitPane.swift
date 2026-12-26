@@ -173,8 +173,36 @@ final class LeafSplitView: NSSplitView {
                 (1, CGRect(x: x0 + left + dividerThickness, y: 0, width: end - left - dividerThickness, height: h))]
     }
 
+    /// Dragging the sidebar's edge resizes only the pane beside it, down to its least width: the
+    /// trailing pane holds its own, as in Mail, so its page isn't scaled at every step. A window
+    /// resized shares the change between the panes, as does a sidebar edge once the leading pane
+    /// has no more to give. Decided before the panes are resized, so each is laid out once a step:
+    /// it is the sidebar's edge if the sidebar's width changed in a window that kept its own.
+    override func setFrameSize(_ newSize: NSSize) {
+        if newSize.width != frame.width, arrangedSubviews.count == 2 {
+            let was = around
+            around = widthsAround
+            let sidebarMoved = around?.window == was?.window && around?.sidebar != was?.sidebar
+            let left = newSize.width - dividerThickness - arrangedSubviews[1].frame.width
+            let least = delegate?.splitView?(self, constrainMinCoordinate: 0, ofSubviewAt: 0) ?? 0
+            holdsTrailing = sidebarMoved && left >= least && settled() == nil && heldShare == nil
+                && !arrangedSubviews.contains(where: \.isHidden)
+        }
+        super.setFrameSize(newSize)               // resizes the panes, asking the delegate which
+        holdsTrailing = false
+    }
+    /// Whether the trailing pane keeps its width as this is resized.
+    private(set) var holdsTrailing = false
+    /// The widths of the window and its sidebar when this last changed its own or was laid out: as a window
+    /// is set up, its sidebar gets its width only after this has its own.
+    private var around: (window: CGFloat, sidebar: CGFloat)?
+    private var widthsAround: (window: CGFloat, sidebar: CGFloat)? {
+        window.map { ($0.frame.width, PaneSlide.outer(of: self)?.arrangedSubviews.first?.frame.width ?? 0) }
+    }
+
     override func layout() {
         super.layout()
+        around = widthsAround
         if let x = slide?.position(in: self) {
             if let first = arrangedSubviews.first, abs(first.frame.width - x) > 0.5 { setPosition(x, ofDividerAt: 0) }
         } else if let share = heldShare, Date() < holdUntil, !arrangedSubviews.contains(where: \.isHidden) {
@@ -399,6 +427,10 @@ struct SplitPane<Left: View, Right: View>: NSViewRepresentable {
             s.arrangedSubviews.contains(where: \.isHidden)
         }
 
+        func splitView(_ s: NSSplitView, shouldAdjustSizeOfSubview v: NSView) -> Bool {
+            !((s as? LeafSplitView)?.holdsTrailing ?? false) || v !== s.arrangedSubviews.last
+        }
+
         /// The divider can be grabbed a little into the trailing pane (see `LeafSplitView`).
         func splitView(_ s: NSSplitView, effectiveRect proposed: NSRect, forDrawnRect drawn: NSRect,
                        ofDividerAt i: Int) -> NSRect {
@@ -545,7 +577,7 @@ final class PaneView: NSView {
     private static var sidebarGap: CGFloat = 0
 
     /// The split view around `split` (the window's, with the sidebar).
-    private static func outer(of split: NSView) -> NSSplitView? {
+    static func outer(of split: NSView) -> NSSplitView? {
         var v = split.superview
         while let s = v, !(s is NSSplitView) { v = s.superview }
         return v as? NSSplitView
