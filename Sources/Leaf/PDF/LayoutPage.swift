@@ -30,41 +30,51 @@ struct LayoutPage {
             out.append(LayoutAlign.Glyph(scalars: LayoutAlign.normalize(ch), rect: rect))
         }
         guard let cg = page.pageRef else { return (out, offsets) }
-        let stream = PDFStreamOrder.glyphs(page: cg)
-        guard !stream.isEmpty else { return (out, offsets) }
-        let rank = PDFStreamOrder.streamRank(of: out.map(\.rect), stream: stream)
-        let order = out.indices.sorted { (rank[$0], $0) < (rank[$1], $1) }
+        let stream = PDFStreamOrder.read(page: cg)
+        guard !stream.glyphs.isEmpty || !stream.pictures.isEmpty else { return (out, offsets) }
+        let rank = PDFStreamOrder.streamRank(of: out.map(\.rect), stream: stream.glyphs)
+        // A picture is one symbol, whatever text it holds: its glyphs give way to it.
+        let picture = rank.map { r in stream.pictures.firstIndex { $0.glyphs.contains(Int(max(r, 0))) } }
+        let place = rank.enumerated().map { k, r in picture[k].map { out.count + $0 } ?? k }
+        let symbols = LayoutAlign.normalize(LayoutAlign.picture)
+        out += stream.pictures.map { LayoutAlign.Glyph(scalars: symbols, rect: $0.rect) }
+        let ranks = rank + stream.pictures.map { Double($0.glyphs.lowerBound) - 0.5 }
+        var order = out.indices.filter { $0 >= rank.count || picture[$0] == nil }.sorted { (ranks[$0], $0) < (ranks[$1], $1) }
+        // Arabic or Hebrew can be drawn from left to right: put each stretch in its reading order.
+        for run in LayoutAlign.runs(order.map { out[$0] }) {
+            for part in order[run.glyphs].split(whereSeparator: { !out[$0].isRightToLeft }) where part.count > 1 {
+                order.replaceSubrange(part.startIndex..<part.endIndex, with: part.sorted { out[$0].rect.midX > out[$1].rect.midX })
+            }
+        }
         var newIndex = [Int](repeating: 0, count: out.count)
         for (k, old) in order.enumerated() { newIndex[old] = k }
-        return (order.map { out[$0] }, offsets.mapValues { newIndex[$0] })
+        return (order.map { out[$0] }, offsets.mapValues { newIndex[place[$0]] })
     }
 
-    /// Align `page` against the source lines of `text` that can print on it: `found`, what SyncTeX
-    /// records there, widened to whole frames, displays and blocks, and back to the start of the
-    /// first paragraph (SyncTeX credits a paragraph's text to the line where it ends, so the true
-    /// lines can lie before). What prints inside a block is aligned with the block's own lines,
-    /// and the rest with the rest, since TeX may have moved the block away from its place in the
-    /// source. Nil if the page is too large to align.
-    static func build(page: PDFPage, pageIndex: Int, text: String, found: ClosedRange<Int>,
-                      records: SyncTeX.PageRecords?) -> LayoutPage? {
-        let environments = SyncTeX.environments(in: text)
-        let blocks = records?.blocks(environments) ?? []
-        var lo = found.lowerBound, hi = found.upperBound
+    /// Align `page` against the lines of `manuscript` that can print on it: those SyncTeX records
+    /// there, from the start of their paragraph, and all of the frames, displays and blocks they
+    /// are in. What prints inside a block is aligned with the block's own lines, and the rest with
+    /// the rest, since TeX may have moved the block away from its place in the source. Nil if the
+    /// page is too large to align.
+    static func build(page: PDFPage, pageIndex: Int, manuscript: Manuscript, records: SyncTeX.PageRecords) -> LayoutPage? {
+        let environments = manuscript.environments
+        var blocks = records.blocks(environments)
+        let recorded = IndexSet(Set(records.lines).map { Int($0) })
+        var candidates = records.printed
+        if let list = manuscript.unnamedReferences { candidates.remove(integersIn: list) }
+        for line in recorded { candidates.insert(integersIn: manuscript.paragraphStart(of: line)...line) }
         for s in environments.filter({ SyncTeX.collectingEnvironments.contains($0.name) }).map({ $0.begin...$0.end })
-            + blocks.map(\.lines) {
-            if s.contains(lo) { lo = s.lowerBound }
-            if s.contains(hi) { hi = s.upperBound }
-        }
-        lo = SyncTeX.paragraphStart(of: lo, in: text)
+            + blocks.map(\.lines) where recorded.intersects(integersIn: s) { candidates.insert(integersIn: s) }
         // The title is on this page if its command, or the end of the environment around it, is.
-        let title = LayoutAlign.titleLine(text, in: lo...hi).map { t in
+        // SyncTeX can credit it to the line TeX has read after it.
+        let title = LayoutAlign.titleLine(manuscript.lines).flatMap { t in
             let end = environments.filter { $0.name != "document" && $0.begin <= t && t <= $0.end }.map(\.end).min() ?? t
-            let read = LayoutAlign.lineRead(after: end, in: text)
-            return records?.lines.contains { t <= $0 && $0 <= read } ?? true
-        } ?? false
+            return recorded.intersects(integersIn: t...LayoutAlign.lineRead(after: end, in: manuscript.lines)) ? t : nil
+        }
         let (g, offsets) = glyphs(on: page)
-        let src = LayoutAlign.sourceLines(text, range: lo...hi, LayoutAlign.context(for: text), title: title)
+        let src = LayoutAlign.sourceLines(manuscript, candidates, title: title)
         let box = page.bounds(for: .mediaBox)
+        if let list = manuscript.unnamedReferences { blocks += records.references.map { .init(rect: $0, lines: list) } }
         let inner = blocks.sorted { $0.rect.width * $0.rect.height < $1.rect.width * $1.rect.height }
         // Each glyph belongs to the smallest block around it, each line to the shortest one.
         let glyphsIn = Dictionary(grouping: g.indices) { k -> ClosedRange<Int>? in
@@ -72,10 +82,18 @@ struct LayoutPage {
             return inner.first { $0.rect.insetBy(dx: -1, dy: -1).contains(p) }?.lines
         }
         let spans = Set(glyphsIn.keys.compactMap { $0 }).sorted { $0.count < $1.count }
-        let linesIn = Dictionary(grouping: src) { l in spans.first { $0.contains(l.line) } }
+        let spanOf = src.map { l in spans.first { $0.contains(l.line) } }
         var lines = [Int?](repeating: nil, count: g.count)
         for (span, members) in glyphsIn {
-            guard let found = LayoutAlign.align(glyphs: members.map { g[$0] }, lines: linesIn[span] ?? []) else { return nil }
+            let glyphs = members.map { g[$0] }
+            var own = zip(src, spanOf).filter { $0.1 == span }.map(\.0)
+            let others = zip(src, spanOf).filter { $0.1 != span }.map(\.0)
+            if let span, span == manuscript.unnamedReferences { own = WrittenList.references(in: span, of: manuscript, on: glyphs) }
+            guard var found = LayoutAlign.align(glyphs: glyphs, lines: own, others: others + manuscript.repeated) else { return nil }
+            // An entry of the references goes on until the next one starts.
+            if let span, span == manuscript.unnamedReferences {
+                for k in found.indices.dropFirst() where found[k] == nil { found[k] = found[k - 1] }
+            }
             for (k, line) in zip(members, found) { lines[k] = line }
         }
         return LayoutPage(pageIndex: pageIndex, glyphs: g, lines: lines, glyphAtOffset: offsets)
@@ -95,7 +113,8 @@ struct LayoutPage {
             let r = g.rect
             let dx = max(r.minX - p.x, 0, p.x - r.maxX), dy = max(r.minY - p.y, 0, p.y - r.maxY)
             // vertical distance counts double: a click belongs to the text line it is on
-            let d = dx + 2 * dy
+            // and to a text beside a picture rather than to the picture's edge
+            let d = dx + 2 * dy + (g.isPicture ? 2 : 0)
             if d < (best?.1 ?? .infinity) { best = (k, d) }
         }
         guard let best, best.1 <= 8 else { return nil }
