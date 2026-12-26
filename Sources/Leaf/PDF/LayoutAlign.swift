@@ -69,13 +69,18 @@ enum LayoutAlign {
         "ker": "ker", "det": "det", "dim": "dim", "sin": "sin", "cos": "cos", "tan": "tan", "exp": "exp",
         "log": "log", "ln": "ln", "lim": "lim", "max": "max", "min": "min", "sup": "sup", "inf": "inf",
         "tr": "tr", "Tr": "Tr", "Re": "Re", "Im": "Im", "deg": "deg", "arg": "arg",
+        "spadesuit": "♠", "heartsuit": "♡", "diamondsuit": "♢", "clubsuit": "♣",
         "LaTeX": "LaTeX", "TeX": "TeX", "S": "§", "P": "¶", "ss": "ß", "o": "ø", "O": "Ø", "ae": "æ", "AE": "Æ",
         "l": "ł", "L": "Ł",
+        "tableofcontents": "Contents", "listoffigures": "ListofFigures", "listoftables": "ListofTables",
     ]
 
     /// Sizing commands for delimiters: the following `[` is a printed bracket, not an argument.
     static let delimiters: Set<String> = ["left", "right", "middle", "big", "Big", "bigg", "Bigg", "bigl", "bigr",
                                           "Bigl", "Bigr", "biggl", "biggr", "Biggl", "Biggr"]
+
+    /// TikZ's path commands: of what follows, up to the `;`, only the text in braces prints.
+    static let paths: Set<String> = ["node", "draw", "path", "fill", "filldraw", "shade", "shadedraw", "clip", "coordinate"]
 
     /// Commands whose first k braced arguments print nothing.
     static let swallow: [String: Int] = [
@@ -89,6 +94,9 @@ enum LayoutAlign {
         "usetikzlibrary": 1, "tikzset": 1, "hypersetup": 1, "phantom": 1, "hphantom": 1, "vphantom": 1, "end": 1,
         "renewenvironment": 3, "newenvironment": 3, "multicolumn": 2, "cline": 1,
     ]
+
+    /// What TeX prints around the number it supplies for a reference.
+    static let brackets = ["cite": "[]", "citep": "[]", "eqref": "()"]
 
     /// The line up to its comment (an unescaped %), by a plain scan: it runs on every line of
     /// the file, where a pattern compiled per line took seconds.
@@ -244,6 +252,7 @@ enum LayoutAlign {
                     i = k; continue
                 }
                 if let n = swallow[name] {
+                    out += brackets[name] ?? ""
                     k = skipOptional(s, k)
                     for _ in 0..<n {
                         while k < s.count, s[k] == " " { k += 1 }
@@ -255,6 +264,20 @@ enum LayoutAlign {
                         k = skipOptional(s, k)
                     }
                     i = k; continue
+                }
+                if paths.contains(name), ctx.macros[name] == nil {
+                    // Names, coordinates and options, in ( ) and [ ], can hold braces of their own.
+                    var level = 0
+                    while k < s.count, level > 0 || s[k] != ";" {
+                        if s[k] == "{" {
+                            let e = min(skipGroup(s, k), s.count)
+                            if level == 0 { out += renderRaw(Array(s[(k + 1)..<e]), ctx, depth: depth + 1) }
+                            k = e; continue
+                        }
+                        if "([".contains(s[k]) { level += 1 } else if ")]".contains(s[k]) { level -= 1 }
+                        k += 1
+                    }
+                    i = min(k + 1, s.count); continue
                 }
                 if let m = ctx.macros[name], depth < 4 {
                     let (body, end) = expand(m, s, k)
@@ -279,7 +302,7 @@ enum LayoutAlign {
     private static let mapped: [UInt32: String] = [
         0x2212: "-", 0x2217: "*", 0x22C5: "·", 0x2206: "Δ", 0x2126: "Ω", 0x00B5: "μ", 0xFB01: "fi", 0xFB02: "fl",
         0xFB00: "ff", 0xFB03: "ffi", 0xFB04: "ffl", 0x2018: "'", 0x2019: "'", 0x201C: "\"", 0x201D: "\"",
-        0x2013: "-", 0x2014: "-", 0x0060: "'",
+        0x2013: "-", 0x2014: "-", 0x0060: "'", 0x2032: "'",
     ]
     private static let dropped: Set<UInt32> = [0x2022, 0x25B6, 0x25BA, 0x25C6, 0x25A0, 0x25A1, 0xFFFD, 0x2219,
                                                0x00B8, 0x02D8, 0x02C6, 0x02DC, 0x00A8, 0x00B4, 0x02D9, 0x02DA, 0x02C7, 0x00AF]
@@ -442,19 +465,24 @@ enum LayoutAlign {
         // 2. Runs with no match, or one by chance: most of their glyphs matched on their own (a
         // number or a label TeX supplies, picking up letters here and there). They take the
         // nearest run with a line on the same text line, preferring the next one; a lone symbol
-        // matched by itself only from the text right beside it, since it can well be a match.
+        // matched by itself only from the text right beside it, since it can well be a match. A run
+        // that is all its line prints is one.
+        let whole = Dictionary(lines.map { ($0.line, $0.scalars) }, uniquingKeysWith: { a, _ in a })
         let chance = rs.indices.map { r in
             !rescued.contains(r) && rs[r].glyphs.filter(held.contains).count * 2 < rs[r].glyphs.count
+                && !(runLine[r].map { whole[$0] == rs[r].glyphs.flatMap { g[$0].scalars } } ?? false)
         }
         let filled: [Int?] = runLine.indices.map { r in
             if !chance[r], let l = runLine[r] { return l }
+            // A bare number, as beside a running head, goes with its text line however far the rest is.
+            let number = rs[r].glyphs.allSatisfy { g[$0].scalars.allSatisfy { (48...57).contains($0) } }
             let order = runLine.indices.filter { $0 != r && abs($0 - r) <= 12 }
                 .sorted { (abs($0 - r), $0 < r ? 1 : 0) < (abs($1 - r), $1 < r ? 1 : 0) }
             for q in order {
                 guard !chance[q], let l = runLine[q] else { continue }
                 let a = rs[r].rect, b = rs[q].rect
                 let h = max(a.height, b.height), gap = max(a.minX - b.maxX, b.minX - a.maxX)
-                if abs(a.midY - b.midY) < h, runLine[r] == nil || rs[r].glyphs.count > 1 || gap < 2 * h { return l }
+                if abs(a.midY - b.midY) < h, runLine[r] == nil || number || rs[r].glyphs.count > 1 || gap < 2 * h { return l }
             }
             return runLine[r]
         }
@@ -462,8 +490,13 @@ enum LayoutAlign {
         // 3. Per glyph.
         var out = [Int?](repeating: nil, count: g.count)
         for (r, run) in rs.enumerated() {
+            // An unmatched glyph goes with the matched one before it (the first: after it), unless
+            // that one matched by chance.
+            var beside = run.glyphs.first { glyphLine[$0] != nil }.flatMap { held.contains($0) ? glyphLine[$0] : nil }
             for k in run.glyphs {
-                guard let own = glyphLine[k], !rescued.contains(r), !chance[r] else { out[k] = filled[r]; continue }
+                guard !rescued.contains(r), !chance[r] else { out[k] = filled[r]; continue }
+                guard let own = glyphLine[k] else { out[k] = beside ?? filled[r]; continue }
+                beside = held.contains(k) ? own : nil
                 let prevSame = k > run.glyphs.lowerBound && glyphLine[k - 1] == own
                 let nextSame = k + 1 < run.glyphs.upperBound && glyphLine[k + 1] == own
                 out[k] = (prevSame || nextSame || filled[r] == nil || filled[r] == own) ? own : filled[r]
@@ -501,14 +534,44 @@ enum LayoutAlign {
         }.map { $0.offset + 1 }
     }
 
+    /// The line TeX has read by the time it carries out a command at the end of `line`, looking for
+    /// what follows it: the next one that isn't only a comment. SyncTeX credits the command to it.
+    static func lineRead(after line: Int, in text: String) -> Int {
+        let src = text.components(separatedBy: "\n")
+        let next = src.indices.dropFirst(line).first { !src[$0].trimmingCharacters(in: .whitespaces).hasPrefix("%") }
+        return next.map { $0 + 1 } ?? line
+    }
+
     /// The commands whose arguments the title prints, in the usual classes.
     private static let titleParts = try! NSRegularExpression(pattern: #"\\(?:title|subtitle|author|date|address|curraddr|email|urladdr|"#
         + #"affiliation|altaffiliation|affil|institute|institution|thanks|dedicatory|dedication|keywords|subjclass|abstract|"#
         + #"collaboration|homepage|preprint|pacs|logo|titlehead|subject|publishers)\b\*?\s*(?:\[[^\]]*\]\s*)*\{"#)
 
+    /// The commands that set what every page prints at its head.
+    private static let runningHeads = try! NSRegularExpression(pattern: #"\\mark(?:both|right)\s*\{"#)
+
+    /// The commands whose arguments the AMS classes print at the end of the document.
+    private static let addresses = try! NSRegularExpression(pattern: #"\\(?:address|curraddr|email|urladdr)\b\s*(?:\[[^\]]*\]\s*)*\{"#)
+    private static let amsClass = try! NSRegularExpression(pattern: #"\\documentclass\s*(?:\[[^\]]*\])?\s*\{ams(?:art|book|proc)\}"#)
+
+    /// The lines (1-based) of `src`, the start of a text, that hold `commands` and their arguments.
+    private static func declared(_ commands: NSRegularExpression, in src: ArraySlice<String>) -> IndexSet {
+        let code = src.map(stripComment).joined(separator: "\n")
+        let u = Array(code), index = LineIndex(code as NSString)
+        var lines = IndexSet()
+        for m in commands.matches(in: code, range: NSRange(code.startIndex..., in: code)) {
+            guard let r = Range(m.range, in: code) else { continue }
+            let brace = code.distance(from: code.startIndex, to: r.upperBound) - 1
+            let length = String(u[brace..<min(skipGroup(u, brace), u.count)]).utf16.count
+            lines.insert(integersIn: index.line(at: m.range.location)...index.line(at: NSMaxRange(m.range) + length - 2))
+        }
+        return lines
+    }
+
     /// Rendered candidate lines `range` of `text`; for a page with the title on it, first what the
     /// lines before them declare (\title, \author, \date, …): in the preamble, those commands' lines
-    /// alone, since the rest of it prints nothing.
+    /// alone, since the rest of it prints nothing. For any other, first the running heads' lines. For
+    /// the last page, then the authors' addresses, where the class prints them there.
     static func sourceLines(_ text: String, range: ClosedRange<Int>, _ ctx: RenderContext, title: Bool) -> [SourceLine] {
         let src = text.components(separatedBy: "\n")
         let lo = max(1, range.lowerBound), hi = min(src.count, range.upperBound)
@@ -516,16 +579,13 @@ enum LayoutAlign {
         var numbers = Array(lo...hi)
         if title, lo > 1 {
             let begin = src.firstIndex { stripComment($0).contains("\\begin{document}") } ?? 0      // 0-based
-            let preamble = src[..<min(begin, lo - 1)].map(stripComment).joined(separator: "\n")
-            let u = Array(preamble), index = LineIndex(preamble as NSString)
-            var declared = IndexSet()
-            for m in titleParts.matches(in: preamble, range: NSRange(preamble.startIndex..., in: preamble)) {
-                guard let r = Range(m.range, in: preamble) else { continue }
-                let brace = preamble.distance(from: preamble.startIndex, to: r.upperBound) - 1
-                let length = String(u[brace..<min(skipGroup(u, brace), u.count)]).utf16.count
-                declared.insert(integersIn: index.line(at: m.range.location)...index.line(at: NSMaxRange(m.range) + length - 2))
-            }
-            numbers = declared.filter { $0 < lo } + (begin + 1 < lo ? Array((begin + 1)..<lo) : []) + numbers
+            numbers = declared(titleParts, in: src[..<min(begin, lo - 1)]) + (begin + 1 < lo ? Array((begin + 1)..<lo) : []) + numbers
+        } else {
+            numbers = declared(runningHeads, in: src[..<(lo - 1)]) + numbers
+        }
+        if src[(lo - 1)..<hi].contains(where: { stripComment($0).contains("\\end{document}") }),
+           amsClass.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil {
+            numbers += declared(addresses, in: src[..<(lo - 1)])
         }
         return numbers.compactMap { n in
             let r = render(src[n - 1], ctx)

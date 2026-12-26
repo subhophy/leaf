@@ -271,6 +271,15 @@ enum PDFStreamOrder {
             if let best { used[best.0] = true; rank[i] = Double(best.0); last = rank[i] }
             else { last += 0.001; rank[i] = last }
         }
+        // PDFKit gives the two parts of a small fraction nearly the same box, so either could have
+        // taken the other's glyph: the higher box has the higher baseline.
+        for i in boxes.indices.dropLast() {
+            let (a, b) = (boxes[i], boxes[i + 1])
+            guard abs(a.midX - b.midX) < 0.5, a.midY != b.midY, a.intersects(b) else { continue }
+            let (p, q) = (stream[max(0, Int(rank[i]))], stream[max(0, Int(rank[i + 1]))])
+            guard abs(p.x0 - q.x0) < 0.5, p.y != q.y, (a.midY > b.midY) != (p.y > q.y) else { continue }
+            rank.swapAt(i, i + 1)
+        }
         return rank
     }
 }

@@ -59,7 +59,8 @@ struct LayoutPage {
         // The title is on this page if its command, or the end of the environment around it, is.
         let title = LayoutAlign.titleLine(text, in: lo...hi).map { t in
             let end = environments.filter { $0.name != "document" && $0.begin <= t && t <= $0.end }.map(\.end).min() ?? t
-            return records?.lines.contains { t <= $0 && $0 <= end } ?? true
+            let read = LayoutAlign.lineRead(after: end, in: text)
+            return records?.lines.contains { t <= $0 && $0 <= read } ?? true
         } ?? false
         let (g, offsets) = glyphs(on: page)
         let src = LayoutAlign.sourceLines(text, range: lo...hi, LayoutAlign.context(for: text), title: title)

@@ -15,7 +15,7 @@ enum WrittenList: String {
         let lines = written.components(separatedBy: "\n")
         let entry = lines[..<min(line, lines.count)]
         if self == .references {
-            if let key = Self.key(in: entry.joined(separator: "\n")), let place = Self.entry(key, root: root) { return place }
+            if let key = Self.key(in: entry.joined(separator: "\n")), let place = Self.entry(key, loaded: Self.databases(in: text), root: root) { return place }
         } else if let last = entry.last(where: { $0.contains("\\contentsline") }), let title = Self.title(of: last),
                   let item = best(title, among: outline) {
             return (item.file, item.line)
@@ -77,12 +77,24 @@ enum WrittenList: String {
         return nil
     }
 
-    /// Where a `.bib` file in the project has the entry `key`.
-    private static func entry(_ key: String, root: URL) -> (file: String, line: Int)? {
+    /// The `.bib` files `text` loads, by name, in order.
+    private static func databases(in text: String) -> [String] {
+        let code = TeXChar.uncommented(text) as NSString
+        let command = try! NSRegularExpression(pattern: #"\\(?:bibliography|addbibresource)\s*(?:\[[^\]]*\])?\s*\{([^}]*)\}"#)
+        return command.matches(in: code as String, range: NSRange(location: 0, length: code.length))
+            .flatMap { code.substring(with: $0.range(at: 1)).split(separator: ",") }
+            .map { (($0.trimmingCharacters(in: .whitespacesAndNewlines) as NSString).lastPathComponent as NSString).deletingPathExtension }
+    }
+
+    /// Where a `.bib` file in the project has the entry `key`: BibTeX takes the first of the
+    /// files the document loads that has it; any other only if none of them does.
+    private static func entry(_ key: String, loaded: [String], root: URL) -> (file: String, line: Int)? {
         let pattern = #"@\w+\s*[{(]\s*"# + NSRegularExpression.escapedPattern(for: key) + #"\s*,"#
         let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
-        while let url = files?.nextObject() as? URL {
-            guard url.pathExtension == "bib", let text = String(textFile: url), let path = url.path(inside: root) else { continue }
+        let bibs = (files?.compactMap { $0 as? URL } ?? []).filter { $0.pathExtension == "bib" }
+            .map { (url: $0, place: loaded.firstIndex(of: $0.deletingPathExtension().lastPathComponent) ?? loaded.count) }
+        for (url, _) in bibs.sorted(by: { ($0.place, $0.url.path) < ($1.place, $1.url.path) }) {
+            guard let text = String(textFile: url), let path = url.path(inside: root) else { continue }
             let found = (text as NSString).range(of: pattern, options: [.regularExpression, .caseInsensitive])
             if found.location != NSNotFound { return (path, LineIndex(text as NSString).line(at: found.location)) }
         }
