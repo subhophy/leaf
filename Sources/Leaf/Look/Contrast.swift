@@ -86,10 +86,17 @@ enum Contrast {
         let cursor = single(palette.cursor, wC, lC)
         let accents = group([palette.command, palette.environment, palette.math], wC, lC)
         let muted = group([palette.comment, palette.brace], wO, lO)
+        // The selection keeps its step from the paper: as a see-through pane shows lighter (or
+        // darker) than the paper, over a desktop in the theme's own tone, the selection moves with it.
+        let m = material(dark: dark)
+        let shown: RGB = alpha >= 1 || desktops.isEmpty ? bg : (alpha * bg.r + (1 - alpha) * m, alpha * bg.g + (1 - alpha) * m, alpha * bg.b + (1 - alpha) * m)
+        let lift = oklch(shown.r, shown.g, shown.b).0 - oklch(palette.background).L
+        let s = ink(palette.selection)
+        let selection = abs(lift) < 0.002 ? palette.selection : color(rgb(s, min(max(s.L + lift, 0), 1)), alpha: palette.selection.alphaComponent)
         let p = EditorPalette(
             name: "\(palette.name)@\(alpha)", isDark: dark, background: palette.background, text: text,
             command: accents[0], environment: accents[1], math: accents[2], brace: muted[1], comment: muted[0],
-            heading: heading, selection: palette.selection, cursor: cursor, grain: palette.grain,
+            heading: heading, selection: selection, cursor: cursor, grain: palette.grain,
             pdfGround: palette.pdfGround)
         cache[key] = p
         return p
