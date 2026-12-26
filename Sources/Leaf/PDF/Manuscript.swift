@@ -19,6 +19,8 @@ struct Manuscript: Sendable {
     private(set) var repeated: [LayoutAlign.SourceLine] = []
     /// For each line, the first of its paragraph.
     private var paragraphs: [Int] = []
+    /// The sizes of the pictures that are drawn by lines of the document but come to the page as files.
+    private(set) var drawn: [CGSize] = []
     private let text: String
     private let index: LineIndex
 
@@ -30,6 +32,7 @@ struct Manuscript: Sendable {
         self.init(main: main, jobs: [job.path(inside: root), job.lastPathComponent].compactMap { $0 }) {
             kept[$0] ?? String(textFile: root.appendingPathComponent($0))
         }
+        drawn = PDFStreamOrder.drawn(in: pdf)
     }
 
     /// The text of the main file and of every file it reads in, by path, as they are now: what TeX
