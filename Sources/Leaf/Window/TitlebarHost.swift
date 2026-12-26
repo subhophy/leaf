@@ -950,12 +950,15 @@ extension EnvironmentValues {
     /// it would flip the ink for a moment.
     private static let pageBreak: CGFloat = 24
 
+    /// The pages in view in `window`, in its coordinates.
+    static func pages(in window: NSWindow) -> [NSRect] {
+        views.allObjects.filter { $0.window === window && !$0.isHiddenOrHasHiddenAncestor }.flatMap(\.pagesInWindow)
+    }
+
     /// The share of `rect` (window coordinates) that lies over a page.
     private static func coverage(of rect: NSRect, in window: NSWindow) -> CGFloat {
         guard rect.width > 0, rect.height > 0 else { return 0 }
-        let paper = views.allObjects
-            .filter { $0.window === window && !$0.isHiddenOrHasHiddenAncestor }
-            .flatMap(\.pagesInWindow)
+        let paper = pages(in: window)
             .map { $0.insetBy(dx: 0, dy: -pageBreak / 2).intersection(rect) }.filter { !$0.isNull }
             .reduce(0) { $0 + $1.width * $1.height }
         return min(1, paper / (rect.width * rect.height))           // page breaks may overlap

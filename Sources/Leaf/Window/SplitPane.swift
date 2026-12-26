@@ -3,7 +3,8 @@ import SwiftUI
 
 /// NSSplitView whose divider is the boundary itself: a 3 pt gap between the panes, which share
 /// one background, so the window reads as one seamless surface: nothing marks the boundary at
-/// rest (beside the editor the PDF always fills its pane, so the page's own edge shows it), and
+/// rest (beside the editor the PDF always fills its pane, so the page's own edge shows it; where
+/// the editor is as white as the page, a soft shade on the editor's side does, `seam`), and
 /// the page's edge lights up in the accent colour while the pointer is over the divider or drags
 /// it (`DividerGlow`, as on the sidebar's edge). The divider can be grabbed `reach` into the
 /// trailing pane too, like the system's thin dividers. Only into that one: scrollers sit at a
@@ -21,7 +22,7 @@ final class LeafSplitView: NSSplitView {
     private lazy var glow = DividerGlow(in: self, edge: { [weak self] in
         guard let self, self.dividerRect != .zero else { return nil }
         return (self.dividerRect, self.dividerRect.minX + self.dividerThickness)
-    }, grabs: { _ in true }, hovered: { [weak self] over in
+    }, hovered: { [weak self] over in
         if over { self?.keepCursor() } else { self?.leaveDivider() }
     })
     /// The highlight on the sidebar's edge, in the window's sidebar split view (the system's,
@@ -35,14 +36,44 @@ final class LeafSplitView: NSSplitView {
                   !side.isHidden, !outer.isSubviewCollapsed(side) else { return nil }
             let x = outer.convert(self.bounds, from: self).minX
             return (NSRect(x: x - Self.reach, y: outer.bounds.minY, width: 2 * Self.reach, height: outer.bounds.height), x)
-        }, grabs: { [weak outer] p in
-            guard let outer, let hit = outer.superview.flatMap({ outer.hitTest($0.convert(p, from: outer)) }) else { return false }
-            return hit === outer || Self.isDivider(hit)
         })
         sidebarGlow?.place()
     }
     /// The system's view for a split view's divider.
-    private static func isDivider(_ v: NSView) -> Bool { NSStringFromClass(type(of: v)) == "NSSplitDividerView" }
+    static func isDivider(_ v: NSView) -> Bool { NSStringFromClass(type(of: v)) == "NSSplitDividerView" }
+
+    /// Whether the panes are as white as a page, so the page's edge doesn't show beside the
+    /// editor: a soft shade then falls from the page onto the editor, as from a sheet lying on it.
+    var seam = false { didSet { if seam != oldValue { placeSeam() } } }
+    /// How far the shade reaches into the editor, and how dark it starts at the page's edge. It
+    /// falls off as (1 - x)², like a soft shadow, so no line shows where it starts or ends.
+    static let seamWidth: CGFloat = 8, seamStrength = 0.07
+    private lazy var shade: CAGradientLayer = {
+        let l = CAGradientLayer()
+        l.zPosition = 0.5                           // over the panes, under the highlight (1)
+        l.startPoint = CGPoint(x: 1, y: 0.5)
+        l.endPoint = CGPoint(x: 0, y: 0.5)
+        let steps = (0...8).map { Double($0) / 8 }
+        l.locations = steps.map { NSNumber(value: $0) }
+        l.colors = steps.map { NSColor.black.withAlphaComponent(Self.seamStrength * (1 - $0) * (1 - $0)).cgColor }
+        wantsLayer = true
+        layer?.addSublayer(l)
+        return l
+    }()
+    /// The shade on the page's edge, over the panes' height less the window's edge (`WindowEdge`)
+    /// at top and bottom; it fades with the gap as a pane comes or goes.
+    private func placeSeam() {
+        let gap = dividerRect
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        shade.isHidden = !seam || gap == .zero
+        guard !shade.isHidden else { return }
+        let edge = gap.minX + dividerThickness
+        shade.opacity = Float(min(1, dividerThickness / Self.gap))
+        shade.frame = backingAlignedRect(NSRect(x: edge - Self.seamWidth, y: gap.minY + 1, width: Self.seamWidth,
+                                                height: gap.height - 2), options: .alignAllEdgesNearest)
+    }
 
     private var tracking: NSTrackingArea?
 
@@ -83,6 +114,7 @@ final class LeafSplitView: NSSplitView {
         Self.all.add(self)
         resizes.observe(NSSplitView.didResizeSubviewsNotification, object: self, queue: nil) { [weak self] _ in
             self?.glow.place()                    // at once, so it moves with the edge
+            self?.placeSeam()
         }
         // The sidebar's split view lays out its divider (and the line) as it tiles, after this
         // is in the window, and again as the sidebar comes and goes.
@@ -109,6 +141,7 @@ final class LeafSplitView: NSSplitView {
         addTrackingArea(t)
         tracking = t
         glow.place()
+        placeSeam()
     }
 
     /// After both panes are shown again: the divider's place, as a share of the width, held
@@ -120,9 +153,12 @@ final class LeafSplitView: NSSplitView {
     /// A sliding divider (see `PaneSlide`): placed in each layout, so in the same pass as the
     /// sidebar when that comes or goes too (which lays the split view out again).
     weak var slide: PaneSlide? { didSet { needsLayout = true } }
-    /// The panes settling with no slide (see `settles`): the room they end with, the left one's
-    /// share of it, and until when.
-    private(set) var settling: (end: CGFloat, share: CGFloat, until: Date)?
+    /// The panes settling with no slide (see `settles`): what they leave of the window's
+    /// width in the end, the left one's share of the rest, and until when.
+    private(set) var settling: (beside: CGFloat, share: CGFloat, until: Date)?
+    /// The window's width: the room the panes end with is that less what is beside them, so it
+    /// stays right if the window is resized meanwhile.
+    var windowWidth: CGFloat { window?.frame.width ?? bounds.width }
 
     /// The panes end with the room `end`, `share` of it on the left, but the system lays them
     /// out on its own meanwhile, for `time`: as the sidebar comes or goes on its own, or for a
@@ -130,7 +166,7 @@ final class LeafSplitView: NSSplitView {
     /// by them goes by their frames again (`titlebarControlsMoved`), should those differ.
     func settles(end: CGFloat, share: CGFloat, for time: TimeInterval) {
         let until = Date().addingTimeInterval(time)
-        settling = (end, share, until)
+        settling = (windowWidth - end, share, until)
         DispatchQueue.main.asyncAfter(deadline: .now() + until.timeIntervalSinceNow) { [weak self] in
             guard let self, self.settling?.until == until else { return }
             self.settling = nil
@@ -147,7 +183,7 @@ final class LeafSplitView: NSSplitView {
     func settled() -> [(index: Int, rect: CGRect)]? {
         if let slide { return slide.ending(in: self) }
         guard let s = settling, Date() < s.until else { settling = nil; return nil }
-        return panes(ending: s.end, share: s.share, showing: arrangedSubviews.map { !$0.isHidden })
+        return panes(ending: windowWidth - s.beside, share: s.share, showing: arrangedSubviews.map { !$0.isHidden })
     }
 
     /// The panes `showing` (left, right) in the room `end` they end with, `share` of it on the
@@ -173,7 +209,6 @@ final class LeafSplitView: NSSplitView {
         if newSize.width != frame.width, arrangedSubviews.count == 2 {
             let was = around
             around = widthsAround
-            if let was, around?.window != was.window { settling = nil }      // it was for the old window
             let sidebarMoved = around?.window == was?.window && around?.sidebar != was?.sidebar
             let left = newSize.width - dividerThickness - arrangedSubviews[1].frame.width
             let least = delegate?.splitView?(self, constrainMinCoordinate: 0, ofSubviewAt: 0) ?? 0
@@ -200,7 +235,7 @@ final class LeafSplitView: NSSplitView {
         } else if let share = heldShare, Date() < holdUntil, !arrangedSubviews.contains(where: \.isHidden) {
             // In the room the panes end with: in a narrow window the system may give it only after
             // the slide. And exactly there: half a point off would lay the text out again.
-            let room = settling.flatMap { Date() < $0.until ? $0.end : nil } ?? bounds.width
+            let room = settling.flatMap { Date() < $0.until ? windowWidth - $0.beside : nil } ?? bounds.width
             let x = ((room - dividerThickness) * share).rounded()
             if let first = arrangedSubviews.first, abs(first.frame.width - x) > 0.1 { setPosition(x, ofDividerAt: 0) }
         } else {
@@ -271,14 +306,17 @@ struct SplitPane<Left: View, Right: View>: NSViewRepresentable {
     /// Which panes follow their width while the panes change, left and right; the others are
     /// laid out once, for the width they end with (see `PaneSlide`).
     var live = [false, false]
+    /// Whether the panes are as white as a page (see `LeafSplitView.seam`).
+    var seam = false
     private static var key: String { "LeafEditorPDFSplit" }
 
-    init(showLeft: Bool = true, showRight: Bool = true, sidebar: Bool? = nil, live: [Bool] = [false, false],
+    init(showLeft: Bool = true, showRight: Bool = true, sidebar: Bool? = nil, live: [Bool] = [false, false], seam: Bool = false,
          @ViewBuilder left: () -> Left, @ViewBuilder right: () -> Right) {
         self.showLeft = showLeft
         self.showRight = showRight
         self.sidebar = sidebar
         self.live = live
+        self.seam = seam
         self.left = left()
         self.right = right()
     }
@@ -316,6 +354,7 @@ struct SplitPane<Left: View, Right: View>: NSViewRepresentable {
         let was = context.coordinator.sidebar
         context.coordinator.sidebar = sidebar
         split.sidebarShown = sidebar
+        split.seam = seam
         context.coordinator.live = live
         ((split.arrangedSubviews.first as? PaneView)?.content as? NSHostingView<Left>)?.rootView = left
         ((split.arrangedSubviews.last as? PaneView)?.content as? NSHostingView<Right>)?.rootView = right
@@ -488,7 +527,9 @@ final class PaneView: NSView {
     /// A divider on its way: where, how fast, and how far open its gap.
     typealias Way = (x: CGFloat, speed: CGFloat, open: CGFloat)
     /// The room the panes end with (the split view's width once the sidebar has come or gone).
-    private let end: CGFloat
+    private var end: CGFloat { (split?.windowWidth ?? beside) - beside }
+    /// What the panes leave of the window's width then.
+    private let beside: CGFloat
     /// The sidebar's width now and once the window settles, when it comes or goes as well: the
     /// divider then keeps step with it (its own animation is the system's) rather than its own spring.
     private let sidebar: Sidebar?
@@ -535,7 +576,7 @@ final class PaneView: NSView {
         push = speed
         let side = Self.sidebar(of: split, ending: c.sidebar)
         sidebar = side
-        end = Self.room(of: split, after: side)
+        beside = split.windowWidth - Self.room(of: split, after: side)
         super.init()
         follows = sidebar != nil
         holder = c

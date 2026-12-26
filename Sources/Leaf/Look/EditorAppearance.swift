@@ -200,6 +200,13 @@ struct Look: Equatable {
 
     var isClear: Bool { transparency != nil }
 
+    /// Whether the panes are as white as a page (within 0.02 in OKLab; the tinted papers are 0.04
+    /// or more from white), so a page beside the editor needs its edge marked (`LeafSplitView.seam`).
+    var panesLikePaper: Bool {
+        let (L, C, _) = Contrast.oklch(paneColor)
+        return hypot(1 - L, C) < 0.02
+    }
+
     /// `paneColor` for a pane whose paper texture lies over it: the two average the paper's colour,
     /// as on an opaque pane (see `PaperGrain.base`).
     var texturedPaneColor: NSColor {
