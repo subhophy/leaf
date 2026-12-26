@@ -156,9 +156,12 @@ final class LeafSplitView: NSSplitView {
     /// A sliding divider (see `PaneSlide`): placed in each layout, so in the same pass as the
     /// sidebar when that comes or goes too (which lays the split view out again).
     weak var slide: PaneSlide? { didSet { needsLayout = true } }
-    /// The panes settling with no slide (see `settles`): the room they end with, the left one's
-    /// share of it, and until when.
-    private(set) var settling: (end: CGFloat, share: CGFloat, until: Date)?
+    /// The panes settling with no slide (see `settles`): what they leave of the window's
+    /// width in the end, the left one's share of the rest, and until when.
+    private(set) var settling: (beside: CGFloat, share: CGFloat, until: Date)?
+    /// The window's width: the room the panes end with is that less what is beside them, so it
+    /// stays right if the window is resized meanwhile.
+    var windowWidth: CGFloat { window?.frame.width ?? bounds.width }
 
     /// The panes end with the room `end`, `share` of it on the left, but the system lays them
     /// out on its own meanwhile, for `time`: as the sidebar comes or goes on its own, or for a
@@ -166,7 +169,7 @@ final class LeafSplitView: NSSplitView {
     /// by them goes by their frames again (`titlebarControlsMoved`), should those differ.
     func settles(end: CGFloat, share: CGFloat, for time: TimeInterval) {
         let until = Date().addingTimeInterval(time)
-        settling = (end, share, until)
+        settling = (windowWidth - end, share, until)
         DispatchQueue.main.asyncAfter(deadline: .now() + until.timeIntervalSinceNow) { [weak self] in
             guard let self, self.settling?.until == until else { return }
             self.settling = nil
@@ -183,7 +186,7 @@ final class LeafSplitView: NSSplitView {
     func settled() -> [(index: Int, rect: CGRect)]? {
         if let slide { return slide.ending(in: self) }
         guard let s = settling, Date() < s.until else { settling = nil; return nil }
-        return panes(ending: s.end, share: s.share, showing: arrangedSubviews.map { !$0.isHidden })
+        return panes(ending: windowWidth - s.beside, share: s.share, showing: arrangedSubviews.map { !$0.isHidden })
     }
 
     /// The panes `showing` (left, right) in the room `end` they end with, `share` of it on the
@@ -209,7 +212,6 @@ final class LeafSplitView: NSSplitView {
         if newSize.width != frame.width, arrangedSubviews.count == 2 {
             let was = around
             around = widthsAround
-            if let was, around?.window != was.window { settling = nil }      // it was for the old window
             let sidebarMoved = around?.window == was?.window && around?.sidebar != was?.sidebar
             let left = newSize.width - dividerThickness - arrangedSubviews[1].frame.width
             let least = delegate?.splitView?(self, constrainMinCoordinate: 0, ofSubviewAt: 0) ?? 0
@@ -236,7 +238,7 @@ final class LeafSplitView: NSSplitView {
         } else if let share = heldShare, Date() < holdUntil, !arrangedSubviews.contains(where: \.isHidden) {
             // In the room the panes end with: in a narrow window the system may give it only after
             // the slide. And exactly there: half a point off would lay the text out again.
-            let room = settling.flatMap { Date() < $0.until ? $0.end : nil } ?? bounds.width
+            let room = settling.flatMap { Date() < $0.until ? windowWidth - $0.beside : nil } ?? bounds.width
             let x = ((room - dividerThickness) * share).rounded()
             if let first = arrangedSubviews.first, abs(first.frame.width - x) > 0.1 { setPosition(x, ofDividerAt: 0) }
         } else {
@@ -520,7 +522,9 @@ final class PaneView: NSView {
     /// Where the divider starts.
     private let from: CGFloat
     /// The room the panes end with (the split view's width once the sidebar has come or gone).
-    private let end: CGFloat
+    private var end: CGFloat { (split?.windowWidth ?? beside) - beside }
+    /// What the panes leave of the window's width then.
+    private let beside: CGFloat
     /// The sidebar's width now and once the window settles, when it comes or goes as well: the
     /// divider then keeps step with it (its own animation is the system's) rather than its own spring.
     private let sidebar: Sidebar?
@@ -562,7 +566,7 @@ final class PaneView: NSView {
         from = showing == .left ? 0 : showing == .right ? split.bounds.width : l.frame.width
         let side = Self.sidebar(of: split, ending: c.sidebar)
         sidebar = side
-        end = Self.room(of: split, after: side)
+        beside = split.windowWidth - Self.room(of: split, after: side)
         super.init()
         follows = sidebar != nil
         holder = c
