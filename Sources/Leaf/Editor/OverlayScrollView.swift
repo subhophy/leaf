@@ -1,15 +1,14 @@
 import AppKit
 import SwiftUI
 
-/// Scroll view with thin overlay scrollers that fade out when idle and reappear while you
-/// scroll or move the pointer near the right edge, even if System Settings says
-/// "Show scroll bars: Always" or a mouse is connected.
+/// Scroll view with one vertical overlay scroller (`keepOverlayScrollers`), under the title bar.
 final class OverlayScrollView: NSScrollView {
-    private var tracking: NSTrackingArea?
-
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         keepOverlayScrollers()
+        hasVerticalScroller = true
+        hasHorizontalScroller = false
+        autohidesScrollers = true
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -41,21 +40,6 @@ final class OverlayScrollView: NSScrollView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         needsLayout = true
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let tracking { removeTrackingArea(tracking) }
-        let t = NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect],
-                               owner: self, userInfo: nil)
-        addTrackingArea(t)
-        tracking = t
-    }
-
-    override func mouseMoved(with event: NSEvent) {
-        super.mouseMoved(with: event)
-        let p = convert(event.locationInWindow, from: nil)
-        if p.x > bounds.maxX - 28 { flashScrollers() }       // pointer near the scroller: show it
     }
 }
 

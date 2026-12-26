@@ -233,8 +233,10 @@ extension NSScrollView {
     /// call on every layout.
     func keepOverlayScrollers() {
         guard !(verticalScroller is ShortScroller) else { return }
-        verticalScroller = ShortScroller()
+        let vertical = ShortScroller()
+        verticalScroller = vertical
         horizontalScroller = ShortScroller()
+        vertical.watchPointer(in: self)
         scrollerStyle = .overlay
         OverlayScrollers.add(self)
     }
@@ -258,6 +260,8 @@ extension NSScrollView {
         let covered = titled ? TitlebarHover.band(max(0, area.convert(area.bounds, to: nil).maxY - w.contentLayoutRect.maxY)) : 0
         hazeUnderTitlebar(softEdge ? covered : 0, paper: paper)
         let room = paper == nil ? covered : 0
+        // The scroller starts below the bar in every pane, whether the content does or not.
+        if abs(scrollerInsets.top - (covered - room)) > 0.5 { scrollerInsets.top = covered - room }
         guard automaticallyAdjustsContentInsets || abs(contentInsets.top - room) > 0.5 else { return }
         let wasAtTop = isAtTop
         automaticallyAdjustsContentInsets = false
@@ -738,10 +742,12 @@ final class TitlebarHaze: NSView {
     }
 }
 
-/// A scroller with a short knob: a third of the length macOS gives it (the visible share of the
-/// document), down to the system's own shortest knob, which stays easy to grab. Where the knob
-/// stands is a share of the track it leaves free, so it still runs from end to end.
+/// A scroller with a short knob: half the length macOS gives it (the visible share of the
+/// track), and never under `shortest`. Where the knob stands is a share of the track it leaves
+/// free, so it still runs from end to end. It also shows while the pointer is near it.
 final class ShortScroller: NSScroller {
+    private static let shortest: CGFloat = 40
+
     override class var isCompatibleWithOverlayScrollers: Bool { true }
 
     /// The document's visible share, as the scroll view set it; only the drawn knob is shorter.
@@ -750,8 +756,22 @@ final class ShortScroller: NSScroller {
         get { visibleShare }
         set {
             visibleShare = newValue
-            super.knobProportion = newValue < 1 ? newValue / 3 : newValue     // 1: all in view, no knob
+            let slot = rect(for: .knobSlot), track = max(slot.width, slot.height)
+            super.knobProportion = newValue < 1 && track > Self.shortest
+                ? max(newValue / 2, Self.shortest / track) : newValue       // 1: all in view, no knob
         }
+    }
+
+    /// Follow the pointer over the whole of `view`, the scroll view this scroller belongs to.
+    func watchPointer(in view: NSScrollView) {
+        view.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect],
+                                            owner: self, userInfo: nil))
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        guard let view = enclosingScrollView, view.verticalScroller === self else { return }
+        if view.convert(event.locationInWindow, from: nil).x > view.bounds.maxX - 28 { view.flashScrollers() }
     }
 }
 

@@ -51,9 +51,6 @@ struct EditorView: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = OverlayScrollView(frame: .zero)
         scroll.softEdge = true
-        scroll.hasVerticalScroller = true
-        scroll.hasHorizontalScroller = false
-        scroll.autohidesScrollers = true
         scroll.borderType = .noBorder
 
         let size = scroll.contentSize
