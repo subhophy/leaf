@@ -762,6 +762,12 @@ final class ShortScroller: NSScroller {
         }
     }
 
+    /// The shortest knob is a share of the track, so it goes with the track's length.
+    override func setFrameSize(_ size: NSSize) {
+        super.setFrameSize(size)
+        knobProportion = visibleShare
+    }
+
     /// No track: under the pointer, macOS widens the knob and lays a pale strip behind it, as
     /// high as the pane. The knob still widens; the strip isn't drawn.
     override func drawKnobSlot(in slotRect: NSRect, highlight flag: Bool) {}
@@ -774,7 +780,7 @@ final class ShortScroller: NSScroller {
 
     override func mouseMoved(with event: NSEvent) {
         super.mouseMoved(with: event)
-        guard let view = enclosingScrollView, view.verticalScroller === self else { return }
+        guard let view = superview as? NSScrollView, view.verticalScroller === self else { return }
         if view.convert(event.locationInWindow, from: nil).x > view.bounds.maxX - 28 { view.flashScrollers() }
     }
 }
