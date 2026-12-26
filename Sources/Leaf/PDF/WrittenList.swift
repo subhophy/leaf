@@ -11,6 +11,18 @@ enum WrittenList: String {
         "lstlistoflistings": .listings, "bibliography": .references, "printbibliography": .references, "printindex": .index,
     ]
 
+    /// What those commands print themselves, the list's heading: the names LaTeX has for it, which
+    /// a document can change.
+    static let headingNames: [String: LayoutAlign.Macro] = [
+        "tableofcontents": .init(body: #"\contentsname"#), "contentsname": .init(body: "Contents"),
+        "listoffigures": .init(body: #"\listfigurename"#), "listfigurename": .init(body: "List of Figures"),
+        "listoftables": .init(body: #"\listtablename"#), "listtablename": .init(body: "List of Tables"),
+        "listofalgorithms": .init(body: #"\listalgorithmname"#), "listalgorithmname": .init(body: "List of Algorithms"),
+        "lstlistoflistings": .init(body: #"\lstlistlistingname"#), "lstlistlistingname": .init(body: "Listings"),
+        "bibliography": .init(arguments: 1, body: #"\refname\bibname"#), "refname": .init(body: "References"), "bibname": .init(body: "Bibliography"),
+        "printindex": .init(body: #"\indexname"#), "indexname": .init(body: "Index"),
+    ]
+
     /// The place in the source that a list's line at `number` in `manuscript` comes from: the
     /// command that made the entry, a reference's entry in a `.bib` file, else the command that
     /// prints the list. Nil for a line of any other file.
@@ -22,10 +34,25 @@ enum WrittenList: String {
         if list == .references {
             if let key = key(in: entry.joined(separator: "\n")),
                let found = Self.entry(key, loaded: databases(in: manuscript), root: root) { return found }
-        } else if let line = list.source(of: entry, in: manuscript) {
+        } else if let line = list.source(of: entry, in: manuscript) ?? (list == .contents ? listed(entry, in: manuscript) : nil) {
             return manuscript.places[line - 1]
         }
         return manuscript.places[first - 2]
+    }
+
+    private static let printing = LayoutAlign.command(commands.keys.filter { $0 != "tableofcontents" }.joined(separator: "|"),
+                                                      or: #"\\begin\s*\{thebibliography\}"#)
+
+    /// The line of the command that prints the list whose heading is the last of the contents'
+    /// lines `written`, one that no heading command made: the first after the entry before.
+    private static func listed(_ written: [String], in manuscript: Manuscript) -> Int? {
+        guard let last = written.lastIndex(where: { $0.contains("\\contentsline") }), last > 0 else { return nil }
+        let before = Array(written[..<last])
+        let start = contents.source(of: before, in: manuscript) ?? listed(before, in: manuscript) ?? 0
+        return manuscript.lines.indices.dropFirst(start).first {
+            let line = manuscript.lines[$0]
+            return printing.firstMatch(in: line, range: NSRange(location: 0, length: line.utf16.count)) != nil
+        }.map { $0 + 1 }
     }
 
     /// The commands whose text an entry of the list shows.
