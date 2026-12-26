@@ -125,7 +125,7 @@ enum Contrast {
 
     /// The tones (sRGB grey) the system's blurred material behind a see-through pane can take,
     /// from over a black desktop to over a white one. Measured: dark material 38 to 82, light
-    /// material with `MaterialLift` 230 to 255 (white from mid-grey up).
+    /// material with its lift (`MaterialBackground`) 230 to 255 (white from mid-grey up).
     static func materialRange(dark: Bool) -> ClosedRange<Double> { dark ? 38 / 255 ... 82 / 255 : 230 / 255 ... 1 }
     /// The material's tone over a desktop in the theme's own tone (dark behind dark, light behind light).
     static func material(dark: Bool) -> Double { dark ? materialRange(dark: dark).lowerBound : materialRange(dark: dark).upperBound }
