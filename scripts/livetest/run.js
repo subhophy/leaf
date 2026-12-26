@@ -134,6 +134,7 @@ const run = (app, name, folder) => {
     setTimeout(() => ctl({ away: '' }), 2 * third)
   }
   await Promise.all([...Array(+N)].map((_, i) => writer(i + 1)))
+  await sleep(t0 + secs * 1000 - Date.now())             // with no coauthor there was nothing to wait for
   clearInterval(kicks)
   const until = Date.now() + 90000
   let R = {}

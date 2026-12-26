@@ -1,0 +1,59 @@
+% engine: pdflatex
+\documentclass[reqno]{amsart}
+\usepackage{graphicx,braket,xy,ytableau,tikz,pdfpages,comment,xparse,etoolbox}
+\xyoption{all}
+\hyphenpenalty=10000 \emergencystretch=3em
+\newtheorem{theorem}{Theorem}
+\numberwithin{equation}{section}
+\DeclareMathOperator{\rank}{rank}
+\NewDocumentCommand{\norm}{s m}{\lVert #2 \rVert}
+\newcommand{\be}{\begin{equation}}\newcommand{\ee}{\end{equation}}
+\begin{document}
+\title[¤ short]{¤ of the ¤ kind}
+\author{¤ Sample}\address{¤ Street}\email{¤@example.org}
+\author{¤ Other}\address{Department of ¤}
+\subjclass[2020]{¢}\keywords{¤, ¤}\dedicatory{To ¤}
+\begin{abstract}
+¤ ditto.
+\end{abstract}
+\maketitle
+\tableofcontents
+\section{¤ macros}
+\be x = ¢ \ee
+$\braket{¢|¢}$ $\norm{¢}$ $\rank ¢$ $\ket{¢}$ $\norm*{¢}$ ¤.
+\begin{theorem}
+Let $x = ¢$. Then ¤.
+\begin{enumerate}
+\item ¤ ditto;
+\item ¤ ditto.
+\end{enumerate}
+\end{theorem}
+\begin{proof}
+¤ ditto:
+\begin{align*}
+ \lVert x \rVert &\le \sum_{k} \frac{¢}{k} \\
+ &\le ¢ \\
+ &= ¢. \qedhere
+\end{align*}
+\end{proof}
+\[ \xymatrix{ A \ar[r]^{¢} & B \ar[d]^{¢} \\ C \ar[r]_{¢} & D } \]
+\begin{ytableau} 1 & 2 \\ 3 \end{ytableau} ¤.
+\begin{comment}
+hidden words
+\end{comment}
+\iffalse
+more hidden words
+\fi
+\ifx\undefined\relax hidden \else ¤ shown \fi
+¤ beside % ¤ a comment that does not print
+¤ after the comment.
+\begin{picture}(100,60)
+\put(10,10){¤}
+\put(10,40){\line(1,0){60}}
+\put(40,25){\makebox(0,0){¤}}
+\end{picture}
+%PARAGRAPHS
+\begin{thebibliography}{1}
+\bibitem{own} ¤ ditto by hand.
+\end{thebibliography}
+\end{document}

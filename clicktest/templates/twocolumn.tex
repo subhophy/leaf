@@ -1,0 +1,45 @@
+% engine: pdflatex
+\documentclass[twocolumn,10pt]{article}
+\usepackage{amsmath,graphicx,tikz,booktabs,stfloats,float}
+\usepackage[hang]{footmisc}\usetikzlibrary{matrix}
+\hyphenpenalty=10000 \emergencystretch=3em
+\title{¤ in two columns}\author{¤}\date{}
+\begin{document}
+\twocolumn[
+\maketitle
+\begin{center}
+¤ ditto over both columns
+\end{center}
+]
+\section{¤ one}
+%PARAGRAPHS
+\begin{table*}[t]
+\centering
+\begin{tabular}{llll}\toprule
+¤ & ditto & ¤ & ¢ \\
+¤ & ditto & ¤ & ¢ \\\bottomrule
+\end{tabular}
+\caption{¤ wide table}
+\end{table*}
+\begin{figure}[H]
+\includegraphics[width=\linewidth]{img¤}
+\caption{¤ right here}
+\end{figure}
+\begin{figure*}[b]
+\centering
+\resizebox{.6\linewidth}{!}{\begin{tikzpicture}
+\matrix [matrix of nodes,draw,ampersand replacement=\&] {
+  ¤ \& ditto \& ¢ \\
+  ¤ \& ditto \& ¢ \\
+};
+\end{tikzpicture}}
+\caption{¤ wide figure}
+\end{figure*}
+\begin{align}
+ x &= ¢ \\
+ x &= ¢
+\end{align}
+A footnote\footnote{¤ ditto in a column.} ¤.
+\section{¤ two}
+%PARAGRAPHS
+\end{document}
