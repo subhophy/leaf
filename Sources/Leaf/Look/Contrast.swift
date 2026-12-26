@@ -23,6 +23,8 @@ enum Contrast {
 
     static let textTarget = 7.0, codeTarget = 5.5, otherTarget = 4.5
     static let textLc = 75.0, codeLc = 68.0, otherLc = 60.0
+    /// Every colour on the selection keeps this ratio against it.
+    static let selectionTarget = 4.0
     /// No glow: on a dark theme no colour is moved past OKLCH lightness 0.92.
     static let darkMaxLightness = 0.92
     /// `palette` tuned for a pane of opacity `alpha` (1 = opaque) over each of `desktops` (sRGB).
@@ -86,13 +88,24 @@ enum Contrast {
         let cursor = single(palette.cursor, wC, lC)
         let accents = group([palette.command, palette.environment, palette.math], wC, lC)
         let muted = group([palette.comment, palette.brace], wO, lO)
-        // The selection keeps its step from the paper: as a see-through pane shows lighter (or
-        // darker) than the paper, over a desktop in the theme's own tone, the selection moves with it.
-        let m = material(dark: dark)
+        // The selection keeps its contrast with the paper (its Opaque step) against the pane as
+        // shown, even where the desktop brings the pane nearest the selection (the material's far
+        // end: lightest behind a dark theme, darkest behind a light one), but never so far that a
+        // colour on it falls under `selectionTarget`. On the paper itself it stays as designed.
+        let m = dark ? materialRange(dark: dark).upperBound : materialRange(dark: dark).lowerBound
         let shown: RGB = alpha >= 1 || desktops.isEmpty ? bg : (alpha * bg.r + (1 - alpha) * m, alpha * bg.g + (1 - alpha) * m, alpha * bg.b + (1 - alpha) * m)
-        let lift = oklch(shown.r, shown.g, shown.b).0 - oklch(palette.background).L
-        let s = ink(palette.selection)
-        let selection = abs(lift) < 0.002 ? palette.selection : color(rgb(s, min(max(s.L + lift, 0), 1)), alpha: palette.selection.alphaComponent)
+        let selection: NSColor = {
+            let paperY = luminance(palette.background), shownY = luminance(shown.r, shown.g, shown.b)
+            guard abs(shownY - paperY) > 0.0005 else { return palette.selection }
+            let step = ratio(luminance(palette.selection), paperY)
+            let inkY = ([text, heading, cursor] + accents + muted).map { luminance($0) }
+            let y = dark ? min((shownY + 0.05) * step, (inkY.min()! + 0.05) / selectionTarget) - 0.05
+                         : max((shownY + 0.05) / step, (inkY.max()! + 0.05) * selectionTarget) - 0.05
+            let s = ink(palette.selection)
+            var lo = 0.0, hi = 1.0                          // the lightness that gives luminance y
+            for _ in 0..<30 { let mid = (lo + hi) / 2; let c = rgb(s, mid); if luminance(c.r, c.g, c.b) < y { lo = mid } else { hi = mid } }
+            return color(rgb(s, lo), alpha: palette.selection.alphaComponent)
+        }()
         let p = EditorPalette(
             name: "\(palette.name)@\(alpha)", isDark: dark, background: palette.background, text: text,
             command: accents[0], environment: accents[1], math: accents[2], brace: muted[1], comment: muted[0],
