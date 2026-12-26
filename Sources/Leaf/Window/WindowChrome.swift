@@ -772,6 +772,17 @@ final class ShortScroller: NSScroller {
     /// high as the pane. The knob still widens; the strip isn't drawn.
     override func drawKnobSlot(in slotRect: NSRect, highlight flag: Bool) {}
 
+    /// The whole capsule, in the system's own colours. Left to itself, macOS paints a subclass's
+    /// knob a point wider than the layer it goes in, which cuts one side flat, and pales it while
+    /// it widens.
+    override func drawKnob() {
+        let knob = rect(for: .knob), radius = min(knob.width, knob.height) / 2
+        let isDark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        let isLightKnob = knobStyle == .light || (knobStyle == .default && isDark)
+        (isLightKnob ? NSColor(white: 1, alpha: 0.55) : NSColor(white: 0, alpha: 0.5)).setFill()
+        NSBezierPath(roundedRect: knob, xRadius: radius, yRadius: radius).fill()
+    }
+
     /// Follow the pointer over the whole of `view`, the scroll view this scroller belongs to.
     func watchPointer(in view: NSScrollView) {
         view.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect],
