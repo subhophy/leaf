@@ -16,12 +16,12 @@ final class OverlayScrollView: NSScrollView {
     /// Content under the title bar fades (the editor's text; not the sidebar's list).
     var softEdge = false
 
-    /// A width between two points is rounded up, the excess cut off by what this lies in. The
-    /// system's backdrop at the top of the sidebar's list fades out over a last part of a point,
-    /// which softens the sidebar's edge there.
+    /// A width between two points is rounded down. The system blurs what scrolls under the top of
+    /// the sidebar's list, and with half a point to spare the blur took in the pane beside it,
+    /// which softened the sidebar's edge there.
     var wholePoints = false
     override func setFrameSize(_ size: NSSize) {
-        super.setFrameSize(wholePoints ? NSSize(width: size.width.rounded(.up), height: size.height) : size)
+        super.setFrameSize(wholePoints ? NSSize(width: size.width.rounded(.down), height: size.height) : size)
     }
 
     // The text scrolls up under the title bar, but at rest the first line sits below it.

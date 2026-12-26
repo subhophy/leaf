@@ -403,8 +403,10 @@ struct WindowEdge: ViewModifier {
 
     @ViewBuilder private var outline: some View {
         if #available(macOS 26.0, *) {
-            // The window's own corners; half the line lies outside the window, cut off by it.
-            ConcentricRectangle().stroke(lineWidth: 2)
+            // All but the window's shape 1 pt in, so nothing shows between the line and the corners.
+            Rectangle()
+                .overlay { ConcentricRectangle().padding(1).blendMode(.destinationOut) }
+                .compositingGroup()
         } else {
             RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(lineWidth: 1)
         }
