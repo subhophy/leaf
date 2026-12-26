@@ -98,7 +98,7 @@ struct ContentView: View {
                 .overlay {
                     if let file = store.shownFile {
                         FileView(url: file, revision: store.shownFileRevision, controls: store.filePDF,
-                                 ground: look.palette.pdfGround, besidePDF: layout.showsEditor && layout.showsPDF)
+                                 besidePDF: layout.showsEditor && layout.showsPDF)
                     }
                 }
                 // Run under the title bar, as macOS 26 windows do: the text scrolls beneath it,
@@ -108,13 +108,13 @@ struct ContentView: View {
                 .environmentObject(store)       // each pane is its own hosting view
             } right: {
                 PDFPane(store: store, controls: store.panePDF, colors: settings.prefs.colors,
-                        ground: look.palette.pdfGround, besideEditor: layout.showsEditor && layout.showsPDF,
+                        besideEditor: layout.showsEditor && layout.showsPDF,
                         onCommandClick: { store.inverseSearch(pageIndex: $0, x: $1, y: $2) })
                     .environmentObject(store)
             }
             .ignoresSafeArea(.container, edges: .top)
+            .modifier(WindowEdge())
             .modifier(StatusNotice(store: store))
-            .modifier(WindowEdge(look: look, grounds: [store.shownFile == nil ? nil : look.palette.pdfGround, look.palette.pdfGround]))
             // The view switcher, over the panes it switches: centred over the first (the editor, in
             // Editor and PDF), never across the edge between them (`TitlebarHost`), so it moves
             // with the sidebar and the divider.
@@ -139,7 +139,10 @@ struct ContentView: View {
             // One surface behind both panes (the PDF's surround is see-through), so the window's
             // edge and corners are drawn over the same backing everywhere and the divider is just
             // a line on it.
-            .background { PaneBackground(look: look).ignoresSafeArea() }
+            .background {
+                let ground = look.palette.pdfGround
+                PaneBackground(look: look, grounds: [store.shownFile == nil ? nil : ground, ground]).ignoresSafeArea()
+            }
         }
         // One title bar for the window: the sync status and the appearance menu after the file's
         // name, the view switcher over the panes (above), and the actions at the end (in the panes).
@@ -307,8 +310,6 @@ struct PDFPane: View {
     let controls: PDFControls
     /// Leaf's colours, for the to-do pins.
     let colors: EditorColors
-    /// What the pages lie on, when not the window's paper (`EditorPalette.pdfGround`).
-    var ground: NSColor?
     /// The PDF shares its window with the editor (see `LeafPDFView.holdsFit`).
     var besideEditor = false
     var onCommandClick: (Int, Double, Double) -> Void
@@ -319,7 +320,6 @@ struct PDFPane: View {
         PDFPreview(url: store.pdfURL, revision: store.pdfRevision, highlight: store.pdfHighlight,
                    controls: controls, underTitlebar: !focus, holdsFit: besideEditor, onCommandClick: onCommandClick,
                    pins: showsPins ? store.todoPins : [], pinColor: colors.pin, onPin: { id in store.todos.item(id).map(store.reveal) })
-            .background { if let ground { Color(nsColor: ground) } }
             .overlay {
                 if store.pdfURL == nil { Text("Press ⌘B to typeset").foregroundStyle(.tertiary) }
             }
@@ -352,14 +352,11 @@ struct FileView: View {
     let url: URL
     let revision: Int
     @ObservedObject var controls: PDFControls
-    /// What the pages lie on, as the PDF's do (`PDFPane.ground`).
-    var ground: NSColor?
     /// The file shares the window with the PDF, and holds its fit as the PDF does there.
     var besidePDF = false
 
     var body: some View {
         PDFPreview(url: url, revision: revision, controls: controls, holdsFit: besidePDF)
-            .background { if let ground { Color(nsColor: ground) } }
             .overlay { if controls.pageCount == 0 { Text("No preview").foregroundStyle(.tertiary) } }
     }
 }

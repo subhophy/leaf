@@ -381,34 +381,21 @@ struct WindowClearBackground: NSViewRepresentable {
 
 /// The window's edge, one line all round, over pages and panes alike: macOS draws a faint rim
 /// 1 pt inside every window's edge, which shows on the theme's panes but not on white paper,
-/// so a page seemed to reach a point further than the editor. A 1 pt line of the panes' own
-/// colour round the window, following its rounded corners, gives the edge one look all round
-/// (over a pane it is the pane's own colour, so unseen). Beside pages it is what they lie on, so
-/// the gap between two pages runs on into it.
+/// so a page seemed to reach a point further than the editor. The panes' content therefore ends
+/// 1 pt inside the window, along its rounded corners, and the surface behind it (`PaneBackground`)
+/// shows there. Nothing is painted, so the edge can't differ from the surface in any look: a
+/// see-through one painted again would be missing the desktop's blur.
 struct WindowEdge: ViewModifier {
-    var look: Look
-    /// What the pages in each pane lie on, when not the panes' colour (`EditorPalette.pdfGround`);
-    /// nil for a pane without pages. A window that isn't split has one.
-    var grounds: [NSColor?]
-
     func body(content: Content) -> some View {
-        content.overlay {
-            PaneBackground(look: look, textured: false)   // a 1 pt line: the paper's average is enough
-                .overlay { PaneGrounds(colors: grounds) }
-                .mask { outline }
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
-        }
-    }
-
-    @ViewBuilder private var outline: some View {
-        if #available(macOS 26.0, *) {
-            // All but the window's shape 1 pt in, so nothing shows between the line and the corners.
-            Rectangle()
-                .overlay { ConcentricRectangle().padding(1).blendMode(.destinationOut) }
-                .compositingGroup()
-        } else {
-            RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(lineWidth: 1)
+        content.mask {
+            Group {
+                if #available(macOS 26.0, *) {
+                    ConcentricRectangle().padding(1)        // the window's own corners
+                } else {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous).padding(1)
+                }
+            }
+            .ignoresSafeArea()
         }
     }
 }
@@ -472,22 +459,27 @@ private struct PaneGrounds: NSViewRepresentable {
 /// which then showed as a sharp-edged smudge for seconds. The material updates as a whole.)
 struct PaneBackground: View {
     var look: Look
-    /// Whether a textured paper (`PaperGrain`) shows its texture, or only its average colour.
-    var textured = true
+    /// What the pages in each pane lie on, when not the panes' colour (`EditorPalette.pdfGround`);
+    /// nil for a pane without pages. A window that isn't split has one.
+    var grounds: [NSColor?]
 
     var body: some View {
+        surface.overlay { PaneGrounds(colors: grounds) }
+    }
+
+    @ViewBuilder private var surface: some View {
         if look.isClear {
             ZStack {
                 MaterialBackground(dark: look.palette.isDark)
                 if !look.palette.isDark { MaterialLift() }
-                if textured && look.palette.grain {
+                if look.palette.grain {
                     Color(nsColor: look.texturedPaneColor).opacity(look.paneOpacity)
                     PaperSurface(palette: look.palette, opaque: false)
                 } else {
                     Color(nsColor: look.paneColor).opacity(look.paneOpacity)
                 }
             }
-        } else if textured && look.palette.grain {
+        } else if look.palette.grain {
             PaperSurface(palette: look.palette, opaque: true)
         } else {
             Color(nsColor: look.palette.background)
