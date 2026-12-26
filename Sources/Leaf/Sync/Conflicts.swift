@@ -32,19 +32,49 @@ struct DiffRow: Identifiable {
 }
 
 enum LineDiff {
-    /// Line diff (Myers, via `CollectionDifference`), with unchanged runs longer than
-    /// 2·`context` folded into a gap row.
-    static func rows(mine: String, theirs: String, context: Int = 3) -> [DiffRow] {
-        let a = mine.isEmpty ? [] : mine.components(separatedBy: "\n")
-        let b = theirs.isEmpty ? [] : theirs.components(separatedBy: "\n")
-        let diff = b.difference(from: a)
+    /// The lines of `a` that `b` no longer has, and those of `b` that are new, counted from 0.
+    private static func changes(from a: [String], to b: [String]) -> (removed: Set<Int>, inserted: Set<Int>) {
         var removed = Set<Int>(), inserted = Set<Int>()
-        for change in diff {
+        for change in b.difference(from: a) {
             switch change {
             case .remove(let o, _, _): removed.insert(o)
             case .insert(let o, _, _): inserted.insert(o)
             }
         }
+        return (removed, inserted)
+    }
+
+    /// Where line `line` (from 1) of the text `a` is in `b`, another version of it. A line that was
+    /// changed is at the same place among those changed with it; for one that is gone, what follows it.
+    static func line(_ line: Int, from a: [String], to b: [String]) -> Int {
+        // Most of a text is as it was: compare only what lies between the first and last change.
+        let last = max(b.count, 1), start = zip(a, b).prefix { $0 == $1 }.count
+        if line <= start { return line }
+        let end = zip(a[start...].reversed(), b[start...].reversed()).prefix { $0 == $1 }.count
+        if line > a.count - end { return line + b.count - a.count }
+        let a = Array(a[start..<(a.count - end)]), b = Array(b[start..<(b.count - end)]), wanted = line - 1 - start
+        // A text written anew throughout (indented, say) has no lines to go by, and takes long to compare.
+        if Set(a).symmetricDifference(b).count > 5000 { return start + wanted * b.count / a.count + 1 }
+        let (removed, inserted) = changes(from: a, to: b)
+        var i = 0, j = 0
+        while true {
+            // The lines changed here, out of `a` and into `b`; then one that both have.
+            var out = 0, new = 0
+            while removed.contains(i + out) { out += 1 }
+            while inserted.contains(j + new) { new += 1 }
+            if wanted < i + out { return min(start + j + min(wanted - i, max(new - 1, 0)) + 1, last) }
+            i += out; j += new
+            if wanted == i { return start + j + 1 }
+            i += 1; j += 1
+        }
+    }
+
+    /// Line diff (Myers, via `CollectionDifference`), with unchanged runs longer than
+    /// 2·`context` folded into a gap row.
+    static func rows(mine: String, theirs: String, context: Int = 3) -> [DiffRow] {
+        let a = mine.isEmpty ? [] : mine.components(separatedBy: "\n")
+        let b = theirs.isEmpty ? [] : theirs.components(separatedBy: "\n")
+        let (removed, inserted) = changes(from: a, to: b)
         // Walk both sides; lines in neither set are the common subsequence, in order.
         var full: [(DiffRow.Kind, String, Int?, Int?)] = []
         var i = 0, j = 0
