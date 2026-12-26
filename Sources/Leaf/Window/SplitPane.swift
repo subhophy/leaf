@@ -214,8 +214,10 @@ final class LeafSplitView: NSSplitView {
         if let x = slide?.position(in: self) {
             if let first = arrangedSubviews.first, abs(first.frame.width - x) > 0.5 { setPosition(x, ofDividerAt: 0) }
         } else if let share = heldShare, Date() < holdUntil, !arrangedSubviews.contains(where: \.isHidden) {
-            let x = ((bounds.width - dividerThickness) * share).rounded()
-            // Exactly there: left half a point off, the text would be laid out again for that.
+            // In the room the panes end with: in a narrow window the system may give it only after
+            // the slide. And exactly there: half a point off would lay the text out again.
+            let room = settling.flatMap { Date() < $0.until ? $0.end : nil } ?? bounds.width
+            let x = ((room - dividerThickness) * share).rounded()
             if let first = arrangedSubviews.first, abs(first.frame.width - x) > 0.1 { setPosition(x, ofDividerAt: 0) }
         } else {
             heldShare = nil
@@ -460,11 +462,15 @@ struct SplitPane<Left: View, Right: View>: NSViewRepresentable {
             return r
         }
 
+        /// Leaf is putting the divider somewhere itself, back where it was: the least widths are
+        /// for the user's drags.
+        private func isPlacing(_ s: NSSplitView) -> Bool { slide != nil || (s as? LeafSplitView)?.heldShare != nil }
+
         func splitView(_ s: NSSplitView, constrainMinCoordinate p: CGFloat, ofSubviewAt i: Int) -> CGFloat {
-            slide == nil ? max(p, minLeft) : p
+            isPlacing(s) ? p : max(p, minLeft)
         }
         func splitView(_ s: NSSplitView, constrainMaxCoordinate p: CGFloat, ofSubviewAt i: Int) -> CGFloat {
-            slide == nil ? min(p, s.bounds.width - minRight - s.dividerThickness) : p
+            isPlacing(s) ? p : min(p, s.bounds.width - minRight - s.dividerThickness)
         }
     }
 }
@@ -626,7 +632,7 @@ final class PaneView: NSView {
         switch hiding {
         case .left?: return 0
         case .right?: return split.bounds.width
-        case nil: return shared(split.bounds.width)
+        case nil: return shared(end)
         }
     }
 
