@@ -10,8 +10,8 @@ struct ContentView: View {
     /// The sidebar the split view shows: `columns`, or none in PDF Only, always changed with an
     /// animation (see `workspace`).
     @State private var shownColumns: NavigationSplitViewVisibility
-    /// Until when the sidebar is on its way (the system takes 0.2 s, once it has laid the window out).
-    @State private var sidebarMoves = Date.distantPast
+    /// Whether the sidebar is on its way (the system takes 0.2 s, once it has laid the window out).
+    @State private var sidebarMoves = false
     /// The title bar's height, toolbar included.
     @State private var bar: CGFloat = 0
     @AppStorage(FocusMode.key) private var focus = false
@@ -28,7 +28,7 @@ struct ContentView: View {
 
     var body: some View {
         Group {
-            if store.root == nil { WelcomeView() } else { workspace.frame(minWidth: 900, minHeight: 560) }
+            if store.root == nil { WelcomeView() } else { workspace.frame(minWidth: leastWidth, minHeight: 560) }
         }
         .windowColors(of: settings.look)
         .background(WindowClearBackground(look: settings.look))
@@ -42,17 +42,20 @@ struct ContentView: View {
         .sheet(isPresented: $store.showOverleafPicker) { OverleafProjectsView().environmentObject(store) }
     }
 
+    /// The window's least width. As the sidebar comes, the system keeps the panes beside it at least this wide,
+    /// past the window's end if need be, so it is lower meanwhile: 900 less the widest sidebar, and some.
+    private var leastWidth: CGFloat { sidebarMoves ? 400 : 900 }
+
     /// The sidebar as it should be: none in PDF Only.
     private var sidebar: NavigationSplitViewVisibility { settings.prefs.layout == .pdf ? .detailOnly : columns }
 
     /// Brings the sidebar to that, once it has done moving: turned round on its way, the system has it jump to its
     /// end, and forget its width.
     private func showSidebar() {
-        guard shownColumns != sidebar else { return }
-        let wait = sidebarMoves.timeIntervalSinceNow
-        guard wait <= 0 else { return DispatchQueue.main.asyncAfter(deadline: .now() + wait) { showSidebar() } }
-        sidebarMoves = Date().addingTimeInterval(0.4)
+        guard shownColumns != sidebar, !sidebarMoves else { return }
+        sidebarMoves = true
         withAnimation(PaneSlide.animation) { shownColumns = sidebar }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { sidebarMoves = false; showSidebar() }
     }
 
     private var workspace: some View {
