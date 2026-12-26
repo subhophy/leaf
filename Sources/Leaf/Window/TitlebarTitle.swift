@@ -107,7 +107,7 @@ import SwiftUI
     /// The title's own place among still panes, and since when.
     private var own: (x: CGFloat, since: CFTimeInterval)?
     /// How long the panes and the title hold still at rest.
-    private static let still: CFTimeInterval = 0.1
+    static let still: CFTimeInterval = 0.1
 
     /// Shows `view`, placed by `place`, with the title on its way.
     func carry(_ view: NSView) {

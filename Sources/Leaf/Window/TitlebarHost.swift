@@ -225,11 +225,13 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             if !isOnTop(in: parent) { lift(in: parent) }
         }
 
-        /// Nothing lies over the controls but other panes' title bar controls, which never
-        /// overlap them. (Lifting one pane's controls over another's would take turns forever.)
+        /// Nothing lies over the controls. What is stacked above them but lies elsewhere on the bar
+        /// doesn't count: macOS keeps the window buttons on top, so the controls would be taken out
+        /// and put back at every step of a drag. Nor do other title bar controls, which never overlap
+        /// them. (Lifting one pane's controls over another's would take turns forever.)
         private func isOnTop(in parent: NSView) -> Bool {
             guard let i = parent.subviews.firstIndex(of: host) else { return false }
-            return parent.subviews[(i + 1)...].allSatisfy { $0 is TitlebarLayer }
+            return parent.subviews[(i + 1)...].allSatisfy { $0 is TitlebarLayer || !$0.frame.intersects(host.frame) }
         }
 
         /// Put the controls on top. Moving a view drops its tracking area's idea of whether the
@@ -415,6 +417,21 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             DispatchQueue.main.async { [weak self] in self?.needsLayout = true }
         }
 
+        /// Whether the controls' place, at `x` now, has changed within the last moment; if so, they are placed again
+        /// after it.
+        private func isMoving(_ x: CGFloat) -> Bool {
+            let now = CACurrentMediaTime()
+            if let goal, goal.x == x { return now - goal.since < TitlebarTitle.still }
+            let known = goal != nil
+            goal = (x, now)
+            guard known else { return false }
+            DispatchQueue.main.asyncAfter(deadline: .now() + TitlebarTitle.still) { [weak self] in
+                if self?.goal?.since == now { self?.needsLayout = true }
+            }
+            return true
+        }
+        private var goal: (x: CGFloat, since: CFTimeInterval)?
+
         /// Whether `place` is under way: what it announces (`titlebarControlsMoved`) comes back to
         /// it, and is not for it then.
         private var placing = false
@@ -472,6 +489,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             }
             // On whole device pixels, as the system's own buttons are (a half point on Retina).
             let rounded = parent.backingAlignedRect(r, options: .alignAllEdgesNearest)
+            let replaced = host.resting != rounded
             host.resting = rounded
             // (What follows the title, or stands beside it, is carried with it, `TitlebarTitle`.)
             let carried = placement.followsTitle && parent !== self
@@ -481,10 +499,12 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             // stays put. Controls that keep their width are carried by their layer, from their
             // place, by the edge they rest against (the centrepiece by its middle). A spreading row
             // changes width on the way: its frame holds every place it passes (it grows, at most),
-            // and the row is laid out at `shown` within it.
-            let glides = shown != rounded, slides = glides && !host.spreads
-            let frame = glides && !slides ? host.frame.union(shown).union(rounded) : rounded
-            let moved = host.frame != frame, resized = host.frame.width != frame.width
+            // and the row is laid out at `shown` within it. Likewise in a drag, in which their place moves on
+            // step by step: they are carried from where they were, and put down once it holds still.
+            let glides = shown != rounded, spreads = glides && host.spreads
+            let drags = !carried && !glides && !host.spreads && host.frame.size == rounded.size && isMoving(rounded.minX)
+            let frame = spreads ? host.frame.union(shown).union(rounded) : drags ? host.frame : rounded
+            let moved = host.frame != frame, resized = host.frame.size != frame.size
             // At once, whatever is animating around this layout: the glide alone moves the controls, so one
             // whose place stays the same never moves.
             NSAnimationContext.runAnimationGroup { context in
@@ -494,16 +514,18 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
                 if moved { host.frame = frame }
                 host.shown = glides ? shown : nil
                 if carried, let w = window { TitlebarTitle.of(w).carry(host) }
-                else { host.slideContent(!slides ? 0 : placement == .centre ? shown.midX - rounded.midX : shown.maxX - rounded.maxX) }
+                else { host.slideContent(spreads ? 0 : placement == .centre ? shown.midX - frame.midX : shown.maxX - frame.maxX) }
                 // The frame takes effect in this frame's drawing, the row's new span only at SwiftUI's
                 // next update: lay it out now, so both are drawn together.
-                if host.span(glides && !slides ? shown : nil, in: frame) || moved { host.layoutSubtreeIfNeeded() }
+                if host.span(spreads ? shown : nil, in: frame) || resized { host.layoutSubtreeIfNeeded() }
             }
-            guard moved else { return }
-            if let w = window { NotificationCenter.default.post(name: .titlebarPaperMoved, object: w) }
-            host.pointerMoved()                                           // moved under the pointer
+            guard let w = window else { return }
+            if moved {
+                NotificationCenter.default.post(name: .titlebarPaperMoved, object: w)
+                host.pointerMoved()                                       // moved under the pointer
+            }
             // (What follows the title moves with it, which all hear of: only its width is news.)
-            if placement == .trailing || (placement.followsTitle && resized), let w = window {
+            if placement == .trailing ? moved || replaced : placement.followsTitle && resized {
                 NotificationCenter.default.post(name: .titlebarControlsMoved, object: w)
             }
         }
