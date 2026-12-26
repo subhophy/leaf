@@ -40,6 +40,7 @@ private struct SidebarList: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = OverlayScrollView(frame: .zero)
+        scroll.wholePoints = true
         scroll.drawsBackground = false
         scroll.documentView = context.coordinator.view
         return scroll

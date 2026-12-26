@@ -11,7 +11,9 @@ import SwiftUI
 /// pane, takes the click and keeps the cursor: the PDF sets its own cursor as the pointer moves,
 /// so moves over the grab area stop here.
 final class LeafSplitView: NSSplitView {
-    override var dividerThickness: CGFloat { 3 }
+    override var dividerThickness: CGFloat { slide?.gap ?? Self.gap }
+    /// The gap between the panes while both show; it opens and closes with a pane that comes or goes.
+    static let gap: CGFloat = 3
     /// How far the grab area reaches into the trailing pane.
     static let reach: CGFloat = 12
 
@@ -174,9 +176,9 @@ final class LeafSplitView: NSSplitView {
         guard showing == [true, true] else {
             return showing.indices.filter { showing[$0] }.map { ($0, CGRect(x: x0, y: 0, width: end, height: h)) }
         }
-        let left = ((end - dividerThickness) * share).rounded()
+        let left = ((end - Self.gap) * share).rounded()
         return [(0, CGRect(x: x0, y: 0, width: left, height: h)),
-                (1, CGRect(x: x0 + left + dividerThickness, y: 0, width: end - left - dividerThickness, height: h))]
+                (1, CGRect(x: x0 + left + Self.gap, y: 0, width: end - left - Self.gap, height: h))]
     }
 
     /// Dragging the sidebar's edge resizes only the pane beside it, down to its least width: the
@@ -553,9 +555,8 @@ final class PaneView: NSView {
         self.hiding = hiding
         self.done = done
         let l = split.arrangedSubviews[0], r = split.arrangedSubviews[1]
-        // A pane that comes starts at the edge, the divider beside it.
-        let room = split.bounds.width - split.dividerThickness
-        from = showing == .left ? 0 : showing == .right ? room : l.frame.width
+        // A pane that comes starts at the edge, the divider beside it, still closed (`gap`).
+        from = showing == .left ? 0 : showing == .right ? split.bounds.width : l.frame.width
         let side = Self.sidebar(of: split, ending: c.sidebar)
         sidebar = side
         end = Self.room(of: split, after: side)
@@ -616,14 +617,14 @@ final class PaneView: NSView {
 
     /// The left pane's width when both show, in the room `width`.
     private func shared(_ width: CGFloat) -> CGFloat {
-        ((width - (split?.dividerThickness ?? 0)) * (holder?.share ?? 0.5)).rounded()
+        ((width - LeafSplitView.gap) * (holder?.share ?? 0.5)).rounded()
     }
 
     /// Where the divider ends: at the edge the pane goes to, or where it was before it went.
     private func target(_ split: LeafSplitView) -> CGFloat {
         switch hiding {
         case .left?: return 0
-        case .right?: return split.bounds.width - split.dividerThickness
+        case .right?: return split.bounds.width
         case nil: return shared(split.bounds.width)
         }
     }
@@ -633,7 +634,7 @@ final class PaneView: NSView {
     /// stays gets the width it ends with, unless it is `live` (then it follows its pane).
     private func pin(_ split: LeafSplitView, live: [Bool]) {
         guard let l = split.arrangedSubviews[0] as? PaneView, let r = split.arrangedSubviews[1] as? PaneView else { return }
-        let full = end, room = full - split.dividerThickness
+        let full = end, room = full - LeafSplitView.gap
         let ends: (left: CGFloat, right: CGFloat) = showing != nil
             ? (shared(full), room - shared(full))
             : (goal[0] ? full : l.frame.width, goal[1] ? full : r.frame.width)
@@ -657,8 +658,18 @@ final class PaneView: NSView {
     /// is no divider (a swap of panes).
     func position(in split: LeafSplitView) -> CGFloat? {
         guard showing != nil || hiding != nil else { return nil }
-        return from + (target(split) - from) * (follows ? sidebarProgress ?? p : p)
+        return from + (target(split) - from) * along
     }
+
+    /// The gap between the panes now: it opens as a pane comes and closes as one goes, so a slide
+    /// starts and ends with the shown pane at the very edge, not a gap away from it.
+    var gap: CGFloat {
+        let open = showing != nil ? along : hiding != nil ? 1 - along : 1
+        return (LeafSplitView.gap * open).rounded()
+    }
+
+    /// How far along the panes are: on the spring, or as far as the sidebar.
+    private var along: CGFloat { follows ? sidebarProgress ?? p : p }
 
     /// How far the sidebar has come or gone, as laid out now.
     private var sidebarProgress: CGFloat? {

@@ -39,7 +39,7 @@ private struct PDFWindowContent: View {
                 ground: look.palette.pdfGround,
                 onCommandClick: { store.inverseSearch(pageIndex: $0, x: $1, y: $2); store.focus() })
             .modifier(StatusNotice(store: store))
-            .modifier(WindowEdge(look: look))
+            .modifier(WindowEdge(look: look, grounds: [look.palette.pdfGround]))
             .overlay(alignment: .top) { TitlebarDragBand(height: bar) }
             // The same title bar controls as the PDF beside the editor.
             .overlay(alignment: .top) {
