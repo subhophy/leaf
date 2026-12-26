@@ -39,12 +39,27 @@ struct LayoutPage {
         return (order.map { out[$0] }, offsets.mapValues { newIndex[$0] })
     }
 
-    /// Align `page` against source lines `range` of `text`. Nil if the page is too large to align.
-    static func build(page: PDFPage, pageIndex: Int, text: String, range: ClosedRange<Int>) -> LayoutPage? {
+    /// Align `page` against source lines `range` of `text`. What prints inside a block is aligned
+    /// with the block's own lines, and the rest with the rest, since TeX may have moved the block
+    /// away from its place in the source. Nil if the page is too large to align.
+    static func build(page: PDFPage, pageIndex: Int, text: String, range: ClosedRange<Int>,
+                      blocks: [SyncTeX.PageBlock] = []) -> LayoutPage? {
         let (g, offsets) = glyphs(on: page)
-        let ctx = LayoutAlign.context(for: text)
-        let src = LayoutAlign.sourceLines(text, range: range, ctx)
-        guard let lines = LayoutAlign.align(glyphs: g, lines: src) else { return nil }
+        let src = LayoutAlign.sourceLines(text, range: range, LayoutAlign.context(for: text))
+        let box = page.bounds(for: .mediaBox)
+        let inner = blocks.sorted { $0.rect.width * $0.rect.height < $1.rect.width * $1.rect.height }
+        // Each glyph belongs to the smallest block around it, each line to the shortest one.
+        let glyphsIn = Dictionary(grouping: g.indices) { k -> ClosedRange<Int>? in
+            let p = CGPoint(x: g[k].rect.midX - box.minX, y: box.maxY - g[k].rect.midY)
+            return inner.first { $0.rect.insetBy(dx: -1, dy: -1).contains(p) }?.lines
+        }
+        let spans = Set(glyphsIn.keys.compactMap { $0 }).sorted { $0.count < $1.count }
+        let linesIn = Dictionary(grouping: src) { l in spans.first { $0.contains(l.line) } }
+        var lines = [Int?](repeating: nil, count: g.count)
+        for (span, members) in glyphsIn {
+            guard let found = LayoutAlign.align(glyphs: members.map { g[$0] }, lines: linesIn[span] ?? []) else { return nil }
+            for (k, line) in zip(members, found) { lines[k] = line }
+        }
         return LayoutPage(pageIndex: pageIndex, glyphs: g, lines: lines, glyphAtOffset: offsets)
     }
 

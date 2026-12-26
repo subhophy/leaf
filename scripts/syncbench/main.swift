@@ -2,7 +2,7 @@ import Foundation
 import PDFKit
 
 // Accuracy bench for LayoutAlign/LayoutPage against ground-truth fixtures.
-// Build:  swiftc -O scripts/syncbench/main.swift Sources/Leaf/LayoutAlign.swift Sources/Leaf/LayoutPage.swift Sources/Leaf/PDFStreamOrder.swift -o syncbench
+// Build:  swiftc -O scripts/syncbench/main.swift Sources/Leaf/{LayoutAlign,LayoutPage,PDFStreamOrder,SyncTeX,TeXText,Shell,FileNode}.swift -o syncbench
 // Run:    ./syncbench <fixture dir> name…   (each name has name.tex, name.pdf, name.json)
 // A fixture glyph lists every source line that counts as correct for it ("ok").
 

@@ -1322,12 +1322,12 @@ final class ProjectStore: ObservableObject {
 
     private var layoutCache: [Int: LayoutPage] = [:]
     private var layoutCacheKey = ""
-    private var pageRanges: [Int: ClosedRange<Int>] = [:]
-    private var pageRangesKey = ""
+    private var pageRecords: [Int: SyncTeX.PageRecords] = [:]
+    private var pageRecordsKey = ""
 
     /// The aligned model of a page, built once per PDF revision and source text.
     /// The source range is every line SyncTeX records on the page, widened to
-    /// whole frames and displays, and back to the start of the first paragraph (SyncTeX credits a
+    /// whole frames, displays and blocks, and back to the start of the first paragraph (SyncTeX credits a
     /// paragraph's text to the line where the paragraph ends, so the true lines can lie before).
     func layoutPage(_ pageIndex: Int, pdf: URL, root: URL, file: URL) async -> LayoutPage? {
         let key = "\(pdfRevision)|\(Projects.key(file))|\(text.hashValue)"
@@ -1342,12 +1342,13 @@ final class ProjectStore: ObservableObject {
         // Every line SyncTeX records on this page, from the .synctex file itself (once per PDF);
         // else, if that can't be read, what `synctex edit` says for a sample of the page's glyphs.
         // They depend on the PDF and the file only, not on edits since.
-        let rangesKey = "\(pdfRevision)|\(Projects.key(file))"
-        if pageRangesKey != rangesKey {
-            pageRanges = await SyncTeX.pageLineRanges(pdf: pdf, file: file, root: root)
-            pageRangesKey = rangesKey
+        let recordsKey = "\(pdfRevision)|\(Projects.key(file))"
+        if pageRecordsKey != recordsKey {
+            pageRecords = await SyncTeX.pageRecords(pdf: pdf, file: file, root: root)
+            pageRecordsKey = recordsKey
         }
-        var found: [Int] = pageRanges[pageIndex].map { [$0.lowerBound, $0.upperBound] } ?? []
+        let records = pageRecords[pageIndex]
+        var found: [Int] = records?.range.map { [$0.lowerBound, $0.upperBound] } ?? []
         if found.isEmpty {
             let n = 16
             var picks = Set([real.first!, real.last!])
@@ -1371,13 +1372,17 @@ final class ProjectStore: ObservableObject {
         guard var lo = found.min(), var hi = found.max() else { return nil }
         // Off the main thread: these read the whole file.
         let model = await Task.detached(priority: .userInitiated) { () -> LayoutPage? in
-            for s in SyncTeX.collectingSpans(in: text) {
-                if (s.begin <= lo && lo <= s.end) { lo = min(lo, s.begin) }
-                if (s.begin <= hi && hi <= s.end) { hi = max(hi, s.end) }
+            let environments = SyncTeX.environments(in: text)
+            let blocks = records?.blocks(environments) ?? []
+            let whole = environments.filter { SyncTeX.collectingEnvironments.contains($0.name) }
+                .map { $0.begin...$0.end } + blocks.map(\.lines)
+            for s in whole {
+                if s.contains(lo) { lo = s.lowerBound }
+                if s.contains(hi) { hi = s.upperBound }
             }
             lo = SyncTeX.paragraphStart(of: lo, in: text)
             guard let d = PDFDocument(url: pdf), let pg = d.page(at: pageIndex) else { return nil }
-            return LayoutPage.build(page: pg, pageIndex: pageIndex, text: text, range: lo...hi)
+            return LayoutPage.build(page: pg, pageIndex: pageIndex, text: text, range: lo...hi, blocks: blocks)
         }.value
         if key == layoutCacheKey, let model { layoutCache[pageIndex] = model }
         return model
