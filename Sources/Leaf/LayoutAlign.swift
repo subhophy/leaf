@@ -272,12 +272,25 @@ enum LayoutAlign {
 
     // MARK: Alignment
 
+    private static func lowercase(_ u: UInt32) -> UInt32 {
+        UnicodeScalar(u)?.properties.lowercaseMapping.unicodeScalars.first?.value ?? u
+    }
+
     /// Per glyph: the source line it came from, or nil (theme text, page numbers).
     static func align(glyphs g: [Glyph], lines: [SourceLine]) -> [Int?]? {
+        // A word all in capitals can be small letters in the source (a title or a heading the
+        // class sets in capitals): it matches whatever the case.
+        let capitals = Set(runs(g).filter { run in
+            let t = g[run.glyphs].flatMap(\.scalars)
+            return t.filter { lowercase($0) != $0 }.count > 1 && !t.contains { UnicodeScalar($0)?.properties.isLowercase == true }
+        }.flatMap(\.glyphs))
         var P: [UInt32] = [], pOwner: [Int] = []
-        for (k, x) in g.enumerated() { for u in x.scalars { P.append(u); pOwner.append(k) } }
+        for (k, x) in g.enumerated() {
+            for u in x.scalars { P.append(capitals.contains(k) ? lowercase(u) : u); pOwner.append(k) }
+        }
         var S: [UInt32] = [], sLine: [Int] = []
         for l in lines { for u in l.scalars { S.append(u); sLine.append(l.line) } }
+        let small = S.map(lowercase)
         let m = P.count, n = S.count
         guard m > 0, n > 0 else { return Array(repeating: nil, count: g.count) }
         guard m * n <= 80_000_000 else { return nil }      // ~80 MB of back-pointers; never seen in practice
@@ -290,7 +303,7 @@ enum LayoutAlign {
         var Mprev = [Int32](repeating: NEG, count: n + 1), Mcur = Mprev
         var back = [UInt8](repeating: 0, count: (m + 1) * (n + 1))
         for i in 1...m {
-            let p = P[i - 1]
+            let p = P[i - 1], S = capitals.contains(pOwner[i - 1]) ? small : S
             Dcur[0] = 0; Mcur[0] = NEG
             for j in 1...n {
                 var mv = NEG
@@ -340,8 +353,7 @@ enum LayoutAlign {
     }
 
     /// Run-level clean-up: rescue out-of-order runs, give runs unmatched or matched by chance their
-    /// neighbours' line,
-    /// and let a lone glyph that disagrees with the rest of its run follow the run.
+    /// neighbours' line, and let a lone glyph that disagrees with the rest of its run follow the run.
     private static func refine(glyphs g: [Glyph], glyphLine: [Int?], held: Set<Int>, lines: [SourceLine]) -> [Int?] {
         let rs = runs(g)
         var runLine: [Int?] = rs.map { r in
@@ -371,7 +383,8 @@ enum LayoutAlign {
 
         // 2. Runs with no match, or one by chance: most of their glyphs matched on their own (a
         // number or a label TeX supplies, picking up letters here and there). They take the
-        // nearest run with a line on the same text line, preferring the next one.
+        // nearest run with a line on the same text line, preferring the next one; one by chance
+        // only from the text right beside it, since a lone symbol in a drawing can be a match.
         let chance = rs.indices.map { r in
             !rescued.contains(r) && rs[r].glyphs.filter(held.contains).count * 2 < rs[r].glyphs.count
         }
@@ -382,7 +395,8 @@ enum LayoutAlign {
             for q in order {
                 guard !chance[q], let l = runLine[q] else { continue }
                 let a = rs[r].rect, b = rs[q].rect
-                if abs(a.midY - b.midY) < max(a.height, b.height) { return l }
+                let h = max(a.height, b.height), gap = max(a.minX - b.maxX, b.minX - a.maxX)
+                if abs(a.midY - b.midY) < h, runLine[r] == nil || gap < 2 * h { return l }
             }
             return runLine[r]
         }
