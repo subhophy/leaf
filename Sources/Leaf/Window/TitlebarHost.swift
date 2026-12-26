@@ -31,10 +31,14 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
     var placement: TitlebarPlacement
     /// A row over the first pane, though a later one shows.
     var overFirst: Bool
+    /// What the controls are made from, besides what they observe themselves: they are made and measured again only
+    /// when it changes, not whenever the window is updated (twice in a change of view). Nil: always.
+    var inputs: AnyHashable?
 
-    init(_ placement: TitlebarPlacement = .trailing, overFirst: Bool = false, @ViewBuilder content: () -> Content) {
+    init(_ placement: TitlebarPlacement = .trailing, overFirst: Bool = false, of inputs: AnyHashable? = nil, @ViewBuilder content: () -> Content) {
         self.placement = placement
         self.overFirst = overFirst
+        self.inputs = inputs
         self.content = content()
     }
 
@@ -52,6 +56,14 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         let host = v.host
         host.placement = placement
         host.overFirst = overFirst
+        defer {
+            v.needsLayout = true
+            // Again once the window has applied this update (a new title moves what follows it).
+            DispatchQueue.main.async { [weak v] in v?.needsLayout = true }
+        }
+        let signals = [context.environment.signals, context.environment.paperSignals]
+        guard inputs == nil || host.madeOf?.inputs != inputs || host.madeOf?.signals != signals else { return }
+        host.madeOf = (inputs, signals)
         // Offered their room (see `Host.room`), at the size they take in it: the host is sized to
         // fit them. When they change size (a page field appears, the sync status changes, a row
         // steps down), place them again: at once, so that they and their pill are drawn at the
@@ -61,12 +73,9 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             .modifier(TitlebarActive(window: host.keyState))
             .onGeometryChange(for: CGSize.self, of: \.size) { [weak v] size in v?.place(taking: size) }
             .environmentObject(host.pointer)
-            .environment(\.signals, context.environment.signals)    // a host of its own: pass the window's on
-            .environment(\.paperSignals, context.environment.paperSignals)
+            .environment(\.signals, signals[0])                     // a host of its own: pass the window's on
+            .environment(\.paperSignals, signals[1])
             .onPreferenceChange(TitlebarCells.self) { [weak host] cells in MainActor.assumeIsolated { host?.cells = cells } })
-        v.needsLayout = true
-        // Again once the window has applied this update (a new title moves what follows it).
-        DispatchQueue.main.async { [weak v] in v?.needsLayout = true }
     }
 
     static func dismantleNSView(_ v: Anchor, coordinator: Void) { v.detach() }
@@ -98,14 +107,19 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             guard let w = window else { host.removeFromSuperview(); return }
             // Before a click is dispatched (and so hit-tested), make sure the controls are still
             // in the current title bar and on top of it.
-            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] e in
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .leftMouseDragged, .leftMouseUp]) { [weak self] e in
+                var sent = e
                 MainActor.assumeIsolated {
-                    if let self, let ew = e.window, ew === self.window || ew === self.host.window {
+                    guard let self, let ew = e.window, ew === self.window || ew === self.host.window else { return }
+                    if e.type == .leftMouseDown || e.type == .rightMouseDown {
                         self.ensureOnTop()
-                        self.pressed = e.type == .leftMouseDown ? self.host.cell(at: e.locationInWindow) : nil
+                        self.host.press(at: e.locationInWindow)
                     }
+                    sent = e.moved(by: -self.host.grip)
+                    if e.type == .leftMouseDown { self.pressed = self.host.cell(at: sent.locationInWindow) }
+                    if e.type == .rightMouseDown { self.pressed = nil }
                 }
-                return e
+                return sent
             }
             host.keyState.watch(w)
             for name in [NSWindow.didResizeNotification, NSWindow.didEnterFullScreenNotification,
@@ -553,6 +567,8 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
 
     final class Host: NSHostingView<AnyView>, TitlebarLayer {
         var placement = TitlebarPlacement.trailing, overFirst = false
+        /// What the controls were last made from (`TitlebarHost.inputs`).
+        var madeOf: (inputs: AnyHashable?, signals: [Signals])?
         /// The controls' new size while this is still laying them out (`Anchor.place(taking:)`).
         var incoming: CGSize?
         /// The controls' size in their room, asked of SwiftUI only once until they, their room or
@@ -623,10 +639,24 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
 
         // MARK: Pointer
 
-        /// What follows the title is drawn on its way there, away from its frame, which already lies over other
-        /// controls (the status over the sidebar button, as the sidebar goes): until then clicks go to those.
+        /// How far from their frame the controls are drawn, carried by their layer on their way (`slideContent`).
+        private var carried: CGFloat { layer?.sublayerTransform.m41 ?? 0 }
+        /// The same as the button went down on them, until it goes down again: a click counts where the controls are
+        /// drawn, so its events are moved back by this onto their frame, all alike, so that a click stays one while
+        /// they move on under it.
+        private(set) var grip: CGFloat = 0
+        private var held = false
+
+        /// The button goes down, at this point of the window.
+        func press(at p: NSPoint) {
+            held = abs(carried) > 1 && window != nil && bounds.contains(convert(NSPoint(x: p.x - carried, y: p.y), from: nil))
+            grip = held ? carried : 0
+        }
+
+        /// Controls drawn away from their frame leave the clicks there to what shows there (the status's frame lies
+        /// over the sidebar button as the sidebar goes).
         override func hitTest(_ point: NSPoint) -> NSView? {
-            placement.followsTitle && abs(layer?.sublayerTransform.m41 ?? 0) > 1 ? nil : super.hitTest(point)
+            abs(carried) > 1 && !held ? nil : super.hitTest(point)
         }
 
         // The control under the pointer is lit. It is taken from where the pointer is, not from
@@ -648,7 +678,8 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         /// Where the pointer is now, over these controls or not.
         func pointerMoved() {
             guard let w = window else { pointer.location = nil; return }
-            let p = topLeft(convert(w.convertFromScreen(NSRect(origin: NSEvent.mouseLocation, size: .zero)).origin, from: nil))
+            var p = topLeft(convert(w.convertFromScreen(NSRect(origin: NSEvent.mouseLocation, size: .zero)).origin, from: nil))
+            p.x -= carried
             let location = CGRect(origin: .zero, size: bounds.size).contains(p) ? p : nil
             if pointer.location != location { pointer.location = location }
         }
@@ -686,6 +717,16 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         private func controls(in v: NSView) -> [NSControl] {
             v.subviews.flatMap { s in (s as? NSControl).map { [$0] } ?? controls(in: s) }
         }
+    }
+}
+
+private extension NSEvent {
+    /// The same mouse event `dx` to the right.
+    func moved(by dx: CGFloat) -> NSEvent {
+        guard dx != 0 else { return self }
+        return NSEvent.mouseEvent(with: type, location: NSPoint(x: locationInWindow.x + dx, y: locationInWindow.y),
+                                  modifierFlags: modifierFlags, timestamp: timestamp, windowNumber: windowNumber, context: nil,
+                                  eventNumber: eventNumber, clickCount: clickCount, pressure: pressure) ?? self
     }
 }
 
@@ -912,10 +953,12 @@ struct TitlebarStrip<Content: View>: View {
     /// The title bar's height, toolbar included (see `TitlebarHeight`).
     let height: CGFloat
     var overFirst = false
+    /// See `TitlebarHost.inputs`.
+    var inputs: AnyHashable?
     @ViewBuilder let content: Content
 
     var body: some View {
-        TitlebarHost(overFirst: overFirst) {
+        TitlebarHost(overFirst: overFirst, of: inputs) {
             HStack(spacing: Self.spacing) { content }
                 .padding(.leading, Self.leading)
                 .padding(.trailing, 10)

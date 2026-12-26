@@ -29,9 +29,10 @@ import AppKit
             guard glides, zip(goals, self.goals).contains(where: { abs($0 - $1) > jump }),
                   !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return goals }
             springs = self.goals.map { Spring(x: $0) }
+            // The frame being made, the first, already moves: the click has waited long enough for it.
+            if pace == nil { springs = zip(springs, goals).map { $0.step(to: $1, Self.frame(on: view)) } }
             let t = Ticker()
             t.onFrame = { [weak self] link in
-                // (The first frame already moves: the click has waited long enough.)
                 if self?.time == nil { self?.time = link.targetTimestamp - link.duration }
                 self?.frameTime = link.targetTimestamp
                 self?.onFrame()
@@ -56,6 +57,9 @@ import AppKit
         if zip(springs, goals).allSatisfy({ $0.rests(at: $1) }) { stop(); return goals }
         return springs.map(\.x)
     }
+
+    /// How long a frame of `view`'s screen lasts.
+    static func frame(on view: NSView) -> CFTimeInterval { 1 / Double(max(view.window?.screen?.maximumFramesPerSecond ?? 60, 1)) }
 
     /// Has the place `i` there at once: what stands there is new, and comes from nowhere.
     func jump(_ i: Int, to goal: CGFloat) {
@@ -87,9 +91,9 @@ import AppKit
 
 extension NSView {
     /// Draws what is in this view `dx` from its place, by its layer alone (clicks still go to its
-    /// place). By the layer's sublayers: AppKit sets the layer's own transform back whenever it
-    /// lays the title bar out, which dropped what glides there to its place mid-way; it leaves the
-    /// sublayers' alone.
+    /// place, unless it moves them, as `TitlebarHost.Host` does). By the layer's sublayers: AppKit
+    /// sets the layer's own transform back whenever it lays the title bar out, which dropped what
+    /// glides there to its place mid-way; it leaves the sublayers' alone.
     func slideContent(_ dx: CGFloat) {
         guard dx != 0 || layer != nil else { return }
         wantsLayer = true

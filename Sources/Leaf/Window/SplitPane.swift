@@ -166,7 +166,7 @@ final class LeafSplitView: NSSplitView {
     weak var slide: PaneSlide? { didSet { needsLayout = true } }
     /// The panes settling with no slide (see `settles`): what they leave of the window's
     /// width in the end, the left one's share of the rest, and until when.
-    private(set) var settling: (beside: CGFloat, share: CGFloat, until: Date)?
+    private(set) var settling: (beside: CGFloat, share: CGFloat, holds: Bool, until: Date)?
     /// The window's width: the room the panes end with is that less what is beside them, so it
     /// stays right if the window is resized meanwhile.
     var windowWidth: CGFloat { window?.frame.width ?? bounds.width }
@@ -175,9 +175,10 @@ final class LeafSplitView: NSSplitView {
     /// out on its own meanwhile, for `time`: as the sidebar comes or goes on its own, or for a
     /// moment after a slide that it ends (the title still catching up). Then whatever is placed
     /// by them goes by their frames again (`titlebarControlsMoved`), should those differ.
-    func settles(end: CGFloat, share: CGFloat, for time: TimeInterval) {
+    /// `holds`: the trailing pane keeps its width meanwhile.
+    func settles(end: CGFloat, share: CGFloat, holds: Bool = false, for time: TimeInterval) {
         let until = Date().addingTimeInterval(time)
-        settling = (windowWidth - end, share, until)
+        settling = (windowWidth - end, share, holds, until)
         DispatchQueue.main.asyncAfter(deadline: .now() + until.timeIntervalSinceNow) { [weak self] in
             guard let self, self.settling?.until == until else { return }
             self.settling = nil
@@ -231,12 +232,18 @@ final class LeafSplitView: NSSplitView {
             let left = newSize.width - dividerThickness - arrangedSubviews[1].frame.width
             let (minLeft, minRight) = (delegate as? ShareHolder)?.least ?? (left: 0, right: 0)
             let least = newSize.width - dividerThickness < minLeft + minRight ? minLeft / 2 : minLeft
-            holdsTrailing = sidebarMoved && left >= least && settled() == nil && (heldShare == nil || Date() >= holdUntil)
-                && !arrangedSubviews.contains(where: \.isHidden)
+            let both = !arrangedSubviews.contains(where: \.isHidden)
+            let dragged = sidebarMoved && settled() == nil && (heldShare == nil || Date() >= holdUntil) && both
+            if dragged { draggedShut = newSize.width > windowWidth - 1 }
+            holdsTrailing = dragged && left >= least || both && settling?.holds == true && settled() != nil
         }
         super.setFrameSize(newSize)               // resizes the panes, asking the delegate which
         holdsTrailing = false
     }
+    /// Whether the sidebar went by its edge being dragged shut, the leading pane taking all its room: that pane
+    /// gives the room back when the sidebar comes again (see `SplitPane.updateNSView`), or the trailing pane would
+    /// end narrower each time round.
+    var draggedShut = false
     /// Whether the trailing pane keeps its width as this is resized.
     private(set) var holdsTrailing = false
     /// The widths of the window and its sidebar when this last changed its own or was laid out: as a window
@@ -302,6 +309,7 @@ final class LeafSplitView: NSSplitView {
         let p = convert(event.locationInWindow, from: nil)
         guard dividerRect.contains(p) else { return super.mouseDown(with: event) }
         heldShare = nil
+        draggedShut = false
         glow.press()
         super.mouseDown(with: event)              // NSSplitView tracks the drag until the mouse goes up
         glow.look()                               // it may let go beside the divider
@@ -383,8 +391,15 @@ struct SplitPane<Left: View, Right: View>: NSViewRepresentable {
             let end = PaneSlide.room(of: split, after: side)
             split.sidebarMove = side
             let both = split.arrangedSubviews.allSatisfy { !$0.isHidden }, room = split.bounds.width - split.dividerThickness
-            let share = both && room > 1 ? split.arrangedSubviews[0].frame.width / room : 0.5
-            split.settles(end: end, share: share, for: PaneSlide.duration + 0.3)
+            var share = both && room > 1 ? split.arrangedSubviews[0].frame.width / room : context.coordinator.share ?? 0.5
+            // Dragged shut and now back: from the pane it had given its room to, if that has it.
+            let left = end - LeafSplitView.gap - (1 - share) * room, holds = split.draggedShut && side.to > 0 && left >= minLeft
+            split.draggedShut = false
+            if holds {
+                share = left / (end - LeafSplitView.gap)
+                if !both { context.coordinator.share = share }
+            }
+            split.settles(end: end, share: share, holds: holds, for: PaneSlide.duration + 0.3)
         }
     }
 
@@ -539,8 +554,8 @@ final class PaneView: NSView {
     private weak var holder: ShareHolder?
     private let showing: Side?, hiding: Side?
     private let done: () -> Void
-    /// Time on the spring: from the first frame drawn after the panes' one layout, at most a
-    /// frame's worth a frame, so nothing is skipped even if that layout took a while.
+    /// Time on the spring: one frame in the first drawn, with the panes' one layout, then at most
+    /// a frame's worth a frame, so nothing is skipped even if that layout took a while.
     private var elapsed: CFTimeInterval = 0, last: CFTimeInterval?
     /// Where the divider starts, with the gap between the panes open how far (0 to 1).
     private let from: CGFloat, wasOpen: CGFloat
@@ -611,6 +626,9 @@ final class PaneView: NSView {
         } else if showing != nil {
             (showing == .left ? l : r).isHidden = false
         }
+        // The first frame drawn already moves: the click has waited long enough for it.
+        elapsed = Glide.frame(on: split)
+        if !follows { move(target(split) - from) }
         split.adjustSubviews()
         split.heldShare = nil
         split.slide = self
@@ -739,7 +757,6 @@ final class PaneView: NSView {
         guard let split else { return finish() }
         let way = target(split) - from, was = p, before = elapsed
         // Placed for the moment this frame shows, so the motion keeps pace with the display.
-        // (Already on the first: the click has waited long enough.)
         elapsed += min(link.targetTimestamp - (last ?? link.targetTimestamp - link.duration), 1.0 / 30)
         last = link.targetTimestamp
         if follows, let q = sidebarProgress {
@@ -748,11 +765,14 @@ final class PaneView: NSView {
             else if q == 0, elapsed > 0.1 { follows = false; elapsed = 0; push = 0 }
             else { p = q }
         }
-        if !follows { p = Self.progress(elapsed, from: abs(way) > 1 ? push / way : 0) }
+        if !follows { move(way) }
         if elapsed > before { speed = (p - was) * way / CGFloat(elapsed - before) }
         split.needsLayout = true                        // placed there in the split view's layout
         if p >= 1 { finish() }
     }
+
+    /// Moves on along the spring to where it is by now, on a way this long.
+    private func move(_ way: CGFloat) { p = Self.progress(elapsed, from: abs(way) > 1 ? push / way : 0) }
 
     /// The panes as they end, laid out for good (also when another change cuts the slide short):
     /// see `SplitPane.settle`.

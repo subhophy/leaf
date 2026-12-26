@@ -25,7 +25,16 @@ struct WindowHooks: NSViewRepresentable {
         c.store = store
         c.document = document
         c.attach(v.window)
-        if let w = v.window, w.representedURL != document { w.representedURL = document }
+        if let w = v.window, w.representedURL != document {
+            // A file that comes or goes does so with a change of view (PDF Only shows none): once that has moved, as
+            // AppKit lays the title bar out again for it.
+            if (w.representedURL == nil) == (document == nil) { w.representedURL = document }
+            else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + PaneSlide.duration + 0.05) { [weak w, weak c] in
+                    if let w, let c, w.representedURL != c.document { w.representedURL = c.document }
+                }
+            }
+        }
         if let w = v.window, let root = store.root { c.place(w, for: root) }
     }
 

@@ -137,7 +137,7 @@ struct ContentView: View {
             // with the sidebar and the divider.
             .overlay(alignment: .top) {
                 if !focus {
-                    TitlebarHost(.centre) { LayoutSwitcher(look: settings.prefs) }
+                    TitlebarHost(.centre, of: ObjectIdentifier(settings.prefs)) { LayoutSwitcher(look: settings.prefs) }
                         .frame(height: TitlebarHover.band(bar))
                         .ignoresSafeArea(.container, edges: .top)
                 }
@@ -148,7 +148,7 @@ struct ContentView: View {
             // sync status.
             .overlay(alignment: .top) {
                 if layout.showsEditor || !focus {
-                    TitlebarStrip(height: bar, overFirst: focus) {
+                    TitlebarStrip(height: bar, overFirst: focus, inputs: [layout, ObjectIdentifier(store)] as [AnyHashable]) {
                         WindowTitlebarControls(layout: layout).environmentObject(store)
                     }
                 }
@@ -164,7 +164,7 @@ struct ContentView: View {
         .overlay(alignment: .top) {
             // The title and the status are over the first pane, on one pill, and the sidebar
             // button on its own (`TitlebarBacking`).
-            TitlebarHost(.afterTitle) {
+            TitlebarHost(.afterTitle, of: [titled, ObjectIdentifier(store)] as [AnyHashable]) {
                 if titled { SyncBadge(onOpenSettings: { showSyncSettings = true }).environmentObject(store) }
             }
             .background(TitlebarBacking())
@@ -173,7 +173,7 @@ struct ContentView: View {
         }
         // The appearance menu after them, on its own pill.
         .overlay(alignment: .top) {
-            TitlebarHost(.besideTitle) { if !focus { AppearanceMenu(look: settings.prefs) } }
+            TitlebarHost(.besideTitle, of: [focus, ObjectIdentifier(settings.prefs)] as [AnyHashable]) { if !focus { AppearanceMenu(look: settings.prefs) } }
                 .frame(height: TitlebarHover.band(bar))
                 .ignoresSafeArea(.container, edges: .top)
         }
