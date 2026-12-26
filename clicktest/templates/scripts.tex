@@ -1,0 +1,35 @@
+% engine: xelatex
+\documentclass{article}
+\usepackage{fontspec,unicode-math,polyglossia,xeCJK,graphicx}
+\setmainlanguage{english}\setotherlanguage{russian}\setotherlanguage{greek}\setotherlanguage{arabic}\setotherlanguage{hindi}
+\setmainfont{Times New Roman}\setsansfont{Helvetica Neue}\setmonofont{Menlo}
+\newfontfamily\russianfont{Times New Roman}\newfontfamily\greekfont{Times New Roman}
+\newfontfamily\arabicfont[Script=Arabic]{Geeza Pro}\newfontfamily\hindifont[Script=Devanagari]{Kohinoor Devanagari}
+\setCJKmainfont{Hiragino Mincho ProN}
+\newfontfamily\hand{Snell Roundhand}\newfontfamily\caps{Copperplate}
+\hyphenpenalty=10000 \emergencystretch=3em
+\begin{document}
+\section{¤ шрифты и λέξεις}
+¤ обычный текст русский, ditto \textsf{¤} \texttt{¤} {\hand ¤} {\caps ¤}
+Ελληνικά κείμενο ¤ ditto με τόνους.
+日本語の文章です。漢字 ¤ ditto.
+中文句子在这里 ¤ ditto.
+\begin{arabic}
+هذا نص عربي قصير
+\end{arabic}
+¤ after the Arabic.
+\begin{hindi}
+यह हिन्दी वाक्य है
+\end{hindi}
+¤ after the Hindi, naïve café Straße Łódź İstanbul ¤.
+
+\textsc{¤} {\addfontfeature{Numbers=OldStyle} ¢} “¤” ‘¤’ – ¤ — ¤ … office waffle ¤.
+\[ \symbb{R} ∋ ¢ ≤ \symfrak{g} + \symscr{F}_{¢} ≠ ∑_{n=1}^{¢} α_n \quad \text{¤} \]
+\begin{tabular}{ll}
+¤ & русская ячейка \\
+¤ & ελληνικό κελί \\
+¤ & 日本 \\
+\end{tabular}
+\rotatebox{90}{¤} \scalebox{2}{¤}
+%PARAGRAPHS
+\end{document}

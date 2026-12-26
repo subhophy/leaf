@@ -1,0 +1,60 @@
+% engine: pdflatex
+\documentclass{beamer}
+\usetheme{Madrid}
+\usepackage{tikz,listings,booktabs}
+\title{¤ talk}\subtitle{¤ below}\author{¤ speaker}\institute{¤ place}\date{¤ day}
+\begin{document}
+\begin{frame}
+\titlepage
+\end{frame}
+\begin{frame}{¤ outline}
+\tableofcontents
+\end{frame}
+\section{¤ start}
+\begin{frame}
+\frametitle{¤ title}
+\framesubtitle{¤ subtitle}
+\begin{itemize}
+\item<1-> ¤ ditto
+\item<2-> ¤ ditto
+\item<3-> ¤ ditto \alert{¤}
+\end{itemize}
+\only<2>{¤ only on the second}
+\begin{block}{¤ block}
+¤ ditto inside
+\end{block}
+\end{frame}
+\subsection{¤ middle}
+\begin{frame}[fragile]{¤ code}
+\begin{lstlisting}
+¤ = ditto(¤)
+¤ = ditto(¤)
+\end{lstlisting}
+\verb|¤|
+\end{frame}
+\begin{frame}{¤ columns}
+\begin{columns}
+\begin{column}{.5\textwidth}
+¤ ditto left
+\begin{exampleblock}{¤}
+\[ x = ¢ \]
+\end{exampleblock}
+\end{column}
+\begin{column}{.5\textwidth}
+\begin{tikzpicture}
+\node[draw] (a) {¤};
+\node[draw] at (0,-2) (b) {¤};
+\draw<2->[->] (a) -- (b) node[midway,right]{¤};
+\end{tikzpicture}
+\begin{tabular}{ll}\toprule
+¤ & ditto\\
+¤ & ditto\\\bottomrule
+\end{tabular}
+\end{column}
+\end{columns}
+\note{ditto}
+\end{frame}
+\begin{frame}[plain]
+\centering\Huge ¤ end
+\end{frame}
+\end{document}

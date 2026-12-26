@@ -1,0 +1,242 @@
+% engine: pdflatex bibtex
+\documentclass[11pt]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern,amsmath,amssymb,amsthm,mathtools,mathrsfs,bm,graphicx,xcolor,booktabs,multirow,tabularx,longtable,array,colortbl,wrapfig,subcaption,rotating,enumitem,listings,multicol,tikz,tikz-cd,pgfplots,fancybox,soul,ulem,cancel,siunitx,marginnote,todonotes,thmtools,hyperref}
+\pgfplotsset{compat=1.17}
+\usetikzlibrary{arrows.meta,positioning,shapes,calc,matrix,mindmap,decorations.text}
+\hyphenpenalty=10000 \emergencystretch=3em
+\newtheorem{thm}{Theorem}[section]
+\newtheorem*{claim}{Claim}
+\theoremstyle{definition}\newtheorem{defn}[thm]{Definition}
+\newcommand{\twice}[1]{#1 and once more}
+\newcommand{\pair}[2]{\langle #1 \mid #2 \rangle}
+\newcommand{\boxed@}{}
+\newenvironment{aside}{\begin{quote}\itshape}{\end{quote}}
+\title{¤ ¤ and the \emph{¤}}
+\author{¤ ¤ \and ¤ ¤\thanks{¤ university}}
+\date{¤ ¢}
+\begin{document}
+\maketitle
+\begin{abstract}
+¤ ditto ¤ the usual words of an abstract.
+A second line ¤ of it, with ditto.
+\end{abstract}
+\tableofcontents
+\listoffigures
+\listoftables
+\section{¤ lists}
+\begin{itemize}
+  \item ¤ ditto
+  \item ¤ ditto
+    \begin{enumerate}[label=(\roman*)]
+      \item ¤ ditto
+      \item[$\star$] ¤ ditto
+        continued on ¤ the next line
+    \end{enumerate}
+  \item \textbf{¤} ditto \begin{tabular}{|c|}\hline ¤\\\hline\end{tabular}
+\end{itemize}
+\begin{description}
+  \item[¤] ditto with ¤ after it
+  \item[¤] ditto with ¤ after it
+\end{description}
+\subsection{¤ fonts}
+\textit{¤} \textsl{¤} \textsc{¤} \texttt{¤} \textsf{¤} \underline{¤} \uline{¤} \sout{¤}
+{\Huge ¤} {\tiny ¤} {\scriptsize\bfseries ¤} \textcolor{red}{¤} \colorbox{yellow}{¤} \fbox{¤}
+{\fontfamily{ppl}\selectfont ¤} {\fontfamily{pzc}\selectfont\Large ¤} {\fontfamily{pcr}\selectfont ¤}
+\'el\`eve ¤ na\"ive \c{c}a \~n \aa{} \o{} \ss{} \ae{} --- ``¤'' `¤' ffi ffl ¤.
+\MakeUppercase{¤} \rotatebox{30}{¤} \scalebox{1.7}{¤} \raisebox{4pt}{¤} \reflectbox{ditto} \twice{¤}
+H\textsubscript{2}O and 5\textsuperscript{th} ¤ \SI{¢}{\kilo\metre} \verb|¤_$%| \url{https://example.org/¤}
+\subsection{¤ displays}
+\begin{equation}\label{eq:a}
+  \int_0^\infty \frac{¢}{¢}\,dx = \sqrt{¢} + \text{¤}
+\end{equation}
+\begin{align}
+  a &= ¢ + b  && \text{¤ ditto} \\
+  a &= ¢ + b  && \text{¤ ditto} \\
+  a &= ¢ + b  && \text{¤ ditto} \notag
+\intertext{¤ between the rows}
+  a &= ¢ + b  && \text{¤ ditto}
+\end{align}
+\begin{gather*}
+  \begin{pmatrix} ¢ & 1 \\ 1 & ¢ \end{pmatrix}
+  \begin{bmatrix}
+    ¢ & 0 \\
+    0 & ¢
+  \end{bmatrix} \\
+  f(x) = \begin{cases}
+    ¢ & \text{if ¤ ditto} \\
+    ¢ & \text{if ¤ ditto}
+  \end{cases}
+\end{gather*}
+\begin{multline}
+  ¢ + x + y + z + ¢ + x + y + z + ¢ + x + y + z + ¢ \\
+  + x + y + z + ¢ + x + y + z = \operatorname{¤}(x)
+\end{multline}
+\begin{subequations}
+\begin{equation}
+\begin{split}
+  A &= \sum_{n=1}^{¢} \mathcal{F}_n \\
+    &= \prod_{n=1}^{¢} \mathfrak{g}_n \otimes \mathbb{R}^{¢}
+\end{split}
+\end{equation}
+\end{subequations}
+\[ \overbrace{x + ¢}^{\text{¤}} + \underbrace{y + ¢}_{\text{¤}} \xrightarrow{\ ¤\ } \pair{¢}{¢} \cancel{¢} \substack{¢\\¢} \]
+Inline $\tfrac{¢}{¢}$ and $\displaystyle\sum_{i<¢} x_i$ and $x^{¢}_{¢}$ with \(\sqrt[3]{¢}\) ¤.
+\section{¤ statements}
+\begin{thm}[¤]\label{t}
+  ¤ ditto statement
+  goes on ¤ here.
+\end{thm}
+\begin{proof}[¤ of it]
+  ¤ ditto argument. \qedhere
+\end{proof}
+\begin{claim}¤ ditto.\end{claim}
+\begin{defn}
+¤ ditto.
+\end{defn}
+\begin{aside}
+¤ ditto in an environment of its own.
+\end{aside}
+\begin{verse}
+  ¤ ditto\\
+  ¤ ditto\\
+  ¤ ditto
+\end{verse}
+\begin{center}¤ in the centre\\ ¤ below it\end{center}
+\begin{flushright}
+¤ at the right
+\end{flushright}
+\begin{verbatim}
+¤ ditto % $ \ { }
+  ¤ ditto
+\end{verbatim}
+\begin{lstlisting}[language=Python,basicstyle=\ttfamily\small,numbers=left,caption={¤ listing}]
+def ¤(ditto):
+    # ¤ comment
+    return "¤" + str(¢)
+\end{lstlisting}
+\section{¤ floats}
+\begin{table}[t]
+\centering
+\caption{¤ table on top}
+\begin{tabular}{@{}llr@{}}
+\toprule
+¤ & ditto & ¢ \\
+\midrule
+¤ & ditto & ¢ \\
+\multirow{2}{*}{¤} & ditto & ¢ \\
+ & ¤ & ¢ \\
+\cmidrule(lr){1-2}
+\multicolumn{2}{c}{¤ ditto} & ¢ \\
+\rowcolor{gray!20} ¤ & ditto & ¢ \\
+\bottomrule
+\end{tabular}
+\end{table}
+¤ paragraph before the figure that
+runs over a few lines, with a footnote\footnote{¤ ditto in the note.} and
+another one\footnote{¤ ditto in the second
+note, ¤.} and it ends ¤ here.
+\begin{figure}[b]
+\centering
+\begin{subfigure}{.45\linewidth}
+  \centering
+  \begin{tikzpicture}[every node/.style={draw,rounded corners}]
+    \node (a) {¤};
+    \node[right=of a,fill=blue!10] (b) {¤};
+    \node[below=of a,align=center] (c) {¤\\ ¤};
+    \draw[->] (a) -- node[above,draw=none]{¤} (b);
+    \draw (c) to[bend right] node[midway,sloped]{¤} (b);
+    \foreach \i in {1,2} \node at (\i,-3) {ditto \i};
+  \end{tikzpicture}
+  \caption{¤ sub}
+\end{subfigure}\hfill
+\begin{subfigure}{.45\linewidth}
+  \centering
+  \includegraphics[width=.8\linewidth]{img¤}
+  \caption{¤ sub}
+\end{subfigure}
+\caption[¤ short]{¤ caption of both}
+\end{figure}
+\begin{wrapfigure}{r}{4cm}
+\includegraphics[width=3.5cm]{img¤}
+\caption{¤ wrapped}
+\end{wrapfigure}
+¤ text beside the wrapped figure, which needs to be long enough to run
+down its side: ¤ several more words follow to fill the lines beside it, then
+¤ more words and still more of them until the figure is passed and the text
+gets its full width again, ¤ which takes this many words at least, I think.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=8cm,height=5cm,title={¤},xlabel={¤ $x$},ylabel={¤ $y$},legend entries={¤,¤}]
+  \addplot {x^2};
+  \addplot {20-x};
+\end{axis}
+\end{tikzpicture}
+\caption{¤ plot}
+\end{figure}
+\[
+\begin{tikzcd}
+  \text{¤} \arrow[r, "¢"] \arrow[d] & \text{¤} \arrow[d, "¢"] \\
+  \text{¤} \arrow[r]               & \text{¤}
+\end{tikzcd}
+\]
+\begin{sidewaystable}
+\centering
+\begin{tabular}{lll}
+¤ & ditto & ¢ \\
+¤ & ditto & ¢
+\end{tabular}
+\caption{¤ sideways}
+\end{sidewaystable}
+\begin{table}[p]
+\begin{tabularx}{\linewidth}{|X|>{\raggedright\arraybackslash}p{3cm}|}
+\hline
+¤ a cell whose text is long enough to break into several lines of the cell, ¤ & ¤ \\\hline
+¤ & ¤ with its own long text that breaks as well, ¤ \\\hline
+\end{tabularx}
+\caption{¤ boxes}
+\end{table}
+\begin{longtable}{lrr}
+\caption{¤ long}\\
+¤ & head & ¢ \\\hline
+\endfirsthead
+¤ & head again & ¢ \\\hline
+\endhead
+%LONGROWS
+\end{longtable}
+\section{¤ boxes and columns}
+\noindent\begin{minipage}[t]{.48\linewidth}
+¤ ditto in the left box,
+
+¤ ditto in its second paragraph.
+\end{minipage}\hfill
+\begin{minipage}[t]{.48\linewidth}
+¤ ditto in the right box,
+
+¤ ditto in its second paragraph.
+\end{minipage}
+
+\medskip
+\parbox{5cm}{¤ ditto in a parbox
+over two lines ¤.} \shadowbox{¤} \ovalbox{¤}
+
+\begin{multicols}{2}
+¤ ditto words in columns that go on
+for a while so that ¤ they fill the first
+column and then go on ¤ into the second one,
+where they end ¤ at last, after some more
+words that say ¤ nothing at all but fill the
+room that is left ¤ in there.
+\end{multicols}
+Text with a margin note\marginpar{\footnotesize ¤} and a to-do\todo{¤} ¤.
+See \cite{keyone,keytwo}, equation~\eqref{eq:a} and Theorem~\ref{t} ¤.
+%PARAGRAPHS
+\appendix
+\section{¤ appendix}
+¤ ditto.
+\bibliographystyle{plain}
+\bibliography{refs}
+\end{document}
