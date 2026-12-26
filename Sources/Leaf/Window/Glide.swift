@@ -13,6 +13,8 @@ import AppKit
     private var goals: [CGFloat] = [], springs: [Spring] = [], time: CFTimeInterval?
     /// Going along with the sidebar: from where, to where, and how far along that was then.
     private var paced: (from: [CGFloat], to: [CGFloat], at: CGFloat)?
+    /// How far along the sidebar was last, and since when: one that stops short of its end is no longer followed.
+    private var lastPace: (pace: CGFloat, since: CFTimeInterval)?
     private var ticker: Ticker?
     /// When the frame being made will show, as the ticker says; nil until its first.
     private var frameTime: CFTimeInterval?
@@ -37,7 +39,9 @@ import AppKit
             t.start(on: view)
             ticker = t
         }
-        if let pace, pace < 1 || paced != nil {
+        if let now = frameTime, lastPace?.pace != pace { lastPace = pace.map { ($0, now) } }
+        let stopped = (lastPace?.pace ?? 0) > 0 && (frameTime ?? 0) - (lastPace?.since ?? .infinity) > 0.05
+        if let pace, pace < 1 || paced != nil, !stopped {
             if paced?.to != goals { paced = (springs.map(\.x), goals, min(pace, 0.99)) }
             guard let paced, pace < 1 else { stop(); return goals }
             let along = max((pace - paced.at) / (1 - paced.at), 0)
@@ -67,6 +71,7 @@ import AppKit
         time = nil
         frameTime = nil
         paced = nil
+        lastPace = nil
     }
 
     /// A critically damped spring at `x`, moving at `speed`, solved exactly over each step.

@@ -221,7 +221,7 @@ final class LeafSplitView: NSSplitView {
     /// Dragging the sidebar's edge resizes only the pane beside it, down to its least width: the
     /// trailing pane holds its own, as in Mail, so its page isn't scaled at every step. A window
     /// resized shares the change between the panes, as does a sidebar edge once the leading pane
-    /// has no more to give. Decided before the panes are resized, so each is laid out once a step:
+    /// has no more to give (half its least width, in a room too small for both panes' own). Decided before the panes are resized, so each is laid out once a step:
     /// it is the sidebar's edge if the sidebar's width changed in a window that kept its own.
     override func setFrameSize(_ newSize: NSSize) {
         if newSize.width != frame.width, arrangedSubviews.count == 2 {
@@ -229,7 +229,8 @@ final class LeafSplitView: NSSplitView {
             around = widthsAround
             let sidebarMoved = around?.window == was?.window && around?.sidebar != was?.sidebar
             let left = newSize.width - dividerThickness - arrangedSubviews[1].frame.width
-            let least = delegate?.splitView?(self, constrainMinCoordinate: 0, ofSubviewAt: 0) ?? 0
+            let (minLeft, minRight) = (delegate as? ShareHolder)?.least ?? (left: 0, right: 0)
+            let least = newSize.width - dividerThickness < minLeft + minRight ? minLeft / 2 : minLeft
             holdsTrailing = sidebarMoved && left >= least && settled() == nil && (heldShare == nil || Date() >= holdUntil)
                 && !arrangedSubviews.contains(where: \.isHidden)
         }
@@ -457,6 +458,7 @@ struct SplitPane<Left: View, Right: View>: NSViewRepresentable {
     final class Coordinator: NSObject, NSSplitViewDelegate, ShareHolder {
         var minLeft: CGFloat = 360
         var minRight: CGFloat = 320
+        var least: (left: CGFloat, right: CGFloat) { (minLeft, minRight) }
         /// The divider's place before a pane was hidden, as a share of the width.
         var share: CGFloat?
         /// The divider sliding, if it is.
@@ -771,6 +773,8 @@ final class PaneView: NSView {
     var slide: PaneSlide? { get set }
     /// Whether the sidebar shows once the window settles; nil if there is none.
     var sidebar: Bool? { get }
+    /// The least widths the panes keep as an edge is dragged.
+    var least: (left: CGFloat, right: CGFloat) { get }
     /// Which panes follow their width as it changes, left and right (see `PaneSlide`).
     var live: [Bool] { get }
 }

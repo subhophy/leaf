@@ -10,6 +10,8 @@ struct ContentView: View {
     /// The sidebar the split view shows: `columns`, or none in PDF Only, always changed with an
     /// animation (see `workspace`).
     @State private var shownColumns: NavigationSplitViewVisibility
+    /// Until when the sidebar is on its way (the system takes 0.2 s, once it has laid the window out).
+    @State private var sidebarMoves = Date.distantPast
     /// The title bar's height, toolbar included.
     @State private var bar: CGFloat = 0
     @AppStorage(FocusMode.key) private var focus = false
@@ -40,6 +42,19 @@ struct ContentView: View {
         .sheet(isPresented: $store.showOverleafPicker) { OverleafProjectsView().environmentObject(store) }
     }
 
+    /// The sidebar as it should be: none in PDF Only.
+    private var sidebar: NavigationSplitViewVisibility { settings.prefs.layout == .pdf ? .detailOnly : columns }
+
+    /// Brings the sidebar to that, once it has done moving: turned round on its way, the system has it jump to its
+    /// end, and forget its width.
+    private func showSidebar() {
+        guard shownColumns != sidebar else { return }
+        let wait = sidebarMoves.timeIntervalSinceNow
+        guard wait <= 0 else { return DispatchQueue.main.asyncAfter(deadline: .now() + wait) { showSidebar() } }
+        sidebarMoves = Date().addingTimeInterval(0.4)
+        withAnimation(PaneSlide.animation) { shownColumns = sidebar }
+    }
+
     private var workspace: some View {
         let look = settings.look
         let layout = settings.prefs.layout
@@ -48,7 +63,6 @@ struct ContentView: View {
         // sidebar is only kept out meanwhile: leaving PDF Only shows it again if it was shown.
         let pdfOnly = layout == .pdf
         let titled = !focus
-        let sidebar: NavigationSplitViewVisibility = pdfOnly ? .detailOnly : columns
         return NavigationSplitView(columnVisibility: $shownColumns) {
             Sidebar(outline: store.outline, palette: look.palette)
                 .background {      // a textured paper, lighter, up under the traffic lights too
@@ -174,9 +188,7 @@ struct ContentView: View {
         // The sidebar comes and goes only with an animation, whatever changed it (a view without
         // one, say): unanimated, AppKit widens the window by the sidebar instead of narrowing the
         // panes. What the split view itself changes (a drag) is the window's own choice.
-        .onChange(of: sidebar) { _, s in
-            if shownColumns != s { withAnimation(PaneSlide.animation) { shownColumns = s } }
-        }
+        .onChange(of: sidebar) { showSidebar() }
         .onChange(of: shownColumns) { _, s in if !pdfOnly { columns = s } }
         // Separate Windows: the PDF gets its own window, opened and closed with the layout.
         .onChange(of: layout, initial: true) { _, l in
