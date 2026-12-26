@@ -1,0 +1,134 @@
+import AppKit
+
+/// The highlight on the edge between two panes, one for every edge in the window that can be
+/// dragged (the sidebar's and the PDF's): at rest nothing is drawn, as macOS's thin dividers show
+/// nothing; while the pointer is where a click would grab the edge it lights up in the accent
+/// colour, softened towards the panes', and in full while the edge is dragged. It is a layer above
+/// the panes, so it takes no room and nothing moves for it.
+@MainActor final class DividerGlow: NSObject {
+    /// How wide it is, centred on the boundary (the trailing pane's edge), half over each side.
+    static let width: CGFloat = 3.5
+
+    /// The split view it lies in.
+    private weak var host: NSView?
+    /// The trailing pane's edge, over its whole height and as wide as the area to watch around it,
+    /// and where in it the boundary is; nil while there is no edge. In the host's coordinates.
+    private let edge: () -> (area: NSRect, x: CGFloat)?
+    /// Whether a click at this point of the host's would grab the edge.
+    private let grabs: (NSPoint) -> Bool
+    /// The pointer came over the edge, or left it.
+    private let hovered: (Bool) -> Void
+
+    init(in host: NSView, edge: @escaping () -> (area: NSRect, x: CGFloat)?, grabs: @escaping (NSPoint) -> Bool,
+         hovered: @escaping (Bool) -> Void = { _ in }) {
+        self.host = host
+        self.edge = edge
+        self.grabs = grabs
+        self.hovered = hovered
+        super.init()
+        layer.zPosition = 1
+    }
+
+    /// In the host's layer only while lit.
+    private let layer = CALayer()
+
+    private var hovering = false {
+        didSet {
+            guard hovering != oldValue else { return }
+            draw()
+            if hovering { watch() } else { stopWatching() }
+            hovered(hovering)
+        }
+    }
+    /// The edge is being dragged; it stays lit until the button goes up.
+    private(set) var dragging = false { didSet { if dragging != oldValue { draw() } } }
+
+    /// The edge has moved, or come or gone.
+    func place() {
+        track()
+        draw()
+        if hovering { look() }                    // the edge may have gone from under the pointer
+    }
+
+    /// The edge is grabbed.
+    func press() {
+        hovering = true
+        dragging = true
+    }
+
+    /// Whether the pointer is over the edge, by where it is now. A drag keeps the edge.
+    func look() {
+        let pressed = NSEvent.pressedMouseButtons & 1 != 0
+        if dragging, pressed { return }
+        dragging = false
+        guard hovering || !pressed else { return }          // a drag from elsewhere passing over it
+        hovering = NSApp.isActive && host?.window.map { covers($0.mouseLocationOutsideOfEventStream) } ?? false
+    }
+
+    /// Whether a click at this point of the window would grab the edge.
+    private func covers(_ p: NSPoint) -> Bool {
+        guard let p = host?.convert(p, from: nil), edge()?.area.contains(p) == true else { return false }
+        return grabs(p)
+    }
+
+    /// Out of the window: dark, and nothing left running.
+    func end() {
+        dragging = false
+        hovering = false
+    }
+
+    private func draw() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        guard hovering || dragging, let host, let edge = edge() else { return layer.removeFromSuperlayer() }
+        // Opaque, so it is one colour over the panes and a page alike.
+        let accent = NSColor.controlAccentColor.usingColorSpace(.sRGB) ?? .controlAccentColor
+        let pane = host.window?.backgroundColor.usingColorSpace(.sRGB)?.withAlphaComponent(1)
+        let color = dragging ? accent : pane.flatMap { accent.blended(withFraction: 0.4, of: $0) } ?? accent
+        if layer.superlayer == nil { host.wantsLayer = true; host.layer?.addSublayer(layer) }
+        layer.backgroundColor = color.cgColor
+        layer.frame = host.backingAlignedRect(NSRect(x: edge.x - Self.width / 2, y: edge.area.minY,
+                                                     width: Self.width, height: edge.area.height), options: .alignAllEdgesNearest)
+    }
+
+    // MARK: The pointer
+
+    private var tracking: NSTrackingArea?
+    private func track() {
+        let area = edge()?.area
+        guard tracking?.rect != area else { return }
+        if let tracking { host?.removeTrackingArea(tracking) }
+        tracking = area.map { NSTrackingArea(rect: $0, options: [.mouseEnteredAndExited, .mouseMoved, .activeInActiveApp],
+                                             owner: self, userInfo: nil) }
+        if let tracking { host?.addTrackingArea(tracking) }
+    }
+    @objc func mouseEntered(_ event: NSEvent) { look() }
+    @objc func mouseMoved(_ event: NSEvent) { look() }
+    @objc func mouseExited(_ event: NSEvent) { look() }
+
+    /// While lit: the press that starts a drag, and a look at where the pointer is, as
+    /// `mouseExited` can fail to come (when the tracking area is replaced as the pointer leaves,
+    /// say, or another app comes to the front), and as a drag's own event loop keeps its end.
+    private var presses: Any?
+    private var looks: Timer?
+    private func watch() {
+        presses = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] e in
+            MainActor.assumeIsolated {
+                if let self, let w = e.window, w === self.host?.window, self.covers(e.locationInWindow) { self.press() }
+            }
+            return e
+        }
+        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.look() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        looks = timer
+    }
+    private func stopWatching() {
+        if let presses { NSEvent.removeMonitor(presses) }
+        presses = nil
+        looks?.invalidate()
+        looks = nil
+    }
+}
