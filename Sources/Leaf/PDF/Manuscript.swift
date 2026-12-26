@@ -1,6 +1,6 @@
 import Foundation
 
-/// The document as TeX reads it: the lines of the main file and of every file it reads in, each
+/// The document as TeX read it for the PDF: the lines of the main file and of every file it reads in, each
 /// where it is read, the lists TeX writes itself included (see `WrittenList`). What a page shows
 /// is looked for here, whichever files print on it.
 struct Manuscript: Sendable {
@@ -19,23 +19,47 @@ struct Manuscript: Sendable {
     private(set) var repeated: [LayoutAlign.SourceLine] = []
     /// For each line, the first of its paragraph.
     private var paragraphs: [Int] = []
+    /// The sizes of the pictures that are drawn by lines of the document but come to the page as files.
+    private(set) var drawn: [CGSize] = []
     private let text: String
     private let index: LineIndex
 
-    /// `main` is a path inside `root`, typeset as `pdf`; `open` is one file's text as the editor has
-    /// it, newer than the disk's.
-    init(root: URL, main: String, pdf: URL, open: (path: String, text: String)?) {
+    /// `main` is a path inside `root`, typeset as `pdf`.
+    init(root: URL, main: String, pdf: URL) {
+        let kept = (try? Data(contentsOf: Self.keptSources(pdf))).flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:]
         // TeX reads its lists from the folder it writes to, else from the one it runs in.
         let job = pdf.deletingPathExtension()
         self.init(main: main, jobs: [job.path(inside: root), job.lastPathComponent].compactMap { $0 }) {
-            $0 == open?.path ? open?.text : String(textFile: root.appendingPathComponent($0))
+            kept[$0] ?? String(textFile: root.appendingPathComponent($0))
         }
+        drawn = PDFStreamOrder.drawn(in: pdf)
     }
+
+    /// The text of the main file and of every file it reads in, by path, as they are now: what TeX
+    /// is about to read.
+    static func sources(root: URL, main: String) -> [String: String] {
+        var texts: [String: String] = [:]
+        _ = read(main, jobs: []) { file in
+            texts[file] = String(textFile: root.appendingPathComponent(file))
+            return texts[file]
+        }
+        return texts
+    }
+
+    /// Keep `sources` with the PDF typeset from them. SyncTeX's lines are theirs, whatever is
+    /// edited later.
+    static func keep(_ sources: [String: String], for pdf: URL) {
+        try? JSONEncoder().encode(sources).write(to: keptSources(pdf), options: .atomic)
+    }
+
+    private static func keptSources(_ pdf: URL) -> URL { pdf.deletingPathExtension().appendingPathExtension("sources.json") }
 
     /// A document in one file.
     init(text: String) { self.init(main: "", jobs: []) { $0.isEmpty ? text : nil } }
 
-    private init(main: String, jobs: [String], contents: (String) -> String?) {
+    /// The lines of the document, where each is, and each file's among them.
+    private static func read(_ main: String, jobs: [String], contents: (String) -> String?)
+        -> (lines: [String], places: [Place], numbers: [String: [Int]]) {
         var out: (lines: [String], places: [Place], numbers: [String: [Int]]) = ([], [], [:])
         func read(_ file: String, _ text: String) {
             out.numbers[file] = []
@@ -44,7 +68,7 @@ struct Manuscript: Sendable {
                 out.lines.append(code)
                 out.places.append(Place(file: file, line: n + 1))
                 out.numbers[file]!.append(out.lines.count)
-                for names in Self.filesRead(by: code, in: file, jobs: jobs) {
+                for names in filesRead(by: code, in: file, jobs: jobs) {
                     for name in names where out.numbers[name] == nil {
                         if let text = contents(name) { read(name, text); break }
                     }
@@ -52,7 +76,11 @@ struct Manuscript: Sendable {
             }
         }
         read(main, contents(main) ?? "")
-        (lines, places, numbers) = out
+        return out
+    }
+
+    private init(main: String, jobs: [String], contents: (String) -> String?) {
+        (lines, places, numbers) = Self.read(main, jobs: jobs, contents: contents)
         text = lines.joined(separator: "\n")
         index = LineIndex(text.utf16)
         environments = SyncTeX.environments(in: text)
@@ -69,6 +97,9 @@ struct Manuscript: Sendable {
         guard let own = numbers[file], own.indices.contains(line - 1) else { return nil }
         return own[line - 1]
     }
+
+    /// The lines of `file`, without their comments, if it is part of the document.
+    func lines(of file: String) -> [String]? { numbers[file]?.map { lines[$0 - 1] } }
 
     /// The lines of biblatex's list of references: it prints them from memory, so SyncTeX credits
     /// them all to the command, the line before these, and never names their file.

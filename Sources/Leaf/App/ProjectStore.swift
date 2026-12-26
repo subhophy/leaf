@@ -1253,28 +1253,30 @@ final class ProjectStore: ObservableObject {
         saveNow()
         let heights = PDFPageHeights(url: pdf)
         Task {
+            let typeset = await typeset(pdf: pdf, root: root), manuscript = typeset.manuscript
+            let path = relativePath(file) ?? "", line = await typesetLine(line, of: path, in: manuscript)
             // SyncTeX credits a collecting environment (a display, a frame) whole, to its \end line:
             // ask about that line.
-            let manuscript = await manuscript(root: root, pdf: pdf)
-            let here = relativePath(file).flatMap { manuscript.number($0, line) }
+            let here = manuscript.number(path, line)
             let spans = manuscript.environments.filter { s in
                 SyncTeX.collectingEnvironments.contains(s.name) && here.map { s.begin <= $0 && $0 <= s.end } ?? false
             }
             let anchor = spans.first.map { manuscript.places[$0.end - 1] }
             guard let t = await SyncTeX.forward(file: anchor.map { root.appendingPathComponent($0.file) } ?? file, line: anchor?.line ?? line,
                                                 pdf: pdf, root: root, pageHeight: heights.height(of:)) else {
-                flash("No PDF location for line \(line). Typeset (⌘B) and try again."); return
+                flash(manuscript.lines(of: path) == nil ? "\(file.lastPathComponent) isn't part of the typeset document."
+                    : "No PDF location for this line. Typeset (⌘B) and try again."); return
             }
             let pages = t.pages.isEmpty ? [t.pageIndex] : t.pages
             // 1. The line's own glyphs, on the first page (overlay) that shows them.
             for p in pages {
-                if let here, let model = await layoutPage(p, pdf: pdf, root: root) {
+                if let here, let model = await layoutPage(p, of: typeset) {
                     let r = model.rects(for: here)
                     if !r.isEmpty { pdfHighlight = SyncTeXTarget(pageIndex: p, rects: r, pages: pages); return }
                 }
             }
             // 2. A line that prints nothing: the nearest following (else preceding) line that does.
-            if let here, let p = pages.first, let model = await layoutPage(p, pdf: pdf, root: root) {
+            if let here, let p = pages.first, let model = await layoutPage(p, of: typeset) {
                 let shown = model.shownLines
                 let hi = spans.last?.end ?? here + 40, lo = spans.last?.begin ?? here - 40
                 if let next = shown.filter({ $0 > here && $0 <= hi }).min() ?? shown.filter({ $0 < here && $0 >= lo }).max() {
@@ -1290,50 +1292,63 @@ final class ProjectStore: ObservableObject {
     func inverseSearch(pageIndex: Int, x: Double, y: Double) {
         guard let root, let pdf = pdfURL else { return }
         Task {
-            let manuscript = await manuscript(root: root, pdf: pdf), model = await layoutPage(pageIndex, pdf: pdf, root: root)
+            let typeset = await typeset(pdf: pdf, root: root), model = await layoutPage(pageIndex, of: typeset)
             guard let place = await SyncTeX.place(pageIndex: pageIndex, x: x, y: y, pdf: pdf, root: root,
-                                                  manuscript: manuscript, model: model) else {
+                                                  manuscript: typeset.manuscript, model: model) else {
                 flash("No source location here. Typeset (⌘B) and try again."); return
             }
+            let line = await typesetLine(place.line, of: place.file, in: typeset.manuscript, toNow: true)
             select(root.appendingPathComponent(place.file))
-            jumpToLine = place.line
+            jumpToLine = line
         }
     }
 
     // MARK: Page text alignment
 
-    /// The document as last read, with what of the project it was read from.
-    private var manuscriptRead: (key: String, manuscript: Manuscript)?
-    /// The aligned pages and SyncTeX's records, for the PDF revision and the manuscript they were made for.
-    private var layoutCache: (revision: Int, lines: [String], pages: [Int: LayoutPage])?
-    private var recordsCache: (revision: Int, places: [Manuscript.Place], pages: [Int: SyncTeX.PageRecords])?
+    /// What the PDF on show was typeset from, with what SyncTeX records on each page and the pages
+    /// aligned so far.
+    private final class Typeset {
+        let key: String, pdf: URL, manuscript: Manuscript, records: [Int: SyncTeX.PageRecords]
+        var pages: [Int: LayoutPage] = [:]
 
-    /// The document as TeX reads it, with the open file as the editor has it.
-    private func manuscript(root: URL, pdf: URL) async -> Manuscript {
-        let main = mainFile.flatMap(relativePath) ?? "", open = selection.flatMap(relativePath).map { ($0, text) }
-        let key = "\(pdfRevision)|\(root.path)|\(main)|\(open?.0 ?? "")|\(text.hashValue)"
-        if let read = manuscriptRead, read.key == key { return read.manuscript }
-        let manuscript = await Task.detached(priority: .userInitiated) { Manuscript(root: root, main: main, pdf: pdf, open: open) }.value
-        manuscriptRead = (key, manuscript)
-        return manuscript
+        init(key: String, pdf: URL, manuscript: Manuscript, records: [Int: SyncTeX.PageRecords]) {
+            (self.key, self.pdf, self.manuscript, self.records) = (key, pdf, manuscript, records)
+        }
+    }
+    private var typesetRead: Typeset?
+
+    private func typeset(pdf: URL, root: URL) async -> Typeset {
+        let main = mainFile.flatMap(relativePath) ?? "", key = "\(pdfRevision)|\(root.path)|\(main)"
+        if let typesetRead, typesetRead.key == key { return typesetRead }
+        let manuscript = await Task.detached(priority: .userInitiated) { Manuscript(root: root, main: main, pdf: pdf) }.value
+        let read = Typeset(key: key, pdf: pdf, manuscript: manuscript,
+                           records: await SyncTeX.pageRecords(pdf: pdf, manuscript: manuscript, root: root))
+        typesetRead = read
+        return read
     }
 
-    /// The aligned model of a page, built once per PDF revision and text of the document.
-    private func layoutPage(_ pageIndex: Int, pdf: URL, root: URL) async -> LayoutPage? {
-        let manuscript = await manuscript(root: root, pdf: pdf), revision = pdfRevision
-        if layoutCache?.revision != revision || layoutCache?.lines != manuscript.lines { layoutCache = (revision, manuscript.lines, [:]) }
-        if let model = layoutCache?.pages[pageIndex] { return model }
-        if recordsCache?.revision != revision || recordsCache?.places != manuscript.places {
-            recordsCache = (revision, manuscript.places, await SyncTeX.pageRecords(pdf: pdf, manuscript: manuscript, root: root))
-        }
-        guard let records = recordsCache?.pages[pageIndex] else { return nil }
+    /// The aligned model of a page, built once.
+    private func layoutPage(_ pageIndex: Int, of typeset: Typeset) async -> LayoutPage? {
+        if let model = typeset.pages[pageIndex] { return model }
+        guard let records = typeset.records[pageIndex] else { return nil }
+        let (pdf, manuscript) = (typeset.pdf, typeset.manuscript)
         // Off the main thread: these read the whole document.
         let model = await Task.detached(priority: .userInitiated) { () -> LayoutPage? in
             guard let page = PDFDocument(url: pdf)?.page(at: pageIndex) else { return nil }
             return LayoutPage.build(page: page, pageIndex: pageIndex, manuscript: manuscript, records: records)
         }.value
-        if layoutCache?.revision == revision, layoutCache?.lines == manuscript.lines { layoutCache?.pages[pageIndex] = model }
+        typeset.pages[pageIndex] = model
         return model
+    }
+
+    /// Where line `line` of `file` as it is now was when TeX read it, or, `toNow`, the reverse: the
+    /// file may have been edited since.
+    private func typesetLine(_ line: Int, of file: String, in manuscript: Manuscript, toNow: Bool = false) async -> Int {
+        guard let read = manuscript.lines(of: file), let text = contents(of: file) as String? else { return line }
+        return await Task.detached(priority: .userInitiated) {
+            let now = text.components(separatedBy: "\n").map(LayoutAlign.stripComment)
+            return toNow ? LineDiff.line(line, from: read, to: now) : LineDiff.line(line, from: now, to: read)
+        }.value
     }
 
     private func flash(_ message: String) {

@@ -21,64 +21,6 @@ struct SyncConflict: Codable, Identifiable, Equatable {
     var id: String { path }
 }
 
-/// One row of a line diff between your version and Overleaf's.
-struct DiffRow: Identifiable {
-    enum Kind { case same, mine, theirs, gap }
-    let id: Int
-    let kind: Kind
-    let text: String
-    let mineLine: Int?
-    let theirsLine: Int?
-}
-
-enum LineDiff {
-    /// Line diff (Myers, via `CollectionDifference`), with unchanged runs longer than
-    /// 2·`context` folded into a gap row.
-    static func rows(mine: String, theirs: String, context: Int = 3) -> [DiffRow] {
-        let a = mine.isEmpty ? [] : mine.components(separatedBy: "\n")
-        let b = theirs.isEmpty ? [] : theirs.components(separatedBy: "\n")
-        let diff = b.difference(from: a)
-        var removed = Set<Int>(), inserted = Set<Int>()
-        for change in diff {
-            switch change {
-            case .remove(let o, _, _): removed.insert(o)
-            case .insert(let o, _, _): inserted.insert(o)
-            }
-        }
-        // Walk both sides; lines in neither set are the common subsequence, in order.
-        var full: [(DiffRow.Kind, String, Int?, Int?)] = []
-        var i = 0, j = 0
-        while i < a.count || j < b.count {
-            if i < a.count, removed.contains(i) { full.append((.mine, a[i], i + 1, nil)); i += 1 }
-            else if j < b.count, inserted.contains(j) { full.append((.theirs, b[j], nil, j + 1)); j += 1 }
-            else if i < a.count, j < b.count { full.append((.same, a[i], i + 1, j + 1)); i += 1; j += 1 }
-            else { break }                                   // unreachable for a valid difference
-        }
-        // Keep `context` unchanged lines around each change.
-        var keep = [Bool](repeating: false, count: full.count)
-        for (k, r) in full.enumerated() where r.0 != .same {
-            for q in max(0, k - context)...min(full.count - 1, k + context) { keep[q] = true }
-        }
-        var out: [DiffRow] = []
-        var k = 0
-        while k < full.count {
-            if keep[k] {
-                let r = full[k]
-                out.append(DiffRow(id: out.count, kind: r.0, text: r.1, mineLine: r.2, theirsLine: r.3))
-                k += 1
-            } else {
-                var e = k
-                while e < full.count, !keep[e] { e += 1 }
-                out.append(DiffRow(id: out.count, kind: .gap,
-                                   text: "\(e - k) unchanged line\(e - k == 1 ? "" : "s")",
-                                   mineLine: nil, theirsLine: nil))
-                k = e
-            }
-        }
-        return out
-    }
-}
-
 /// Everything the sheet shows for one conflict, worked out off the main thread.
 struct ConflictReview {
     let conflict: SyncConflict
