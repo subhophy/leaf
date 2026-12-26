@@ -5,8 +5,10 @@ import AppKit
 /// Contrast is measured two ways: as WCAG 2 defines it, (L₁ + 0.05) / (L₂ + 0.05) with L the
 /// relative luminance, and as APCA's lightness contrast Lc (Somers, APCA-W3 0.0.98G-4g, the
 /// WCAG 3 draft), which follows perceived contrast better, above all for light text on a dark
-/// background. Body text and headings need 7:1 and Lc 75, every other colour (the cursor too)
-/// 4.5:1 and Lc 60 (10:1 / Lc 90 and 7:1 / Lc 75 with Increase Contrast).
+/// background. Body text and headings need 7:1 and Lc 75; the code colours (commands,
+/// environments, maths, and the cursor) 5.5:1 and Lc 68, so they read clearly and stay lively;
+/// comments and braces, which should recede, 4.5:1 and Lc 60 (10:1 / Lc 90 and 7:1 / Lc 75 with
+/// Increase Contrast).
 ///
 /// A see-through pane shows the theme colour P at opacity α over the blurred desktop D, blended
 /// per channel: α·P + (1 − α)·D, over each desktop the background must hold over (see
@@ -19,8 +21,10 @@ import AppKit
 enum Contrast {
     typealias RGB = (r: Double, g: Double, b: Double)
 
-    static let textTarget = 7.0, otherTarget = 4.5
-    static let textLc = 75.0, otherLc = 60.0
+    static let textTarget = 7.0, codeTarget = 5.5, otherTarget = 4.5
+    static let textLc = 75.0, codeLc = 68.0, otherLc = 60.0
+    /// Every colour on the selection keeps this ratio against it.
+    static let selectionTarget = 4.0
     /// No glow: on a dark theme no colour is moved past OKLCH lightness 0.92.
     static let darkMaxLightness = 0.92
     /// `palette` tuned for a pane of opacity `alpha` (1 = opaque) over each of `desktops` (sRGB).
@@ -38,6 +42,7 @@ enum Contrast {
         }
         let paneY = panes.map { luminance($0.r, $0.g, $0.b) }
         let (wT, lT) = raised ? (10.0, 90.0) : (textTarget, textLc)
+        let (wC, lC) = raised ? (7.0, 75.0) : (codeTarget, codeLc)
         let (wO, lO) = raised ? (7.0, 75.0) : (otherTarget, otherLc)
         /// On the theme's side of every pane, with both contrasts at least (w, l).
         func ok(_ v: RGB, _ w: Double, _ l: Double) -> Bool {
@@ -80,13 +85,31 @@ enum Contrast {
             }
         }
         let text = single(palette.text, wT, lT), heading = single(palette.heading, wT, lT)
-        let cursor = single(palette.cursor, wO, lO)
-        let accents = group([palette.command, palette.environment, palette.math], wO, lO)
+        let cursor = single(palette.cursor, wC, lC)
+        let accents = group([palette.command, palette.environment, palette.math], wC, lC)
         let muted = group([palette.comment, palette.brace], wO, lO)
+        // The selection keeps its contrast with the paper (its Opaque step) against the pane as
+        // shown, even where the desktop brings the pane nearest the selection (the material's far
+        // end: lightest behind a dark theme, darkest behind a light one), but never so far that a
+        // colour on it falls under `selectionTarget`. On the paper itself it stays as designed.
+        let m = dark ? materialRange(dark: dark).upperBound : materialRange(dark: dark).lowerBound
+        let shown: RGB = alpha >= 1 || desktops.isEmpty ? bg : (alpha * bg.r + (1 - alpha) * m, alpha * bg.g + (1 - alpha) * m, alpha * bg.b + (1 - alpha) * m)
+        let selection: NSColor = {
+            let paperY = luminance(palette.background), shownY = luminance(shown.r, shown.g, shown.b)
+            guard abs(shownY - paperY) > 0.0005 else { return palette.selection }
+            let step = ratio(luminance(palette.selection), paperY)
+            let inkY = ([text, heading, cursor] + accents + muted).map { luminance($0) }
+            let y = dark ? min((shownY + 0.05) * step, (inkY.min()! + 0.05) / selectionTarget) - 0.05
+                         : max((shownY + 0.05) / step, (inkY.max()! + 0.05) * selectionTarget) - 0.05
+            let s = ink(palette.selection)
+            var lo = 0.0, hi = 1.0                          // the lightness that gives luminance y
+            for _ in 0..<30 { let mid = (lo + hi) / 2; let c = rgb(s, mid); if luminance(c.r, c.g, c.b) < y { lo = mid } else { hi = mid } }
+            return color(rgb(s, lo), alpha: palette.selection.alphaComponent)
+        }()
         let p = EditorPalette(
             name: "\(palette.name)@\(alpha)", isDark: dark, background: palette.background, text: text,
             command: accents[0], environment: accents[1], math: accents[2], brace: muted[1], comment: muted[0],
-            heading: heading, selection: palette.selection, cursor: cursor, grain: palette.grain,
+            heading: heading, selection: selection, cursor: cursor, grain: palette.grain,
             pdfGround: palette.pdfGround)
         cache[key] = p
         return p

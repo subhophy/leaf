@@ -829,15 +829,20 @@ final class ShortScroller: NSScroller {
     /// high as the pane. The knob still widens; the strip isn't drawn.
     override func drawKnobSlot(in slotRect: NSRect, highlight flag: Bool) {}
 
-    /// The whole capsule, in the system's own colours. Left to itself, macOS paints a subclass's
-    /// knob a point wider than the layer it goes in, which cuts one side flat, and pales it while
-    /// it widens.
+    /// The whole capsule, in the system's own colours: a knob in its style's tone with a hairline
+    /// rim in the other, as macOS draws its default knob, so it shows over anything it passes,
+    /// a white page or a dark ground beside it, in any theme. Left to itself, macOS paints a subclass's knob a point
+    /// wider than the layer it goes in, which cuts one side flat, and pales it while it widens.
     override func drawKnob() {
         let knob = rect(for: .knob), radius = min(knob.width, knob.height) / 2
         let isDark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         let isLightKnob = knobStyle == .light || (knobStyle == .default && isDark)
+        let capsule = NSBezierPath(roundedRect: knob.insetBy(dx: 0.5, dy: 0.5), xRadius: radius - 0.5, yRadius: radius - 0.5)
         (isLightKnob ? NSColor(white: 1, alpha: 0.55) : NSColor(white: 0, alpha: 0.5)).setFill()
-        NSBezierPath(roundedRect: knob, xRadius: radius, yRadius: radius).fill()
+        capsule.fill()
+        (isLightKnob ? NSColor(white: 0, alpha: 0.35) : NSColor(white: 1, alpha: 0.45)).setStroke()
+        capsule.lineWidth = 1
+        capsule.stroke()
     }
 
     /// Follow the pointer over the whole of `view`, the scroll view this scroller belongs to.
