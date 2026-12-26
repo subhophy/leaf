@@ -1,0 +1,16 @@
+% engine: pdflatex biber
+\documentclass{article}
+\usepackage[T1]{fontenc}
+\usepackage[backend=biber,style=authoryear]{biblatex}
+\usepackage{csquotes,hyperref}
+\addbibresource{many.bib}
+\hyphenpenalty=10000 \emergencystretch=3em
+\begin{document}
+\section{¤ sources}
+¤ ditto \textcite{kone} and \parencite{ktwo,kthree} ¤ ditto.
+¤ words before a note\footcite{kfour} and ¤ after it.
+%PARAGRAPHS
+\textcite{kfive} says ¤ and \autocite[12]{ksix} ¤.
+\nocite{*}
+\printbibliography[title={¤ readings}]
+\end{document}

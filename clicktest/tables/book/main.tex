@@ -1,0 +1,25 @@
+% engine: pdflatex makeindex
+\documentclass[twoside]{book}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amsthm,graphicx,makeidx,tcolorbox,algorithm,algpseudocode,fancyhdr,lettrine,epigraph,nicefrac,eso-pic,pdflscape,verse,hyperref}
+\tcbuselibrary{breakable,skins,theorems}
+\hyphenpenalty=10000 \emergencystretch=3em
+\newtcolorbox{card}[1]{breakable,title={#1},colback=blue!5}
+\newtcbtheorem{law}{Law}{colback=green!5}{law}
+\makeindex
+\pagestyle{fancy}\fancyhf{}\fancyhead[LE]{\leftmark}\fancyhead[RO]{\rightmark}\fancyfoot[C]{vutrastok -- \thepage}
+\title{tadagrok\\ \large rukubras subtitle}
+\author{drebikem}
+\begin{document}
+\frontmatter
+\maketitle
+\chapter{kludolut preface}
+perubom ditto preface.
+\tableofcontents
+\mainmatter
+\part{zatrodrit part}
+\input{chapters/first}
+\include{chapters/second}
+\backmatter
+\printindex
+\end{document}

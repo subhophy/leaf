@@ -1,7 +1,7 @@
 % engine: pdflatex
 \documentclass[twocolumn,10pt]{article}
 \usepackage{amsmath,graphicx,tikz,booktabs,stfloats,float}
-\usepackage[hang]{footmisc}
+\usepackage[hang]{footmisc}\usetikzlibrary{matrix}
 \hyphenpenalty=10000 \emergencystretch=3em
 \title{¤ in two columns}\author{¤}\date{}
 \begin{document}
@@ -28,9 +28,9 @@
 \begin{figure*}[b]
 \centering
 \resizebox{.6\linewidth}{!}{\begin{tikzpicture}
-\matrix [matrix of nodes,draw] {
-  ¤ & ditto & ¢ \\
-  ¤ & ditto & ¢ \\
+\matrix [matrix of nodes,draw,ampersand replacement=\&] {
+  ¤ \& ditto \& ¢ \\
+  ¤ \& ditto \& ¢ \\
 };
 \end{tikzpicture}}
 \caption{¤ wide figure}

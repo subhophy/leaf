@@ -1,17 +1,26 @@
 import Foundation
 import PDFKit
-// click <folder> [-v]: Cmd-clicks (by the app's own steps, see ProjectStore.inverseSearch) every word and number of
+// click <folder> [-v]: Cmd-clicks (by the app's own steps, see SyncTeX.place) every word and number of
 // <folder>/main.pdf that stands once in the folder's sources, plus every "ditto", which must go with the word before it on
 // its text line if the source has them on one line. Prints each miss, a summary, and clicks.tsv:
 // page, word, x, y (from the page's top left), expected file, expected line, what it gave.
 setvbuf(stdout, nil, _IOLBF, 0)
 let root = URL(fileURLWithPath: CommandLine.arguments[1]).resolvingSymlinksInPath(), pdf = root.appendingPathComponent("main.pdf")
+// What TeX supplies itself, whether or not a source says it too.
+let supplied: Set<String> = ["theorem", "chapter", "section", "figure", "table", "listing", "contents", "index", "references"]
 let word = try! NSRegularExpression(pattern: #"[\p{L}\p{M}]{3,}|\d{4}"#)
 func words(_ s: String) -> [(String, NSRange)] {
     let ns = s as NSString
     return word.matches(in: s, range: NSRange(location: 0, length: ns.length)).map { (ns.substring(with: $0.range).precomposedStringWithCompatibilityMapping.lowercased(), $0.range) }
 }
-struct Place: Equatable { let file: String, line: Int }
+/// What stands for a page's text when PDFKit's own has blanks inside words (letters set apart, a
+/// listing's columns): the characters without them, and where each is.
+func unspaced(_ s: String) -> (String, [Int]) {
+    let ns = s as NSString, at = (0..<ns.length).filter { !CharacterSet.whitespacesAndNewlines.contains(UnicodeScalar(ns.character(at: $0)) ?? " ") }
+    return (at.map { ns.substring(with: NSRange(location: $0, length: 1)) }.joined(), at)
+}
+let madeUp = "^((br|dr|fl|gr|kl|pl|st|tr|ff|[bdfgklmnprstvz])[aeiou]){3}[nrskmt]$"
+typealias Place = Manuscript.Place
 let done = DispatchSemaphore(value: 0)
 Task.detached {
     // Where each word stands in the sources: comments don't count, a .bib entry's words count for the line it starts on.
@@ -25,37 +34,44 @@ Task.detached {
         for (n, l) in t.components(separatedBy: "\n").enumerated() {
             if l.hasPrefix("@") { entry = n + 1 }
             let code = l.range(of: "% ").map { l[$0.upperBound...].contains("comment that does not") ? String(l[..<$0.lowerBound]) : l } ?? l
-            for w in Set(words(code).map(\.0)) { places[w, default: []].append(Place(file: path, line: u.pathExtension == "bib" ? entry : n + 1)) }
+            // A command's name prints nothing, and what a definition holds prints where it is used.
+            if code.range(of: #"^\\(newcommand|NewDocumentCommand|DeclareMathOperator|newtheorem|theoremstyle)"#, options: .regularExpression) != nil { continue }
+            let said = code.replacingOccurrences(of: #"\\[A-Za-z]+"#, with: " ", options: .regularExpression)
+                + (code.range(of: #"\{img\w+\}"#, options: .regularExpression).map { r in
+                    " " + ((try? String(contentsOf: root.appendingPathComponent(code[r].dropFirst().dropLast() + ".src"), encoding: .utf8)) ?? "") } ?? "")
+            for w in Set(words(said).map(\.0)).subtracting(supplied) { places[w, default: []].append(Place(file: path, line: u.pathExtension == "bib" ? entry : n + 1)) }
         }
     }
-    let doc = PDFDocument(url: pdf)!, main = texts["main.tex"]!
-    let outline = TeXOutline.read(root: root, main: "main.tex", open: nil).items
-    var records: [String: [Int: SyncTeX.PageRecords]] = [:], models: [String: LayoutPage] = [:], dead = Set<String>()
-    var ok = 0, all = 0, slowest = 0.0, seen = Set<String>(), tsv = "page\tword\tx\ty\tfile\tline\tgave\n"
+    let doc = PDFDocument(url: pdf)!
+    let manuscript = Manuscript(root: root, main: "main.tex", open: nil)
+    let records = await SyncTeX.pageRecords(pdf: pdf, manuscript: manuscript, root: root)
+    var models: [Int: LayoutPage] = [:], slowest = 0.0
+    var ok = 0, all = 0, seen = Set<String>(), tsv = "page\tword\tx\ty\tfile\tline\tgave\n"
     func click(_ i: Int, _ page: PDFPage, _ p: CGPoint) async -> Place? {
         let box = page.bounds(for: .mediaBox)
-        guard let (file, line) = await SyncTeX.inverse(pageIndex: i, x: p.x - box.minX, y: box.maxY - p.y, pdf: pdf, root: root) else { return nil }
-        if let list = WrittenList(rawValue: file.pathExtension) {
-            return list.origin(ofLine: line, in: file, outline: outline, main: "main.tex", text: main, root: root).map { Place(file: $0.file, line: $0.line) }
-        }
-        let path = file.path(inside: root) ?? file.path
-        guard let text = texts[path] else { return Place(file: path, line: line) }
-        let key = "\(path)|\(i)"
-        if models[key] == nil, !dead.contains(key) {
-            let t0 = Date()
-            if records[path] == nil { records[path] = await SyncTeX.pageRecords(pdf: pdf, file: file, root: root) }
-            let r = records[path]![i]
-            models[key] = r?.range.flatMap { LayoutPage.build(page: page, pageIndex: i, text: text, found: $0, records: r) }
-            if models[key] == nil { dead.insert(key) }
-            slowest = max(slowest, Date().timeIntervalSince(t0))
-        }
-        if let l = models[key]?.line(at: p, on: page) { return Place(file: path, line: l) }
-        return Place(file: path, line: SyncTeX.refinementRange(forResultLine: line, in: text)?.lowerBound ?? line)
+        return await SyncTeX.place(pageIndex: i, x: p.x - box.minX, y: box.maxY - p.y, pdf: pdf, root: root,
+                                   manuscript: manuscript, model: models[i])
+    }
+    let footcites = texts["main.tex"]!.contains("footcite")
+    var inReferences = !texts["main.tex"]!.contains("printbibliography")
+    func citing(_ entry: Place) -> [Place] {
+        let key = texts[entry.file]!.components(separatedBy: "\n")[entry.line - 1].components(separatedBy: CharacterSet(charactersIn: "{,"))[1]
+        return texts["main.tex"]!.components(separatedBy: "\n").enumerated().filter { $0.element.range(of: "cite[^}]*\\b\(key)\\b", options: .regularExpression) != nil }
+            .map { Place(file: "main.tex", line: $0.offset + 1) }
     }
     for i in 0..<doc.pageCount {
         let page = doc.page(at: i)!, box = page.bounds(for: .mediaBox), s = page.string ?? ""
+        let t0 = Date()
+        models[i] = records[i].flatMap { LayoutPage.build(page: page, pageIndex: i, manuscript: manuscript, records: $0) }
+        slowest = max(slowest, Date().timeIntervalSince(t0))
         var before: (Place, CGRect)?
-        for (w, r) in words(s) {
+        let heights = words(s).compactMap { page.selection(for: $0.1)?.bounds(for: page).height }.sorted(), usual = heights.isEmpty ? 0 : heights[heights.count / 2]
+        let whole = words(s), known = Set(whole.map(\.0)), (tight, at) = unspaced(s)
+        let torn = places.filter { $0.value.count == 1 && !known.contains($0.key) && $0.key.range(of: madeUp, options: .regularExpression) != nil }.keys.compactMap { w -> (String, NSRange)? in
+            let r = (tight as NSString).range(of: w, options: .caseInsensitive)
+            return r.location == NSNotFound ? nil : (w, NSRange(location: at[r.location + r.length / 2], length: 1))
+        }
+        for (w, r) in whole + torn {
             guard let sel = page.selection(for: r) else { continue }
             let b = sel.bounds(for: page), p = CGPoint(x: b.midX, y: b.midY)
             var want: Place?
@@ -64,9 +80,13 @@ Task.detached {
                    texts[pl.file]!.components(separatedBy: "\n")[pl.line - 1].contains("ditto") { want = pl }
             } else if let found = places[w], found.count == 1 { want = found[0]; before = (found[0], b); seen.insert(w) } else { before = nil }
             guard let want else { continue }
+            // What a citation takes from the .bib file, before the references, is printed by the lines that cite the entry.
+            if texts[want.file]!.components(separatedBy: "\n")[want.line - 1].contains("printbibliography") { inReferences = true }
+            // (as a full citation in a footnote does, in smaller type, below them on the page too).
+            let wanted = want.file.hasSuffix(".bib") && (!inReferences || footcites && b.height < 0.98 * usual) ? citing(want) : [want]
             let got = await click(i, page, p)
             all += 1
-            if got == want { ok += 1 } else { print("  p\(i + 1) '\(w)' want \(want.file):\(want.line) got \(got.map { "\($0.file):\($0.line)" } ?? "nothing")") }
+            if let got, wanted.contains(got) { ok += 1 } else { print("  p\(i + 1) '\(w)' want \(wanted.map { "\($0.file):\($0.line)" }.joined(separator: " or ")) got \(got.map { "\($0.file):\($0.line)" } ?? "nothing")") }
             tsv += "\(i + 1)\t\(w)\t\(Int(p.x - box.minX))\t\(Int(box.maxY - p.y))\t\(want.file)\t\(want.line)\t\(got.map { "\($0.file):\($0.line)" } ?? "-")\n"
         }
     }

@@ -1,0 +1,367 @@
+% engine: pdflatex bibtex
+\documentclass[11pt]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern,amsmath,amssymb,amsthm,mathtools,mathrsfs,bm,graphicx,xcolor,booktabs,multirow,tabularx,longtable,array,colortbl,wrapfig,subcaption,rotating,enumitem,listings,multicol,tikz,tikz-cd,pgfplots,fancybox,soul,ulem,cancel,siunitx,marginnote,todonotes,thmtools,hyperref}
+\pgfplotsset{compat=1.17}
+\usetikzlibrary{arrows.meta,positioning,shapes,calc,matrix,mindmap,decorations.text}
+\hyphenpenalty=10000 \emergencystretch=3em
+\newtheorem{thm}{Theorem}[section]
+\newtheorem*{claim}{Claim}
+\theoremstyle{definition}\newtheorem{defn}[thm]{Definition}
+\newcommand{\twice}[1]{#1 and once more}
+\newcommand{\pair}[2]{\langle #1 \mid #2 \rangle}
+\newenvironment{aside}{\begin{quote}\itshape}{\end{quote}}
+\title{ziripik sterogron and the \emph{lefeflom}}
+\author{nosozem mefesun \and setiklen zozumos\thanks{sadriklir university}}
+\date{truflefir 7401}
+\begin{document}
+\maketitle
+\begin{abstract}
+voziben ditto zoklobak the usual words of an abstract.
+A second line flobreger of it, with ditto.
+\end{abstract}
+\tableofcontents
+\listoffigures
+\listoftables
+\section{kutraffon lists}
+\begin{itemize}
+  \item grabenun ditto
+  \item stikiflot ditto
+    \begin{enumerate}[label=(\roman*)]
+      \item gafiflur ditto
+      \item[$\star$] vinubam ditto
+        continued on ropistek the next line
+    \end{enumerate}
+  \item \textbf{flegrebot} ditto \begin{tabular}{|c|}\hline stidamot\\\hline\end{tabular}
+\end{itemize}
+\begin{description}
+  \item[stofinos] ditto with nodiffos after it
+  \item[tromarun] ditto with momimek after it
+\end{description}
+\subsection{niraplom fonts}
+\textit{ledrotram} \textsl{kodebur} \textsc{zaffalok} \texttt{ffigalir} \textsf{lubraros} \underline{solabas} \uline{tizador} \sout{tubresit}
+{\Huge drastonon} {\tiny vabradir} {\scriptsize\bfseries fusipim} \textcolor{red}{diffipin} \colorbox{yellow}{plabegot} \fbox{bropodrek}
+{\fontfamily{ppl}\selectfont lareples} {\fontfamily{pzc}\selectfont\Large sotufur} {\fontfamily{pcr}\selectfont venofak}
+\'el\`eve grusezan na\"ive \c{c}a \~n \aa{} \o{} \ss{} \ae{} --- ``pufegok'' `ffolekok' ffi ffl plegraris.
+\MakeUppercase{klitipek} \rotatebox{30}{nenekim} \scalebox{1.7}{mifopem} \raisebox{4pt}{flestaston} \reflectbox{ditto} \twice{gadrebrin}
+H\textsubscript{2}O and 5\textsuperscript{th} regamum \SI{4282}{\kilo\metre} \verb|traguffus_$%| \url{https://example.org/matikar}
+\subsection{paplebik displays}
+\begin{equation}\label{eq:a}
+  \int_0^\infty \frac{7192}{4134}\,dx = \sqrt{6216} + \text{fedogron}
+\end{equation}
+\begin{align}
+  a &= 7788 + b  && \text{gotrukun ditto} \\
+  a &= 3782 + b  && \text{vizitrik ditto} \\
+  a &= 1942 + b  && \text{rutozas ditto} \notag
+\intertext{stevomak between the rows}
+  a &= 3666 + b  && \text{zafoklik ditto}
+\end{align}
+\begin{gather*}
+  \begin{pmatrix} 3764 & 1 \\ 1 & 3230 \end{pmatrix}
+  \begin{bmatrix}
+    1344 & 0 \\
+    0 & 1947
+  \end{bmatrix} \\
+  f(x) = \begin{cases}
+    3435 & \text{if stofuplit ditto} \\
+    9366 & \text{if letilur ditto}
+  \end{cases}
+\end{gather*}
+\begin{multline}
+  2200 + x + y + z + 2883 + x + y + z + 7388 + x + y + z + 9137 \\
+  + x + y + z + 4334 + x + y + z = \operatorname{redosam}(x)
+\end{multline}
+\begin{subequations}
+\begin{equation}
+\begin{split}
+  A &= \sum_{n=1}^{7456} \mathcal{F}_n \\
+    &= \prod_{n=1}^{2514} \mathfrak{g}_n \otimes \mathbb{R}^{3726}
+\end{split}
+\end{equation}
+\end{subequations}
+\[ \overbrace{x + 4739}^{\text{plopledrem}} + \underbrace{y + 4674}_{\text{doflevin}} \xrightarrow{\ kemagrat\ } \pair{6412}{3029} \cancel{7488} \substack{8567\\6118} \]
+Inline $\tfrac{7983}{6150}$ and $\displaystyle\sum_{i<5184} x_i$ and $x^{8076}_{7477}$ with \(\sqrt[3]{7121}\) brubrebam.
+\section{dronoplor statements}
+\begin{thm}[drogakik]\label{t}
+  tabruflan ditto statement
+  goes on stefiflan here.
+\end{thm}
+\begin{proof}[flostebam of it]
+  ffamedrir ditto argument. \qedhere
+\end{proof}
+\begin{claim}trefiplir ditto.\end{claim}
+\begin{defn}
+supokim ditto.
+\end{defn}
+\begin{aside}
+drekliplur ditto in an environment of its own.
+\end{aside}
+\begin{verse}
+  sidelor ditto\\
+  stitrives ditto\\
+  gudibrum ditto
+\end{verse}
+\begin{center}klapustot in the centre\\ tivikles below it\end{center}
+\begin{flushright}
+sabrelut at the right
+\end{flushright}
+\begin{verbatim}
+diflirut ditto % $ \ { }
+  sadekim ditto
+\end{verbatim}
+\begin{lstlisting}[language=Python,basicstyle=\ttfamily\small,numbers=left,caption={stozutar listing}]
+def dreplaban(ditto):
+    # kliraflim comment
+    return "noklikler" + str(7101)
+\end{lstlisting}
+\section{plolebet floats}
+\begin{table}[t]
+\centering
+\caption{kogastet table on top}
+\begin{tabular}{@{}llr@{}}
+\toprule
+popadus & ditto & 8371 \\
+\midrule
+pludrelan & ditto & 2109 \\
+\multirow{2}{*}{gravenen} & ditto & 2819 \\
+ & bugrekor & 9592 \\
+\cmidrule(lr){1-2}
+\multicolumn{2}{c}{plustoplem ditto} & 6169 \\
+\rowcolor{gray!20} vobrastor & ditto & 4802 \\
+\bottomrule
+\end{tabular}
+\end{table}
+ginagit paragraph before the figure that
+runs over a few lines, with a footnote\footnote{ffiffaput ditto in the note.} and
+another one\footnote{zupisten ditto in the second
+note, flaliner.} and it ends seviplek here.
+\begin{figure}[b]
+\centering
+\begin{subfigure}{.45\linewidth}
+  \centering
+  \begin{tikzpicture}[every node/.style={draw,rounded corners}]
+    \node (a) {studroflan};
+    \node[right=of a,fill=blue!10] (b) {zeklimom};
+    \node[below=of a,align=center] (c) {klaklekan\\ gapletet};
+    \draw[->] (a) -- node[above,draw=none]{badeffat} (b);
+    \draw (c) to[bend right] node[midway,sloped]{fafutem} (b);
+    \foreach \i in {1,2} \node at (\i,-3) {ditto \i};
+  \end{tikzpicture}
+  \caption{traffoger sub}
+\end{subfigure}\hfill
+\begin{subfigure}{.45\linewidth}
+  \centering
+  \includegraphics[width=.8\linewidth]{imgmadastat}
+  \caption{stidrakat sub}
+\end{subfigure}
+\caption[misizin short]{tiraffis caption of both}
+\end{figure}
+\begin{wrapfigure}{r}{4cm}
+\includegraphics[width=3.5cm]{imgpludriplak}
+\caption{boflatot wrapped}
+\end{wrapfigure}
+dukleffam text beside the wrapped figure, which needs to be long enough to run
+down its side: rezafles several more words follow to fill the lines beside it, then
+datogot more words and still more of them until the figure is passed and the text
+gets its full width again, lokliflim which takes this many words at least, I think.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=8cm,height=5cm,title={limedren},xlabel={stadrugis $x$},ylabel={govazas $y$},legend entries={mipogrur,vebregrut}]
+  \addplot {x^2};
+  \addplot {20-x};
+\end{axis}
+\end{tikzpicture}
+\caption{platusur plot}
+\end{figure}
+\[
+\begin{tikzcd}
+  \text{brusebrot} \arrow[r, "5315"] \arrow[d] & \text{klekibrem} \arrow[d, "4239"] \\
+  \text{piffuker} \arrow[r]               & \text{sufliles}
+\end{tikzcd}
+\]
+\begin{sidewaystable}
+\centering
+\begin{tabular}{lll}
+migetrar & ditto & 7396 \\
+kerizir & ditto & 2891
+\end{tabular}
+\caption{stapevon sideways}
+\end{sidewaystable}
+\begin{table}[p]
+\begin{tabularx}{\linewidth}{|X|>{\raggedright\arraybackslash}p{3cm}|}
+\hline
+bozeflik a cell whose text is long enough to break into several lines of the cell, bepuvat & noffuklor \\\hline
+trunestak & zipazek with its own long text that breaks as well, ffepodron \\\hline
+\end{tabularx}
+\caption{ploflestin boxes}
+\end{table}
+\begin{longtable}{lrr}
+\caption{vogapur long}\\
+lefliguk & head & 4459 \\\hline
+\endfirsthead
+ffoflastim & head again & 6718 \\\hline
+\endhead
+zomevun & ditto & 6925 \\
+stapivon & ditto & 1319 \\
+foziklin & ditto & 4778 \\
+roflevor & ditto & 3796 \\
+kastedrut & ditto & 4803 \\
+kitrobrim & ditto & 3151 \\
+driniffot & ditto & 5255 \\
+zedrapir & ditto & 6046 \\
+sodroplat & ditto & 7039 \\
+kivafus & ditto & 3401 \\
+flistubar & ditto & 2280 \\
+stipugur & ditto & 4928 \\
+lotemom & ditto & 3852 \\
+plufustir & ditto & 9202 \\
+ffeflabram & ditto & 3041 \\
+ponedrom & ditto & 2058 \\
+drokonor & ditto & 1209 \\
+librudrik & ditto & 7244 \\
+zotralit & ditto & 1568 \\
+budiguk & ditto & 9041 \\
+kamostes & ditto & 2648 \\
+trisoflur & ditto & 5756 \\
+zizigras & ditto & 5899 \\
+toviflim & ditto & 6750 \\
+mogimit & ditto & 6003 \\
+kustadot & ditto & 7753 \\
+grudoran & ditto & 1861 \\
+moplaflum & ditto & 7262 \\
+plestutrar & ditto & 1747 \\
+trostegen & ditto & 8008 \\
+gaterut & ditto & 5328 \\
+rezasak & ditto & 1995 \\
+druflagom & ditto & 7730 \\
+braboplut & ditto & 3645 \\
+drografor & ditto & 3587 \\
+stazaban & ditto & 4676 \\
+gedrapur & ditto & 8486 \\
+latefit & ditto & 9261 \\
+bridaban & ditto & 2406 \\
+virulom & ditto & 2080 \\
+siklodrer & ditto & 3013 \\
+testodrok & ditto & 5557 \\
+kliridut & ditto & 6541 \\
+plakuruk & ditto & 5133 \\
+votroplek & ditto & 5742 \\
+ffasipor & ditto & 1793 \\
+rekleput & ditto & 9292 \\
+tufugrok & ditto & 4384 \\
+niplatrok & ditto & 4485 \\
+pubobrun & ditto & 9885 \\
+tanoklus & ditto & 9651 \\
+soflumer & ditto & 4251 \\
+feffitum & ditto & 6981 \\
+vukedos & ditto & 2839 \\
+tofesun & ditto & 6752 \\
+puplagar & ditto & 9068 \\
+klumipon & ditto & 8422 \\
+klukidir & ditto & 4062 \\
+vabadus & ditto & 8609 \\
+draplogas & ditto & 6322 \\
+klestatruk & ditto & 4093 \\
+bretenen & ditto & 5293 \\
+tagradim & ditto & 9021 \\
+dakibet & ditto & 5996 \\
+klubradris & ditto & 5311 \\
+vatovek & ditto & 5007 \\
+kabreder & ditto & 2375 \\
+plikogon & ditto & 2332 \\
+brisedrat & ditto & 7098 \\
+kinalom & ditto & 3471 \\
+\end{longtable}
+\section{brepozer boxes and columns}
+\noindent\begin{minipage}[t]{.48\linewidth}
+biklises ditto in the left box,
+
+drasodrar ditto in its second paragraph.
+\end{minipage}\hfill
+\begin{minipage}[t]{.48\linewidth}
+flastegros ditto in the right box,
+
+gimizir ditto in its second paragraph.
+\end{minipage}
+
+\medskip
+\parbox{5cm}{navizen ditto in a parbox
+over two lines restabrus.} \shadowbox{flebraflir} \ovalbox{todomim}
+
+\begin{multicols}{2}
+leluner ditto words in columns that go on
+for a while so that plafudrir they fill the first
+column and then go on mepleklir into the second one,
+where they end baffuzam at last, after some more
+words that say tirofak nothing at all but fill the
+room that is left dretrinem in there.
+\end{multicols}
+Text with a margin note\marginpar{\footnotesize taliklun} and a to-do\todo{tubrufas} ffesoklas.
+See \cite{keyone,keytwo}, equation~\eqref{eq:a} and Theorem~\ref{t} gobrubum.
+
+kananur a to that not a which
+by in more a is larigran
+$x_{2681} \le y$ a ffepapluk fleffogin for
+then on that this ffedigok klupagak to a which value more also space space
+kuklenet in then $x_{8671} \le y$ veboffom state we.
+
+with pludodis one of to also where has value space
+vesoklik a then state we all has grasukir space has as is
+for by can can zataflen in as state somutrar
+kovostan one has all are with in dupupun with are are.
+
+we the with one not also plapaflak a nararit
+laduflin group can a this to which state as $x_{8742} \le y$ where
+that not klukogur to which roklipet with
+not group is is value space group furoplur then in with that where stomuffik.
+
+griplodrin not ninefluk and then
+has are where are this klobiles gridrires
+value dalufus and braflobrit it group from this has state has not in
+where which group gunezit group has tetreplus is
+more $x_{9584} \le y$ in can space gopezan in
+with zukladrom with group kopuplak
+broririk fluplostin for more this.
+
+by also drobrilus one for a has space one for with and kokloklen
+on with group is $x_{6509} \le y$ also sunimon
+by this it bapudrim ruploflut
+state trovotam this it tribratram group
+this state for naziflot $x_{3627} \le y$ can modrobrum also to.
+
+not with from sufetis space $x_{2331} \le y$ that
+as rulastit can where one suzeflim has $x_{4505} \le y$
+and all flezedum we giklaffon is are that in from it of.
+
+from biffubik with value also in it a on gubamek to it and in from
+from is grupuflem the $x_{4353} \le y$ one
+is as from zugelum gagaluk this then then
+on it has and from of the and bruzastat group by state that kliketir value
+then which distaklas where this for moplobar has a for $x_{7588} \le y$ to from
+we by we of space klabrapler as it state the from.
+
+by of then which nalulin on the brizupon all in
+notrunos the in from in with vobefer of
+tolarom in with all also $x_{7047} \le y$ with we with of more for and are in
+gigrosot state fazigrek and by value
+in morinon group from to pasenen
+space migregrok netimok to group we of this
+then stumidrur the group a value it that which value we we notreffim space space.
+
+then in group and brutunom space flekatrun state
+to in with grivatrur not ravaffer it is
+can setrafus as the value flimaffin can then with one has all
+nikorik where brepebit is this
+trizatror all vistalin not more $x_{5539} \le y$
+with by it more also this pleffavam more lomikot
+dureklem one state $x_{9258} \le y$ ffupotrus value.
+
+\appendix
+\section{bastidum appendix}
+ffanadir ditto.
+\bibliographystyle{plain}
+\bibliography{refs}
+\end{document}

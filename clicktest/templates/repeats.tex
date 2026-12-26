@@ -1,0 +1,11 @@
+% engine: pdflatex
+\documentclass{article}
+\usepackage{amsmath,amsthm,fancyhdr}
+\newtheorem{theorem}{Theorem}
+\hyphenpenalty=10000 \emergencystretch=3em
+\newsavebox{\headbox}
+\begin{document}
+\sbox{\headbox}{\small running head in a saved box}
+\pagestyle{fancy}\fancyhead[L]{\usebox{\headbox}}\fancyhead[R]{\leftmark}
+%REPEATS
+\end{document}
