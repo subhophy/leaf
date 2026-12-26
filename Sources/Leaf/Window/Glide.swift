@@ -38,6 +38,13 @@ import AppKit
         return springs.map(\.x)
     }
 
+    /// Has the place `i` there at once: what stands there is new, and comes from nowhere.
+    func jump(_ i: Int, to goal: CGFloat) {
+        guard goals.indices.contains(i) else { return }
+        goals[i] = goal
+        if ticker != nil { springs[i] = Spring(x: goal) }
+    }
+
     func stop() {
         ticker?.stop()
         ticker = nil

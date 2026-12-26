@@ -384,6 +384,8 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         /// Their two edges, gliding when their place jumps (a view changes, the sidebar comes or goes,
         /// or the divider takes the switcher to the other pane).
         private lazy var glide = Glide { [weak self] in self?.needsLayout = true }
+        /// Whether the row spread when it was last placed (see `follow`).
+        private var spread = false
 
         /// Where the controls are shown for their place `rect`: between their two edges, each gliding
         /// there on its own (a row that spreads re-spreads as it goes, so each control keeps its own
@@ -391,6 +393,10 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         /// place from the window's end, so it moves with that edge however fast it is dragged.
         private func follow(_ rect: NSRect, in parent: NSView) -> NSRect {
             let origin = placement == .trailing ? parent.bounds.maxX : 0
+            // The start of a row that spreads is its group to centre: one that has only just come is there at once,
+            // not sent across the pane from where the row used to start.
+            if host.spreads, !spread { glide.jump(0, to: rect.minX - origin) }
+            spread = host.spreads
             let at = glide.follow([rect.minX - origin, rect.maxX - origin], on: self, glides: host.frame.width > 0).map { $0 + origin }
             // (A point over, so that rounding to pixels never leaves them short and a step down.)
             let lo = min(at[0], at[1] - min(host.wanted.rounded(.up) + 1, rect.width))
