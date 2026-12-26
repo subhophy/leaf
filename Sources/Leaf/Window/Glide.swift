@@ -102,5 +102,6 @@ extension NSView {
         CATransaction.setDisableActions(true)
         layer.sublayerTransform = CATransform3DMakeTranslation(dx, 0, 0)
         CATransaction.commit()
+        if dx == 0 { (self as? any TitlebarLayer)?.pointerMoved() }     // put down: what the pointer is over now
     }
 }

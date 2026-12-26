@@ -233,7 +233,9 @@ final class LeafSplitView: NSSplitView {
             let both = !arrangedSubviews.contains(where: \.isHidden)
             let dragged = sidebarMoved && settled() == nil && (heldShare == nil || Date() >= holdUntil) && both
             if dragged { draggedShut = newSize.width > windowWidth - 1 }
-            holdsTrailing = dragged && left >= leastLeading(in: newSize.width - dividerThickness) || both && settling?.holds == true && settled() != nil
+            // (A leading pane that gets wider is never too narrow for that: past its least, the trailing one would grow.)
+            let least = min(leastLeading(in: newSize.width - dividerThickness), arrangedSubviews[0].frame.width)
+            holdsTrailing = dragged && left >= least || both && settling?.holds == true && settled() != nil
         }
         super.setFrameSize(newSize)               // resizes the panes, asking the delegate which
         holdsTrailing = false

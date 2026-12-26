@@ -979,6 +979,8 @@ protocol TitlebarLayer: NSView {
     var overFirst: Bool { get }
     /// Each control's area in it.
     var cells: [CGRect] { get }
+    /// Has it light the control the pointer is over now, if any.
+    func pointerMoved()
 }
 
 /// A window's controls in its title bar: `content`, in a row at the end of its last pane, or of
