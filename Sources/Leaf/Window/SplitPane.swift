@@ -60,7 +60,7 @@ final class LeafSplitView: NSSplitView {
         l.locations = steps.map { NSNumber(value: $0) }
         l.colors = steps.map { NSColor.black.withAlphaComponent(Self.seamStrength * (1 - $0) * (1 - $0)).cgColor }
         let ends = CAGradientLayer()                // top to bottom by default, alike both ways
-        ends.colors = [CGColor.clear, .black, .black, .clear]
+        ends.colors = [CGColor.clear, CGColor.black, CGColor.black, CGColor.clear]
         l.mask = ends
         wantsLayer = true
         layer?.addSublayer(l)
