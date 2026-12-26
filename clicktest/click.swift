@@ -1,11 +1,14 @@
 import Foundation
 import PDFKit
-// click <folder> [-v]: Cmd-clicks (by the app's own steps, see SyncTeX.place) every word and number of
+// click <folder> [-v | -keep]: Cmd-clicks (by the app's own steps, see SyncTeX.place) every word and number of
 // <folder>/.leaf/build/main.pdf that stands once in the folder's sources, plus every "ditto", which must go with the word before it on
 // its text line if the source has them on one line, and the heading of each list. Prints each miss, a summary, and clicks.tsv:
 // page, word, x, y (from the page's top left), expected file, expected line, what it gave.
+// The sources may have been edited since the PDF was made, if -keep has kept them with it before (as a typeset in Leaf does):
+// a click must go to the line its word is on now, and that line lead back to the one that was typeset.
 setvbuf(stdout, nil, _IOLBF, 0)
 let root = URL(fileURLWithPath: CommandLine.arguments[1]).resolvingSymlinksInPath(), pdf = root.appendingPathComponent(".leaf/build/main.pdf")
+if CommandLine.arguments.contains("-keep") { Manuscript.keep(Manuscript.sources(root: root, main: "main.tex"), for: pdf); exit(0) }
 // What TeX supplies itself, whether or not a source says it too.
 let supplied: Set<String> = ["theorem", "chapter", "section", "figure", "table", "listing", "contents", "index", "references"]
 let word = try! NSRegularExpression(pattern: #"[\p{L}\p{M}]{3,}|\d{4}"#)
@@ -31,7 +34,7 @@ let done = DispatchSemaphore(value: 0)
 Task.detached {
     // Where each word stands in the sources: comments don't count, a .bib entry's words count for the line it starts on.
     var texts: [String: String] = [:], places: [String: [Place]] = [:]
-    let e = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)!
+    let e = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)!
     while let u = e.nextObject() as? URL {
         guard ["tex", "bib"].contains(u.pathExtension), let t = String(textFile: u), let path = u.resolvingSymlinksInPath().path(inside: root) else { continue }
         texts[path] = t
@@ -55,8 +58,14 @@ Task.detached {
     var ok = 0, all = 0, seen = Set<String>(), tsv = "page\tword\tx\ty\tfile\tline\tgave\n"
     func click(_ i: Int, _ page: PDFPage, _ p: CGPoint) async -> Place? {
         let box = page.bounds(for: .mediaBox)
-        return await SyncTeX.place(pageIndex: i, x: p.x - box.minX, y: box.maxY - p.y, pdf: pdf, root: root,
-                                   manuscript: manuscript, model: models[i])
+        guard let place = await SyncTeX.place(pageIndex: i, x: p.x - box.minX, y: box.maxY - p.y, pdf: pdf, root: root,
+                                              manuscript: manuscript, model: models[i]) else { return nil }
+        guard let read = manuscript.lines(of: place.file), let text = texts[place.file] else { return place }
+        // As ProjectStore carries a line over the edits since.
+        let now = text.components(separatedBy: "\n").map(LayoutAlign.stripComment), line = LineDiff.line(place.line, from: read, to: now)
+        let back = LineDiff.line(line, from: now, to: read)
+        if back != place.line { print("  p\(i + 1) \(place.file):\(place.line) is now \(line), which leads back to \(back)") }
+        return Place(file: place.file, line: line)
     }
     /// Clicks `w` at `p` and notes whether that gives one of `wanted`.
     func check(_ i: Int, _ page: PDFPage, _ w: String, _ p: CGPoint, _ wanted: [Place], _ want: Place) async {
