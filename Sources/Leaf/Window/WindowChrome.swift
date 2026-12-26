@@ -383,8 +383,8 @@ struct WindowClearBackground: NSViewRepresentable {
 /// 1 pt inside every window's edge, which shows on the theme's panes but not on white paper,
 /// so a page seemed to reach a point further than the editor. A 1 pt line of the panes' own
 /// colour round the window, following its rounded corners, gives the edge one look all round
-/// (over a pane it is the pane's own colour, so unseen). Beside pages it is what they lie on, so
-/// the gap between two pages runs on into it.
+/// (over a pane it is the pane's own colour, so unseen). Beside the gap between two pages it is
+/// what they lie on, so the gap runs on to the window's edge.
 struct WindowEdge: ViewModifier {
     var look: Look
     /// What the pages in each pane lie on, when not the panes' colour (`EditorPalette.pdfGround`);
@@ -413,7 +413,7 @@ struct WindowEdge: ViewModifier {
     }
 }
 
-/// Each pane's part of the window in its colour, if it has one, moving with the pane.
+/// What the pages in each pane lie on, where no page covers it, moving with panes and pages.
 private struct PaneGrounds: NSViewRepresentable {
     var colors: [NSColor?]
 
@@ -422,6 +422,7 @@ private struct PaneGrounds: NSViewRepresentable {
 
     final class GroundsView: NSView {
         var colors: [NSColor?] = [] { didSet { if colors != oldValue { place() } } }
+        private var grounds: [CAShapeLayer] = []
         private let observers = Observers()
 
         override init(frame: NSRect) {
@@ -440,6 +441,7 @@ private struct PaneGrounds: NSViewRepresentable {
                 guard let self, let split = note.object as? NSSplitView, split.window === self.window else { return }
                 self.place()                      // at once, so it moves with the panes
             }
+            observers.observe(.titlebarPaperMoved, object: window, queue: nil) { [weak self] _ in self?.place() }
             place()
         }
 
@@ -451,13 +453,24 @@ private struct PaneGrounds: NSViewRepresentable {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             defer { CATransaction.commit() }
-            while (layer.sublayers?.count ?? 0) < colors.count { layer.addSublayer(CALayer()) }
-            for (i, ground) in (layer.sublayers ?? []).enumerated() {
+            while grounds.count < colors.count {
+                let ground = CAShapeLayer()
+                ground.fillRule = .evenOdd                   // the pane but its pages
+                layer.addSublayer(ground)
+                grounds.append(ground)
+            }
+            for (i, ground) in grounds.enumerated() {
                 let color = i < colors.count ? colors[i] : nil
                 ground.isHidden = color == nil || i >= panes.count || panes[i].isHidden
                 guard !ground.isHidden else { continue }
-                ground.backgroundColor = color?.cgColor
-                ground.frame = convert(panes[i].bounds, from: panes[i])
+                let pane = convert(panes[i].bounds, from: panes[i]), path = CGMutablePath()
+                path.addRect(pane)
+                for page in TitlebarPaper.pages(in: window) {
+                    let page = backingAlignedRect(convert(page, from: nil), options: .alignAllEdgesNearest).intersection(pane)
+                    if !page.isEmpty { path.addRect(page) }
+                }
+                ground.fillColor = color?.cgColor
+                ground.path = path
             }
         }
     }
