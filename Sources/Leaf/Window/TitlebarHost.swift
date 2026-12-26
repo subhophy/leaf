@@ -623,6 +623,12 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
 
         // MARK: Pointer
 
+        /// What follows the title is drawn on its way there, away from its frame, which already lies over other
+        /// controls (the status over the sidebar button, as the sidebar goes): until then clicks go to those.
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            placement.followsTitle && abs(layer?.sublayerTransform.m41 ?? 0) > 1 ? nil : super.hitTest(point)
+        }
+
         // The control under the pointer is lit. It is taken from where the pointer is, not from
         // enter and exit events, which a menu's tracking swallows: after one menu opens straight
         // from another, the control it left would otherwise stay lit.

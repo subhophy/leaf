@@ -10,8 +10,6 @@ struct ContentView: View {
     /// The sidebar the split view shows: `columns`, or none in PDF Only, always changed with an
     /// animation (see `workspace`).
     @State private var shownColumns: NavigationSplitViewVisibility
-    /// What `showSidebar` last asked of the split view, until that says so.
-    @State private var askedColumns: NavigationSplitViewVisibility?
     /// Until when the sidebar is on its way (the system takes 0.2 s, once it has laid the window out).
     @State private var sidebarMoves = Date.distantPast
     /// The title bar's height, toolbar included.
@@ -54,7 +52,6 @@ struct ContentView: View {
         let wait = sidebarMoves.timeIntervalSinceNow
         guard wait <= 0 else { return DispatchQueue.main.asyncAfter(deadline: .now() + wait) { showSidebar() } }
         sidebarMoves = Date().addingTimeInterval(0.4)
-        askedColumns = sidebar
         withAnimation(PaneSlide.animation) { shownColumns = sidebar }
     }
 
@@ -192,11 +189,7 @@ struct ContentView: View {
         // one, say): unanimated, AppKit widens the window by the sidebar instead of narrowing the
         // panes. What the split view itself changes (a drag) is the window's own choice.
         .onChange(of: sidebar) { showSidebar() }
-        // (Not what Leaf itself asked for, which a second click may have changed since.)
-        .onChange(of: shownColumns) { _, s in
-            if s != askedColumns, !pdfOnly { columns = s }
-            askedColumns = nil
-        }
+        .onChange(of: shownColumns) { _, s in if !pdfOnly { columns = s } }
         // Separate Windows: the PDF gets its own window, opened and closed with the layout.
         .onChange(of: layout, initial: true) { _, l in
             if l == .windows {
