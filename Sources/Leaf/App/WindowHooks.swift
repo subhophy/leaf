@@ -157,6 +157,8 @@ enum TitleMenu {
 extension NSWindow {
     func takeFrame(savedAs name: String) -> Bool {
         guard let saved = UserDefaults.standard.string(forKey: "Frame " + name) else { return false }
+        // SwiftUI makes the first window resizable only as it lays it out; until then this would only move it.
+        styleMask.insert(.resizable)
         setFrame(from: saved)
         return true
     }
