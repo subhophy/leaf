@@ -270,23 +270,32 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
 
         /// Where what is placed by the title must end: with the title's pane, or before the trailing
         /// controls at their smallest if they are over the same one (`full` as in `fit`); less the
-        /// room of what stands `beside` the title, whether or not it finds enough.
-        private func titleEnd(full: NSRect, in parent: NSView, beside: Bool) -> CGFloat? {
+        /// room of what stands `beside` the title, whether or not it finds enough. If all of it, up to
+        /// `reach`, has room before those controls at their full width, that will do for an answer: how
+        /// small they can get is slow to find out (every form of theirs is made for it), and seldom matters.
+        private func titleEnd(reach: CGFloat, full: NSRect, in parent: NSView, beside: Bool) -> CGFloat? {
             let panes = panes(in: parent, full: full), gap = TitlebarStrip<EmptyView>.spacing
             let layers = parent.subviews.compactMap { $0 as? TitlebarLayer }
             guard let pane = panes.first else { return nil }
             let row = layers.first { $0.placement == .trailing && ($0.overFirst || panes.count == 1) }
-            return pane.maxX - (row?.least ?? 0) - gap - (beside ? layers.filter { $0.placement == .besideTitle && $0.wanted > 0 }
+            let end = pane.maxX - gap - (beside ? layers.filter { $0.placement == .besideTitle && $0.wanted > 0 }
                 .reduce(0) { $0 + gap + $1.wanted } : 0)
+            return row.map { end - $0.wanted >= reach ? end - $0.wanted : end - $0.least } ?? end
         }
 
         /// Shortens a title too long for the bar (`TitlebarTitle.limit`), once what follows it has
         /// stepped down as far as it goes; never to less than a few letters.
         private func limitTitle(full: NSRect, in parent: NSView) {
-            guard let window, let start = title?.text.minX, let end = titleEnd(full: full, in: parent, beside: true) else { return }
-            let after = parent.subviews.compactMap { $0 as? TitlebarLayer }.filter { $0.placement == .afterTitle && $0.least > 0 }
-                .map { TitlebarTitle.gap + $0.least }.max() ?? TitlebarBacking.pad
-            TitlebarTitle.of(window).limit = max((end - after - start).rounded(.down), 48)
+            guard let window, let start = title?.text.minX else { return }
+            let name = TitlebarTitle.of(window), followers = parent.subviews.compactMap { $0 as? TitlebarLayer }.filter { $0.placement == .afterTitle }
+            func limit(after widths: [CGFloat]) -> CGFloat? {
+                let after = widths.filter { $0 > 0 }.map { TitlebarTitle.gap + $0 }.max() ?? TitlebarBacking.pad
+                return titleEnd(reach: start + name.whole + after + 1, full: full, in: parent, beside: true)
+                    .map { max(($0 - after - start).rounded(.down), 48) }
+            }
+            // (Whole beside all at full width, as nearly always, or else beside all at their smallest.)
+            guard let easy = limit(after: followers.map(\.wanted)) else { return }
+            name.limit = easy >= name.whole ? easy : limit(after: followers.map(\.least)) ?? easy
         }
 
         /// The room these controls have in the title bar (`full` is this view's rect there), and
@@ -298,11 +307,12 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             let (lead, trail) = obstacles(in: parent)
             switch placement {
             case .afterTitle, .besideTitle:
-                guard let title = title?.text.maxX, let end = titleEnd(full: full, in: parent, beside: placement == .afterTitle) else {
-                    return placement == .afterTitle ? (nil, x) : (host.room ?? 0, host.frame.minX)
+                let after = placement == .afterTitle
+                guard let start = after ? title.map({ $0.text.maxX + TitlebarTitle.gap }) : title.map({ _ in lead + gap }),
+                      let end = titleEnd(reach: start + host.wanted + 2, full: full, in: parent, beside: after) else {
+                    return after ? (nil, x) : (host.room ?? 0, host.frame.minX)
                 }
-                if placement == .besideTitle { return (max(end - lead - gap, 0), lead + gap) }
-                return (max(end - title - TitlebarTitle.gap, 0), x)
+                return (max(end - start, 0), after ? x : start)
             case .trailing:
                 let span = rowSpan(full, lead: lead + gap, in: parent)
                 host.spreads = span.spreads
@@ -555,7 +565,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         }
         var taken: CGSize?
         /// The controls, shown in `room`.
-        var content = AnyView(EmptyView()) { didSet { taken = nil; row.wanted = nil; row.least = nil; show() } }
+        var content = AnyView(EmptyView()) { didSet { taken = nil; row.wanted = nil; row.least = nil; if row.asksLeast { row.asksLeast = false }; show() } }
         /// The width the controls may take, offered to them (see `TitlebarFit`); nil for any.
         /// Set before their size is asked for: the new room is laid out at once.
         var room: CGFloat? {
@@ -602,7 +612,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             return row.wanted ?? 0
         }
         var least: CGFloat {
-            if row.least == nil { _ = fittingSize }
+            if row.least == nil { row.asksLeast = true; _ = fittingSize }
             return row.least ?? 0
         }
         /// Each control's whole highlighted area (see `TitlebarHover`), top-left origin.
@@ -681,19 +691,18 @@ enum TitlebarPlacement {
 }
 
 /// Offers its content `width` (none: any), and takes the size the content takes in it. Tells `row`
-/// the width it would take with any, and with none.
+/// the width it would take with any, and, if asked (`asksLeast`), with none.
 private struct TitlebarRoom: Layout {
     let row: TitlebarRowModel
     let width: CGFloat?
+    let asksLeast: Bool
     /// While a spreading row glides (see `Anchor.follow`): where in the host it is laid out.
     var span: CGRect? = nil
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let wanted = subviews.first?.sizeThatFits(.unspecified).width
-        // (Stepping all the way down is slow to measure, so only for controls that changed, not in every frame of a drag.)
-        if row.least == nil || row.wanted != wanted {
-            row.least = subviews.first?.sizeThatFits(ProposedViewSize(width: 0, height: nil)).width
-        }
+        if row.wanted != wanted { row.least = nil }
+        if asksLeast, row.least == nil { row.least = subviews.first?.sizeThatFits(ProposedViewSize(width: 0, height: nil)).width }
         row.wanted = wanted
         return subviews.first?.sizeThatFits(ProposedViewSize(width: width, height: nil)) ?? .zero
     }
@@ -738,8 +747,10 @@ final class TitlebarRowModel: ObservableObject {
     var centred: CGFloat?
     /// The controls' width with all the room they want; nil until they have been laid out.
     var wanted: CGFloat?
-    /// Their width with no room at all, stepped down as far as they go (`TitlebarFit`); nil likewise.
+    /// Their width with no room at all, stepped down as far as they go (`TitlebarFit`); nil likewise, and until asked
+    /// for, as every form of theirs is made to find it, which held up each change of view.
     var least: CGFloat?
+    @Published var asksLeast = false
 }
 
 /// A host's controls in their room, the row model passed down to `TitlebarFit`.
@@ -750,7 +761,7 @@ private struct TitlebarHostedRow<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
-        TitlebarRoom(row: row, width: row.room, span: row.span) { content }
+        TitlebarRoom(row: row, width: row.room, asksLeast: row.asksLeast, span: row.span) { content }
             .environment(\.titlebarRow, row)
             .environment(\.titlebarSpreads, row.spreads)       // (a value: the model stays the same object)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)   // from the frame's start, however wide it is meanwhile

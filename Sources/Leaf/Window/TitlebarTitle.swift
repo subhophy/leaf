@@ -78,6 +78,8 @@ import SwiftUI
         narrows?.isActive = short != nil
         return width
     }
+    /// How wide the title is with nothing left out (measured as it is placed).
+    var whole: CGFloat { measured?.whole ?? .infinity }
     private var measured: (field: NSTextField, text: String, font: NSFont?, limit: CGFloat, whole: CGFloat, width: CGFloat)?
     private var narrows: NSLayoutConstraint?
 
