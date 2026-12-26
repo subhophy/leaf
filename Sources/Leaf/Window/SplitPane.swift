@@ -190,6 +190,7 @@ final class LeafSplitView: NSSplitView {
         if newSize.width != frame.width, arrangedSubviews.count == 2 {
             let was = around
             around = widthsAround
+            if let was, around?.window != was.window { settling = nil }      // it was for the old window
             let sidebarMoved = around?.window == was?.window && around?.sidebar != was?.sidebar
             let left = newSize.width - dividerThickness - arrangedSubviews[1].frame.width
             let least = delegate?.splitView?(self, constrainMinCoordinate: 0, ofSubviewAt: 0) ?? 0
@@ -632,7 +633,9 @@ final class PaneView: NSView {
         switch hiding {
         case .left?: return 0
         case .right?: return split.bounds.width
-        case nil: return shared(end)
+        // The room it ends with, if this slide moves the sidebar; else the room as it is now, which
+        // a sidebar still on its way from an earlier change may yet alter.
+        case nil: return shared(sidebar == nil ? split.bounds.width : end)
         }
     }
 
