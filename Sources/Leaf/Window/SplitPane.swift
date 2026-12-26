@@ -16,7 +16,13 @@ final class LeafSplitView: NSSplitView {
     static let reach: CGFloat = 12
 
     /// The pointer is over the divider, or the divider is being dragged.
-    private var hovering = false { didSet { if hovering != oldValue { placeGlow() } } }
+    private var hovering = false {
+        didSet {
+            guard hovering != oldValue else { return }
+            placeGlow()
+            if hovering { watchPointer() } else { stopWatchingPointer(); leaveDivider() }
+        }
+    }
     private var dragging = false { didSet { if dragging != oldValue { placeGlow() } } }
 
     /// The edge's highlight, only while the divider is in use: at rest the panes meet in one
@@ -117,7 +123,7 @@ final class LeafSplitView: NSSplitView {
                                owner: self, userInfo: nil)
         addTrackingArea(t)
         tracking = t
-        if hovering, !dragging { lookForPointer() }         // the divider may have gone from under it, which no event tells
+        if hovering { lookForPointer() }          // the divider may have gone from under it
     }
 
     /// After both panes are shown again: the divider's place, as a share of the width, held
@@ -214,31 +220,47 @@ final class LeafSplitView: NSSplitView {
         updateTrackingAreas()                     // the divider may have moved
     }
 
-    override func mouseEntered(with event: NSEvent) {
-        hovering = true
-        if dividerRect.contains(convert(event.locationInWindow, from: nil)) { NSCursor.resizeLeftRight.set() }
-        guard moves == nil else { return }
+    override func mouseEntered(with event: NSEvent) { lookForPointer() }
+    override func mouseMoved(with event: NSEvent) {
+        lookForPointer()
+        super.mouseMoved(with: event)
+    }
+    override func mouseExited(with event: NSEvent) { if !dragging { hovering = false } }
+
+    /// Whether the pointer is over the divider, by where it is now. A drag keeps the divider
+    /// until it ends.
+    private func lookForPointer() {
+        guard !dragging else { return }
+        hovering = NSApp.isActive && window.map { dividerRect.contains(convert($0.mouseLocationOutsideOfEventStream, from: nil)) } ?? false
+    }
+
+    /// While the pointer is over the grab area: its moves, kept from the panes, and a look at
+    /// where it is, as `mouseExited` can fail to come (when the tracking area is replaced as the
+    /// pointer leaves, say, or another app comes to the front).
+    private var moves: Any?
+    private var looks: Timer?
+    private func watchPointer() {
+        NSCursor.resizeLeftRight.set()
         moves = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { [weak self] e in
             guard let self, e.window === self.window,
                   self.dividerRect.contains(self.convert(e.locationInWindow, from: nil)) else { return e }
             NSCursor.resizeLeftRight.set()
             return nil
         }
+        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.lookForPointer() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        looks = timer
     }
-    override func mouseExited(with event: NSEvent) {
-        hovering = false
-        stopWatchingMoves()
-        if !dragging { leaveDivider() }
-    }
-
-    /// While the pointer is over the grab area: its moves, kept from the panes.
-    private var moves: Any?
-    private func stopWatchingMoves() {
+    private func stopWatchingPointer() {
         if let moves { NSEvent.removeMonitor(moves) }
         moves = nil
+        looks?.invalidate()
+        looks = nil
     }
     override func viewWillMove(toWindow newWindow: NSWindow?) {
-        if newWindow == nil { stopWatchingMoves() }
+        if newWindow == nil { hovering = false }
         super.viewWillMove(toWindow: newWindow)
     }
 
@@ -263,15 +285,11 @@ final class LeafSplitView: NSSplitView {
         let p = convert(event.locationInWindow, from: nil)
         guard dividerRect.contains(p) else { return super.mouseDown(with: event) }
         heldShare = nil
+        hovering = true
         dragging = true
         super.mouseDown(with: event)              // NSSplitView tracks the drag until the mouse goes up
         dragging = false
         lookForPointer()                          // it may let go beside the divider
-    }
-
-    private func lookForPointer() {
-        hovering = dividerRect.contains(convert(window?.mouseLocationOutsideOfEventStream ?? .zero, from: nil))
-        if !hovering { stopWatchingMoves(); leaveDivider() }
     }
 }
 
