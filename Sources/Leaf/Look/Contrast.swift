@@ -153,10 +153,11 @@ enum Contrast {
         let lo = (1 - alpha) * d, hi = lo + alpha              // what the pane can show, per channel
         let toward: Double = oklch(d, d, d).0 > L0 ? 1 : -1     // the material's side of the paper
         // For each chroma, the nearest lightness the pane can show; of those, the one nearest the
-        // paper, a step in chroma counting twice a step in lightness.
+        // paper, a step in chroma counting three times a step in lightness.
         var best: (cost: Double, shown: RGB)?
         for k in 0...40 {
             let chroma = C0 * Double(40 - k) / 40
+            if let best, 3 * (C0 - chroma) >= best.cost { break }
             for i in 0...500 {
                 let L = L0 + toward * Double(i) * 0.002
                 guard (0...1).contains(L) else { break }
