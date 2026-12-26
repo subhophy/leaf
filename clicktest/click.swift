@@ -49,7 +49,7 @@ Task.detached {
         }
     }
     let doc = PDFDocument(url: pdf)!
-    let manuscript = Manuscript(root: root, main: "main.tex", pdf: pdf, open: nil)
+    let manuscript = Manuscript(root: root, main: "main.tex", pdf: pdf)
     let records = await SyncTeX.pageRecords(pdf: pdf, manuscript: manuscript, root: root)
     var models: [Int: LayoutPage] = [:], slowest = 0.0
     var ok = 0, all = 0, seen = Set<String>(), tsv = "page\tword\tx\ty\tfile\tline\tgave\n"
