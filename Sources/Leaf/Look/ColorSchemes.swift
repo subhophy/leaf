@@ -38,8 +38,7 @@ enum EditorColors: String, CaseIterable, Identifiable {
     private static func hex(_ v: UInt32) -> NSColor { EditorPalette.hex(v) }
 
     // Classic: plain white or black paper and neutral greys, with the colours most code editors
-    // use by default: blue commands, violet environments, red (dark: orange) maths, green comments. On
-    // black, its PDF pages lie on grey, as in Preview.
+    // use by default: blue commands, violet environments, red (dark: orange) maths, green comments.
     private static let classicLight = EditorPalette(
         name: "classic-light", isDark: false,
         background: hex(0xFFFFFF), text: hex(0x1F1F1F), command: hex(0x0058D4),
@@ -51,7 +50,7 @@ enum EditorColors: String, CaseIterable, Identifiable {
         background: hex(0x000000), text: hex(0xDEDEDE), command: hex(0x8CC4FF),
         environment: hex(0xE4A8FF), math: hex(0xFFB391), brace: hex(0xB2B2B2),
         comment: hex(0x8DBF87), heading: hex(0xFFFFFF),
-        selection: hex(0x1D3F63), cursor: hex(0x8CC4FF), pdfGround: hex(0x3A3A3A))
+        selection: hex(0x1D3F63), cursor: hex(0x8CC4FF))
 
     // Paper: warm white or charcoal paper with a paper texture. Light's F4F2EB is the paper's
     // average, about as light as its texture allows: the base under it is almost white (see

@@ -35,11 +35,10 @@ private struct PDFWindowContent: View {
 
     var body: some View {
         let look = settings.look
-        PDFPane(store: store, controls: store.windowPDF, colors: settings.prefs.colors,
-                ground: look.palette.pdfGround, shadesPages: look.panesLikePaper,
+        PDFPane(store: store, controls: store.windowPDF, colors: settings.prefs.colors, shadesPages: look.panesLikePaper,
                 onCommandClick: { store.inverseSearch(pageIndex: $0, x: $1, y: $2); store.focus() })
             .modifier(StatusNotice(store: store))
-            .modifier(WindowEdge(look: look, grounds: [look.palette.pdfGround]))
+            .modifier(WindowEdge(look: look))
             .overlay(alignment: .top) { TitlebarDragBand(height: bar) }
             // The same title bar controls as the PDF beside the editor.
             .overlay(alignment: .top) {

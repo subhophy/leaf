@@ -383,18 +383,13 @@ struct WindowClearBackground: NSViewRepresentable {
 /// 1 pt inside every window's edge, which shows on the theme's panes but not on white paper,
 /// so a page seemed to reach a point further than the editor. A 1 pt line of the panes' own
 /// colour round the window, following its rounded corners, gives the edge one look all round
-/// (over a pane it is the pane's own colour, so unseen). Beside the gap between two pages it is
-/// what they lie on, so the gap runs on to the window's edge.
+/// (over a pane it is the pane's own colour, so unseen).
 struct WindowEdge: ViewModifier {
     var look: Look
-    /// What the pages in each pane lie on, when not the panes' colour (`EditorPalette.pdfGround`);
-    /// nil for a pane without pages. A window that isn't split has one.
-    var grounds: [NSColor?]
 
     func body(content: Content) -> some View {
         content.overlay {
             PaneBackground(look: look, textured: false)   // a 1 pt line: the paper's average is enough
-                .overlay { PaneGrounds(colors: grounds) }
                 .mask { outline }
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
@@ -409,69 +404,6 @@ struct WindowEdge: ViewModifier {
                 .compositingGroup()
         } else {
             RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(lineWidth: 1)
-        }
-    }
-}
-
-/// What the pages in each pane lie on, where no page covers it, moving with panes and pages.
-private struct PaneGrounds: NSViewRepresentable {
-    var colors: [NSColor?]
-
-    func makeNSView(context: Context) -> GroundsView { GroundsView() }
-    func updateNSView(_ v: GroundsView, context: Context) { v.colors = colors }
-
-    final class GroundsView: NSView {
-        var colors: [NSColor?] = [] { didSet { if colors != oldValue { place() } } }
-        private var grounds: [CAShapeLayer] = []
-        private let observers = Observers()
-
-        override init(frame: NSRect) {
-            super.init(frame: frame)
-            wantsLayer = true
-        }
-        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            observers.removeAll()
-            guard window != nil else { return }
-            observers.observe(NSSplitView.didResizeSubviewsNotification, queue: nil) { [weak self] note in
-                guard let self, let split = note.object as? NSSplitView, split.window === self.window else { return }
-                self.place()                      // at once, so it moves with the panes
-            }
-            observers.observe(.titlebarPaperMoved, object: window, queue: nil) { [weak self] _ in self?.place() }
-            place()
-        }
-
-        override func layout() { super.layout(); place() }
-
-        private func place() {
-            guard let window, let layer else { return }
-            let panes = LeafSplitView.panes(of: window)?.arrangedSubviews ?? [self]
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            defer { CATransaction.commit() }
-            while grounds.count < colors.count {
-                let ground = CAShapeLayer()
-                ground.fillRule = .evenOdd                   // the pane but its pages
-                layer.addSublayer(ground)
-                grounds.append(ground)
-            }
-            for (i, ground) in grounds.enumerated() {
-                let color = i < colors.count ? colors[i] : nil
-                ground.isHidden = color == nil || i >= panes.count || panes[i].isHidden
-                guard !ground.isHidden else { continue }
-                let pane = convert(panes[i].bounds, from: panes[i]), path = CGMutablePath()
-                path.addRect(pane)
-                for page in TitlebarPaper.pages(in: window) {
-                    let page = backingAlignedRect(convert(page, from: nil), options: .alignAllEdgesNearest).intersection(pane)
-                    if !page.isEmpty { path.addRect(page) }
-                }
-                ground.fillColor = color?.cgColor
-                ground.path = path
-            }
         }
     }
 }

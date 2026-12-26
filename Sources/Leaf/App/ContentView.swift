@@ -115,8 +115,7 @@ struct ContentView: View {
                 .overlay {
                     if let file = store.shownFile {
                         FileView(url: file, revision: store.shownFileRevision, controls: store.filePDF,
-                                 ground: look.palette.pdfGround, shadesPages: look.panesLikePaper,
-                                 besidePDF: layout.showsEditor && layout.showsPDF)
+                                 shadesPages: look.panesLikePaper, besidePDF: layout.showsEditor && layout.showsPDF)
                     }
                 }
                 // Run under the title bar, as macOS 26 windows do: the text scrolls beneath it,
@@ -125,15 +124,14 @@ struct ContentView: View {
                 .ignoresSafeArea(.container, edges: .top)
                 .environmentObject(store)       // each pane is its own hosting view
             } right: {
-                PDFPane(store: store, controls: store.panePDF, colors: settings.prefs.colors,
-                        ground: look.palette.pdfGround, shadesPages: look.panesLikePaper,
+                PDFPane(store: store, controls: store.panePDF, colors: settings.prefs.colors, shadesPages: look.panesLikePaper,
                         besideEditor: layout.showsEditor && layout.showsPDF,
                         onCommandClick: { store.inverseSearch(pageIndex: $0, x: $1, y: $2) })
                     .environmentObject(store)
             }
             .ignoresSafeArea(.container, edges: .top)
             .modifier(StatusNotice(store: store))
-            .modifier(WindowEdge(look: look, grounds: [store.shownFile == nil ? nil : look.palette.pdfGround, look.palette.pdfGround]))
+            .modifier(WindowEdge(look: look))
             // The view switcher, over the panes it switches: centred over the first (the editor, in
             // Editor and PDF), never across the edge between them (`TitlebarHost`), so it moves
             // with the sidebar and the divider.
@@ -327,8 +325,6 @@ struct PDFPane: View {
     let controls: PDFControls
     /// Leaf's colours, for the to-do pins.
     let colors: EditorColors
-    /// What the pages lie on, when not the window's paper (`EditorPalette.pdfGround`).
-    var ground: NSColor?
     /// See `LeafPDFView.shadesPages`.
     var shadesPages = false
     /// The PDF shares its window with the editor (see `LeafPDFView.holdsFit`).
@@ -342,7 +338,6 @@ struct PDFPane: View {
                    controls: controls, underTitlebar: !focus, holdsFit: besideEditor, shadesPages: shadesPages,
                    onCommandClick: onCommandClick,
                    pins: showsPins ? store.todoPins : [], pinColor: colors.pin, onPin: { id in store.todos.item(id).map(store.reveal) })
-            .background { if let ground { Color(nsColor: ground) } }
             .overlay {
                 if store.pdfURL == nil { Text("Press ⌘B to typeset").foregroundStyle(.tertiary) }
             }
@@ -375,8 +370,6 @@ struct FileView: View {
     let url: URL
     let revision: Int
     @ObservedObject var controls: PDFControls
-    /// What the pages lie on, as the PDF's do (`PDFPane.ground`).
-    var ground: NSColor?
     /// See `LeafPDFView.shadesPages`.
     var shadesPages = false
     /// The file shares the window with the PDF, and holds its fit as the PDF does there.
@@ -384,7 +377,6 @@ struct FileView: View {
 
     var body: some View {
         PDFPreview(url: url, revision: revision, controls: controls, holdsFit: besidePDF, shadesPages: shadesPages)
-            .background { if let ground { Color(nsColor: ground) } }
             .overlay { if controls.pageCount == 0 { Text("No preview").foregroundStyle(.tertiary) } }
     }
 }
