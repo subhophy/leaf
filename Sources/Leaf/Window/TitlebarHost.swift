@@ -243,7 +243,9 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         }
 
         /// The window's title, where it rests or will (`TitlebarTitle`).
-        private var title: TitlebarTitle.Place? { window.flatMap { TitlebarTitle.of($0).place() } }
+        private var title: TitlebarTitle.Place? { placed ?? window.flatMap { TitlebarTitle.of($0).place() } }
+        /// The same while these controls are placed by it, asked for once.
+        private var placed: TitlebarTitle.Place?
 
         /// What comes before these controls in priority, in `parent`'s coordinates: the end of
         /// the window buttons, the title and what follows it (`lead`), and, for the centrepiece,
@@ -452,6 +454,8 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             if host.superview !== parent || !isOnTop(in: parent) { lift(in: parent) }
             let full = parent === self ? bounds : parent.convert(convert(bounds, to: nil), from: nil)
             if parent !== self, placement != .centre { limitTitle(full: full, in: parent) }
+            placed = title
+            defer { placed = nil }
             // The room first (it can change their size), where it is limited: in the title bar.
             if parent !== self { host.room = fit(0, width: 0, full: full, in: parent).room } else { host.room = nil; host.spreads = false }
             let size = host.incoming ?? host.size
