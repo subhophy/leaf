@@ -3,7 +3,8 @@ import SwiftUI
 
 /// NSSplitView whose divider is the boundary itself: a 3 pt gap between the panes, which share
 /// one background, so the window reads as one seamless surface: nothing marks the boundary at
-/// rest (beside the editor the PDF always fills its pane, so the page's own edge shows it), and
+/// rest (beside the editor the PDF always fills its pane, so the page's own edge shows it; where
+/// the editor is as white as the page, a soft shade on the editor's side does, `seam`), and
 /// the page's edge lights up in the accent colour while the pointer is over the divider or drags
 /// it (`DividerGlow`, as on the sidebar's edge). The divider can be grabbed `reach` into the
 /// trailing pane too, like the system's thin dividers. Only into that one: scrollers sit at a
@@ -44,6 +45,36 @@ final class LeafSplitView: NSSplitView {
     /// The system's view for a split view's divider.
     private static func isDivider(_ v: NSView) -> Bool { NSStringFromClass(type(of: v)) == "NSSplitDividerView" }
 
+    /// Whether the panes are as white as a page, so the page's edge doesn't show beside the
+    /// editor: a soft shade then falls from the page onto the editor, as from a sheet lying on it.
+    var seam = false { didSet { if seam != oldValue { placeSeam() } } }
+    /// How far the shade reaches into the editor, and how dark it starts at the page's edge.
+    static let seamWidth: CGFloat = 6, seamStrength = 0.07
+    private lazy var shade: CAGradientLayer = {
+        let l = CAGradientLayer()
+        l.zPosition = 0.5                           // over the panes, under the highlight (1)
+        l.startPoint = CGPoint(x: 1, y: 0.5)
+        l.endPoint = CGPoint(x: 0, y: 0.5)
+        l.colors = [NSColor.black.withAlphaComponent(Self.seamStrength).cgColor, NSColor.black.withAlphaComponent(0).cgColor]
+        wantsLayer = true
+        layer?.addSublayer(l)
+        return l
+    }()
+    /// The shade on the page's edge, over the panes' height less the window's edge (`WindowEdge`)
+    /// at top and bottom; it fades with the gap as a pane comes or goes.
+    private func placeSeam() {
+        let gap = dividerRect
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        shade.isHidden = !seam || gap == .zero
+        guard !shade.isHidden else { return }
+        let edge = gap.minX + dividerThickness
+        shade.opacity = Float(min(1, dividerThickness / Self.gap))
+        shade.frame = backingAlignedRect(NSRect(x: edge - Self.seamWidth, y: gap.minY + 1, width: Self.seamWidth,
+                                                height: gap.height - 2), options: .alignAllEdgesNearest)
+    }
+
     private var tracking: NSTrackingArea?
 
     /// Where the first divider is, with its grab margin; empty while one pane is hidden.
@@ -83,6 +114,7 @@ final class LeafSplitView: NSSplitView {
         Self.all.add(self)
         resizes.observe(NSSplitView.didResizeSubviewsNotification, object: self, queue: nil) { [weak self] _ in
             self?.glow.place()                    // at once, so it moves with the edge
+            self?.placeSeam()
         }
         // The sidebar's split view lays out its divider (and the line) as it tiles, after this
         // is in the window, and again as the sidebar comes and goes.
@@ -109,6 +141,7 @@ final class LeafSplitView: NSSplitView {
         addTrackingArea(t)
         tracking = t
         glow.place()
+        placeSeam()
     }
 
     /// After both panes are shown again: the divider's place, as a share of the width, held
@@ -271,14 +304,17 @@ struct SplitPane<Left: View, Right: View>: NSViewRepresentable {
     /// Which panes follow their width while the panes change, left and right; the others are
     /// laid out once, for the width they end with (see `PaneSlide`).
     var live = [false, false]
+    /// Whether the panes are as white as a page (see `LeafSplitView.seam`).
+    var seam = false
     private static var key: String { "LeafEditorPDFSplit" }
 
-    init(showLeft: Bool = true, showRight: Bool = true, sidebar: Bool? = nil, live: [Bool] = [false, false],
+    init(showLeft: Bool = true, showRight: Bool = true, sidebar: Bool? = nil, live: [Bool] = [false, false], seam: Bool = false,
          @ViewBuilder left: () -> Left, @ViewBuilder right: () -> Right) {
         self.showLeft = showLeft
         self.showRight = showRight
         self.sidebar = sidebar
         self.live = live
+        self.seam = seam
         self.left = left()
         self.right = right()
     }
@@ -316,6 +352,7 @@ struct SplitPane<Left: View, Right: View>: NSViewRepresentable {
         let was = context.coordinator.sidebar
         context.coordinator.sidebar = sidebar
         split.sidebarShown = sidebar
+        split.seam = seam
         context.coordinator.live = live
         ((split.arrangedSubviews.first as? PaneView)?.content as? NSHostingView<Left>)?.rootView = left
         ((split.arrangedSubviews.last as? PaneView)?.content as? NSHostingView<Right>)?.rootView = right

@@ -62,7 +62,7 @@ struct ContentView: View {
             // keeps the caret, scroll and undo in the editor and the page and zoom in the PDF. As
             // the panes change, the page zooms with its pane, as in Preview; the text rewraps once.
             SplitPane(showLeft: layout.showsEditor, showRight: layout.showsPDF, sidebar: sidebar != .detailOnly,
-                      live: [false, true]) {
+                      live: [false, true], seam: look.panesLikePaper) {
                 EditorView(text: store.text, revision: store.textRevision, document: store.selection,
                            onEdit: store.edited,
                            connect: store.connect,
