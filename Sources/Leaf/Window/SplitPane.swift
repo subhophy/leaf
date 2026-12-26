@@ -230,15 +230,18 @@ final class LeafSplitView: NSSplitView {
             around = widthsAround
             let sidebarMoved = around?.window == was?.window && around?.sidebar != was?.sidebar
             let left = newSize.width - dividerThickness - arrangedSubviews[1].frame.width
-            let (minLeft, minRight) = (delegate as? ShareHolder)?.least ?? (left: 0, right: 0)
-            let least = newSize.width - dividerThickness < minLeft + minRight ? minLeft / 2 : minLeft
             let both = !arrangedSubviews.contains(where: \.isHidden)
             let dragged = sidebarMoved && settled() == nil && (heldShare == nil || Date() >= holdUntil) && both
             if dragged { draggedShut = newSize.width > windowWidth - 1 }
-            holdsTrailing = dragged && left >= least || both && settling?.holds == true && settled() != nil
+            holdsTrailing = dragged && left >= leastLeading(in: newSize.width - dividerThickness) || both && settling?.holds == true && settled() != nil
         }
         super.setFrameSize(newSize)               // resizes the panes, asking the delegate which
         holdsTrailing = false
+    }
+    /// How narrow the leading pane gets, in the `room` of both, for the trailing one to hold its width.
+    func leastLeading(in room: CGFloat) -> CGFloat {
+        let least = (delegate as? ShareHolder)?.least ?? (left: 0, right: 0)
+        return room < least.left + least.right ? least.left / 2 : least.left
     }
     /// Whether the sidebar went by its edge being dragged shut, the leading pane taking all its room: that pane
     /// gives the room back when the sidebar comes again (see `SplitPane.updateNSView`), or the trailing pane would
@@ -393,10 +396,11 @@ struct SplitPane<Left: View, Right: View>: NSViewRepresentable {
             let both = split.arrangedSubviews.allSatisfy { !$0.isHidden }, room = split.bounds.width - split.dividerThickness
             var share = both && room > 1 ? split.arrangedSubviews[0].frame.width / room : context.coordinator.share ?? 0.5
             // Dragged shut and now back: from the pane it had given its room to, if that has it.
-            let left = end - LeafSplitView.gap - (1 - share) * room, holds = split.draggedShut && side.to > 0 && left >= minLeft
+            let after = end - LeafSplitView.gap, left = after - (1 - share) * room
+            let holds = split.draggedShut && side.to > 0 && left >= split.leastLeading(in: after)
             split.draggedShut = false
             if holds {
-                share = left / (end - LeafSplitView.gap)
+                share = left / after
                 if !both { context.coordinator.share = share }
             }
             split.settles(end: end, share: share, holds: holds, for: PaneSlide.duration + 0.3)
