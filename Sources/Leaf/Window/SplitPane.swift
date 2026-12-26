@@ -184,6 +184,13 @@ final class LeafSplitView: NSSplitView {
             if let w = self.window { NotificationCenter.default.post(name: .titlebarControlsMoved, object: w) }
         }
     }
+    /// The sidebar beside it as it last came or went (see `pace`).
+    var sidebarMove: PaneSlide.Sidebar?
+    /// How far along the sidebar is as it comes or goes, 0 to 1, for what moves with it; nil when it doesn't.
+    var pace: CGFloat? {
+        guard settled() != nil, slide?.follows != false else { return nil }
+        return sidebarMove.map(PaneSlide.progress(of:))
+    }
     /// Whether the sidebar beside it shows once the window settles (nil: none).
     var sidebarShown: Bool?
 
@@ -223,7 +230,7 @@ final class LeafSplitView: NSSplitView {
             let sidebarMoved = around?.window == was?.window && around?.sidebar != was?.sidebar
             let left = newSize.width - dividerThickness - arrangedSubviews[1].frame.width
             let least = delegate?.splitView?(self, constrainMinCoordinate: 0, ofSubviewAt: 0) ?? 0
-            holdsTrailing = sidebarMoved && left >= least && settled() == nil && heldShare == nil
+            holdsTrailing = sidebarMoved && left >= least && settled() == nil && (heldShare == nil || Date() >= holdUntil)
                 && !arrangedSubviews.contains(where: \.isHidden)
         }
         super.setFrameSize(newSize)               // resizes the panes, asking the delegate which
@@ -371,7 +378,9 @@ struct SplitPane<Left: View, Right: View>: NSViewRepresentable {
         ((split.arrangedSubviews.last as? PaneView)?.content as? NSHostingView<Right>)?.rootView = right
         show(left: showLeft, right: showRight, in: split, context.coordinator)
         // The sidebar alone coming or going: where the panes end, for the title bar.
-        if context.coordinator.slide == nil, was != nil, was != sidebar, let end = PaneSlide.room(of: split, ending: sidebar) {
+        if context.coordinator.slide == nil, was != nil, was != sidebar, let side = PaneSlide.sidebar(of: split, ending: sidebar) {
+            let end = PaneSlide.room(of: split, after: side)
+            split.sidebarMove = side
             let both = split.arrangedSubviews.allSatisfy { !$0.isHidden }, room = split.bounds.width - split.dividerThickness
             let share = both && room > 1 ? split.arrangedSubviews[0].frame.width / room : 0.5
             split.settles(end: end, share: share, for: PaneSlide.duration + 0.3)
@@ -529,7 +538,7 @@ final class PaneView: NSView {
     private let showing: Side?, hiding: Side?
     private let done: () -> Void
     /// Time on the spring: from the first frame drawn after the panes' one layout, at most a
-    /// frame's worth a frame, so the motion starts from rest even if that layout took a while.
+    /// frame's worth a frame, so nothing is skipped even if that layout took a while.
     private var elapsed: CFTimeInterval = 0, last: CFTimeInterval?
     /// Where the divider starts, with the gap between the panes open how far (0 to 1).
     private let from: CGFloat, wasOpen: CGFloat
@@ -547,7 +556,7 @@ final class PaneView: NSView {
     typealias Sidebar = (outer: NSSplitView, view: NSView, from: CGFloat, to: CGFloat)
     /// Keeping step with the sidebar; off (back to the spring, from rest) if it hasn't started to
     /// move within 0.1 s. Ends at 1.5 s at the latest, should the sidebar stop short.
-    private var follows = false
+    private(set) var follows = false
     /// How far along the spring is, when not keeping step with the sidebar.
     private var p: CGFloat = 0
     private var link: CADisplayLink?
@@ -590,6 +599,7 @@ final class PaneView: NSView {
         beside = split.windowWidth - Self.room(of: split, after: side)
         super.init()
         follows = sidebar != nil
+        split.sidebarMove = side
         holder = c
         c.slide = self
         pin(split, live: c.live)
@@ -608,13 +618,9 @@ final class PaneView: NSView {
         self.link = link
     }
 
-    /// The room the panes beside the sidebar end with, if it comes or goes (`shown` once the
-    /// window settles): `split`'s width, less the sidebar's growth.
-    static func room(of split: NSView, ending shown: Bool?) -> CGFloat? {
-        sidebar(of: split, ending: shown).map { room(of: split, after: $0) }
-    }
-
-    private static func room(of split: NSView, after side: Sidebar?) -> CGFloat {
+    /// The room the panes beside the sidebar end with as it comes or goes: `split`'s width, less
+    /// the sidebar's growth.
+    static func room(of split: NSView, after side: Sidebar?) -> CGFloat {
         guard let s = side else { return split.bounds.width }
         // The gap between the sidebar and the panes, seen while the sidebar shows (none on macOS 26,
         // where the panes start right at the sidebar's edge, though its split view has a divider).
@@ -632,12 +638,13 @@ final class PaneView: NSView {
 
     /// The sidebar in the split view around `split`, if it comes or goes: its width now and to be.
     /// A sidebar that goes keeps its width in `Self.sidebarWidth`, for when it comes back.
-    private static func sidebar(of split: NSView, ending shown: Bool?) -> Sidebar? {
+    static func sidebar(of split: LeafSplitView, ending shown: Bool?) -> Sidebar? {
         guard let outer = outer(of: split), let shown, let side = outer.arrangedSubviews.first,
               !split.isDescendant(of: side) else { return nil }
         let gone = side.isHidden || outer.isSubviewCollapsed(side)
-        // A collapsed subview keeps the size it had (NSSplitView), the width it comes back at.
-        if side.frame.width > 0 { sidebarWidth = side.frame.width }
+        // A collapsed subview keeps the size it had (NSSplitView), the width it comes back at. (Not one
+        // still on its way: that is no width of its own.)
+        if side.frame.width > 0, split.settled() == nil { sidebarWidth = side.frame.width }
         let now = gone ? 0 : side.frame.width, to = shown ? sidebarWidth : 0
         return abs(now - to) > 0.5 ? (outer, side, now, to) : nil
     }
@@ -706,8 +713,9 @@ final class PaneView: NSView {
     private var along: CGFloat { follows ? sidebarProgress ?? p : p }
 
     /// How far the sidebar has come or gone, as laid out now.
-    private var sidebarProgress: CGFloat? {
-        guard let s = sidebar else { return nil }
+    private var sidebarProgress: CGFloat? { sidebar.map(Self.progress(of:)) }
+
+    static func progress(of s: Sidebar) -> CGFloat {
         let now = s.view.isHidden || s.outer.isSubviewCollapsed(s.view) ? 0 : s.view.frame.width
         return min(max((now - s.from) / (s.to - s.from), 0), 1)
     }
@@ -729,7 +737,8 @@ final class PaneView: NSView {
         guard let split else { return finish() }
         let way = target(split) - from, was = p, before = elapsed
         // Placed for the moment this frame shows, so the motion keeps pace with the display.
-        if let last { elapsed += min(link.targetTimestamp - last, 1.0 / 30) }
+        // (Already on the first: the click has waited long enough.)
+        elapsed += min(link.targetTimestamp - (last ?? link.targetTimestamp - link.duration), 1.0 / 30)
         last = link.targetTimestamp
         if follows, let q = sidebarProgress {
             // In step with the sidebar, however the system moves it; done when it is.

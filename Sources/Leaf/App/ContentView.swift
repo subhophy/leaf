@@ -182,8 +182,11 @@ struct ContentView: View {
         .onChange(of: layout, initial: true) { _, l in
             if l == .windows {
                 // Once the panes have moved: making a window takes longer than a frame, and held them up.
-                DispatchQueue.main.asyncAfter(deadline: .now() + PaneSlide.duration) {
-                    if store.look.layout == .windows { store.openPDFWindow() }
+                // (They start after this very update, which takes a while of its own.)
+                DispatchQueue.main.async {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + PaneSlide.duration + 0.05) {
+                        if store.look.layout == .windows { store.openPDFWindow() }
+                    }
                 }
             } else {
                 store.closePDFWindow()

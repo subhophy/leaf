@@ -364,11 +364,12 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             return Swift.max(Swift.min(x, to - host.wanted.rounded(.up)), from)
         }
 
-        /// Where a pane's row of controls `width` wide goes (see `rowSpan`): spread, from the
-        /// stretch's start; packed, at its end. Never past that end, even with too little room.
-        private func row(_ width: CGFloat, full: NSRect, in parent: NSView) -> CGFloat {
+        /// Where a pane's row of controls `width` wide starts and ends (see `rowSpan`): spread, from the
+        /// stretch's start; packed, at its end. Always up to that end, whatever its width was last told as,
+        /// so what stands there keeps still.
+        private func row(_ width: CGFloat, full: NSRect, in parent: NSView) -> (from: CGFloat, to: CGFloat) {
             let span = rowSpan(full, lead: obstacles(in: parent).lead + TitlebarStrip<EmptyView>.spacing, in: parent)
-            return span.spreads ? min(span.from, span.to - width) : span.to - width
+            return (span.spreads ? min(span.from, span.to - width) : span.to - width, span.to)
         }
 
         /// The window's panes that show, left to right, in `parent`'s coordinates; with none, this
@@ -401,7 +402,9 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             // not sent across the pane from where the row used to start.
             if host.spreads, !spread { glide.jump(0, to: rect.minX - origin) }
             spread = host.spreads
-            let at = glide.follow([rect.minX - origin, rect.maxX - origin], on: self, glides: host.frame.width > 0).map { $0 + origin }
+            let split = window.flatMap(LeafSplitView.panes(of:))
+            let at = glide.follow([rect.minX - origin, rect.maxX - origin], on: self, glides: host.frame.width > 0,
+                                  jump: split?.settled() == nil ? 12 : 1, pace: split?.pace).map { $0 + origin }
             // (A point over, so that rounding to pixels never leaves them short and a step down.)
             let lo = min(at[0], at[1] - min(host.wanted.rounded(.up) + 1, rect.width))
             return NSRect(x: lo, y: rect.minY, width: at[1] - lo, height: rect.height)
@@ -487,7 +490,10 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
                         r.origin.y = parent.isFlipped ? b - up - own : b + up - (size.height - own)
                     }
                 }
-                if placement == .trailing { r.origin.x = row(r.width, full: full, in: parent) }
+                if placement == .trailing {
+                    let row = row(r.width, full: full, in: parent)
+                    (r.origin.x, r.size.width) = (row.from, row.to - row.from)
+                }
                 if placement == .centre || placement == .besideTitle { r.origin.x = fit(r.minX, width: r.width, full: full, in: parent).x }
                 if placement.followsTitle, let title { r.origin.x -= title.behind }
             }
