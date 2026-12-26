@@ -22,7 +22,7 @@ final class LeafSplitView: NSSplitView {
     private lazy var glow = DividerGlow(in: self, edge: { [weak self] in
         guard let self, self.dividerRect != .zero else { return nil }
         return (self.dividerRect, self.dividerRect.minX + self.dividerThickness)
-    }, grabs: { _ in true }, hovered: { [weak self] over in
+    }, hovered: { [weak self] over in
         if over { self?.keepCursor() } else { self?.leaveDivider() }
     })
     /// The highlight on the sidebar's edge, in the window's sidebar split view (the system's,
@@ -36,14 +36,11 @@ final class LeafSplitView: NSSplitView {
                   !side.isHidden, !outer.isSubviewCollapsed(side) else { return nil }
             let x = outer.convert(self.bounds, from: self).minX
             return (NSRect(x: x - Self.reach, y: outer.bounds.minY, width: 2 * Self.reach, height: outer.bounds.height), x)
-        }, grabs: { [weak outer] p in
-            guard let outer, let hit = outer.superview.flatMap({ outer.hitTest($0.convert(p, from: outer)) }) else { return false }
-            return hit === outer || Self.isDivider(hit)
         })
         sidebarGlow?.place()
     }
     /// The system's view for a split view's divider.
-    private static func isDivider(_ v: NSView) -> Bool { NSStringFromClass(type(of: v)) == "NSSplitDividerView" }
+    static func isDivider(_ v: NSView) -> Bool { NSStringFromClass(type(of: v)) == "NSSplitDividerView" }
 
     /// Whether the panes are as white as a page, so the page's edge doesn't show beside the
     /// editor: a soft shade then falls from the page onto the editor, as from a sheet lying on it.

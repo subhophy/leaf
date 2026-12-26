@@ -14,16 +14,13 @@ import AppKit
     /// The trailing pane's edge, over its whole height and as wide as the area to watch around it,
     /// and where in it the boundary is; nil while there is no edge. In the host's coordinates.
     private let edge: () -> (area: NSRect, x: CGFloat)?
-    /// Whether a click at this point of the host's would grab the edge.
-    private let grabs: (NSPoint) -> Bool
     /// The pointer came over the edge, or left it.
     private let hovered: (Bool) -> Void
 
-    init(in host: NSView, edge: @escaping () -> (area: NSRect, x: CGFloat)?, grabs: @escaping (NSPoint) -> Bool,
+    init(in host: NSView, edge: @escaping () -> (area: NSRect, x: CGFloat)?,
          hovered: @escaping (Bool) -> Void = { _ in }) {
         self.host = host
         self.edge = edge
-        self.grabs = grabs
         self.hovered = hovered
         super.init()
         layer.zPosition = 1
@@ -65,10 +62,12 @@ import AppKit
         hovering = NSApp.isActive && host?.window.map { covers($0.mouseLocationOutsideOfEventStream) } ?? false
     }
 
-    /// Whether a click at this point of the window would grab the edge.
+    /// Whether a click at this point of the window would grab the edge: the split view takes it
+    /// (or the system's view for its divider), not the title bar over it or the window's own edge.
     private func covers(_ p: NSPoint) -> Bool {
-        guard let p = host?.convert(p, from: nil), edge()?.area.contains(p) == true else { return false }
-        return grabs(p)
+        guard let host, edge()?.area.contains(host.convert(p, from: nil)) == true,
+              let hit = host.window?.contentView?.superview?.hitTest(p) else { return false }
+        return hit === host || LeafSplitView.isDivider(hit)
     }
 
     /// Out of the window: dark, and nothing left running.
@@ -82,14 +81,17 @@ import AppKit
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         guard hovering || dragging, let host, let edge = edge() else { return layer.removeFromSuperlayer() }
-        // Opaque, so it is one colour over the panes and a page alike.
-        let accent = NSColor.controlAccentColor.usingColorSpace(.sRGB) ?? .controlAccentColor
+        // Opaque, so it is one colour over the panes and a page alike. The accent as the window's
+        // look has it: a timer's or an event's own appearance is the Mac's.
+        var accent = NSColor.controlAccentColor
+        host.effectiveAppearance.performAsCurrentDrawingAppearance { accent = accent.usingColorSpace(.sRGB) ?? accent }
         let pane = host.window?.backgroundColor.usingColorSpace(.sRGB)?.withAlphaComponent(1)
         let color = dragging ? accent : pane.flatMap { accent.blended(withFraction: 0.4, of: $0) } ?? accent
         if layer.superlayer == nil { host.wantsLayer = true; host.layer?.addSublayer(layer) }
         layer.backgroundColor = color.cgColor
-        layer.frame = host.backingAlignedRect(NSRect(x: edge.x - Self.width / 2, y: edge.area.minY,
-                                                     width: Self.width, height: edge.area.height), options: .alignAllEdgesNearest)
+        // Up to the window's edge at top and bottom (`WindowEdge`).
+        layer.frame = host.backingAlignedRect(NSRect(x: edge.x - Self.width / 2, y: edge.area.minY + 1,
+                                                     width: Self.width, height: edge.area.height - 2), options: .alignAllEdgesNearest)
     }
 
     // MARK: The pointer
