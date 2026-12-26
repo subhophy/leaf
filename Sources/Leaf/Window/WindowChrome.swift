@@ -383,16 +383,19 @@ struct WindowClearBackground: NSViewRepresentable {
 /// 1 pt inside every window's edge, which shows on the theme's panes but not on white paper,
 /// so a page seemed to reach a point further than the editor. A 1 pt line of the panes' own
 /// colour round the window, following its rounded corners, gives the edge one look all round
-/// (over a pane it is the pane's own colour, so unseen).
+/// (over a pane it is the pane's own colour, so unseen). Opaque panes as white as a page need none:
+/// the rim shows on neither, and the line would cut the shade round the pages.
 struct WindowEdge: ViewModifier {
     var look: Look
 
     func body(content: Content) -> some View {
         content.overlay {
-            PaneBackground(look: look, textured: false)   // a 1 pt line: the paper's average is enough
-                .mask { outline }
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
+            if look.isClear || !look.panesLikePaper {
+                PaneBackground(look: look, textured: false)   // a 1 pt line: the paper's average is enough
+                    .mask { outline }
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+            }
         }
     }
 

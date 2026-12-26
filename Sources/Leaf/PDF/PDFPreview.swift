@@ -391,7 +391,6 @@ final class LeafPDFView: PDFView {
             let shade = CALayer()
             shade.zPosition = -10_000           // under the pages (PDFKit has them at -1100)
             shade.shadowOpacity = Float(LeafSplitView.seamStrength * 2)   // half of it at the edge
-            shade.shadowRadius = LeafSplitView.seamWidth * 0.44           // falls off as the seam does
             shade.shadowOffset = .zero
             shades.append(shade)
         }
@@ -399,8 +398,13 @@ final class LeafPDFView: PDFView {
             shade.isHidden = i >= near.count
             guard !shade.isHidden, let page = doc.page(at: near[i]) else { continue }
             if shade.superlayer !== layer { layer.addSublayer(shade) }
-            shade.frame = pages.convertToLayer(pages.convert(frame(of: page), from: nil))
-            shade.shadowPath = CGPath(rect: shade.bounds, transform: nil)
+            let sheet = frame(of: page)
+            shade.frame = pages.convertToLayer(pages.convert(sheet, from: nil))
+            // Falls off as the seam does, as wide at every zoom (the pages' layer is scaled by it). Of a page
+            // as wide as the view it goes on past the view's sides, so it doesn't fade towards them.
+            let reach = LeafSplitView.seamWidth * shade.frame.width / max(sheet.width, 1)
+            shade.shadowRadius = reach * 0.44
+            shade.shadowPath = CGPath(rect: shade.bounds.insetBy(dx: sheet.width > bounds.width - 1 ? -2 * reach : 0, dy: 0), transform: nil)
         }
     }
 
