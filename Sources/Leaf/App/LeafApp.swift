@@ -177,8 +177,11 @@ struct LeafCommands: Commands {
             Button("Zoom Out PDF", systemImage: "minus.magnifyingglass") { store?.zoomedPDF.zoom(in: false) }
                 .keyboardShortcut("-", modifiers: [.command, .option])
                 .disabled(store?.pdfURL == nil && store?.shownFile == nil)
-            Button("Zoom PDF to Fit", systemImage: PDFActions.fitSymbol) { store?.zoomedPDF.zoomToFit() }
+            Button("Fit PDF to Width", systemImage: PDFActions.symbol(of: .width)) { store?.zoomedPDF.zoom(to: .width) }
                 .keyboardShortcut("0", modifiers: [.command, .option])
+                .disabled(store?.pdfURL == nil && store?.shownFile == nil)
+            Button("Fit PDF to Page", systemImage: PDFActions.symbol(of: .page)) { store?.zoomedPDF.zoom(to: .page) }
+                .keyboardShortcut("9", modifiers: [.command, .option])
                 .disabled(store?.pdfURL == nil && store?.shownFile == nil)
             Button("Go to Page…") { store?.zoomedPDF.askForPage() }
                 .keyboardShortcut("g", modifiers: [.command, .option])

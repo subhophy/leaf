@@ -276,7 +276,7 @@ are all on at first.
 | Editor, both, PDF, separate windows | ⌥⌘1, ⌥⌘2, ⌥⌘3, ⌥⌘4 |
 | Sidebar, Focus Mode | ⌃⌘S, ⇧⌘F |
 | Text bigger, smaller, normal | ⌘+, ⌘−, ⌘0 |
-| PDF bigger, smaller, to fit | ⌥⌘+, ⌥⌘−, ⌥⌘0 |
+| PDF bigger, smaller, fitted to the width, to the page | ⌥⌘+, ⌥⌘−, ⌥⌘0, ⌥⌘9 |
 | Go to a page, present | ⌥⌘G, ⌥⌘P |
 | Export the PDF | ⇧⌘E |
 | Light or dark | ⌥⌘T |

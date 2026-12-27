@@ -274,6 +274,14 @@ struct TitlebarBacking: NSViewRepresentable {
     }
 }
 
+extension NSView {
+    /// How much of this view's top the title bar covers, or in full screen, where it covers
+    /// nothing, the controls' band; nothing if it has no title bar of its own (not `titled`).
+    func titlebarCover(titled: Bool) -> CGFloat {
+        guard titled, let w = window else { return 0 }
+        return TitlebarHover.band(max(0, convert(bounds, to: nil).maxY - w.contentLayoutRect.maxY))
+    }
+}
 
 extension NSScrollView {
     /// Thin overlay scrollers, over the content, even where System Settings says "Show scroll
@@ -300,22 +308,23 @@ extension NSScrollView {
     /// bar fades softly, a haze with every shape kept (no blur), into what lies behind it, under
     /// the bar's controls on their glass pills (`TitlebarGlass`), one even strip across the
     /// window (`TitlebarHaze`): text into the pane's background; print on `paper` into the paper
-    /// itself, since seen through, a page turned grey over a dark pane. Pages need no room made for the
-    /// bar: a page's own top margin lies under it, so on `paper` the content rests at the
-    /// window's top edge, the controls floating over the margin.
-    func fitUnderTitlebar(_ area: NSView, titled: Bool = true, softEdge: Bool = true, paper: NSColor? = nil) {
-        guard let w = area.window else { return }
-        // What the bar covers, or in full screen, where it covers nothing, the controls' band.
-        let covered = titled ? TitlebarHover.band(max(0, area.convert(area.bounds, to: nil).maxY - w.contentLayoutRect.maxY)) : 0
+    /// itself, since seen through, a page turned grey over a dark pane. Pages as wide as the pane
+    /// need no room made for the bar: a page's own top margin lies under it, the controls floating
+    /// over the margin. They leave `ends` above the first and below the last instead.
+    func fitUnderTitlebar(_ area: NSView, titled: Bool = true, softEdge: Bool = true, paper: NSColor? = nil, ends: CGFloat? = nil) {
+        guard area.window != nil else { return }
+        let covered = area.titlebarCover(titled: titled), room = ends ?? covered, bottom = ends ?? contentInsets.bottom
         hazeUnderTitlebar(softEdge ? covered : 0, paper: paper)
-        let room = paper == nil ? covered : 0
         // The scroller starts below the bar in every pane, whether the content does or not.
-        if abs(scrollerInsets.top - (covered - room)) > 0.5 { scrollerInsets.top = covered - room }
-        guard automaticallyAdjustsContentInsets || abs(contentInsets.top - room) > 0.5 else { return }
+        let below = max(covered - room, 0)
+        if abs(scrollerInsets.top - below) > 0.5 { scrollerInsets.top = below }
+        guard automaticallyAdjustsContentInsets || abs(contentInsets.top - room) > 0.5
+                || abs(contentInsets.bottom - bottom) > 0.5 else { return }
         let wasAtTop = isAtTop, text = documentView as? LeafTextView, place = wasAtTop ? nil : text?.place()
         automaticallyAdjustsContentInsets = false
         var insets = contentInsets
         insets.top = room
+        insets.bottom = bottom
         contentInsets = insets
         if wasAtTop { scrollToTop() } else if let place { text?.restore(place) }
     }
