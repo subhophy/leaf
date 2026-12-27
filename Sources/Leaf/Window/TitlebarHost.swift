@@ -1095,6 +1095,11 @@ extension EnvironmentValues {
         return most?.ground.flatMap(NSColor.init(cgColor:)) ?? .white
     }
 
+    /// The pages in `pane` that cast a shade, in window coordinates (`LeafPDFView.shaded`).
+    static func shaded(in pane: NSView) -> [NSRect] {
+        views.allObjects.filter { $0.isDescendant(of: pane) && !$0.isHiddenOrHasHiddenAncestor }.flatMap(\.shaded)
+    }
+
     private static func shown(in window: NSWindow) -> [LeafPDFView] {
         views.allObjects.filter { $0.window === window && !$0.isHiddenOrHasHiddenAncestor }
     }
