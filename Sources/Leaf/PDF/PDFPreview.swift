@@ -42,6 +42,7 @@ final class LeafPDFView: PDFView {
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         if let old = window, old !== newWindow {
             stopZooming()
+            keepPlaceIfShown()
             leaving = true
             NotificationCenter.default.post(name: .titlebarPaperMoved, object: old)
         }
@@ -51,6 +52,7 @@ final class LeafPDFView: PDFView {
 
     override func viewDidHide() {
         super.viewDidHide()
+        keepPlace?()
         pagesMoved()
     }
 
@@ -272,6 +274,7 @@ final class LeafPDFView: PDFView {
         fit()
         fitUnderTitlebar()
         held?()
+        if let due { go(to: due) }
     }
 
     /// The pages run under a title bar of the PDF's own (none in Focus Mode, see `PDFPane`).
@@ -483,31 +486,56 @@ final class LeafPDFView: PDFView {
     func scrollToTop() { scrollView?.scrollToTop() }
 
     /// Where the reader is in a document, to show it, or another version of it, there again: the
-    /// zoom (or the fit), and the page point at the view's top-left corner, taken from the page
-    /// actually under that corner (`currentPage` and `currentDestination` can name different
-    /// pages). A reader at the top stays at the top.
-    struct Spot {
-        var fitted: Bool, scale: CGFloat, atTop: Bool, page: Int, point: NSPoint?
+    /// zoom (or the fit) at the view's width, and the page point at the view's top-left corner,
+    /// taken from the page actually under that corner (`currentPage` and `currentDestination` can
+    /// name different pages). A reader at the top stays at the top.
+    struct Spot: Codable, Equatable {
+        var fitted: Bool, scale: CGFloat, width: CGFloat, atTop: Bool, page: Int, point: NSPoint?
         /// A document seen for the first time: fitted, at its top.
-        static let start = Spot(fitted: true, scale: 1, atTop: true, page: 0, point: nil)
+        static let start = Spot(fitted: true, scale: 1, width: 0, atTop: true, page: 0, point: nil)
     }
 
+    /// Told to note `spot`, as the pages go out of sight or the project's places are saved.
+    var keepPlace: (() -> Void)?
+    func keepPlaceIfShown() { if window != nil, !isHiddenOrHasHiddenAncestor { keepPlace?() } }
+
+    /// Where to go once the view is on screen, laid out: it had no size yet when told.
+    private var due: Spot?
+
     var spot: Spot {
+        if let due { return due }
         let corner = NSPoint(x: bounds.minX + 1, y: isFlipped ? bounds.minY + 1 : bounds.maxY - 1)
         let page = document == nil ? nil : page(for: corner, nearest: true)
-        return Spot(fitted: fitted, scale: scaleFactor, atTop: scrollView?.isAtTop ?? true,
+        return Spot(fitted: fitted, scale: scaleFactor, width: bounds.width, atTop: scrollView?.isAtTop ?? true,
                      page: page.flatMap { document?.index(for: $0) } ?? 0, point: page.map { convert(corner, to: $0) })
     }
 
-    /// Show `doc` at `spot`: laid out at its zoom first, then scrolled there, and once more on
-    /// the next turn of the run loop, after PDFKit's own deferred layout.
+    /// Show `doc` at `spot`.
     func show(_ doc: PDFDocument, at spot: Spot) {
         stopZooming()
+        due = nil
         fitted = spot.fitted
         document = doc
-        if fitted { fit() } else { scaleFactor = clamped(spot.scale) }
+        go(to: spot)
+    }
+
+    /// Go to a page of the document, from its top.
+    func show(pageIndex: Int) {
+        due = nil
+        if let page = document?.page(at: pageIndex) { go(to: page) }
+    }
+
+    /// Go to `spot`: the pages laid out at its zoom first (as it was, for this width, see
+    /// `scaleWithWidth`), then scrolled there, and once more on the next turn of the run loop,
+    /// after PDFKit's own deferred layout.
+    private func go(to spot: Spot) {
+        guard window != nil, !bounds.isEmpty else { return due = spot }
+        due = nil
+        guard let doc = document else { return }
+        fitted = spot.fitted
+        if fitted { fit() } else { scaleFactor = clamped(spot.scale * (spot.width > 0 ? bounds.width / spot.width : 1)) }
         layoutDocumentView()
-        guard !spot.atTop, doc.pageCount > 0, let page = doc.page(at: min(spot.page, doc.pageCount - 1)) else {
+        guard !spot.atTop, doc.pageCount > 0, let page = doc.page(at: min(max(spot.page, 0), doc.pageCount - 1)) else {
             scrollToTop()
             return keepingPlace {}                     // and hold it there through PDFKit's layout
         }
@@ -607,6 +635,8 @@ final class LeafPDFView: PDFView {
 struct PDFPreview: NSViewRepresentable {
     let url: URL?
     let revision: Int
+    /// Where the reader was in each file: one shown again opens there.
+    let places: Places
     var highlight: SyncTeXTarget?
     /// The title bar's zoom buttons and page counter for this view.
     let controls: PDFControls
@@ -670,8 +700,8 @@ struct PDFPreview: NSViewRepresentable {
     private func reloadIfNeeded(_ v: LeafPDFView, _ c: Coordinator) {
         guard c.loadedRevision != revision || c.loadedURL != url else { return }
         let another = c.loadedURL != url
-        // A file left for another keeps its place, to come back to.
-        if another, let old = c.loadedURL, v.document != nil { c.spots[old] = v.spot }
+        if another { v.keepPlace?() }              // the file left for another
+        v.keepPlace = { [weak v] in if let url, let v, v.document != nil { places[pdf: url] = v.spot } }
         c.loadedRevision = revision
         c.loadedURL = url
 
@@ -687,7 +717,7 @@ struct PDFPreview: NSViewRepresentable {
                 pin(c.pins, in: v, c)
             }
         } else {
-            show(url.flatMap(PDFDocument.open), at: url.flatMap { c.spots[$0] } ?? .start, in: v, c)
+            show(url.flatMap(PDFDocument.open), at: url.flatMap { places[pdf: $0] } ?? .start, in: v, c)
         }
     }
 
@@ -718,7 +748,8 @@ struct PDFPreview: NSViewRepresentable {
 
     private func flash(_ target: SyncTeXTarget, in v: LeafPDFView, coordinator: Coordinator) {
         guard let page = v.document?.page(at: target.pageIndex) else { return }
-        guard let first = target.rects.first else { v.go(to: page); return }   // e.g. a whole beamer slide
+        v.show(pageIndex: target.pageIndex)
+        guard let first = target.rects.first else { return }   // e.g. a whole beamer slide
         let all = target.rects.reduce(first) { $0.union($1) }
         // Centre the spot vertically in the part of the view below the title bar.
         let visibleHeight = v.bounds.height / max(v.scaleFactor, 0.01)
@@ -746,8 +777,6 @@ struct PDFPreview: NSViewRepresentable {
         var loadedURL: URL?
         /// The file, typeset again, being read.
         var loading: Task<Void, Never>?
-        /// Where each file left for another was (`LeafPDFView.Spot`).
-        var spots: [URL: LeafPDFView.Spot] = [:]
         var shownHighlight: UUID?
         var marks: [PDFAnnotation] = []
         var pins: [TodoPin] = []
@@ -864,7 +893,7 @@ final class PDFControls: ObservableObject {
         guard let view, let responder = view.window?.firstResponder as? NSView else { return false }
         return responder.isDescendant(of: view)
     }
-    func show(pageIndex: Int) { if let p = view?.document?.page(at: pageIndex) { view?.go(to: p) } }
+    func show(pageIndex: Int) { view?.show(pageIndex: pageIndex) }
 
     /// View ▸ Go to Page…: asks for a page in a sheet on the PDF's window, as Preview does.
     func askForPage() {

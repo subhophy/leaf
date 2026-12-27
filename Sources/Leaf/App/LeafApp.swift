@@ -84,6 +84,7 @@ struct ProjectWindow: View {
             .onChange(of: store.root) { _, new in if let new, url != new { url = new } }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.willResignActiveNotification)) { _ in
                 store.saveNow(quietly: true)
+                store.keepPlaces()
             }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                 store.sync.cameToFront()
@@ -93,6 +94,7 @@ struct ProjectWindow: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
                 store.saveNow()
+                store.keepPlaces()
             }
     }
 }

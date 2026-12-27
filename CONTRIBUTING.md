@@ -101,7 +101,7 @@ Files in Overleaf's newer document format are not edited live. They go by sync a
 ## Leaf's own files
 
 Leaf keeps its own files for a project in a hidden `.leaf` folder inside it. `.leaf/sync.log` has a line for each
-sync.
+sync, and `.leaf/places.json` what you had open and where you were in it. None of them go to Overleaf.
 
 ## Try a change
 

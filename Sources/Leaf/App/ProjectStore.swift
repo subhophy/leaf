@@ -77,6 +77,8 @@ final class ProjectStore: ObservableObject {
     let outline = Outline()
 
     let sync = SyncEngine()
+    /// Where you were in the project's files, kept for when it is opened again.
+    let places = Places()
     /// The PDF beside the editor, and the PDF in its own window (Separate Windows).
     let panePDF = PDFControls(), windowPDF = PDFControls()
     /// The view of `shownFile`.
@@ -166,6 +168,8 @@ final class ProjectStore: ObservableObject {
     func close() {
         closePDFWindow()
         if !saveNow(quietly: true) { _ = giveUpText(canCancel: false) }
+        keepPlaces()
+        places.open(nil)
         autosaveTask?.cancel()
         figureCheck?.cancel()
         watcher = nil
@@ -173,6 +177,13 @@ final class ProjectStore: ObservableObject {
         pdfCheck?.cancel()
         sync.close()
         Projects.didClose(self)
+    }
+
+    /// Save what is open and where you are in it, for when the project is opened again.
+    func keepPlaces() {
+        editor?.keepPlace()
+        for pdf in [panePDF, windowPDF, filePDF] { pdf.view?.keepPlaceIfShown() }
+        places.save(open: selection, shown: shownFile)
     }
 
     // MARK: Opening
@@ -193,9 +204,11 @@ final class ProjectStore: ObservableObject {
     /// gets its own window, use `Projects.open`.
     func open(_ url: URL) {
         saveNow()
+        keepPlaces()
         closeFile()                                       // nothing of the previous project stays open
         look.project = Projects.key(url)
         root = url
+        places.open(url)
         Projects.didOpen(self, url)
         config = ProjectConfig.load(root: url)
         refreshTree()
@@ -206,7 +219,9 @@ final class ProjectStore: ObservableObject {
         pdfURL = typesetPDF
         pdfRevision += 1
         issues = []
-        if let mainFile { select(mainFile) }
+        let left = places.left                            // what you had open last time, else the main file
+        if let text = left.open ?? mainFile { select(text) }
+        if let shown = left.shown { select(shown) }
         sync.open(root: url)
         watcher = DirectoryWatcher(url: url) { [weak self] in self?.folderChanged($0) }
     }

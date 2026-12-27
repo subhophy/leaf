@@ -196,7 +196,8 @@ final class LeafTextView: NSTextView {
     /// let the text creep with every step of a drag (the divider's, a window edge's) and jump
     /// when a last width or AppKit's own anchoring arrived after it. During a live resize AppKit
     /// may move the view itself, so the place is kept whatever the scroll position.
-    private var kept: (place: Place, y: CGFloat)?
+    /// With no position it is a place to go to once the view is on screen (see `arrive`).
+    private var kept: (place: Place, y: CGFloat?)?
     private var scrollY: CGFloat? { enclosingScrollView?.readable.minY }
 
     /// Whether the view is still where the last reflow left it. Within a point, not exactly:
@@ -204,7 +205,7 @@ final class LeafTextView: NSTextView {
     /// becomes 1675), and that alone must not count as you having scrolled.
     private var atKept: Bool {
         guard let kept, let y = scrollY else { return false }
-        return abs(kept.y - y) < 1
+        return kept.y.map { abs($0 - y) < 1 } ?? true
     }
 
     /// Taken before AppKit starts the resize: starting one (a split view's collapse animation
@@ -272,6 +273,7 @@ final class LeafTextView: NSTextView {
 
     func restore(_ p: Place) {
         guard let scroll = enclosingScrollView else { return }
+        guard window != nil, !scroll.contentSize.isEmpty else { return kept = (p, nil) }
         // Going there can lay out text above the row, which moves it, and AppKit then scrolls by
         // its own anchor: go again until the row stays.
         for _ in 0..<4 {
@@ -281,6 +283,9 @@ final class LeafTextView: NSTextView {
         }
         kept = (p, scroll.readable.minY)
     }
+
+    /// The view is on screen, laid out: go to the place it was given before that.
+    func arrive() { if let kept, kept.y == nil { restore(kept.place) } }
 
     /// The scroll offset that shows `p` at the top of the visible area (below the title bar).
     private func scrollY(for p: Place) -> CGFloat? {

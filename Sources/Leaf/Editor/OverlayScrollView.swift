@@ -28,6 +28,7 @@ final class OverlayScrollView: NSScrollView {
     override func layout() {
         super.layout()
         fitUnderTitlebar(self, softEdge: softEdge)
+        (documentView as? LeafTextView)?.arrive()
     }
 
     /// The room last made at the top of the clip view for the bars over it.

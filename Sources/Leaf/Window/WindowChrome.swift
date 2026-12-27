@@ -296,12 +296,12 @@ extension NSScrollView {
         // The scroller starts below the bar in every pane, whether the content does or not.
         if abs(scrollerInsets.top - (covered - room)) > 0.5 { scrollerInsets.top = covered - room }
         guard automaticallyAdjustsContentInsets || abs(contentInsets.top - room) > 0.5 else { return }
-        let wasAtTop = isAtTop
+        let wasAtTop = isAtTop, text = documentView as? LeafTextView, place = wasAtTop ? nil : text?.place()
         automaticallyAdjustsContentInsets = false
         var insets = contentInsets
         insets.top = room
         contentInsets = insets
-        if wasAtTop { scrollToTop() }
+        if wasAtTop { scrollToTop() } else if let place { text?.restore(place) }
     }
 
     /// The haze under a title bar `covered` points high (`TitlebarHaze`); none with no bar.
