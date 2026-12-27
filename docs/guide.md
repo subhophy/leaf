@@ -79,6 +79,17 @@ the right spelling of a command or a missing `$`, the card has a button for it. 
 
 <img src="guide/error.png" width="100%" alt="The misspelt \farc is underlined, and its card offers \frac">
 
+**Overfull and underfull boxes.** Leaf says what sticks out and by how much, such as “Equation too wide by 36.5 pt”, and
+puts dots under its line's number; click the number for the card. The card offers edits for that spot: a break in the
+equation before a particular `+` or `=`, a picture as wide as its column, less space between a table's columns, or a
+place where a long formula or word may break.
+
+**Other warnings.** Leaf also has fixes for common warnings about floats, page headers, bookmarks, fonts, link names, class
+options and pictures, and for packages that clash or load in the wrong order. For a bibliography warning it opens the entry in your `.bib` file.
+
+Before it shows a fix, Leaf tries it on a hidden copy of your project. You see only fixes that remove the problem without
+adding an error or making another line worse. If nothing works for a line of text, rewording it usually does.
+
 ⌘' goes to the next problem and ⇧⌘' to the previous one. Click the numbers beside Typeset to see the whole list.
 
 After each typeset without errors, Leaf puts the PDF beside your main file, replacing the last one. TeX's other output
@@ -172,6 +183,23 @@ press its fix. It sets the width of the notes and leaves the text where it is.
 4. Press *Promote*. Leaf writes the `\newcommand` and replaces every ticked place. One ⌘Z undoes all of it.
 
 <img src="guide/macro.png" width="85%" alt="Promote to Macro with the name \ket, its definition and one more place to replace">
+
+## Clean up unused code
+
+*Maintenance ▸ Code Cleanup…* lists the code that never reaches your PDF: commands and environments you defined and don't
+use, packages nothing needs, bibliography entries nobody cites, labels nobody refers to, and files no document reads.
+Tick what you want to delete. ⌘Z brings the code back, and files go to the Trash.
+
+Before it deletes anything, Leaf typesets a hidden copy of your project without the ticked pieces and compares the PDFs.
+Looking through a project takes from a few seconds to a minute or more, and your own typesetting goes on as usual. Your
+documents have to typeset without errors first.
+
+Some pieces start unticked because you may still want them: labels, files, code that is written in text the PDF doesn't
+show, and packages without which the pages look the same but the PDF file differs. If the project is on Overleaf, deletions
+go there too.
+
+*Clashes* lists commands that are defined twice without a warning from LaTeX, by two packages or by a package and you, and
+says which definition you get.
 
 ## Change how it looks
 

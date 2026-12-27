@@ -68,6 +68,8 @@ final class ProjectStore: ObservableObject {
     @Published private(set) var pdfHighlight: SyncTeXTarget?
     @Published var statusMessage: String?
     @Published var showOverleafPicker = false
+    @Published var showCleanup = false
+    let cleanup = CodeCleanup()
     @Published var showConflicts = false
     /// The open file changed on disk on the lines you changed here: what `takeInDisk` leaves to you.
     @Published private(set) var overlap: SyncConflict?
@@ -710,10 +712,12 @@ final class ProjectStore: ObservableObject {
     }
 
     /// Go to an item of the outline: its file, at its line.
-    func goTo(_ item: OutlineItem) {
+    func goTo(_ item: OutlineItem) { goTo(file: item.file, line: item.line) }
+
+    func goTo(file: String, line: Int) {
         guard let root else { return }
-        select(root.appendingPathComponent(item.file))
-        jumpToLine = item.line
+        select(root.appendingPathComponent(file))
+        jumpToLine = line
     }
 
     /// Leave the open file, without saving it.
@@ -1111,66 +1115,48 @@ final class ProjectStore: ObservableObject {
         }
     }
 
-    /// Fixes for an issue, for its card: the right name for a misspelt one, else the edits of a
-    /// `$`, `{` or `}` that TeX, run on a copy of the project, confirms. Only an open card asks,
-    /// and closing it stops the search.
+    /// Fixes for an issue, for its card: the right name for a misspelt one, else the edits that
+    /// TeX, run on a copy of the project, confirms (see `Trial`). Only an open card asks, and
+    /// closing it stops the search.
     func fixes(for issue: CompileIssue, in line: IssueLine) async -> [IssueFix] {
         if let noteFit, noteFit.issue.id == issue.id {         // for the file as it reads now, perhaps edited since
             return (contents(of: issue.file) as String?).flatMap { NoteMargins.fix(noteFit.width, in: $0) }.map { [$0] } ?? []
         }
-        guard let root, let main = mainFile, let rel = main.path(inside: root), issue.severity != .layout else { return [] }
+        guard let root, let main = mainFile.flatMap(relativePath), let mainText = contents(of: main) as String? else { return [] }
         await names.ready()
         // Worked out on the lines around the issue, then numbered as in the file.
-        let (nearNamed, nearCandidates) = await Self.candidates(for: issue, lines: line.lines, number: line.number - line.first + 1,
-                                                                names: names.names)
-        let inFile = { (f: IssueFix) in IssueFix(number: f.number + line.first - 1, line: f.line, label: f.label) }
-        let named = nearNamed.map(inFile), candidates = nearCandidates.map(inFile)
-        if !named.isEmpty || issue.severity != .error { return named }
-        saveNow()
-        let before = Set(issues.filter { $0.severity == .error }.map(\.id)), engine = engine
-        // A few at a time, in order, at low priority, until three work.
-        var confirmed: [IssueFix] = []
-        let width = max(2, ProcessInfo.processInfo.activeProcessorCount / 2)
-        for batch in stride(from: 0, to: candidates.count, by: width) where confirmed.count < 3 && !Task.isCancelled {
-            let tried = Array(candidates[batch..<min(batch + width, candidates.count)])
-            let works = await withTaskGroup(of: (Int, Bool).self) { group in
-                for (k, fix) in tried.enumerated() {
-                    group.addTask { (k, await Self.typesets(fix, in: root, main: rel, engine: engine, clearing: issue, before: before)) }
-                }
-                var works = [Bool](repeating: false, count: tried.count)
-                for await (k, ok) in group { works[k] = ok }
-                return works
-            }
-            confirmed += tried.indices.filter { works[$0] }.map { tried[$0] }
+        let (named, candidates) = await Self.candidates(for: issue, in: line, main: (main, mainText), names: names.names)
+        guard named.isEmpty, !candidates.isEmpty, saveNow() else { return named }
+        var now = issue
+        now.line = line.number                                 // edits since the typeset may have moved it
+        return await Trial.confirmed(candidates, for: now, root: root, main: main, engine: engine)
+    }
+
+    /// The fixes of a misspelt name, and else the edits to try, by kind; worked out off the main thread.
+    nonisolated private static func candidates(for issue: CompileIssue, in line: IssueLine, main: (file: String, text: String),
+                                               names: ProjectNames) async -> ([IssueFix], [[IssueFix]]) {
+        let lines = line.lines, number = line.number - line.first + 1
+        let inFile = { (f: IssueFix) in
+            var f = f
+            if f.file == nil { f.number += line.first - 1 }
+            return f
         }
-        return Task.isCancelled ? [] : Array(confirmed.prefix(3))
-    }
-
-    /// The fixes of a misspelt name, and the delimiter edits to try, worked out off the main thread.
-    nonisolated private static func candidates(for issue: CompileIssue, lines: [String], number: Int,
-                                               names: ProjectNames) async -> ([IssueFix], [IssueFix]) {
         let named = NameFixes.fixes(for: issue, lines: lines, number: number, names: names)
-        return (named, named.isEmpty ? DelimiterFixes.candidates(for: issue, lines: lines, number: number) : [])
+        guard named.isEmpty else { return (named.map(inFile), []) }
+        var kinds = issue.severity == .layout ? BoxFixes.candidates(for: issue, lines: lines, number: number, main: main)
+            : Warnings.candidates(for: issue, lines: lines, number: number, main: main)
+        if kinds.isEmpty, issue.severity == .error {
+            kinds = DelimiterFixes.candidates(for: issue, lines: lines, number: number).map { [$0] }
+        }
+        return ([], kinds.map { $0.map(inFile) })
     }
 
-    /// Whether a copy of the project (which APFS clones, costing little room or time) with `fix`
-    /// passes TeX without `issue`, and without any error up to the fix that isn't in `before`. The
-    /// project itself, and its build folder, are never touched.
-    nonisolated private static func typesets(_ fix: IssueFix, in root: URL, main: String, engine: TeXEngine,
-                                             clearing issue: CompileIssue, before: Set<String>) async -> Bool {
-        let fm = FileManager.default
-        let copy = fm.temporaryDirectory.appendingPathComponent("leaf-fix-" + UUID().uuidString)
-        defer { try? fm.removeItem(at: copy) }
-        let file = copy.appendingPathComponent(issue.file)
-        guard (try? fm.copyItem(at: root, to: copy)) != nil,
-              var lines = String(textFile: file)?.components(separatedBy: "\n"),
-              lines.indices.contains(fix.number - 1) else { return false }
-        lines[fix.number - 1] = fix.line
-        guard (try? lines.joined(separator: "\n").write(textFile: file)) != nil,
-              !Task.isCancelled else { return false }
-        // An error after the fix may be new: one that TeX, thrown off by the mistake, never reached.
-        let after = await Compiler.errors(main: copy.appendingPathComponent(main), root: copy, engine: engine)
-        return after.allSatisfy { $0.id != issue.id && (before.contains($0.id) || $0.file != issue.file || $0.line > fix.number) }
+    /// Make a fix that belongs in a file of its own (the main file's preamble).
+    func apply(_ fix: IssueFix, to file: String) {
+        guard let text = contents(of: file), fix.number >= 1 else { return NSSound.beep() }
+        let index = LineIndex(text)
+        guard let first = index.range(ofLine: fix.number), let last = index.range(ofLine: fix.number + fix.count - 1) else { return NSSound.beep() }
+        make([TodoEdit(file: file, range: NSUnionRange(first, last), old: nil, new: fix.line)], name: "Apply Fix", retypeset: false)
     }
 
     /// The PDF of the last typeset, if there is one.
@@ -1490,6 +1476,37 @@ final class ProjectStore: ObservableObject {
             refreshTree()
             if retypeset, todoEdits == nil { retypesetIfShown() }
         }
+    }
+}
+
+// MARK: Code Cleanup
+
+extension ProjectStore {
+    /// Delete `items`, found in `sources`, as one step to undo; files nothing reads then go as from the
+    /// sidebar, once you have said yes. Nothing is deleted, and false returned, if a source changed since.
+    func remove(_ items: [CleanupItem], from sources: CleanupSources) -> Bool {
+        guard let root, let undo = window?.undoManager, saveNow(), Cleanup.read(root) == sources.texts else { return false }
+        let open = liveView, openPath = livePath
+        let cuts = sources.cuts(for: items), edits = sources.edits(without: items.filter { $0.kind != .file })
+        open?.breakUndoCoalescing()
+        undo.beginUndoGrouping()
+        for (file, text) in edits {
+            guard let text, let old = sources.texts[file] else { continue }
+            if let open, file == openPath {
+                for cut in cuts[file] ?? [] { _ = open.replace(cut, with: "", actionName: "Code Cleanup") }
+            } else { undo.swap(root.appendingPathComponent(file), from: old, to: text) }
+        }
+        undo.endUndoGrouping()
+        undo.setActionName("Code Cleanup")
+        open?.breakUndoCoalescing()
+        if !edits.isEmpty {
+            sync.noteSaved()
+            refreshTree()
+            retypesetIfShown()                                // the same PDF, but its lines have moved in the source
+        }
+        let files = items.filter { $0.kind == .file }.map { root.appendingPathComponent($0.file) }
+        if !files.isEmpty { delete(files) }
+        return true
     }
 }
 

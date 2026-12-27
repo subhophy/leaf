@@ -1084,6 +1084,26 @@ extension EnvironmentValues {
         return was == true ? paper >= 0.6 : paper > 2.0 / 3
     }
 
+    /// The colour of the page that `rect` lies over (`was`: did already), or nil if it isn't over one.
+    static func page(under rect: NSRect, in window: NSWindow, was: Bool) -> NSColor? {
+        guard overPages(rect, in: window, was: was) else { return nil }
+        func shared(_ sheet: TitlebarHaze.Sheet) -> CGFloat {
+            let part = sheet.frame.intersection(rect)
+            return part.width * part.height
+        }
+        let most = shown(in: window).flatMap(\.sheets).max { shared($0) < shared($1) }
+        return most?.ground.flatMap(NSColor.init(cgColor:)) ?? .white
+    }
+
+    /// The pages in `pane` that cast a shade, in window coordinates (`LeafPDFView.shaded`).
+    static func shaded(in pane: NSView) -> [NSRect] {
+        views.allObjects.filter { $0.isDescendant(of: pane) && !$0.isHiddenOrHasHiddenAncestor }.flatMap(\.shaded)
+    }
+
+    private static func shown(in window: NSWindow) -> [LeafPDFView] {
+        views.allObjects.filter { $0.window === window && !$0.isHiddenOrHasHiddenAncestor }
+    }
+
     /// The narrow gap between one page and the next counts as paper: passing under a control,
     /// it would flip the ink for a moment.
     private static let pageBreak: CGFloat = 24
@@ -1091,8 +1111,7 @@ extension EnvironmentValues {
     /// The share of `rect` (window coordinates) that lies over a page.
     private static func coverage(of rect: NSRect, in window: NSWindow) -> CGFloat {
         guard rect.width > 0, rect.height > 0 else { return 0 }
-        let paper = views.allObjects.filter { $0.window === window && !$0.isHiddenOrHasHiddenAncestor }
-            .flatMap(\.pagesInWindow)
+        let paper = shown(in: window).flatMap(\.pagesInWindow)
             .map { $0.insetBy(dx: 0, dy: -pageBreak / 2).intersection(rect) }.filter { !$0.isNull }
             .reduce(0) { $0 + $1.width * $1.height }
         return min(1, paper / (rect.width * rect.height))           // page breaks may overlap

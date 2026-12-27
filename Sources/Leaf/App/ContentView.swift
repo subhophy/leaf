@@ -79,7 +79,7 @@ struct ContentView: View {
             // keeps the caret, scroll and undo in the editor and the page and zoom in the PDF. As
             // the panes change, the page zooms with its pane, as in Preview; the text rewraps once.
             SplitPane(showLeft: layout.showsEditor, showRight: layout.showsPDF, sidebar: sidebar != .detailOnly,
-                      live: [false, true], seam: look.panesLikePaper) {
+                      live: [false, true]) {
                 EditorView(text: store.text, revision: store.textRevision, document: store.selection,
                            onEdit: store.edited,
                            connect: store.connect,
@@ -95,7 +95,7 @@ struct ContentView: View {
                            issues: store.issues(in: store.selection),
                            shownIssue: $store.shownIssue,
                            issueCard: { issue, line, close in
-                               AnyView(IssueCard(issue: issue, line: line, find: store.fixes, close: close)
+                               AnyView(IssueCard(issue: issue, line: line, find: store.fixes, applyElsewhere: store.apply, close: close)
                                            .environment(\.signals, look.palette.signals))
                            },
                            todos: store.todos(in: store.selection),
@@ -220,6 +220,7 @@ struct ContentView: View {
             }
         }
         .sheet(isPresented: $store.showLog) { LogView(log: store.log) }
+        .sheet(isPresented: $store.showCleanup) { CleanupSheet(cleanup: store.cleanup).environmentObject(store) }
         .sheet(isPresented: $store.showConflicts) { ConflictSheet(sync: store.sync).environmentObject(store) }
     }
 }

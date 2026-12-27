@@ -44,6 +44,8 @@ All paths are inside `Sources/Leaf` unless they start with `scripts` or `Resourc
 | Settings | `App/SettingsView.swift` |
 | What is highlighted in the source | `Editor/SyntaxHighlighter.swift` |
 | How LaTeX is run | `Typeset/Compiler.swift` |
+| What Leaf says about a warning, and its fixes | `Typeset/Warnings.swift`: one entry of `rules` for each kind. For lines, equations, pictures and tables that don't fit, `Typeset/BoxFixes.swift`. `Typeset/Trial.swift` tries each fix on a copy and keeps those that work. |
+| What Code Cleanup finds | `Typeset/Cleanup.swift` (what counts as unused, the proof, and which clashes are shown). `Typeset/CleanupItems.swift` reads the definitions, packages, labels and entries; to add a command that defines something, add a line to `definers`. `Typeset/CleanupTrace.swift` reads TeX's trace. |
 | Which server Leaf syncs with | `server` and `domain` in `Sync/OverleafSession.swift`. Only overleaf.com has been tried. |
 | Sync with something else | Write a type that follows `SyncBackend` (`Sync/SyncBackend.swift`): four functions, which download the project, upload files, move a file and delete files. `Sync/OverleafGitBackend.swift` is an example. Return it from `makeBackend` in `Sync/SyncEngine.swift`. |
 
@@ -134,4 +136,5 @@ open -n build/Leaf.app --args -LeafOpenProject /tmp/leaf-test -LeafTypesetOnOpen
 - `scripts/filecheck` checks how files are read, written and merged. It runs without the app.
 - `scripts/share-test.sh`, `scripts/delete-test.sh` and `scripts/livetest` run built copies of Leaf against each other or a
   stand-in server, and check that no text is lost. Each says at the top how to run it.
+- `scripts/cleanup-test.sh` checks what Code Cleanup deletes in a built copy, and that ⌘Z brings it back.
 - `scripts/make-stress-projects.py` makes projects of up to 50,000 lines.

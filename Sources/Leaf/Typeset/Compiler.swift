@@ -79,16 +79,7 @@ enum Compiler {
                 return (await withNewPictures(pass), false)
             }
             _ = await FigureCache.extract(main: main, root: root)       // so latexmk's passes reuse them
-            let setup = ProjectRecipe.flags(root) + flags + [
-                "-outdir=\(buildDirName)",
-                // Run bibtex from the project folder, not from inside the build folder, so that
-                // relative paths such as \bibliography{../references} resolve as on Overleaf.
-                "-e", "$bibtex_fudge=0",
-                // TeX Live lets no program but TeX itself write into a hidden folder such as .leaf
-                // (openout_any=p). BibTeX and makeindex write only their own output, beside the .aux
-                // and .idx, so they are let through.
-                "-e", "$bibtex='env openout_any=a bibtex %O %S'; $makeindex='env openout_any=a makeindex %O -o %D %S'",
-            ]
+            let setup = latexmkSetup(root) + flags
             // latexmk doesn't rerun a tool that failed until the tool's sources change. A failure
             // under another setup (an older Leaf's, say) says nothing about this one: run them all.
             let stamp = (setup + env.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }).joined(separator: "\n")
@@ -158,7 +149,7 @@ enum Compiler {
                                        line: 0, message: "An old \(strayBbl.lastPathComponent) next to your .tex overrides "
                                            + "the bibliography Leaf builds. Rename or delete it to see your references"))
         }
-        issues = locate(issues, root: root, main: relMain)
+        issues = TeXLog.locate(issues, in: ProjectSources(root: root, main: relMain))
         // Written just now (with a second's slack for coarse file times), or left by latexmk as nothing has changed.
         let written = pdf.modificationDate.map { $0 >= started.addingTimeInterval(-1) || byLatexmk && result.ok } ?? false
         let texts = await sources
@@ -172,16 +163,30 @@ enum Compiler {
                       succeeded: result.ok)
     }
 
-    /// The errors of one quick pass of TeX over `main`, writing no PDF, with what the last
-    /// typeset left in the build folder (cross-references, the bibliography).
-    static func errors(main: URL, root: URL, engine: TeXEngine) async -> [CompileIssue] {
+    /// How latexmk builds the project in `root`, into its build folder.
+    static func latexmkSetup(_ root: URL) -> [String] {
+        ProjectRecipe.flags(root) + [
+            "-outdir=\(buildDirName)",
+            // Run bibtex from the project folder, not from inside the build folder, so that
+            // relative paths such as \bibliography{../references} resolve as on Overleaf.
+            "-e", "$bibtex_fudge=0",
+            // TeX Live lets no program but TeX itself write into a hidden folder such as .leaf
+            // (openout_any=p). BibTeX and makeindex write only their own output, beside the .aux
+            // and .idx, so they are let through.
+            "-e", "$bibtex='env openout_any=a bibtex %O %S'; $makeindex='env openout_any=a makeindex %O -o %D %S'",
+        ]
+    }
+
+    /// What TeX says in one quick pass over `main`, writing no PDF, with what the last typeset
+    /// left in the build folder (cross-references, the bibliography).
+    static func check(main: URL, root: URL, engine: TeXEngine) async -> [CompileIssue] {
         let rel = main.path(inside: root) ?? main.path
         _ = await Shell.run(engine.rawValue, [engine == .xelatex ? "-no-pdf" : "-draftmode", "-interaction=nonstopmode",
                                               "-file-line-error", "-output-directory=\(buildDirName)", rel],
                             cwd: root, env: TeXLog.environment, background: true)
         let log = String(textFile: root.appendingPathComponent(buildDirName)
             .appendingPathComponent(main.deletingPathExtension().lastPathComponent + ".log")) ?? ""
-        return locate(TeXLog.issues(in: log).filter { $0.severity == .error }, root: root, main: rel)
+        return TeXLog.locate(TeXLog.issues(in: log), in: ProjectSources(root: root, main: rel))
     }
 
     /// The page around margin notes (see `NoteMargins`): TeX runs `main`'s preamble once more, under
@@ -196,32 +201,6 @@ enum Compiler {
                                               "-output-directory=\(buildDirName)", "-jobname=\(job)", NoteMargins.probe + "\\input{\(rel)}"],
                             cwd: root, env: TeXLog.environment, background: true)
         return String(textFile: log).flatMap(NoteMargins.init(log:))
-    }
-
-    /// Pin each issue to the characters it is about, in its file as it is now. A path TeX printed
-    /// in full that lies in the project becomes relative to it; a runaway argument with no open
-    /// file ran to the end of the main one. An error at the very place of an earlier one, or
-    /// pinned to nothing at a paragraph's end after an earlier error in that paragraph, is its
-    /// echo (TeX's repair of the first, such as an inserted `$`, went wrong) and is left out.
-    private static func locate(_ issues: [CompileIssue], root: URL, main: String) -> [CompileIssue] {
-        var lines: [String: [String]] = [:]   // each file read and split once, however many issues it has
-        var located: [CompileIssue] = []
-        for var issue in issues {
-            if issue.file.hasPrefix("/"), let rel = URL(fileURLWithPath: issue.file).path(inside: root) { issue.file = rel }
-            if issue.file.isEmpty, issue.runaway != nil { issue.file = main }
-            if issue.isInProject, lines[issue.file] == nil {
-                lines[issue.file] = String(textFile: root.appendingPathComponent(issue.file))?.components(separatedBy: "\n")
-            }
-            guard let text = issue.isInProject ? lines[issue.file] : nil else { located.append(issue); continue }
-            issue = TeXLog.locate(issue, lines: text)
-            let para = TeXLog.paragraph(before: issue.line, in: text)
-            let echo = issue.severity == .error && located.contains {
-                $0.severity == .error && $0.file == issue.file
-                    && (issue.span == nil ? para.contains($0.line - 1) : ($0.line, $0.span) == (issue.line, issue.span))
-            }
-            if !echo { located.append(issue) }
-        }
-        return located
     }
 }
 
