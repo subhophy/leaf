@@ -244,9 +244,10 @@ io.sockets.on('connection', (s) => {
   })
   s.on('leaveDoc', (id, cb) => later(s, cb))
   s.on('clientTracking.getConnectedUsers', (cb) => cb(null, []))
-  s.on('clientTracking.updatePosition', (c) => {
+  s.on('clientTracking.updatePosition', (c, cb) => {
     for (const o of all())
       if (o !== s) o.emit('clientTracking.clientUpdated', { ...c, id: s.pid, name: 'Ada Example', user_id: 'u1' })
+    if (cb) cb()
   })
   s.on('applyOtUpdate', (id, u, cb) => {
     if (!joined.has(id)) stats.errors.push('not joined')
@@ -283,4 +284,5 @@ io.sockets.on('connection', (s) => {
   })
 })
 reset({ 'main.tex': 'start\n' })
+srv.on('connection', (c) => c.on('error', () => {})) // socket.io listens for a lost one's errors only until it closes it
 srv.listen(PORT, '127.0.0.1', () => console.log('up'))

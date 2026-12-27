@@ -51,11 +51,14 @@ protocol LiveDocument {
     mutating func edited(_ edit: TextOp, _ tracker: Tracker?)
     /// The change to send now over the connection `source`, if none is on its way.
     mutating func next(from source: String) -> Outgoing?
-    /// A new connection, `source`: what to send again, as its answer was never heard.
+    /// What to send again over the connection `source`, as it may have been lost with the one before.
     mutating func again(from source: String) -> Outgoing?
-    /// The server made the change numbered `v`: `op` as received, by `source`; nil for one of ours. Answers with what
-    /// it changes in the text here.
-    mutating func made(_ v: Int, _ op: Any?, by source: String?) throws -> [TextOp]
+    /// The server's changes since `version`, as read over the connection `source`. Answers with what they change in
+    /// the text here, up to the first that doesn't fit.
+    mutating func read(_ updates: [Any], over source: String) -> [TextOp]
+    /// The server says that it made a change: ours, if it doesn't say what. `early`: it said so before the changes
+    /// were last read. Answers with what that changes in the text here.
+    mutating func made(_ update: [String: Any], early: Bool) throws -> [TextOp]
     /// The server's text is now `doc`, and what happened in between isn't known: take the difference for one
     /// change by someone else. Answers with what it changes in the text here.
     mutating func jumped(to doc: OverleafDoc) throws -> TextOp
@@ -91,6 +94,17 @@ struct LiveText<Text: LiveServerText>: LiveDocument {
     /// The names of the connections `sent` went out on: the server tells by them that it has it already.
     private var sources: [String] = []
 
+    // The server says each change once and in order, but maybe also some that were read already. The older form's
+    // numbers tell those. In the newer one the server numbers a change as its sender did, who may not have known of
+    // others made before it, so a low number says nothing.
+    private var isNumbered: Bool { Text.self == PlainText.self }
+    /// The connection that changes are heard over, and those last read, as `name` has them.
+    private var connection = "", known: [String] = []
+    /// Whether all that was read has been heard too, so that the next change heard is the next one made.
+    private var isInStep = false
+    /// Changes of ours known to be made before the server has said so.
+    private var unheard = 0
+
     var isSettled: Bool { sent == nil && waiting.isEmpty }
     var isSending: Bool { sent != nil }
     var server: String { text.shown as String }
@@ -115,7 +129,8 @@ struct LiveText<Text: LiveServerText>: LiveDocument {
     }
 
     mutating func again(from source: String) -> Outgoing? {
-        guard let sent else { return nil }
+        guard let sent, sources.last != source else { return nil }           // still on its way there
+        connection = source
         defer { sources.append(source) }
         var after: (@Sendable () -> String)?
         if Text.self == PlainText.self {
@@ -125,22 +140,63 @@ struct LiveText<Text: LiveServerText>: LiveDocument {
         return Outgoing(op: sent.json, before: sources, after: after)
     }
 
-    mutating func made(_ v: Int, _ op: Any?, by source: String?) throws -> [TextOp] {
-        // In the newer form the server numbers a change as whoever sent it did, though it may have made others first.
-        // Then only reading on from here tells whether it is a repeated one.
-        let exact = Text.self == PlainText.self
-        guard v >= version || (op == nil && !exact) else { if exact { return [] }; throw LiveTrouble.lost }
-        guard v <= version else { throw LiveTrouble.lost }
+    mutating func read(_ updates: [Any], over source: String) -> [TextOp] {
+        if source != connection { (connection, unheard) = (source, 0) }
+        isInStep = false
+        known = []
+        var changes: [TextOp] = []
+        for u in updates {
+            guard let u = u as? [String: Any], let op = u["op"], let theirs = try? take(op, by: Self.source(u)) else { break }
+            changes += theirs
+            known.append(Self.name(u))
+        }
+        return changes
+    }
+
+    mutating func made(_ update: [String: Any], early: Bool) throws -> [TextOp] {
+        guard let v = update["v"] as? Int, v <= version else { throw LiveTrouble.lost }
+        let op = update["op"]
+        if isNumbered {
+            if v < version { return [] }
+        } else if op == nil {
+            if unheard > 0 { unheard -= 1; return [] }
+            if sent == nil { return [] }
+        } else if v < version, !isInStep {
+            let name = Self.name(update)
+            if known.contains(name) { isInStep = name == known.last; return [] }
+            if early { return [] }
+            throw LiveTrouble.lost                             // new or long known: reading on from here tells
+        }
+        isInStep = true
+        return try take(op, by: Self.source(update))
+    }
+
+    /// Make the next change: `op`, by `source`; nil for ours.
+    private mutating func take(_ op: Any?, by source: String?) throws -> [TextOp] {
         if op == nil || source.map(sources.contains) == true {
             guard let sent, text.fits([sent]) else { throw LiveTrouble.lost }
             text.make(sent)
-            self.sent = nil
+            settle(heard: op == nil)
             version += 1
             return []
         }
         guard let ops = Op.read(op), text.fits(ops) else { throw LiveTrouble.lost }
         version += 1
         return ops.map { fit($0) }
+    }
+
+    /// `sent` is made. If that wasn't `heard` over this connection, but it went out on it, it will be.
+    private mutating func settle(heard: Bool) {
+        if !heard, sources.last == connection { unheard += 1 }
+        sent = nil
+    }
+
+    private static func source(_ update: [String: Any]) -> String? { (update["meta"] as? [String: Any])?["source"] as? String }
+
+    /// What tells a change from every other: nobody sends two at once.
+    private static func name(_ update: [String: Any]) -> String {
+        let meta = update["meta"] as? [String: Any]
+        return "\(update["v"] ?? "") \(meta?["source"] ?? "") \(meta?["ts"] ?? "")"
     }
 
     mutating func jumped(to doc: OverleafDoc) throws -> TextOp {
@@ -153,7 +209,7 @@ struct LiveText<Text: LiveServerText>: LiveDocument {
             let rest = with.difference(to: now)
             if rest.size < theirs.size {
                 text = with
-                self.sent = nil
+                settle(heard: false)
                 theirs = rest
             }
         }

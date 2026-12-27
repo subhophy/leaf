@@ -141,7 +141,6 @@ for _ in 0..<20_000 {
 check("two people's changes lead to one text", converge)
 check("a change can be taken back", invert)
 
-
 // The same in Overleaf's newer form of document, some of it deleted or inserted as tracked changes (see `HistoryText`).
 var convergeToo = true, reported = true
 for _ in 0..<5_000 {
@@ -160,6 +159,31 @@ for _ in 0..<5_000 {
 }
 check("so do changes to a text with tracked changes", convergeToo)
 check("and the editor is told what they do to what it shows", reported)
+
+// The server numbers changes in that form as their senders did, and says some twice: once read, once heard.
+do {
+    let doc = OverleafDoc(id: "d", ack: [NSNull(), ["content": "ab"], 5, [Any](), [String: Any](), "history-ot"])!
+    var live = doc.live(edits: TextOp(at: 0, old: "", new: "X"), nil)
+    let mine = live.next(from: "me")!
+    func theirs(_ v: Int, _ text: String, before n: Int) -> [String: Any] {
+        ["doc": "d", "v": v, "op": [["textOperation": [text, n] as [Any]]], "meta": ["source": "them", "ts": v]]
+    }
+    let first = theirs(5, "1", before: 2)
+    _ = live.read([first, ["doc": "d", "v": 5, "op": mine.op, "meta": ["source": "me"]] as [String: Any]], over: "me")
+    let once = live.isSettled && live.version == 7 && live.again(from: "me") == nil
+    _ = try live.made(first, early: false)
+    _ = try live.made(["doc": "d", "v": 5], early: false)
+    check("a change read already isn't made again when it is heard", once && live.version == 7)
+    live.edited(TextOp(at: 0, old: "", new: "Y"), nil)
+    _ = live.next(from: "me")
+    let late = (try? live.made(theirs(6, "2", before: live.server.count), early: false)) == nil
+    _ = live.read([theirs(6, "2", before: live.server.count)], over: "me")
+    _ = try live.made(theirs(6, "2", before: 0), early: true)
+    check("one that isn't known is read, and what is on its way waits", late && live.version == 8 && live.isSending)
+    _ = try live.made(theirs(7, "3", before: live.server.count), early: false)
+    _ = try live.made(["doc": "d", "v": 7], early: false)
+    check("then changes are taken as they come, whatever their number", live.version == 10 && live.isSettled && live.server.count == 7)
+}
 
 check("edits of one line fit together", Merge3.merge(mine: "a big cat\n", base: "a cat\n", theirs: "a cat sat\n") == nil
       && Merge3.fit(mine: "a big cat\n", base: "a cat\n", theirs: "a cat sat\n") == "a big cat sat\n")
