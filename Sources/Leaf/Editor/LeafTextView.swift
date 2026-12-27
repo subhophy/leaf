@@ -144,8 +144,6 @@ final class LeafTextView: NSTextView, MarginClicks {
         override var isFlipped: Bool { true }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }           // clicks go to the text
         override func draw(_ dirtyRect: NSRect) { textView?.drawMargin(in: dirtyRect) }
-        // (Nothing else has it drawn again as its pane comes back.)
-        override func viewDidUnhide() { super.viewDidUnhide(); needsDisplay = true }
 
         // The pointer over the margin shows what a click there folds.
         override func updateTrackingAreas() {
@@ -161,6 +159,15 @@ final class LeafTextView: NSTextView, MarginClicks {
         }
         override func mouseExited(with event: NSEvent) { textView?.hover = nil }
     }
+
+    /// Drawn again whenever more or less of it shows: as its pane slides open, AppKit doesn't ask for the part that
+    /// comes into view.
+    override func viewWillDraw() {
+        let shown = marginView.visibleRect.size
+        if shown != shownMargin { shownMargin = shown; marginView.needsDisplay = true }
+        super.viewWillDraw()
+    }
+    private var shownMargin = NSSize.zero
 
     private func fitMarginView() {
         let f = NSRect(x: 0, y: 0, width: textContainerOrigin.x, height: bounds.height)
