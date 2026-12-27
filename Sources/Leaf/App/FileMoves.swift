@@ -1,8 +1,20 @@
 import Foundation
 
-/// A file or folder of the project moved from one path to another.
+/// A file or folder of the project moved from one path to another: into another folder, or renamed.
 struct FileMove: Codable, Equatable, Sendable {
     let from: String, to: String
+
+    /// Whether it stays in its folder and takes another name.
+    var isRename: Bool { (from as NSString).deletingLastPathComponent == (to as NSString).deletingLastPathComponent }
+
+    /// Whether something else of `root` is in its new place. On most Macs `a.tex` and `A.tex` are one file,
+    /// so one that only changes the case of its name finds itself there.
+    func isTaken(in root: URL) -> Bool {
+        func item(_ path: String) -> [FileAttributeKey: Any]? { try? FileManager.default.attributesOfItem(atPath: root.appendingPathComponent(path).path) }
+        guard let there = item(to) else { return false }
+        guard let mine = item(from) else { return true }
+        return [.systemFileNumber, .systemNumber].contains { there[$0] as? NSNumber != mine[$0] as? NSNumber }
+    }
 
     /// Where `path` is after the move, if it moved: it is what moved, or is in it.
     func moved(_ path: String) -> String? {
@@ -68,10 +80,13 @@ enum FileReferences {
                         let path = join(base, name)
                         guard let ending = ([""] + endings.map { "." + $0 }).first(where: { files.contains(path + $0) }) else { continue }
                         let new = moves.moved(path + ending)
+                        // An ending TeX adds stays left out, unless the file has one now that it doesn't add.
+                        let kept = !ending.isEmpty && endings.contains((new as NSString).pathExtension) ? (new as NSString).deletingPathExtension : new
                         if ([(base, newBase)] + searched).contains(where: { join($0.1, name) + ending == new }) { return nil }     // still leads there
                         // From a folder of \graphicspath, a file is named by where it is in the project.
                         let from = base == mainFolder ? newBase : ""
-                        return Edit(file: moves.moved(file), range: range, old: name, new: relative(String(new.dropLast(ending.count)), to: from))
+                        let edit = Edit(file: moves.moved(file), range: range, old: name, new: relative(kept, to: from))
+                        return edit.new == name ? nil : edit
                     }
                     return nil
                 }

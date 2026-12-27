@@ -16,6 +16,7 @@ import Foundation
 ///   tree     : the editor's real-time channel (socket.io 0.9 over xhr-polling) answers
 ///              "joinProject" with the project, whose rootFolder[0]._id is the root folder id
 ///   move     : POST /project/{id}/{doc|file|folder}/{entity id}/move  {"folder_id":…}, ids from that tree
+///   rename   : POST /project/{id}/{doc|file|folder}/{entity id}/rename  {"name":…}
 ///   folder   : POST /project/{id}/folder  {"name":…,"parent_folder_id":…}  → {"_id":…}
 ///   delete   : DELETE /project/{id}/{doc|file|folder}/{entity id}
 ///
@@ -165,17 +166,19 @@ struct OverleafWebBackend: SyncBackend {
     func move(_ move: FileMove) async throws {
         let tree = try await withRealtime { project, _, _ in try rootFolder(of: project).tree }
         let to = move.to.split(separator: "/")
-        guard let address = entity(at: move.from, in: tree)?.address else { throw SyncError.refused("Overleaf has no “\(move.from)”") }
-
-        var folder: [String: Any]? = tree, target = tree["_id"] as? String
-        for name in to.dropLast() {
-            folder = named(name, folder?["folders"])
-            if let there = folder?["_id"] as? String { target = there; continue }
-            let made = try await postJSON("/project/\(projectId)/folder", ["name": String(name), "parent_folder_id": target ?? ""])
-            target = (try? JSONSerialization.jsonObject(with: made) as? [String: Any])?["_id"] as? String
+        guard let address = entity(at: move.from, in: tree)?.address, let name = to.last else { throw SyncError.refused("Overleaf has no “\(move.from)”") }
+        if !move.isRename {
+            var folder: [String: Any]? = tree, target = tree["_id"] as? String
+            for name in to.dropLast() {
+                folder = named(name, folder?["folders"])
+                if let there = folder?["_id"] as? String { target = there; continue }
+                let made = try await postJSON("/project/\(projectId)/folder", ["name": String(name), "parent_folder_id": target ?? ""])
+                target = (try? JSONSerialization.jsonObject(with: made) as? [String: Any])?["_id"] as? String
+            }
+            guard let place = target else { throw SyncError.refused("Overleaf did not make the folder for “\(move.to)”") }
+            _ = try await postJSON("\(address)/move", ["folder_id": place])
         }
-        guard let place = target else { throw SyncError.refused("Overleaf did not make the folder for “\(move.to)”") }
-        _ = try await postJSON("\(address)/move", ["folder_id": place])
+        if name != (move.from as NSString).lastPathComponent { _ = try await postJSON("\(address)/rename", ["name": String(name)]) }
         Self.cacheLock.withLock {                    // the moved files' versions go with them, for `holds`
             Self.fileVersions[projectId] = Self.fileVersions[projectId].map { versions in
                 Dictionary(versions.map { (move.moved($0.key) ?? $0.key, $0.value) }, uniquingKeysWith: { _, new in new })
