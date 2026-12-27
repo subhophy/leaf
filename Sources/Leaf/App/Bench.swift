@@ -1280,9 +1280,15 @@ final class Bench: NSObject {
     /// The line at the top of the text and how much of it is hidden, and the line the caret is on.
     private static func shows(_ view: NSTextView?) -> [String: Any]? {
         guard let tv = view as? LeafTextView, !tv.isHiddenOrHasHiddenAncestor, let lm = tv.layoutManager, let tc = tv.textContainer,
-              let top = tv.enclosingScrollView?.readable.minY else { return nil }
+              let scroll = tv.enclosingScrollView else { return nil }
+        tv.display()                                       // (behind other windows it may not have been drawn)
+        // Looking a row up can lay out text above it and move the view: again until it stays (as `LeafTextView.place`).
+        var top = CGFloat.nan, glyph = 0
+        while top != scroll.readable.minY {
+            top = scroll.readable.minY
+            glyph = lm.glyphIndex(for: NSPoint(x: 0, y: top - tv.textContainerOrigin.y), in: tc)
+        }
         func line(_ i: Int) -> String { tv.nsString.substring(with: tv.nsString.lineRange(for: NSRange(location: i, length: 0))) }
-        let glyph = lm.glyphIndex(for: NSPoint(x: 0, y: top - tv.textContainerOrigin.y), in: tc)
         return ["top": line(lm.characterIndexForGlyph(at: glyph)), "caret": line(tv.selectedRange().location),
                 "hidden": top - tv.textContainerOrigin.y - lm.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minY]
     }
