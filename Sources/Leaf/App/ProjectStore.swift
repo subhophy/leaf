@@ -1412,9 +1412,18 @@ final class ProjectStore: ObservableObject {
 
     /// The last typeset's issues in `file`.
     func issues(in file: URL?) -> [CompileIssue] {
-        guard let rel = file.flatMap(relativePath) else { return [] }
+        guard !issues.isEmpty, let rel = shownPath(of: file) else { return [] }
         return issues.filter { $0.file == rel }
     }
+    /// `relativePath` of the file on show, looked up on disk once: the window asks at each of its updates.
+    private func shownPath(of file: URL?) -> String? {
+        guard let file, let root else { return nil }
+        if let known = lookedUp, known.file == file, known.root == root { return known.path }
+        let path = relativePath(file)
+        lookedUp = (file, root, path)
+        return path
+    }
+    private var lookedUp: (file: URL, root: URL, path: String?)?
 
     /// Open the issue's file at its exact place, with its card. One that names a file but no line
     /// shows the file in Finder; one in no file of the project, the log.
@@ -1443,7 +1452,7 @@ final class ProjectStore: ObservableObject {
     // MARK: To-dos
 
     /// The to-dos in `file`.
-    func todos(in file: URL?) -> [Todo] { todos.items(in: file.flatMap(relativePath)) }
+    func todos(in file: URL?) -> [Todo] { todos.items(in: shownPath(of: file)) }
 
     /// Open the to-do's file at its place, with its card.
     func reveal(_ todo: Todo) {

@@ -975,7 +975,8 @@ extension View {
     /// A title bar control's tooltip, which is also its name for VoiceOver (an icon has no text of
     /// its own), without the shortcut in brackets.
     func titlebarHelp(_ text: String) -> some View {
-        help(text).accessibilityLabel(text.replacing(#/ \([^)]*\)$/#, with: ""))
+        let shortcut = text.hasSuffix(")") ? text.range(of: " (", options: .backwards) : nil
+        return help(text).accessibilityLabel(shortcut.map { String(text[..<$0.lowerBound]) } ?? text)
     }
 }
 
