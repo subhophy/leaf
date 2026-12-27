@@ -119,7 +119,7 @@ final class Bench: NSObject {
 
     /// The settings a run changes as it zooms and switches themes and backgrounds.
     private static let touched = [EditorDefaults.theme, EditorDefaults.background, EditorDefaults.fontSize,
-                                  EditorDefaults.layout, "sidebarShown",                    // the wrap probe and `motion` switch them
+                                  EditorDefaults.layout, FocusMode.key, "sidebarShown",                    // the wrap probe and `motion` switch them
                                   "NSSplitView Subview Frames LeafEditorPDFSplit"]          // the divider and motion phases move it
     private static var restorePoint: URL {
         // Named for the app, so a run cut short is put right by the same app only.
@@ -627,12 +627,11 @@ final class Bench: NSObject {
             // As drawn: what glides in the title bar is moved by its layers (`slideContent`), and an animation
             // shows a layer elsewhere than where it is.
             func x(_ v: NSView, _ x: CGFloat) -> Double {
-                let slid = sequence(first: v, next: \.superview).reduce(CGFloat(0)) { sum, v in
-                    guard let layer = v.layer else { return sum }
-                    let animated = layer.animationKeys() == nil ? nil : layer.presentation()
-                    return sum + layer.sublayerTransform.m41 + (animated.map { $0.frame.minX - layer.frame.minX } ?? 0)
+                let animated = sequence(first: v, next: \.superview).reduce(CGFloat(0)) { sum, v in
+                    guard let layer = v.layer, layer.animationKeys() != nil, let now = layer.presentation() else { return sum }
+                    return sum + now.frame.minX - layer.frame.minX
                 }
-                return Double(v.convert(NSPoint(x: x, y: 0), to: nil).x + slid)
+                return Double(v.drawnInWindow(NSPoint(x: x, y: 0)).x + animated)
             }
             if let side = outer.arrangedSubviews.first, side !== panes { at["sidebar edge"] = side.isHidden ? 0 : x(side, side.bounds.maxX) }
             let shown = panes.arrangedSubviews.map { !$0.isHidden }
@@ -646,6 +645,7 @@ final class Bench: NSObject {
             let button: TitlebarBacking.MarkView? = Self.find(in: window.contentView?.superview) { _ in true }
             if let button { at["sidebar button"] = x(button, button.bounds.midX) }
             for case let bar as TitlebarLayer in window.standardWindowButton(.closeButton)?.superview?.subviews ?? [] where !bar.isHidden {
+                at["\(bar.placement) opacity (%)"] = Double(bar.alphaValue) * 100
                 // Its controls, counted from its end (Typeset is always the last).
                 for (i, cell) in bar.cells.reversed().enumerated() { at["\(bar.placement) control -\(i + 1)"] = x(bar, cell.midX) }
             }
@@ -692,7 +692,7 @@ final class Bench: NSObject {
 
         let original = store.look.layout
         store.look.layout = .split
-        let all = Self.circuit.map(\.rawValue) + ["sidebar", "divider", "divider fast", "sidebar edge"]
+        let all = Self.circuit.map(\.rawValue) + ["sidebar", "focus", "divider", "divider fast", "sidebar edge"]
         for move in Array(repeating: moves ?? all, count: 3).joined() {
             switch move {
             case "sidebar":
@@ -703,6 +703,13 @@ final class Bench: NSObject {
                         let p = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
                         Self.postMouse(n == 0 ? .leftMouseDown : .leftMouseUp, at: p, in: window)
                         return n == 0
+                    }
+                }
+            case "focus":
+                for on in [true, false] {
+                    await watch("\(store.look.layout.rawValue) focus \(on ? "on" : "off")") { _ in
+                        UserDefaults.standard.set(on, forKey: FocusMode.key)
+                        return false
                     }
                 }
             case "divider": await drag(move, panes)

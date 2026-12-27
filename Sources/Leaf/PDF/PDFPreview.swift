@@ -277,7 +277,7 @@ final class LeafPDFView: PDFView {
         if let due { go(to: due) }
     }
 
-    /// The pages run under a title bar of the PDF's own (none in Focus Mode, see `PDFPane`).
+    /// The pages run under a title bar of the PDF's own (a PDF alone has none in Focus Mode, see `PDFPane`).
     var underTitlebar = true { didSet { if underTitlebar != oldValue { needsLayout = true } } }
 
     func fitUnderTitlebar() {

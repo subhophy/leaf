@@ -166,17 +166,16 @@ struct LayoutSwitcher: View {
 }
 
 /// The project window's title bar actions, at its end: the PDF's controls (when the window shows
-/// the PDF), then Typeset (only Typeset in `FocusMode`). Short of room, the PDF's step into the »
+/// the PDF), then Typeset (the only one that stays in `FocusMode`). Short of room, the PDF's step into the »
 /// menu (`PDFControlGroups`); Typeset stays.
 struct WindowTitlebarControls: View {
     @EnvironmentObject var store: ProjectStore
     var layout: PaneLayout
-    @AppStorage(FocusMode.key) private var focus = false
 
     var body: some View {
         // The PDF's own controls only where the PDF is: in Separate Windows they are in its window
         // (and the File and View menus), not repeated here.
-        let showsPDF = layout.showsPDF && !focus
+        let showsPDF = layout.showsPDF
         TitlebarFit(steps: showsPDF ? PDFControlGroups.steps : 0) {
             PDFControlGroups(pdf: store.panePDF, shown: showsPDF)
             TitlebarDivider().titlebarForms(showsPDF ? 0...PDFControlGroups.steps : nil)

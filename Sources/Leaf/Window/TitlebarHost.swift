@@ -15,9 +15,8 @@ import SwiftUI
 ///
 /// This view itself takes no clicks: the area around the controls still moves the window.
 ///
-/// Where the controls go (`TitlebarPlacement`): the window's row over the last pane (or the first,
-/// `overFirst`), at its end; just after the window's title, on its line and its pill; beside that
-/// pill, on their own; or centred over the first pane under this view it fits in, never across the edge between two
+/// Where the controls go (`TitlebarPlacement`): the window's row over the last pane, at its end;
+/// just after the window's title, on its line and its pill; beside that pill, on their own; or centred over the first pane under this view it fits in, never across the edge between two
 /// panes (the view switcher, so it moves with the sidebar and the divider).
 ///
 /// The bar is one line, shared as a toolbar's is, by priority: the title, what follows it and
@@ -29,15 +28,17 @@ import SwiftUI
 struct TitlebarHost<Content: View>: NSViewRepresentable {
     let content: Content
     var placement: TitlebarPlacement
-    /// A row over the first pane, though a later one shows.
-    var overFirst: Bool
+    /// The window's Focus Mode, and whether these controls go in it, all of them (`TitlebarMerge`); else those of
+    /// them that say so (`titlebarMerges`).
+    var merge: TitlebarMerge, goes: Bool
     /// What the controls are made from, besides what they observe themselves: they are made and measured again only
     /// when it changes, not whenever the window is updated (twice in a change of view). Nil: always.
     var inputs: AnyHashable?
 
-    init(_ placement: TitlebarPlacement = .trailing, overFirst: Bool = false, of inputs: AnyHashable? = nil, @ViewBuilder content: () -> Content) {
+    init(_ placement: TitlebarPlacement = .trailing, merge: TitlebarMerge, goes: Bool = true, of inputs: AnyHashable? = nil,
+         @ViewBuilder content: () -> Content) {
         self.placement = placement
-        self.overFirst = overFirst
+        (self.merge, self.goes) = (merge, goes)
         self.inputs = inputs
         self.content = content()
     }
@@ -55,7 +56,9 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
     func updateNSView(_ v: Anchor, context: Context) {
         let host = v.host
         host.placement = placement
-        host.overFirst = overFirst
+        host.goes = goes
+        v.merge = merge
+        merge.add(host)
         defer {
             v.needsLayout = true
             // Again once the window has applied this update (a new title moves what follows it).
@@ -86,6 +89,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
     final class Anchor: NSView {
         let host = Host(rootView: AnyView(EmptyView()))
         private var placement: TitlebarPlacement { host.placement }
+        weak var merge: TitlebarMerge?
         private let observers = Observers()
         /// Where each split view's panes were when it last said they moved.
         private var splits: [ObjectIdentifier: [NSRect]] = [:]
@@ -292,7 +296,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             let panes = panes(in: parent, full: full), gap = TitlebarStrip<EmptyView>.spacing
             let layers = parent.subviews.compactMap { $0 as? TitlebarLayer }
             guard let pane = panes.first else { return nil }
-            let row = layers.first { $0.placement == .trailing && ($0.overFirst || panes.count == 1) }
+            let row = panes.count == 1 ? layers.first { $0.placement == .trailing } : nil
             return pane.maxX - gap - (row?.least ?? 0)
                 - (beside ? layers.filter { $0.placement == .besideTitle && $0.wanted > 0 }.reduce(0) { $0 + gap + $1.wanted } : 0)
         }
@@ -364,8 +368,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         /// centre spreads (`spreads`) from that group, centred over the pane where it can be, to
         /// the rest at the pane's end; any other keeps packed to the pane's end.
         private func rowSpan(_ full: NSRect, lead: CGFloat, in parent: NSView) -> (from: CGFloat, to: CGFloat, spreads: Bool) {
-            let panes = panes(in: parent, full: full), i = host.overFirst ? 0 : panes.count - 1
-            let pane = panes[i], before = Array(panes[..<i])
+            let panes = panes(in: parent, full: full), pane = panes[panes.count - 1], before = Array(panes.dropLast())
             let kept = centrepiece(before: before, parent: parent).map { $0 + 2 * Self.air }
             let end = min(pane.maxX, parent.bounds.maxX)       // never past the window's edge
             let start = before.isEmpty ? max(pane.minX, lead + (kept ?? 0)) : pane.minX + (kept ?? Self.air)
@@ -514,7 +517,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             // (In full screen, where the controls stay here, as in the title bar: by their panes.)
             let x = switch placement {
             case .trailing:                                 // (packed: in full screen they have no room set)
-                (host.overFirst ? panes(in: self, full: bounds)[0].maxX : bounds.maxX) - size.width
+                bounds.maxX - size.width
             case .centre: centre(size.width, among: panes(in: self, full: bounds), from: bounds.minX, to: bounds.maxX).x
             case .afterTitle: bounds.minX
             case .besideTitle: panes(in: self, full: bounds)[0].minX + TitlebarStrip<EmptyView>.spacing     // (no title there)
@@ -578,6 +581,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
                 // next update: lay it out now, so both are drawn together.
                 if host.span(spreads ? shown : nil, in: frame) || resized { host.layoutSubtreeIfNeeded() }
             }
+            merge?.apply()                                                // drawn on its way in or out, or hidden
             guard let w = window else { return }
             if moved {
                 NotificationCenter.default.post(name: .titlebarPaperMoved, object: w)
@@ -591,7 +595,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
     }
 
     final class Host: NSHostingView<AnyView>, TitlebarLayer {
-        var placement = TitlebarPlacement.trailing, overFirst = false
+        var placement = TitlebarPlacement.trailing, goes = false
         /// What the controls were last made from (`TitlebarHost.inputs`).
         var madeOf: (inputs: AnyHashable?, signals: [Signals])?
         /// The controls' new size while this is still laying them out (`Anchor.place(taking:)`).
@@ -665,7 +669,9 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         // MARK: Pointer
 
         /// How far from their frame the controls are drawn, carried by their layer on their way (`slideContent`).
-        private var carried: CGFloat { layer?.sublayerTransform.m41 ?? 0 }
+        private var carried: CGFloat { slid }
+        /// Whether the controls are there for a click, not merged into others or on their way (`TitlebarMerge`).
+        private var isThere: Bool { !isHidden && alphaValue == 1 }
         /// The same as the button went down on them, until it goes down again: a click counts where the controls are
         /// drawn, so its events are moved back by this onto their frame, all alike, so that a click stays one while
         /// they move on under it.
@@ -676,7 +682,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         func press(_ e: NSEvent) {
             TitlebarPress.begins(e)
             let p = convert(NSPoint(x: e.locationInWindow.x - carried, y: e.locationInWindow.y), from: nil)
-            let hit = window != nil && !isHidden && (abs(carried) > 1 ? bounds.contains(p) : cells.contains { $0.contains(topLeft(p)) })
+            let hit = window != nil && isThere && (abs(carried) > 1 ? bounds.contains(p) : cells.contains { $0.contains(topLeft(p)) })
             if hit, TitlebarPress.on == nil { TitlebarPress.on = self }
             grip = TitlebarPress.on === self ? carried : 0
         }
@@ -686,7 +692,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         /// there (the status's frame lies over the sidebar button as the sidebar goes).
         override func hitTest(_ point: NSPoint) -> NSView? {
             if let on = TitlebarPress.on, on.window === window { return on === self ? super.hitTest(point) : nil }
-            return abs(carried) > 1 ? nil : super.hitTest(point)
+            return abs(carried) > 1 || !isThere ? nil : super.hitTest(point)
         }
 
         // The control under the pointer is lit. It is taken from where the pointer is, not from
@@ -728,6 +734,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
 
         /// The area of the control at this point of the window, if any.
         func cell(at windowPoint: NSPoint) -> CGRect? {
+            guard isThere else { return nil }
             let p = topLeft(convert(windowPoint, from: nil))
             return cells.first { $0.contains(p) }
         }
@@ -840,6 +847,8 @@ final class TitlebarRowModel: ObservableObject {
     @Published var span: NSRect?
     /// How far down the row steps (`TitlebarFit`) in its room.
     @Published var step = 0
+    /// How far its groups that go are merged into its last control (`TitlebarMerge`).
+    @Published var merged: TitlebarMerged?
     /// The row's forms: how wide each is, and the group it centres (`TitlebarCentred`), if it has one.
     var forms: [(width: CGFloat, centred: CGFloat?)] = []
     /// The width of what stands around the row; of all the controls, for those that don't step down.
@@ -872,6 +881,7 @@ private struct TitlebarHostedRow<Content: View>: View {
             .environment(\.titlebarRow, row)
             .environment(\.titlebarSpreads, row.spreads)       // (values: the model stays the same object)
             .environment(\.titlebarStep, row.step)
+            .environment(\.titlebarMerged, row.merged)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)   // from the frame's start, however wide it is meanwhile
             .coordinateSpace(.named(TitlebarCells.space))      // the host's: a gliding row lies further on in it
             .transaction { if !animates { $0.animation = nil } }
@@ -1041,16 +1051,17 @@ protocol TitlebarLayer: NSView {
     var wanted: CGFloat { get }
     /// The controls' width stepped down as far as they go.
     var least: CGFloat { get }
-    /// Whether trailing controls go over the first pane, though a later one shows.
-    var overFirst: Bool { get }
+    /// Whether they go in Focus Mode (`TitlebarMerge`), and the model of their row.
+    var goes: Bool { get }
+    var row: TitlebarRowModel { get }
     /// Each control's area in it.
     var cells: [CGRect] { get }
     /// Has it light the control the pointer is over now, if any.
     func pointerMoved()
 }
 
-/// A window's controls in its title bar: `content`, in a row at the end of its last pane, or of
-/// the first (`overFirst`; see `TitlebarHost`). One view for the window whatever panes show, so
+/// A window's controls in its title bar: `content`, in a row at the end of its last pane
+/// (see `TitlebarHost`). One view for the window whatever panes show, so
 /// that it stays, and what stays in it glides, as they change. Every row shares this spacing (and `TitlebarInk`).
 /// (The window moves from its whole bar, `TitlebarDragBand`.)
 ///
@@ -1064,13 +1075,15 @@ struct TitlebarStrip<Content: View>: View {
     static var leading: CGFloat { 8 }
     /// The title bar's height, toolbar included (see `TitlebarHeight`).
     let height: CGFloat
-    var overFirst = false
+    /// See `TitlebarHost.merge`.
+    let merge: TitlebarMerge
+    var goes = true
     /// See `TitlebarHost.inputs`.
     var inputs: AnyHashable?
     @ViewBuilder let content: Content
 
     var body: some View {
-        TitlebarHost(overFirst: overFirst, of: inputs) {
+        TitlebarHost(merge: merge, goes: goes, of: inputs) {
             HStack(spacing: Self.spacing) { content }
                 .padding(.leading, Self.leading)
                 .padding(.trailing, 10)

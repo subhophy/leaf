@@ -23,8 +23,11 @@ struct TitlebarClear: NSViewRepresentable {
 /// (The window buttons need none: the content fades out under them, see
 /// `TitlebarHaze`, and over a page they take its tone.)
 struct TitlebarBacking: NSViewRepresentable {
+    let merge: TitlebarMerge
     func makeNSView(context: Context) -> Anchor { Anchor() }
     func updateNSView(_ v: Anchor, context: Context) {
+        merge.add(v)
+        v.merging = merge
         v.place()
     }
 
@@ -52,6 +55,7 @@ struct TitlebarBacking: NSViewRepresentable {
         /// The system's title views, which change size by themselves (the document icon shows
         /// beside the name when you point at it or click it).
         private var titleViews: [NSView] = [], titleChanges: [NSKeyValueObservation] = []
+        weak var merging: TitlebarMerge?
         /// Whether the title's pill lies over pages, as its glass says (`Pill`).
         private var onPaper = false { didSet { if onPaper != oldValue { inkTitle() } } }
 
@@ -148,7 +152,7 @@ struct TitlebarBacking: NSViewRepresentable {
                 }
             }
             ink += bar.subviews.compactMap { $0 as? any TitlebarLayer }
-                .filter { $0.placement == .afterTitle && $0.frame.width > 0 }
+                .filter { $0.placement == .afterTitle && !$0.isHidden && $0.frame.width > 0 }
                 .map { after in
                     // Beside the title, where it goes as this is laid out too.
                     var r = after.frame
@@ -167,8 +171,18 @@ struct TitlebarBacking: NSViewRepresentable {
                                                 options: .alignAllEdgesNearest)
             pill.isHidden = false
             title.carry(pill)
+            merging?.apply()                                  // a title just back is still on its way out
             if title.rests { keepClear(of: bar, in: w) }      // (on the way, the two are not where they will be)
             inkTitle()
+        }
+
+        /// Draws the title and its pill as far in as `merged` has them from there (`TitlebarMerge`), and says how.
+        func merge(_ merged: (NSPoint) -> TitlebarMerged?) -> TitlebarMerged? {
+            guard let w = window else { return nil }
+            let how = merged(pill.convert(NSPoint(x: pill.bounds.midX, y: pill.bounds.midY), to: nil))
+            pill.mergeContent(how)
+            if let title = TitlebarTitle.of(w).carrier, title.window === w { title.mergeContent(how) }
+            return how
         }
 
         /// The pill under the control before the title, as high as the others, on its centre.
@@ -324,11 +338,12 @@ extension NSScrollView {
     private func hazeUnderTitlebar(_ covered: CGFloat, paper: NSColor?) {
         let haze = titlebarHaze
         guard covered > 0 else {
-            haze?.removeFromSuperview()
+            haze?.fade(shown: false)
             layer?.mask = nil
             return
         }
         let view = haze ?? TitlebarHaze()
+        haze?.fade(shown: true)
         if haze == nil {
             if let scroller = verticalScroller, scroller.superview === self {
                 addSubview(view, positioned: .below, relativeTo: scroller)
@@ -724,6 +739,19 @@ final class TitlebarHaze: NSView {
 
     // Once a frame, however much moved (see `TitlebarHost.Anchor`).
     override func layout() { super.layout(); update() }
+
+    /// Comes or goes softly, as the controls do (`TitlebarMerge`), and stays for the next time.
+    func fade(shown: Bool) {
+        let alpha: CGFloat = shown ? 1 : 0
+        guard alphaValue != alpha, let layer else { return }
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = layer.animation(forKey: "fade") == nil ? Float(alphaValue) : layer.presentation()?.opacity
+        fade.toValue = alpha
+        fade.duration = 0.2
+        fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        alphaValue = alpha
+        layer.add(fade, forKey: "fade")
+    }
 
     func set(covered: CGFloat, paper: NSColor?) {
         self.covered = covered

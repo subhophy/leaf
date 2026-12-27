@@ -862,7 +862,7 @@ final class PaneView: NSView {
 /// The window's whole (see-through) title bar, as a band across its top. The panes run up under
 /// the bar, and their scroll views would otherwise take drags there; this keeps the bar moving the
 /// window, with the system's double-click action (zoom or minimise, from System Settings ▸
-/// Desktop & Dock), also where a pane shows no title bar of its own (the PDF in Focus Mode).
+/// Desktop & Dock), also where a pane shows no title bar of its own (a PDF alone in Focus Mode).
 /// Clicks below the title bar pass straight through.
 struct TitlebarDragBand: View {
     /// The title bar's height, toolbar included (see `TitlebarHeight`).

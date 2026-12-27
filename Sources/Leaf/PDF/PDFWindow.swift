@@ -27,6 +27,7 @@ private struct PDFWindowContent: View {
     private var settings: LookSettings
     @State private var bar: CGFloat = 0
     @AppStorage(FocusMode.key) private var focus = false
+    @StateObject private var merge = TitlebarMerge()
 
     init(store: ProjectStore) {
         _store = ObservedObject(wrappedValue: store)
@@ -42,21 +43,17 @@ private struct PDFWindowContent: View {
             .overlay(alignment: .top) { TitlebarDragBand(height: bar) }
             // The same title bar controls as the PDF beside the editor.
             .overlay(alignment: .top) {
-                if !focus {
-                    TitlebarStrip(height: bar) { PDFTitlebarControls(pdf: store.windowPDF).environmentObject(store) }
-                }
+                TitlebarStrip(height: bar, merge: merge) { PDFTitlebarControls(pdf: store.windowPDF).environmentObject(store) }
             }
             // The view switcher too, the one control in both windows: either window can join
             // the panes again.
             .overlay(alignment: .top) {
-                if !focus {
-                    TitlebarHost(.centre) { LayoutSwitcher(look: settings.prefs) }
-                        .frame(height: TitlebarHover.band(bar))
-                        .ignoresSafeArea(.container, edges: .top)
-                }
+                TitlebarHost(.centre, merge: merge) { LayoutSwitcher(look: settings.prefs) }
+                    .frame(height: TitlebarHover.band(bar))
+                    .ignoresSafeArea(.container, edges: .top)
             }
             // The title over the pages, on its pill.
-            .background(TitlebarBacking())
+            .background(TitlebarBacking(merge: merge))
             .background { PaneBackground(look: look).ignoresSafeArea() }
             .frame(minWidth: 360, minHeight: 400)
             .background(WindowClearBackground(look: look))
@@ -69,7 +66,8 @@ private struct PDFWindowContent: View {
             .preferredColorScheme(look.colorScheme)
             .windowColors(of: look)
             .navigationTitle(store.pdfURL?.lastPathComponent ?? store.root?.lastPathComponent ?? "PDF")
-            .windowTitle(shown: !focus)                     // no title bar on the PDF (see `PDFPane`)
+            .windowTitle(shown: !merge.isIn)                // no title bar on the PDF in Focus Mode (see `PDFPane`)
+            .onChange(of: focus) { merge.turn(focus) }
             .focusedSceneObject(store)                      // ⌘B and the other menus act on the project
     }
 }
