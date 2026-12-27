@@ -60,7 +60,13 @@ actor OverleafChannel {
         self.heard = heard
     }
 
+    /// Shared from here on: whoever else needs the project meanwhile waits for this connection (`visit`).
     func join() async throws -> Joined {
+        Self.lock.withLock { Self.open.append(Open(key: Self.key(backend), listens: heard != nil, channel: self)) }
+        do { return try await connect() } catch { end(error); throw error }
+    }
+
+    private func connect() async throws -> Joined {
         let web = backend.host.absoluteString
         if !(try await open(polling: Self.lock.withLock { Self.noSockets[web].map { $0.timeIntervalSinceNow > -600 } ?? false })) {
             Self.lock.withLock { Self.noSockets[web] = Date() }
@@ -79,7 +85,6 @@ actor OverleafChannel {
             }
             throw error
         }
-        Self.lock.withLock { Self.open.append(Open(key: Self.key(backend), channel: self)) }
         return joined!
     }
 
@@ -240,7 +245,7 @@ actor OverleafChannel {
 
     // MARK: Sharing the connection
 
-    private struct Open { let key: String; weak var channel: OverleafChannel? }
+    private struct Open { let key: String, listens: Bool; weak var channel: OverleafChannel? }
     private static let lock = NSLock()
     private static var open: [Open] = []
     /// Where no WebSocket could be opened, and when.
@@ -257,7 +262,9 @@ actor OverleafChannel {
     static func enter(_ backend: OverleafWebBackend) async throws -> OverleafChannel {
         let there = lock.withLock {
             open.removeAll { $0.channel == nil }
-            return open.filter { $0.key == key(backend) }.compactMap(\.channel)
+            let fit = open.filter { $0.key == key(backend) }
+            // The one that listens stays open anyway; another is left alone then, and closes.
+            return (fit.filter(\.listens) + fit.filter { !$0.listens }).compactMap(\.channel)
         }
         for channel in there where await channel.visit() { return channel }
         let new = OverleafChannel(backend)
@@ -268,7 +275,8 @@ actor OverleafChannel {
     }
 
     private func visit() async -> Bool {
-        guard joined != nil, ended == nil, checked.timeIntervalSinceNow > -600 else { return false }
+        while joined == nil, ended == nil { await withCheckedContinuation { waiting.append($0) } }
+        guard ended == nil, checked.timeIntervalSinceNow > -600 else { return false }
         count(1)
         if await isThere() { return true }
         count(-1)
