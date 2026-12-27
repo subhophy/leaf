@@ -100,7 +100,7 @@ struct SettingsView: View {
 
     private var preview: some View {
         let palette = settings.look.palette
-        let theme = SyntaxHighlighter.Theme(palette: palette, font: settings.prefs.font, size: settings.prefs.fontSize)
+        let theme = SyntaxHighlighter.Theme(font: settings.prefs.font, size: settings.prefs.fontSize) { palette[keyPath: $0] }
         return Text(SyntaxHighlighter.painted(Self.sample, theme: theme))
             .fixedSize(horizontal: false, vertical: true)
             .padding(12)

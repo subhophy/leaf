@@ -7,6 +7,31 @@ enum Syntax {
     init(_ file: URL?) { self = file?.pathExtension.lowercased() == "bib" ? .bibtex : .latex }
 }
 
+/// The editor's colours as its text holds them: one lasting object for each role, whose colour is
+/// looked up in `palette` whenever it is drawn. So a change of theme only draws again what shows;
+/// setting new colours on the text took 0.8 s in a paper of 10,000 lines.
+final class SyntaxInks {
+    private final class Shown: @unchecked Sendable {      // (drawing is the main thread's)
+        var palette: EditorPalette
+        init(_ palette: EditorPalette) { self.palette = palette }
+    }
+    private let shown: Shown
+    private var made: [KeyPath<EditorPalette, NSColor>: NSColor] = [:]
+    var palette: EditorPalette {
+        get { shown.palette }
+        set { shown.palette = newValue }
+    }
+
+    init(_ palette: EditorPalette) { shown = Shown(palette) }
+
+    func ink(_ role: KeyPath<EditorPalette, NSColor>) -> NSColor {
+        if let ink = made[role] { return ink }
+        let ink = NSColor(name: nil) { [shown] _ in shown.palette[keyPath: role] }
+        made[role] = ink
+        return ink
+    }
+}
+
 /// Regex-based syntax highlighter that paints attributes directly on an NSTextStorage.
 /// Rules are applied in order; later rules win (so comments override everything).
 final class SyntaxHighlighter {
@@ -23,16 +48,17 @@ final class SyntaxHighlighter {
 
         init() {}
 
-        init(palette: EditorPalette, font choice: EditorFontChoice, size: CGFloat) {
+        /// `color`: each role's.
+        init(font choice: EditorFontChoice, size: CGFloat, color: (KeyPath<EditorPalette, NSColor>) -> NSColor) {
             font = choice.font(size: size)
             bold = choice.font(size: size, bold: true)
-            text = palette.text
-            command = palette.command
-            environment = palette.environment
-            math = palette.math
-            brace = palette.brace
-            comment = palette.comment
-            heading = palette.heading
+            text = color(\.text)
+            command = color(\.command)
+            environment = color(\.environment)
+            math = color(\.math)
+            brace = color(\.brace)
+            comment = color(\.comment)
+            heading = color(\.heading)
         }
     }
 
@@ -117,7 +143,7 @@ final class SyntaxHighlighter {
         return p
     }
 
-    /// Re-highlight the whole storage (on load and when the theme changes): a few paragraphs at a
+    /// Re-highlight the whole storage (on load and when the font changes): a few paragraphs at a
     /// time, from the start, so that each run of attributes goes in near the end of the list the
     /// text keeps them in (see `highlight(_:in:)`). Rule by rule over all of it, each went into
     /// the middle, and a 2 MB file took half a minute.

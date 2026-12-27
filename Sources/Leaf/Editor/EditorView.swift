@@ -212,7 +212,8 @@ struct EditorView: NSViewRepresentable {
         /// Told of each change made here, of a new text shown, and of the caret.
         var onChange: ((TextOp) -> Void)?, onLoad: (() -> Void)?, onCaret: (() -> Void)?
         let highlighter = SyntaxHighlighter()
-        private var appliedKey = ""
+        private lazy var inks = SyntaxInks(parent.palette)
+        private var appliedLook = "", appliedFont = ""
         /// The store's text revision the view shows, and the file it belongs to.
         var revision = -1
         var document: URL?
@@ -268,18 +269,28 @@ struct EditorView: NSViewRepresentable {
             return true
         }
 
-        /// Re-theme only when theme, font or size actually changed, keeping your place: a new
-        /// font size reflows every line, and the same offset would show other text.
+        /// Re-theme only when theme, font or size actually changed. New colours are only drawn
+        /// (`SyntaxInks`); a new font or other aids are set on the whole text.
         func applyAppearance(to tv: LeafTextView, scroll: NSScrollView) {
-            let key = "\(parent.palette.name)|\(parent.font.rawValue)|\(parent.fontSize)|\(parent.translucent)|\(parent.aids.intersection(SyntaxHighlighter.aids).rawValue)"
-            guard key != appliedKey else { return }
-            let place = appliedKey.isEmpty ? nil : tv.place()
-            defer { if let place { tv.restore(place) } }
-            appliedKey = key
-            let p = parent.palette
-            highlighter.theme = .init(palette: p, font: parent.font, size: parent.fontSize)
-            highlighter.aids = parent.aids
+            let look = "\(parent.palette.name)|\(parent.translucent)"
+            if look != appliedLook {
+                appliedLook = look
+                applyColors(to: tv, scroll: scroll)
+            }
+            let font = "\(parent.font.rawValue)|\(parent.fontSize)|\(parent.aids.intersection(SyntaxHighlighter.aids).rawValue)"
+            if font != appliedFont {
+                // Keeping your place: a new font size reflows every line, and the same offset would show other text.
+                let place = appliedFont.isEmpty ? nil : tv.place()
+                appliedFont = font
+                applyFont(to: tv)
+                if let place { tv.restore(place) }
+            }
+        }
 
+        private func applyColors(to tv: LeafTextView, scroll: NSScrollView) {
+            let p = parent.palette
+            inks.palette = p
+            tv.needsDisplay = true
             tv.appearance = NSAppearance(named: p.isDark ? .darkAqua : .aqua)
             scroll.appearance = tv.appearance             // overlay scroller contrasts with the background
             tv.drawsBackground = !parent.translucent
@@ -293,11 +304,16 @@ struct EditorView: NSViewRepresentable {
             tv.smoothsFonts = !p.isDark
             tv.grain = p.grain ? PaperGrain.texture(ink: p.text, paper: p.background) : nil
             tv.selectedTextAttributes = [.backgroundColor: p.selection]
+        }
+
+        private func applyFont(to tv: LeafTextView) {
+            highlighter.theme = .init(font: parent.font, size: parent.fontSize, color: inks.ink)
+            highlighter.aids = parent.aids
             tv.font = highlighter.theme.font
             tv.fitInsets()            // the numbers' width follows the font
             tv.typingAttributes = [
                 .font: highlighter.theme.font,
-                .foregroundColor: p.text,
+                .foregroundColor: highlighter.theme.text,
                 .paragraphStyle: tv.defaultParagraphStyle ?? NSParagraphStyle.default,
             ]
             rehighlight(tv)
