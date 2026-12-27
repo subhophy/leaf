@@ -187,7 +187,7 @@ const srv = http.createServer((q, r) => {
       fs.rmSync(dir, { recursive: true })
       return r.end(zip)
     }
-    if (u.startsWith('/project/')) return r.end('<meta name="ol-csrfToken" content="t">')
+    if (u == '/project' || u.startsWith('/project/')) return r.end('<meta name="ol-csrfToken" content="t">')
     r.writeHead(404)
     r.end()
   })

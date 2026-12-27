@@ -1,5 +1,5 @@
 // Checks syncing by Git (`OverleafGitBackend`) against a repository in a scratch folder in place of Overleaf.
-//   swiftc -o /tmp/gitcheck scripts/gitcheck/main.swift Sources/Leaf/{OverleafGitBackend,SyncBackend,Shell,Snapshot,FileNode,FileMoves,OverleafSession,TeXText}.swift && /tmp/gitcheck
+//   swiftc -o /tmp/gitcheck scripts/gitcheck/main.swift Sources/Leaf/Sync/{OverleafGitBackend,SyncBackend,Snapshot,OverleafSession}.swift Sources/Leaf/App/{Shell,FileNode,FileMoves}.swift Sources/Leaf/TeX/TeXText.swift && /tmp/gitcheck
 import Foundation
 
 let fm = FileManager.default

@@ -1,6 +1,6 @@
 // Checks what Leaf does to the files in a project folder (saving, scanning, discarding), what it takes for Overleaf,
 // and how it fits several people's changes to one text together.
-//   swiftc -o /tmp/filecheck scripts/filecheck/main.swift Sources/Leaf/{TeXText,FileNode,FileLock,OverleafSession,Snapshot,Arrival,FileMoves,TextMerge,TextOp,EditHistory}.swift && /tmp/filecheck
+//   swiftc -o /tmp/filecheck scripts/filecheck/main.swift Sources/Leaf/TeX/TeXText.swift Sources/Leaf/App/FileNode.swift Sources/Leaf/Sync/FileLock.swift Sources/Leaf/Sync/OverleafSession.swift Sources/Leaf/Sync/Snapshot.swift Sources/Leaf/App/Arrival.swift Sources/Leaf/App/FileMoves.swift Sources/Leaf/Sync/TextMerge.swift Sources/Leaf/Live/TextOp.swift Sources/Leaf/Live/EditHistory.swift && /tmp/filecheck
 import Foundation
 
 let fm = FileManager.default
