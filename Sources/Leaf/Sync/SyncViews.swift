@@ -7,7 +7,7 @@ struct SyncBadge: View {
     var onOpenSettings: () -> Void
 
     var body: some View {
-        SyncBadgeContent(sync: store.sync, live: store.sync.live, unsaved: store.dirty, onOpenSettings: onOpenSettings,
+        SyncBadgeContent(sync: store.sync, live: store.sync.live, unsaved: store.dirty, usesGit: store.config.usesGit == true, onOpenSettings: onOpenSettings,
                          onResolve: { store.showConflicts = true },
                          onPutOnOverleaf: store.canPutOnOverleaf ? { store.putOnOverleaf() } : nil)
     }
@@ -18,6 +18,7 @@ private struct SyncBadgeContent: View {
     @ObservedObject var live: LiveSession
     /// The open file has edits not saved yet: "Edited", as saved ones are until they are sent.
     var unsaved: Bool
+    var usesGit: Bool
     var onOpenSettings: () -> Void
     var onResolve: () -> Void
     var onPutOnOverleaf: (() -> Void)?
@@ -89,7 +90,7 @@ private struct SyncBadgeContent: View {
             if case .conflict = sync.state {
                 Button("Resolve Conflicts…", action: onResolve)
             }
-            if case .signedOut = sync.state { Button("Sign In to Overleaf…", action: onOpenSettings) }
+            if case .signedOut = sync.state { Button(usesGit ? "Renew the Git Token…" : "Sign In to Overleaf…", action: onOpenSettings) }
             if case .error(let why) = sync.state { Text(why) }
             Divider()
             if let onPutOnOverleaf { Button("Put on Overleaf…", action: onPutOnOverleaf) }

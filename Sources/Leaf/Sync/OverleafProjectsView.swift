@@ -61,7 +61,7 @@ struct OverleafProjectsView: View {
             Form {
                 TextField("Project link", text: $gitLink, prompt: Text("The project's address on Overleaf"))
                     .focused($inGitLink)
-                    .onAppear { inGitLink = true }
+                    .onAppear { DispatchQueue.main.async { inGitLink = true } }     // once it is in the window
                 TextField("Folder name", text: $gitName, prompt: Text("A name for its folder on this Mac"))
                 GitTokenField(token: $token)
             }
@@ -127,6 +127,7 @@ struct OverleafProjectsView: View {
     }
 
     private func openByGit() {
+        let before = OverleafGitToken.load()
         GitTokenField.save(token)
         let project = OverleafProject(id: ProjectConfig.projectId(from: gitLink), name: gitName, lastUpdated: nil)
         phase = .downloading(gitName)
@@ -135,6 +136,10 @@ struct OverleafProjectsView: View {
                 try await store.openFromOverleaf(project, into: URL(fileURLWithPath: parentPath), byGit: true)
                 dismiss()
             } catch {
+                if case SyncError.authExpired = error {     // a refused token doesn't replace one that works
+                    OverleafGitToken.save(before ?? "")
+                    OverleafAccount.shared.refresh()
+                }
                 gitTrouble = error.localizedDescription
                 phase = .git
             }
