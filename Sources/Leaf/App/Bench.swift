@@ -1199,10 +1199,11 @@ final class Bench: NSObject {
     /// it once `<out>.undo` is there (`scripts/cleanup-test.sh` compares the files each time).
     private func cleanUp() async {
         guard let store = ProjectStore.current, let root = store.root, let main = store.mainFile.flatMap(store.relativePath) else { return finish("no project") }
-        let cleanup = store.cleanup
+        let cleanup = store.cleanup, start = CACurrentMediaTime()
         cleanup.look(in: root, main: main, engine: store.engine)
         guard await poll(timeout: 120, { () -> Bool? in if case .looking = cleanup.phase { nil } else { true } }) != nil else { return finish("still looking") }
         if case .failed(let why) = cleanup.phase { return finish(why) }
+        results["found_s"] = CACurrentMediaTime() - start
         results["found"] = cleanup.found.items.map { "\($0.isSuggested ? "ticked" : "unticked") \($0.isExact ? "same" : "look") \($0.kind) \($0.name)" }
         results["clashes"] = cleanup.found.clashes.map(\.name)
         var deleted = false

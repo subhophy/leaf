@@ -60,4 +60,4 @@ for found in "ticked same command unusedhere" "unticked look package tikz" "unti
     grep -qF "$found" "$WORK/out.json" || fail "not found: $found"
 done
 
-if [ $bad = 0 ]; then echo passed; rm -rf "$WORK"; else cat "$WORK/out.json"; echo "kept $WORK"; exit 1; fi
+if [ $bad = 0 ]; then echo passed; grep found_s "$WORK/out.json"; rm -rf "$WORK"; else cat "$WORK/out.json"; echo "kept $WORK"; exit 1; fi

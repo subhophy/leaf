@@ -90,7 +90,7 @@ extension CleanupItem {
     var title: String { kind == .command ? "\\" + name : name }
     var place: String { line > 0 ? "\((file as NSString).lastPathComponent):\(line)" : "" }
     var note: String {
-        if !isExact { return "Pages look the same, but the PDF file changes" }
+        if !isExact { return "Same pages, different PDF file" }
         switch reason {
         case .onlyIn(let names): return "Only used in \(names.formatted())"
         case .hidden: return "Written, but never reaches the PDF"
@@ -255,7 +255,7 @@ struct CleanupSheet: View {
                     if !clash.was.isEmpty { code("\(CommandClash.name(clash.loser)): \(clash.was)") }
                     Text(clash.advice).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 } else if item == nil {
-                    Text(tab == .unused ? "Select a piece to see its code." : "Select a command to see both meanings.").foregroundStyle(.tertiary)
+                    Text(tab == .unused ? "Select a piece to see its code." : "Select a command to see what it means now.").foregroundStyle(.tertiary)
                 }
             }
             Spacer(minLength: 12)

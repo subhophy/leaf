@@ -263,7 +263,7 @@ final class CleanupBench: @unchecked Sendable {            // set up once, then 
             _ = await Shell.run(engine.rawValue, [engine == .xelatex ? "-no-pdf" : "-draftmode", "-interaction=nonstopmode",
                                                   "-output-directory=\(Compiler.buildDirName)", "-jobname=\(job)",
                                                   CleanupTrace.probe + "\\input{\(file)}"],
-                                cwd: copy, env: Self.environment, background: true, reading: { reader.read($0) })
+                                cwd: copy, env: Self.environment, reading: { reader.read($0) })
             return reader.finish()
         }
     }
@@ -282,7 +282,7 @@ final class CleanupBench: @unchecked Sendable {            // set up once, then 
         let pdf = Compiler.pdf(for: folder.appendingPathComponent(file), in: folder)
         let result = await Shell.run("latexmk", [engine.latexmkFlag] + (anew ? ["-g"] : []) + Compiler.latexmkSetup(folder)
             + ["-interaction=nonstopmode", "-halt-on-error", "-usepretex", "-pretex=" + Self.nameless, file],
-                                     cwd: folder, env: Self.environment, background: true)
+                                     cwd: folder, env: Self.environment)
         return result.ok && !Task.isCancelled ? try? Data(contentsOf: pdf) : nil
     }
 
