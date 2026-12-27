@@ -277,13 +277,10 @@ final class LeafPDFView: PDFView {
         if let due { go(to: due) }
     }
 
-    /// The pages run under a title bar of the PDF's own (a PDF alone has none in Focus Mode, see `PDFPane`).
-    var underTitlebar = true { didSet { if underTitlebar != oldValue { needsLayout = true } } }
-
     func fitUnderTitlebar() {
         scrollView?.keepOverlayScrollers()                                          // pages to the edge
         scrollView?.scrollerKnobStyle = .dark                                       // it runs over white paper
-        scrollView?.fitUnderTitlebar(self, titled: underTitlebar, paper: .white)     // PDFKit's page colour
+        scrollView?.fitUnderTitlebar(self, paper: .white)     // PDFKit's page colour
         watchScrolling()
         pagesMoved()
     }
@@ -642,8 +639,6 @@ struct PDFPreview: NSViewRepresentable {
     var highlight: SyncTeXTarget?
     /// The title bar's zoom buttons and page counter for this view.
     let controls: PDFControls
-    /// See `LeafPDFView.underTitlebar`.
-    var underTitlebar = true
     /// See `LeafPDFView.holdsFit`.
     var holdsFit = true
     /// See `LeafPDFView.shadesPages`.
@@ -682,7 +677,6 @@ struct PDFPreview: NSViewRepresentable {
     func updateNSView(_ v: LeafPDFView, context: Context) {
         v.onCommandClick = onCommandClick
         v.onPin = onPin
-        v.underTitlebar = underTitlebar
         v.holdsFit = holdsFit
         v.shadesPages = shadesPages
         reloadIfNeeded(v, context.coordinator)

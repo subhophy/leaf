@@ -92,8 +92,6 @@ import SwiftUI
     /// The views that carry the title and the control before it, up to the title bar: when any of
     /// them moves, so do they.
     private var chain: [NSView] = [], leadChain: [NSView] = []
-    /// The title bar's own view that holds the title, which clips nothing on the way.
-    var carrier: NSView? { chain.dropLast(chain.count > 1 ? 1 : 0).last }
     private let moves = Observers()
     /// What moves with the title: see `carry`.
     private let carried = NSHashTable<NSView>.weakObjects()
@@ -140,7 +138,8 @@ import SwiftUI
         var shown = glide.follow([text.minX], on: bar, glides: goal != nil || !rests, jump: 0.5,
                                  pace: split?.pace, rides: goal != nil && !settled)[0]
         if shown != text.minX { shown = bar.backingAlignedRect(NSRect(x: shown, y: 0, width: 1, height: 1), options: .alignAllEdgesNearest).minX }
-        carrier?.slideContent(shown - x)
+        // (By the title bar's own view that holds it, which clips nothing on the way.)
+        chain.dropLast(chain.count > 1 ? 1 : 0).last?.slideContent(shown - x)
         // Placed where the title rests, or will if that is known; else, an edge being dragged, where it last did.
         if goal == nil || settled { rested = text.minX }
         let behind = text.minX - (rested ?? text.minX)
@@ -208,7 +207,6 @@ import SwiftUI
         func carriers(_ v: NSView) -> [NSView] { Array(sequence(first: v, next: \.superview).prefix { $0 !== bar }) }
         let now = carriers(title), before = mark.map(carriers) ?? []
         guard now != chain || before != leadChain else { return }
-        carrier?.mergeContent(nil)
         (chain + leadChain).forEach { $0.slideContent(0) }
         (chain, leadChain) = (now, before)
         moves.removeAll()

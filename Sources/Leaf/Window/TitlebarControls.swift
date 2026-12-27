@@ -166,7 +166,7 @@ struct LayoutSwitcher: View {
 }
 
 /// The project window's title bar actions, at its end: the PDF's controls (when the window shows
-/// the PDF), then Typeset (the only one that stays in `FocusMode`). Short of room, the PDF's step into the »
+/// the PDF), then Typeset. Short of room, the PDF's step into the »
 /// menu (`PDFControlGroups`); Typeset stays.
 struct WindowTitlebarControls: View {
     @EnvironmentObject var store: ProjectStore

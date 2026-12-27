@@ -39,7 +39,8 @@ which is free. Writing and syncing work without it.
 
 In a narrow window, some of these move into a » menu. Everything is also in the menu bar.
 
-*View ▸ Focus Mode* (⇧⌘F) hides all of them except the sidebar button and Typeset. Press ⇧⌘F again to get them back.
+*View ▸ Focus Mode* (⇧⌘F) hides all of them, in every view. Move the pointer to the title bar to see them for a moment.
+Press ⇧⌘F again to get them back.
 
 ## Write
 

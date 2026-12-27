@@ -94,3 +94,20 @@ import AppKit
         func rests(at goal: CGFloat) -> Bool { abs(x - goal) < 0.25 && abs(speed) < 4 }
     }
 }
+
+extension NSView {
+    /// Draws what is in this view `dx` from its place, by its layer alone (clicks still go to its
+    /// place, unless it moves them, as `TitlebarHost.Host` does). By the layer's sublayers: AppKit
+    /// sets the layer's own transform back whenever it lays the title bar out, which dropped what
+    /// glides there to its place mid-way; it leaves the sublayers' alone.
+    func slideContent(_ dx: CGFloat) {
+        guard dx != 0 || layer != nil else { return }
+        wantsLayer = true
+        guard let layer, layer.sublayerTransform.m41 != dx else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.sublayerTransform = CATransform3DMakeTranslation(dx, 0, 0)
+        CATransaction.commit()
+        if dx == 0 { (self as? any TitlebarLayer)?.pointerMoved() }     // put down: what the pointer is over now
+    }
+}

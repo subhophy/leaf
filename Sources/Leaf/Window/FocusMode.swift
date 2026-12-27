@@ -1,0 +1,104 @@
+import AppKit
+
+/// Focus Mode (View menu), in every view and window alike: all that is on the title bar but the window's own buttons
+/// fades out where it stands, and shows for a while when the pointer comes to the bar. Nothing is laid out for it, so
+/// nothing moves; the fades are Core Animation's, whatever else goes on. Everything the bar does is in the
+/// menu bar too.
+@MainActor final class FocusMode {
+    nonisolated static let key = "titlebarFocus"
+
+    /// How long the bar still shows once the pointer has come to rest on it, and once it has left.
+    private static let rest: TimeInterval = 2, leave: TimeInterval = 0.6
+
+    /// The bar's controls, which are off it in full screen, and the haze over a PDF's pages under it.
+    private static let own = NSHashTable<NSView>.weakObjects()
+    static func add(_ view: NSView) { own.add(view) }
+
+    private weak var window: NSWindow?
+    private let observers = Observers()
+    private var typing: NSKeyValueObservation?, hides: Timer?
+    private var isOn = false, shows = true
+
+    init(_ window: NSWindow) {
+        self.window = window
+        // The system makes its title anew, and controls come with a view.
+        for name in [Notification.Name.titlebarTitleMoved, .titlebarControlsMoved, .titlebarPaperMoved] {
+            observers.observe(name, object: window, queue: nil) { [weak self] _ in self?.apply(animated: false) }
+        }
+        // Typing starts on the bar: Go to Page… in a menu, or the Tab key.
+        typing = window.observe(\.firstResponder) { [weak self] _, _ in
+            MainActor.assumeIsolated { if let self, self.isTyping { self.show(for: Self.rest) } }
+        }
+    }
+
+    deinit { hides?.invalidate() }
+
+    func turn(_ on: Bool, animated: Bool) {
+        guard on != isOn else { return }
+        isOn = on
+        hides?.invalidate()
+        shows = !on
+        apply(animated: animated)
+    }
+
+    /// The pointer moved on the bar, or left it.
+    func pointerMoved(away: Bool) {
+        if !away || shows { show(for: away ? Self.leave : Self.rest) }
+    }
+
+    private func show(for time: TimeInterval) {
+        guard isOn else { return }
+        if !shows { shows = true; apply(animated: true) }
+        hides?.invalidate()
+        // (In the run loop's default mode: not while a menu is open.)
+        hides = Timer.scheduledTimer(withTimeInterval: time, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.hide() }
+        }
+    }
+
+    private func hide() {
+        guard isOn else { return }
+        guard !isInUse else { return show(for: Self.leave) }
+        shows = false
+        apply(animated: true)
+    }
+
+    private var bar: NSView? { window?.standardWindowButton(.closeButton)?.superview }
+
+    /// Whether the bar is still needed: something is pressed or dragged, a popover is open, or it is typed in.
+    private var isInUse: Bool {
+        NSEvent.pressedMouseButtons != 0 || isTyping
+            || window?.childWindows?.contains { $0.isVisible && $0.className.contains("Popover") } == true
+    }
+
+    /// Whether a control on the bar has the keyboard.
+    private var isTyping: Bool {
+        guard let view = window?.firstResponder as? NSView else { return false }
+        return Self.own.allObjects.contains { view.isDescendant(of: $0) }
+    }
+
+    private func apply(animated: Bool) {
+        guard let window else { return }
+        let system = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton, .documentIconButton].map { window.standardWindowButton($0) }
+        let views = (bar?.window === window ? bar?.subviews ?? [] : []).filter { v in !system.contains { $0 === v } }
+        for v in Set(views + Self.own.allObjects.filter { $0.window === window }) { v.fade(shown: shows, animated: animated) }
+    }
+}
+
+private extension NSView {
+    func fade(shown: Bool, animated: Bool) {
+        let alpha: CGFloat = shown ? 1 : 0
+        guard alphaValue != alpha else { return }
+        wantsLayer = true
+        if animated, let layer {
+            let fade = CABasicAnimation(keyPath: "opacity")
+            // (From where it is, turned round half way.)
+            fade.fromValue = layer.animation(forKey: "fade") == nil ? Float(alphaValue) : layer.presentation()?.opacity
+            fade.toValue = Float(alpha)
+            fade.duration = shown ? 0.15 : 0.3
+            fade.timingFunction = CAMediaTimingFunction(name: shown ? .easeOut : .easeInEaseOut)
+            layer.add(fade, forKey: "fade")
+        }
+        alphaValue = alpha
+    }
+}

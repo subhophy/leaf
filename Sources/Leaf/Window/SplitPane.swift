@@ -862,7 +862,7 @@ final class PaneView: NSView {
 /// The window's whole (see-through) title bar, as a band across its top. The panes run up under
 /// the bar, and their scroll views would otherwise take drags there; this keeps the bar moving the
 /// window, with the system's double-click action (zoom or minimise, from System Settings ▸
-/// Desktop & Dock), also where a pane shows no title bar of its own (a PDF alone in Focus Mode).
+/// Desktop & Dock). It also says when the pointer is on the bar (`FocusMode`).
 /// Clicks below the title bar pass straight through.
 struct TitlebarDragBand: View {
     /// The title bar's height, toolbar included (see `TitlebarHeight`).
@@ -877,10 +877,30 @@ struct TitlebarDragBand: View {
 }
 
 private struct TitlebarDragArea: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView { DragView() }
-    func updateNSView(_ v: NSView, context: Context) {}
+    @AppStorage(FocusMode.key) private var focus = false
+    func makeNSView(context: Context) -> DragView { DragView() }
+    func updateNSView(_ v: DragView, context: Context) { v.focus = focus }
 
     final class DragView: NSView {
+        var focus = false { didSet { mode?.turn(focus, animated: true) } }
+        private var mode: FocusMode?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            mode = window.map(FocusMode.init)
+            mode?.turn(focus, animated: false)
+        }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            trackingAreas.forEach(removeTrackingArea)
+            addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
+                                           owner: self))
+        }
+        override func mouseEntered(with event: NSEvent) { mode?.pointerMoved(away: false) }
+        override func mouseMoved(with event: NSEvent) { mode?.pointerMoved(away: false) }
+        override func mouseExited(with event: NSEvent) { mode?.pointerMoved(away: true) }
+
         override var mouseDownCanMoveWindow: Bool { true }
 
         override func hitTest(_ point: NSPoint) -> NSView? {
