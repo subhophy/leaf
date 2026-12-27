@@ -10,6 +10,8 @@ struct ContentView: View {
     /// The sidebar the split view shows: `columns`, or none in PDF Only, always changed with an
     /// animation (see `workspace`).
     @State private var shownColumns: NavigationSplitViewVisibility
+    /// Whether the sidebar is on its way (the system takes 0.2 s, once it has laid the window out).
+    @State private var sidebarMoves = false
     /// The title bar's height, toolbar included.
     @State private var bar: CGFloat = 0
     @AppStorage(FocusMode.key) private var focus = false
@@ -26,7 +28,7 @@ struct ContentView: View {
 
     var body: some View {
         Group {
-            if store.root == nil { WelcomeView() } else { workspace.frame(minWidth: 900, minHeight: 560) }
+            if store.root == nil { WelcomeView() } else { workspace.frame(minWidth: leastWidth, minHeight: 560) }
         }
         .windowColors(of: settings.look)
         .background(WindowClearBackground(look: settings.look))
@@ -40,6 +42,22 @@ struct ContentView: View {
         .sheet(isPresented: $store.showOverleafPicker) { OverleafProjectsView().environmentObject(store) }
     }
 
+    /// The window's least width. As the sidebar comes, the system keeps the panes beside it at least this wide,
+    /// past the window's end if need be, so it is lower meanwhile: 900 less the widest sidebar, and some.
+    private var leastWidth: CGFloat { sidebarMoves ? 400 : 900 }
+
+    /// The sidebar as it should be: none in PDF Only.
+    private var sidebar: NavigationSplitViewVisibility { settings.prefs.layout == .pdf ? .detailOnly : columns }
+
+    /// Brings the sidebar to that, once it has done moving: turned round on its way, the system has it jump to its
+    /// end, and forget its width.
+    private func showSidebar() {
+        guard shownColumns != sidebar, !sidebarMoves else { return }
+        sidebarMoves = true
+        withAnimation(PaneSlide.animation) { shownColumns = sidebar }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { sidebarMoves = false; showSidebar() }
+    }
+
     private var workspace: some View {
         let look = settings.look
         let layout = settings.prefs.layout
@@ -48,7 +66,6 @@ struct ContentView: View {
         // sidebar is only kept out meanwhile: leaving PDF Only shows it again if it was shown.
         let pdfOnly = layout == .pdf
         let titled = !focus
-        let sidebar: NavigationSplitViewVisibility = pdfOnly ? .detailOnly : columns
         return NavigationSplitView(columnVisibility: $shownColumns) {
             Sidebar(outline: store.outline, palette: look.palette)
                 .background {      // a textured paper, lighter, up under the traffic lights too
@@ -62,7 +79,7 @@ struct ContentView: View {
             // keeps the caret, scroll and undo in the editor and the page and zoom in the PDF. As
             // the panes change, the page zooms with its pane, as in Preview; the text rewraps once.
             SplitPane(showLeft: layout.showsEditor, showRight: layout.showsPDF, sidebar: sidebar != .detailOnly,
-                      live: [false, true]) {
+                      live: [false, true], seam: look.panesLikePaper) {
                 EditorView(text: store.text, revision: store.textRevision, document: store.selection,
                            onEdit: store.edited,
                            connect: store.connect,
@@ -98,7 +115,7 @@ struct ContentView: View {
                 .overlay {
                     if let file = store.shownFile {
                         FileView(url: file, revision: store.shownFileRevision, controls: store.filePDF,
-                                 ground: look.palette.pdfGround, besidePDF: layout.showsEditor && layout.showsPDF)
+                                 shadesPages: look.panesLikePaper, besidePDF: layout.showsEditor && layout.showsPDF)
                     }
                 }
                 // Run under the title bar, as macOS 26 windows do: the text scrolls beneath it,
@@ -107,8 +124,8 @@ struct ContentView: View {
                 .ignoresSafeArea(.container, edges: .top)
                 .environmentObject(store)       // each pane is its own hosting view
             } right: {
-                PDFPane(store: store, controls: store.panePDF, colors: settings.prefs.colors,
-                        ground: look.palette.pdfGround, besideEditor: layout.showsEditor && layout.showsPDF,
+                PDFPane(store: store, controls: store.panePDF, colors: settings.prefs.colors, shadesPages: look.panesLikePaper,
+                        besideEditor: layout.showsEditor && layout.showsPDF,
                         onCommandClick: { store.inverseSearch(pageIndex: $0, x: $1, y: $2) })
                     .environmentObject(store)
             }
@@ -120,7 +137,7 @@ struct ContentView: View {
             // with the sidebar and the divider.
             .overlay(alignment: .top) {
                 if !focus {
-                    TitlebarHost(.centre) { LayoutSwitcher(look: settings.prefs) }
+                    TitlebarHost(.centre, of: ObjectIdentifier(settings.prefs)) { LayoutSwitcher(look: settings.prefs) }
                         .frame(height: TitlebarHover.band(bar))
                         .ignoresSafeArea(.container, edges: .top)
                 }
@@ -131,7 +148,7 @@ struct ContentView: View {
             // sync status.
             .overlay(alignment: .top) {
                 if layout.showsEditor || !focus {
-                    TitlebarStrip(height: bar, overFirst: focus) {
+                    TitlebarStrip(height: bar, overFirst: focus, inputs: [layout, ObjectIdentifier(store)] as [AnyHashable]) {
                         WindowTitlebarControls(layout: layout).environmentObject(store)
                     }
                 }
@@ -147,7 +164,7 @@ struct ContentView: View {
         .overlay(alignment: .top) {
             // The title and the status are over the first pane, on one pill, and the sidebar
             // button on its own (`TitlebarBacking`).
-            TitlebarHost(.afterTitle) {
+            TitlebarHost(.afterTitle, of: [titled, ObjectIdentifier(store)] as [AnyHashable]) {
                 if titled { SyncBadge(onOpenSettings: { showSyncSettings = true }).environmentObject(store) }
             }
             .background(TitlebarBacking())
@@ -156,7 +173,7 @@ struct ContentView: View {
         }
         // The appearance menu after them, on its own pill.
         .overlay(alignment: .top) {
-            TitlebarHost(.besideTitle) { if !focus { AppearanceMenu(look: settings.prefs) } }
+            TitlebarHost(.besideTitle, of: [focus, ObjectIdentifier(settings.prefs)] as [AnyHashable]) { if !focus { AppearanceMenu(look: settings.prefs) } }
                 .frame(height: TitlebarHover.band(bar))
                 .ignoresSafeArea(.container, edges: .top)
         }
@@ -174,16 +191,17 @@ struct ContentView: View {
         // The sidebar comes and goes only with an animation, whatever changed it (a view without
         // one, say): unanimated, AppKit widens the window by the sidebar instead of narrowing the
         // panes. What the split view itself changes (a drag) is the window's own choice.
-        .onChange(of: sidebar) { _, s in
-            if shownColumns != s { withAnimation(PaneSlide.animation) { shownColumns = s } }
-        }
+        .onChange(of: sidebar) { showSidebar() }
         .onChange(of: shownColumns) { _, s in if !pdfOnly { columns = s } }
         // Separate Windows: the PDF gets its own window, opened and closed with the layout.
         .onChange(of: layout, initial: true) { _, l in
             if l == .windows {
                 // Once the panes have moved: making a window takes longer than a frame, and held them up.
-                DispatchQueue.main.asyncAfter(deadline: .now() + PaneSlide.duration) {
-                    if store.look.layout == .windows { store.openPDFWindow() }
+                // (They start after this very update, which takes a while of its own.)
+                DispatchQueue.main.async {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + PaneSlide.duration + 0.05) {
+                        if store.look.layout == .windows { store.openPDFWindow() }
+                    }
                 }
             } else {
                 store.closePDFWindow()
@@ -310,8 +328,8 @@ struct PDFPane: View {
     let controls: PDFControls
     /// Leaf's colours, for the to-do pins.
     let colors: EditorColors
-    /// What the pages lie on, when not the window's paper (`EditorPalette.pdfGround`).
-    var ground: NSColor?
+    /// See `LeafPDFView.shadesPages`.
+    var shadesPages = false
     /// The PDF shares its window with the editor (see `LeafPDFView.holdsFit`).
     var besideEditor = false
     var onCommandClick: (Int, Double, Double) -> Void
@@ -320,9 +338,9 @@ struct PDFPane: View {
 
     var body: some View {
         PDFPreview(url: store.pdfURL, revision: store.pdfRevision, highlight: store.pdfHighlight,
-                   controls: controls, underTitlebar: !focus, holdsFit: besideEditor, onCommandClick: onCommandClick,
+                   controls: controls, underTitlebar: !focus, holdsFit: besideEditor, shadesPages: shadesPages,
+                   onCommandClick: onCommandClick,
                    pins: showsPins ? store.todoPins : [], pinColor: colors.pin, onPin: { id in store.todos.item(id).map(store.reveal) })
-            .background { if let ground { Color(nsColor: ground) } }
             .overlay {
                 if store.pdfURL == nil { Text("Press ⌘B to typeset").foregroundStyle(.tertiary) }
             }
@@ -355,14 +373,13 @@ struct FileView: View {
     let url: URL
     let revision: Int
     @ObservedObject var controls: PDFControls
-    /// What the pages lie on, as the PDF's do (`PDFPane.ground`).
-    var ground: NSColor?
+    /// See `LeafPDFView.shadesPages`.
+    var shadesPages = false
     /// The file shares the window with the PDF, and holds its fit as the PDF does there.
     var besidePDF = false
 
     var body: some View {
-        PDFPreview(url: url, revision: revision, controls: controls, holdsFit: besidePDF)
-            .background { if let ground { Color(nsColor: ground) } }
+        PDFPreview(url: url, revision: revision, controls: controls, holdsFit: besidePDF, shadesPages: shadesPages)
             .overlay { if controls.pageCount == 0 { Text("No preview").foregroundStyle(.tertiary) } }
     }
 }

@@ -1,21 +1,28 @@
 import AppKit
 import SwiftUI
 
-/// Scroll view with thin overlay scrollers that fade out when idle and reappear while you
-/// scroll or move the pointer near the right edge, even if System Settings says
-/// "Show scroll bars: Always" or a mouse is connected.
+/// Scroll view with one vertical overlay scroller (`keepOverlayScrollers`), under the title bar.
 final class OverlayScrollView: NSScrollView {
-    private var tracking: NSTrackingArea?
-
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         keepOverlayScrollers()
+        hasVerticalScroller = true
+        hasHorizontalScroller = false
+        autohidesScrollers = true
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     /// Content under the title bar fades (the editor's text; not the sidebar's list).
     var softEdge = false
+
+    /// A width between two points is rounded down. The system blurs what scrolls under the top of
+    /// the sidebar's list, and with half a point to spare the blur took in the pane beside it,
+    /// which softened the sidebar's edge there.
+    var wholePoints = false
+    override func setFrameSize(_ size: NSSize) {
+        super.setFrameSize(wholePoints ? NSSize(width: size.width.rounded(.down), height: size.height) : size)
+    }
 
     // The text scrolls up under the title bar, but at rest the first line sits below it.
     override func layout() {
@@ -41,21 +48,6 @@ final class OverlayScrollView: NSScrollView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         needsLayout = true
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let tracking { removeTrackingArea(tracking) }
-        let t = NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect],
-                               owner: self, userInfo: nil)
-        addTrackingArea(t)
-        tracking = t
-    }
-
-    override func mouseMoved(with event: NSEvent) {
-        super.mouseMoved(with: event)
-        let p = convert(event.locationInWindow, from: nil)
-        if p.x > bounds.maxX - 28 { flashScrollers() }       // pointer near the scroller: show it
     }
 }
 

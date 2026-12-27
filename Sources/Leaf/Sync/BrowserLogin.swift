@@ -15,7 +15,7 @@ import AppKit
 /// `forget()` (Disconnect) deletes it. Your own browser profile is never touched.
 @MainActor
 enum BrowserLogin {
-    struct Browser { let name: String; let executable: URL }
+    struct Browser { let name: String; let app: URL }
 
     /// Hosts that refuse embedded web views; their pages are shown in the browser instead.
     static let browserOnlyHosts = ["accounts.google.com"]
@@ -32,17 +32,13 @@ enum BrowserLogin {
     static func forget() { try? FileManager.default.removeItem(at: profile) }
 
     static var availableBrowser: Browser? {
-        let candidates: [(String, String)] = [
-            ("Chrome", "Google Chrome.app/Contents/MacOS/Google Chrome"),
-            ("Edge", "Microsoft Edge.app/Contents/MacOS/Microsoft Edge"),
-            ("Brave", "Brave Browser.app/Contents/MacOS/Brave Browser"),
-            ("Chromium", "Chromium.app/Contents/MacOS/Chromium"),
-        ]
-        let roots = ["/Applications", NSHomeDirectory() + "/Applications"]
-        for (name, rel) in candidates {
-            for root in roots {
-                let exe = URL(fileURLWithPath: root).appendingPathComponent(rel)
-                if FileManager.default.isExecutableFile(atPath: exe.path) { return Browser(name: name, executable: exe) }
+        let candidates = [("Chrome", "Google Chrome"), ("Edge", "Microsoft Edge"), ("Brave", "Brave Browser"), ("Chromium", "Chromium")]
+        for (name, file) in candidates {
+            for root in ["/Applications", NSHomeDirectory() + "/Applications"] {
+                let app = URL(fileURLWithPath: root).appendingPathComponent(file + ".app")
+                if FileManager.default.isExecutableFile(atPath: app.appendingPathComponent("Contents/MacOS/" + file).path) {
+                    return Browser(name: name, app: app)
+                }
             }
         }
         return nil
@@ -56,9 +52,12 @@ enum BrowserLogin {
         guard let browser = availableBrowser else { return nil }
         let port = Int.random(in: 41000...48999)
 
-        let p = Process()
-        p.executableURL = browser.executable
-        p.arguments = [
+        // Opened by the system, as from the Dock, not as a process of Leaf's: macOS puts down to Leaf what that does,
+        // and a browser that updates itself then has macOS say that Leaf was prevented from modifying apps.
+        let start = NSWorkspace.OpenConfiguration()
+        start.createsNewApplicationInstance = true          // beside your own, if that is open
+        start.addsToRecentItems = false
+        start.arguments = [
             "--user-data-dir=\(profile.path)",
             "--remote-debugging-port=\(port)",
             "--remote-allow-origins=http://127.0.0.1:\(port)",
@@ -67,16 +66,17 @@ enum BrowserLogin {
             "--window-size=\(Int(frame.width)),\(Int(frame.height))",
             "about:blank",
         ]
-        do { try p.run() } catch { return nil }
-        let timer = Task { try await Task.sleep(for: .seconds(timeout)); p.terminate() }
+        guard let pid = try? await NSWorkspace.shared.openApplication(at: browser.app, configuration: start).processIdentifier, pid > 0
+        else { return nil }
+        let timer = Task { try await Task.sleep(for: .seconds(timeout)); kill(pid, SIGTERM) }
         defer {
             timer.cancel()
-            if p.isRunning { p.terminate() }
+            if NSRunningApplication(processIdentifier: pid) != nil { kill(pid, SIGTERM) }
         }
         return await withTaskCancellationHandler {
             guard let devTools = await DevTools.connect(port: port) else { return nil }
             return try? await devTools.catchNavigation(from: url, over: frame, until: isReturn)
-        } onCancel: { p.terminate() }       // closing the browser ends the DevTools socket, and so the wait
+        } onCancel: { kill(pid, SIGTERM) }       // closing the browser ends the DevTools socket, and so the wait
     }
 
     /// Chromium places windows in top-left screen coordinates.

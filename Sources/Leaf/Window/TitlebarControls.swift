@@ -42,7 +42,7 @@ private struct SidebarButton: View {
             }
             .titlebarHelp(SidebarToggle.name(columns))
         }
-        .background(TitlebarBacking.Mark(room: room))
+        .background(TitlebarBacking.Mark(room: room) { SidebarToggle.toggle(columns) })
         .padding(.trailing, room.after)
     }
 }
