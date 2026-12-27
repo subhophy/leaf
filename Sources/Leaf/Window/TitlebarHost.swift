@@ -620,7 +620,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         var resting = NSRect.zero
         /// Where the controls are drawn while they glide (`Anchor.follow`), in the title bar; nil
         /// at rest.
-        var shown: NSRect?
+        var shown: NSRect? { didSet { if (shown == nil) != (oldValue == nil) { pointerMoved() } } }
         /// Lays a spreading row out over `rect` (in the title bar) within `frame`; nil to fill
         /// the frame. Whether that changed.
         func span(_ rect: NSRect?, in frame: NSRect) -> Bool {
@@ -700,9 +700,13 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         override func mouseMoved(with event: NSEvent) { super.mouseMoved(with: event); pointerMoved() }
         override func mouseExited(with event: NSEvent) { super.mouseExited(with: event); pointerMoved() }
 
-        /// Where the pointer is now, over these controls or not.
+        /// Where the pointer is now, over these controls or not. On their way they pass under it by chance: none is lit,
+        /// which would have it grow and shrink as they go, until they are put down.
         func pointerMoved() {
-            guard let w = window else { pointer.location = nil; return }
+            guard let w = window, shown == nil, abs(carried) <= 1 else {
+                if pointer.location != nil { pointer.location = nil }
+                return
+            }
             var p = topLeft(convert(w.convertFromScreen(NSRect(origin: NSEvent.mouseLocation, size: .zero)).origin, from: nil))
             p.x -= carried
             let location = CGRect(origin: .zero, size: bounds.size).contains(p) ? p : nil
