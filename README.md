@@ -22,7 +22,8 @@ New to Leaf? You can start with [the guide](docs/guide.md).
 
 Leaf is an independent project and is not affiliated with Overleaf. It syncs through the same interface that
 Overleaf's own web editor uses. This interface is not an official one, so sync can stop working if Overleaf changes
-it. Hence, please keep backups of your work.
+it. Hence, please keep backups of your work. If the owner of a project has a paid Overleaf plan, you can also sync it
+through Overleaf's official [Git integration](docs/guide.md#sync-by-git).
 
 ## Install
 
@@ -60,13 +61,14 @@ only for projects you trust.
 - Leaf deletes a file on Overleaf only when you delete it in Leaf's sidebar and confirm. A file that goes missing
   any other way is downloaded again.
 - A file deleted on Overleaf goes to the Trash on your Mac.
-- A file you move to another folder in Leaf's sidebar moves on Overleaf too.
+- A file you rename, or move to another folder, in Leaf's sidebar changes on Overleaf too.
 - The finished PDF is uploaded after you typeset. If you use Leaf on two computers, Overleaf has the PDF of whichever
   typeset last.
 - Files with the endings TeX uses for its own output, such as `.log` and `.bbl`,
   are not synced.
 
-You sign in on Overleaf's own page. Leaf keeps the session cookie in a file that only your account can read.
+You sign in on Overleaf's own page. Leaf keeps the session cookie, and your Git token if you use one, in files that
+only your account can read.
 It has no account of its own and collects no data.
 
 ## What it doesn't do

@@ -14,14 +14,10 @@ import AppKit
     /// The trailing pane's edge, over its whole height and as wide as the area to watch around it,
     /// and where in it the boundary is; nil while there is no edge. In the host's coordinates.
     private let edge: () -> (area: NSRect, x: CGFloat)?
-    /// The pointer came over the edge, or left it.
-    private let hovered: (Bool) -> Void
 
-    init(in host: NSView, edge: @escaping () -> (area: NSRect, x: CGFloat)?,
-         hovered: @escaping (Bool) -> Void = { _ in }) {
+    init(in host: NSView, edge: @escaping () -> (area: NSRect, x: CGFloat)?) {
         self.host = host
         self.edge = edge
-        self.hovered = hovered
         super.init()
         layer.zPosition = 1
     }
@@ -34,7 +30,6 @@ import AppKit
             guard hovering != oldValue else { return }
             draw()
             if hovering { watch() } else { stopWatching() }
-            hovered(hovering)
         }
     }
     /// The edge is being dragged; it stays lit until the button goes up.
@@ -62,12 +57,12 @@ import AppKit
         hovering = NSApp.isActive && host?.window.map { covers($0.mouseLocationOutsideOfEventStream) } ?? false
     }
 
-    /// Whether a click at this point of the window would grab the edge: the split view takes it
+    /// Whether a click at this point of the window would grab the edge: a split view takes it
     /// (or the system's view for its divider), not the title bar over it or the window's own edge.
     private func covers(_ p: NSPoint) -> Bool {
         guard let host, edge()?.area.contains(host.convert(p, from: nil)) == true,
               let hit = host.window?.contentView?.superview?.hitTest(p) else { return false }
-        return hit === host || LeafSplitView.isDivider(hit)
+        return hit is NSSplitView || LeafSplitView.isDivider(hit)
     }
 
     /// Out of the window: dark, and nothing left running.
@@ -114,7 +109,19 @@ import AppKit
     /// say, or another app comes to the front), and as a drag's own event loop keeps its end.
     private var presses: Any?
     private var looks: Timer?
+    /// While lit, the resize cursor: the panes under the grab area set their own as the pointer
+    /// moves (the PDF's, the text's I-beam), so its moves there are kept from them.
+    private var moves: Any?
     private func watch() {
+        NSCursor.resizeLeftRight.set()
+        moves = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .cursorUpdate]) { [weak self] e in
+            let kept = MainActor.assumeIsolated {
+                guard let self, let w = e.window, w === self.host?.window, self.covers(e.locationInWindow) else { return false }
+                NSCursor.resizeLeftRight.set()
+                return true
+            }
+            return kept ? nil : e
+        }
         presses = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] e in
             MainActor.assumeIsolated {
                 if let self, let w = e.window, w === self.host?.window, self.covers(e.locationInWindow) { self.press() }
@@ -132,5 +139,11 @@ import AppKit
         presses = nil
         looks?.invalidate()
         looks = nil
+        if let moves { NSEvent.removeMonitor(moves) }
+        moves = nil
+        // Back to the arrow at once, and the pane underneath sets its own cursor (the text's
+        // I-beam) rather than keep the resize cursor until it does.
+        NSCursor.arrow.set()
+        if let host { host.window?.invalidateCursorRects(for: host) }
     }
 }

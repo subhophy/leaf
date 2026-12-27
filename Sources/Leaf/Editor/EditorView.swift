@@ -10,6 +10,8 @@ struct EditorView: NSViewRepresentable {
     var document: URL?
     /// Told the text after each edit, and the `revision` it was made in.
     var onEdit: (String, Int) -> Void
+    /// Where you were in each file: a file shown again opens there.
+    var places: Places
     /// Hands over the editor's end of what changes the open file from elsewhere, or follows its changes.
     var connect: (Coordinator) -> Void
     /// 1-based line to scroll to and select; reset to nil once handled.
@@ -96,9 +98,6 @@ struct EditorView: NSViewRepresentable {
         tv.layoutManager?.delegate = tv.folds
         scroll.documentView = tv
         tv.textStorage?.delegate = context.coordinator
-        tv.load(text)
-        context.coordinator.revision = revision
-        context.coordinator.document = document
         context.coordinator.applyAppearance(to: tv, scroll: scroll)
         context.coordinator.textView = tv
         connect(context.coordinator)
@@ -132,19 +131,16 @@ struct EditorView: NSViewRepresentable {
         let newText = revision != c.revision
         tv.isEditable = document != nil                  // with no file open, typing would go nowhere
         if newText {   // another file, or new text (a pull…)
-            let sameFile = document == c.document
-            // A file left for another keeps its place and caret, to come back to.
-            let here = tv.place().map { Left(text: tv.string, place: $0, caret: tv.selectedRange().location) }
-            if !sameFile, let old = c.document { c.left[Projects.key(old)] = here }
-            let back = sameFile ? here : document.flatMap { c.left[Projects.key($0)] }
+            c.keepPlace()
+            let back = document.flatMap { places[text: $0] }
             tv.load(text)
             c.revision = revision
             c.document = document
             tv.window?.undoManager?.removeAllActions()
             c.rehighlight(tv)
-            if let (place, caret) = back?.places(in: text) {     // the same file, or one come back to: where you were
-                tv.setSelectedRange(NSRange(location: caret, length: 0))
-                tv.restore(place)
+            if let back {                              // the same file, or one come back to: where you were
+                tv.setSelectedRange(NSRange(location: back.caret.place(in: tv.nsString), length: 0))
+                tv.restore(.init(index: back.top.place(in: tv.nsString), offset: back.offset))
             } else {                                   // a file opened for the first time: at its top
                 scroll.scrollToTop()
                 scroll.flashScrollers()                // show where you are in the new file
@@ -193,19 +189,6 @@ struct EditorView: NSViewRepresentable {
         }
     }
 
-    /// Where you were in a text.
-    struct Left {
-        let text: String, place: LeafTextView.Place, caret: Int
-
-        /// The same place and caret in `now`, what the text has become since: a sync, a coauthor or another program may
-        /// have changed it.
-        func places(in now: String) -> (LeafTextView.Place, caret: Int) {
-            guard now != text else { return (place, caret) }
-            let change = TextOp(LineEdit.between(text, now), in: Array(text.utf16))
-            return (.init(index: change.moved(place.index), offset: place.offset), change.moved(caret))
-        }
-    }
-
     final class Coordinator: NSObject, NSTextViewDelegate, NSTextStorageDelegate {
         var parent: EditorView
         weak var textView: LeafTextView?
@@ -216,8 +199,6 @@ struct EditorView: NSViewRepresentable {
         /// The store's text revision the view shows, and the file it belongs to.
         var revision = -1
         var document: URL?
-        /// Where you were in each file left for another, by `Projects.key`.
-        var left: [String: Left] = [:]
         /// The issues the marks were made from, and the open card.
         var issues: [CompileIssue] = []
         var todos: [Todo] = []
@@ -227,6 +208,14 @@ struct EditorView: NSViewRepresentable {
         private var pending: NSRange?
 
         init(_ parent: EditorView) { self.parent = parent }
+
+        /// Note where you are in the file on show, to come back to.
+        @MainActor func keepPlace() {
+            guard let document, let tv = textView, let place = tv.place() else { return }
+            let text = tv.nsString
+            parent.places[text: document] = TextPlace(top: TextAnchor(place.index, in: text), offset: place.offset,
+                                                      caret: TextAnchor(tv.selectedRange().location, in: text))
+        }
 
         /// Every change of characters (typing, paste, undo, find & replace) passes through here.
         func textStorage(_ storage: NSTextStorage, didProcessEditing mask: NSTextStorageEditActions,

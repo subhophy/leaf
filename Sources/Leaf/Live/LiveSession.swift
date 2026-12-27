@@ -93,14 +93,14 @@ final class LiveSession: ObservableObject {
     private final class Open {
         let path: String
         let hold: FileLock
-        var text: LiveText
+        var text: LiveDocument
         /// The connection it was joined on: on a new one, nothing is sent before it is joined again (`resume`).
         weak var channel: OverleafChannel?
         /// It is being caught up after a lost connection: nothing is sent.
         var resuming = false
         /// How often in a row the server gave up on the document with a change from here on its way.
         var refused = 0
-        init(_ path: String, _ hold: FileLock, _ text: LiveText, on channel: OverleafChannel) {
+        init(_ path: String, _ hold: FileLock, _ text: LiveDocument, on channel: OverleafChannel) {
             self.path = path
             self.hold = hold
             self.text = text
@@ -108,6 +108,8 @@ final class LiveSession: ObservableObject {
         }
     }
     private var open: Open?
+    /// Whose edits Overleaf tracks here, if anyone's.
+    private var tracker: Tracker?
     private var starting = false
     /// What the server said of the document being joined, until its text is here; or while the editor composes.
     private var pending: (doc: String, updates: [[String: Any]])?
@@ -168,7 +170,7 @@ final class LiveSession: ObservableObject {
                 self.joined = joined
                 unjoined = 0
                 reached?(true)
-                files = RemoteFiles(joined.project)
+                files = joined.files
                 state = .listening
                 Task { let _ = await channel.untilEnded(); heard.finish() }
                 Task { await self.meet(channel) }
@@ -229,9 +231,10 @@ final class LiveSession: ObservableObject {
             else if source.map(OverleafWebBackend.isOwn) != true { needsSync?() }
         case "otUpdateError":
             // It may be anyone's fault. If ours, sending it again would hang up on everyone again: sync sorts it out.
-            guard let open, open.text.sent != nil else { return }
+            guard let open, open.text.isSending else { return }
             open.refused += 1
             if open.refused > 1 { log?("live: Overleaf refuses the changes to \(open.path): \(first ?? "?")"); stop() }
+        case "toggle-track-changes": if let channel { Task { try? await follow(channel) } }
         case "clientTracking.clientUpdated":
             guard let c = first as? [String: Any], let id = c["id"] as? String, !OverleafWebBackend.isOwn(id) else { return }
             place(Coauthor(id: id, name: c["name"] as? String ?? "", person: c["user_id"] as? String ?? id,
@@ -241,43 +244,47 @@ final class LiveSession: ObservableObject {
             showCarets()
         default:
             guard files.take(event) else { return }
-            if let open, files.id(of: open.path) != open.text.id { stop() }          // gone there, or under another name
+            if let open, files.entry(at: open.path)?.id != open.text.id { stop() }          // gone there, or under another name
             needsSync?()
         }
     }
 
     /// Changes the server made to the open document, in order.
-    private func made(_ updates: [[String: Any]]) {
+    private func made(_ updates: [[String: Any]], early: Int = 0) {
         guard let open else { return }
         if host?.isComposing == true {                       // wait, with all that comes after
             pending = (open.text.id, updates)
             Task {
                 while host?.isComposing == true { try? await Task.sleep(for: .milliseconds(50)) }
-                caughtUp(open)
+                caughtUp(open, early: early)
             }
             return
         }
-        do {
-            for u in updates {
-                let op = u["op"].map { TextOp(json: $0) }
-                guard let v = u["v"] as? Int, op != .some(nil) else { throw LiveText.Trouble.lost }
-                let theirs = try open.text.made(v, op ?? nil, by: (u["meta"] as? [String: Any])?["source"] as? String)
-                if op == nil { open.refused = 0 }
-                if !theirs.isEmpty { host?.take(theirs) }
+        for (i, u) in updates.enumerated() {
+            guard let theirs = try? open.text.made(u, early: i < early) else {
+                log?("live: out of step with \(open.path), reading it again")
+                pending = (open.text.id, Array(updates[i...]))                    // nothing is taken before that is done
+                Task { await resume() }
+                return
             }
-            flush()
-            showState()
-        } catch {
-            log?("live: out of step with \(open.path), reading it again")
-            Task { await resume() }
+            for op in theirs where !op.isEmpty { host?.take(op) }
+            if u["op"] == nil { open.refused = 0 }
         }
+        flush()
+        showState()
     }
 
-    /// Take what came in while `open` could not.
-    private func caughtUp(_ open: Open) {
+    /// Learn whether what is typed here is to be tracked.
+    private func follow(_ channel: OverleafChannel) async throws {
+        let now = try await channel.tracker()
+        if channel === self.channel { tracker = now }
+    }
+
+    /// Take what came in while `open` could not; the first `early` ones before its changes were read.
+    private func caughtUp(_ open: Open, early: Int = 0) {
         let updates = pending?.updates ?? []
         pending = nil
-        if open === self.open { made(updates) }
+        if open === self.open { made(updates, early: early) }
     }
 
     // MARK: Starting and ending
@@ -291,8 +298,9 @@ final class LiveSession: ObservableObject {
     /// Edit the open file live, if it can be.
     func start() {
         trying?.cancel()
-        guard open == nil, !starting, let channel, let joined, let link, ["owner", "readAndWrite"].contains(joined.level),
-              let path = host?.livePath, let id = files.id(of: path) else { return }
+        guard open == nil, !starting, let channel, let joined, let link, ["owner", "readAndWrite", "review"].contains(joined.level),
+              let path = host?.livePath, let doc = files.entry(at: path), doc.kind == .doc else { return }
+        let id = doc.id
         starting = true
         Task {
             let again = await begin(path, id, link, channel)
@@ -307,13 +315,14 @@ final class LiveSession: ObservableObject {
     private func begin(_ path: String, _ id: String, _ link: Link, _ channel: OverleafChannel) async -> Bool {
         guard let turn = await FileLock.wait("sync", root: link.root) else { return false }
         defer { turn.release() }
-        func isCurrent() -> Bool { self.channel === channel && host?.livePath == path && files.id(of: path) == id }
+        func isCurrent() -> Bool { self.channel === channel && host?.livePath == path && files.entry(at: path)?.id == id }
         guard isCurrent() else { return false }
         guard let hold = FileLock(LiveFiles.lock(path), root: link.root) else { return true }        // another copy of Leaf edits it live
         do {
             pending = (id, [])
+            try await follow(channel)
+            guard joined?.level != "review" || tracker != nil else { return false }     // a reviewer's edits are always tracked
             guard let doc = try await join(id, path, channel).doc, isCurrent(), let host else { return false }
-            guard doc.isPlain else { return false }                               // the newer document form goes by sync
             if host.isComposing || isSyncing?() == true { return true }
             host.saveLive()                                                       // which also takes in what others wrote on disk
             let known = SyncState.load(link.root, link: link.link)
@@ -326,7 +335,7 @@ final class LiveSession: ObservableObject {
             guard let edits = doc.edits(to: both) else { return false }           // the sync says what is wrong with it
             held.insert(LiveFiles.lock(path))
             unsent.remove(path)
-            open = Open(path, hold, LiveText(doc, edits: TextOp(edits, in: Array(doc.text.utf16))), on: channel)
+            open = Open(path, hold, doc.live(edits: TextOp(edits, in: Array(doc.text.utf16)), tracker), on: channel)
             let old = Array(mine.utf16)
             host.take(TextOp(LineEdit.between(mine, both).map { $0.trimmed(in: old) }, in: old))
             log?("live: \(path)")
@@ -356,27 +365,25 @@ final class LiveSession: ObservableObject {
     private func resume() async {
         guard let open, let channel, let joined, !open.resuming else { return }
         open.resuming = true
-        pending = (open.text.id, [])
+        if pending == nil { pending = (open.text.id, []) }
         do {
             let from = open.text.version, id = open.text.id, path = open.path
             var answer: (doc: OverleafDoc?, updates: [Any])
+            try await follow(channel)
+            let early = pending?.updates.count ?? 0
             do { answer = try await join(id, path, channel, from: from) }
             catch SyncError.refused { answer = try await join(id, path, channel) }
             while host?.isComposing == true { try await Task.sleep(for: .milliseconds(50)) }
             guard open === self.open, channel === self.channel else { open.resuming = false; return }
-            guard let doc = answer.doc, doc.isPlain else { throw LiveText.Trouble.lost }
-            for (i, u) in answer.updates.enumerated() {
-                guard let u = u as? [String: Any], let op = TextOp(json: u["op"]),
-                      let theirs = try? open.text.made(from + i, op, by: (u["meta"] as? [String: Any])?["source"] as? String) else { break }
-                if !theirs.isEmpty { host?.take(theirs) }
-            }
-            let known = open.text.version == doc.version && open.text.server.isEqual(to: doc.text)
-            if !known { host?.take(open.text.jumped(to: doc)) }
+            guard let doc = answer.doc else { throw LiveTrouble.lost }
+            for op in open.text.read(answer.updates, over: joined.publicId) where !op.isEmpty { host?.take(op) }
+            let known = open.text.version == doc.version && open.text.server == doc.text
+            if !known { host?.take(try open.text.jumped(to: doc)) }
             open.resuming = false
             open.channel = channel
             log?("live: \(path) again\(known ? "" : ", by comparison")")
-            if let (op, before) = open.text.again(from: joined.publicId) { send(op, before: before) }
-            caughtUp(open)
+            if let change = open.text.again(from: joined.publicId) { send(change) }
+            caughtUp(open, early: early)
             showState()
             showCarets()
             tellCaret()
@@ -384,7 +391,7 @@ final class LiveSession: ObservableObject {
             open.resuming = false
             guard open === self.open, channel === self.channel else { return }
             switch error {
-            case LiveText.Trouble.lost, SyncError.refused: break
+            case LiveTrouble.lost, SyncError.refused: break
             default: _ = await channel.close(); return                                  // the next connection resumes
             }
             log?("live: can't catch up with \(open.path), starting over")
@@ -412,7 +419,7 @@ final class LiveSession: ObservableObject {
         if channel != nil { state = .listening }
         let settled = open.text.isSettled
         if !settled { unsent.insert(open.path) }
-        if open.text.sent != nil, let channel, open.channel === channel, let sent = open.text.withSent {
+        if open.text.isSending, let channel, open.channel === channel, let sent = open.text.withSent {
             // A change is on its way: once it is there, it isn't waiting to be sent any more. Until then
             // the file stays held, or a sync could send it a second time.
             let isSaved = host?.isSaved == true
@@ -442,7 +449,7 @@ final class LiveSession: ObservableObject {
     /// The open file changed in the editor, by anyone here.
     func edited(_ op: TextOp) {
         guard let open else { return }
-        open.text.edited(op)
+        open.text.edited(op, tracker)
         // Overleaf can't take these as edits (see `OverleafDoc.edits`): the sync says so, or puts the line ends right.
         if op.parts.contains(where: { $0.inserts && $0.text.contains { $0 == 13 || UTF16.isSurrogate($0) } }) {
             Task { if open === self.open { stop(); needsSync?() } }
@@ -459,22 +466,18 @@ final class LiveSession: ObservableObject {
     }
 
     private func flush() {
-        guard let open, !open.resuming, let channel, open.channel === channel, let joined, let op = open.text.next(from: joined.publicId) else { return }
-        send(op, before: [])
+        guard let open, !open.resuming, let channel, open.channel === channel, let joined, let change = open.text.next(from: joined.publicId) else { return }
+        send(change)
     }
 
-    /// `before`: the connections it went out on already, for the server to tell whether it has it.
-    private func send(_ op: TextOp, before: [String]) {
+    private func send(_ change: Outgoing) {
         guard let open, let channel else { return }
-        var update: [String: Any] = ["doc": open.text.id, "op": op.json, "v": open.text.version]
-        if !before.isEmpty { update["dupIfSource"] = before }
-        let after = open.text.server.mutableCopy() as! NSMutableString, doc = open.text.id, path = open.path
+        let doc = open.text.id, path = open.path
+        var update = OverleafChannel.update(doc, change.op, open.text.version, change.after == nil ? nil : tracker)
+        if !change.before.isEmpty { update["dupIfSource"] = change.before }
         Task {
             // With the hash of the result, the server refuses a change made to any other text than its own.
-            update["hash"] = await Task.detached {
-                op.apply(to: after)
-                return Snapshot.textHash(after as String)
-            }.value
+            if let after = change.after { update["hash"] = await Task.detached { Snapshot.textHash(after()) }.value }
             // An error ends the connection, there or here; the next one catches up.
             let ack = try? await channel.emit([("applyOtUpdate", [doc, update])])[0]
             if let error = ack?.first, !(error is NSNull) { log?("live: Overleaf refused a change to \(path): \(error)") }
@@ -495,7 +498,7 @@ final class LiveSession: ObservableObject {
     /// The open file was saved: what the server has of it is the last text both sides share.
     func rebase() {
         guard let open, let link, host?.isSaved == true else { return }
-        if Self.agree(on: open.text.server as String, at: open.path, link) { rebased?() }
+        if Self.agree(on: open.text.server, at: open.path, link) { rebased?() }
     }
 
     @discardableResult
@@ -564,54 +567,7 @@ final class LiveSession: ObservableObject {
             let at = (doc: open.text.id, row: place.row, column: place.column)
             guard told.map({ $0 != at }) ?? true else { return }
             told = at
-            _ = try? await channel.emit([("clientTracking.updatePosition", [["row": at.row, "column": at.column, "doc_id": at.doc]])])
+            await channel.tell("clientTracking.updatePosition", [["row": at.row, "column": at.column, "doc_id": at.doc]])
         }
-    }
-}
-
-/// The project's file tree there, kept up to date from what the server says of it: just enough to tell which text document a path is.
-struct RemoteFiles {
-    private var entries: [String: (name: String, folder: String?, isDoc: Bool)] = [:]
-
-    init() {}
-
-    init(_ project: [String: Any]) {
-        for root in project["rootFolder"] as? [[String: Any]] ?? [] { add(root, to: nil, folder: true) }
-    }
-
-    private mutating func add(_ entry: [String: Any]?, to folder: String?, folder isFolder: Bool = false, doc: Bool = false) {
-        guard let entry, let id = entry["_id"] as? String else { return }
-        entries[id] = (entry["name"] as? String ?? "", folder, doc)
-        guard isFolder else { return }
-        for d in entry["docs"] as? [[String: Any]] ?? [] { add(d, to: id, doc: true) }
-        for f in entry["folders"] as? [[String: Any]] ?? [] { add(f, to: id, folder: true) }
-    }
-
-    private func path(_ id: String) -> String? {
-        var parts: [String] = [], at = id
-        while let e = entries[at], parts.count < 100 {
-            guard let up = e.folder else { return parts.reversed().joined(separator: "/") }
-            parts.append(e.name)
-            at = up
-        }
-        return nil
-    }
-
-    func id(of path: String) -> String? { entries.first { $0.value.isDoc && self.path($0.key) == path }?.key }
-
-    /// Follow an event; false if it isn't about the files.
-    mutating func take(_ event: OverleafChannel.Event) -> Bool {
-        let a = event.args, id = a.first as? String
-        func arg<T>(_ i: Int, _: T.Type) -> T? { a.count > i ? a[i] as? T : nil }
-        switch event.name {
-        case "reciveNewDoc": add(arg(1, [String: Any].self), to: id, doc: true)
-        case "reciveNewFolder": add(arg(1, [String: Any].self), to: id, folder: true)
-        case "reciveNewFile": break
-        case "removeEntity": if let id { entries[id] = nil }
-        case "reciveEntityRename": if let id, let name = arg(1, String.self) { entries[id]?.name = name }
-        case "reciveEntityMove": if let id, let folder = arg(1, String.self) { entries[id]?.folder = folder }
-        default: return false
-        }
-        return true
     }
 }

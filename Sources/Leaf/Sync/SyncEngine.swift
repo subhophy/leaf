@@ -18,7 +18,7 @@ import Network
 /// crashes with no journal. Edits made offline just wait until the next successful sync.
 ///
 /// Leaf's build output (`BuildOutputs`, the typeset PDF) goes one way: a new L(p) is uploaded, whatever R(p)
-/// says. It is never pulled, deleted or held as a conflict, and it goes up at most once per `outputInterval`,
+/// says. It is never pulled, deleted or held as a conflict, and it goes up at most once per `SyncPace.outputInterval`,
 /// so big PDFs don't upload on every typeset. While L(p) = B(p), the one there is another computer's, and
 /// stays: two that each put their own back would do so forever, as no two typesets give the same bytes.
 ///
@@ -82,13 +82,7 @@ final class SyncEngine: ObservableObject {
     /// Bumped by `open`: a sync started before a relink or another project was opened must not
     /// write its results into the new state.
     private var epoch = 0
-    /// The shortest time between two uploads of build output; a newer PDF waits for the next slot.
-    nonisolated static let outputInterval: TimeInterval = 120
     private var lastOutputUpload = Date.distantPast
-    /// The shortest time from one sync's start to the next's, unless you ask for one. Overleaf's server lets
-    /// an account join a project 45 times a minute and download its zip 10 times; a sync that sends one file
-    /// joins twice, and two copies of Leaf may be at it.
-    nonisolated static let interval: TimeInterval = 8
     private var lastStart = Date.distantPast
     /// Overleaf asked for fewer requests: no sync by itself before then.
     private var slowUntil = Date.distantPast
@@ -140,7 +134,7 @@ final class SyncEngine: ObservableObject {
     /// The folder's online copy, by its settings as they are now.
     private func connect(_ root: URL) {
         let config = ProjectConfig.load(root: root)
-        backend = config.makeBackend()
+        backend = config.makeBackend(root: root)
         link = config.link
         saved = link.map { SyncState.load(root, link: $0) } ?? SyncState()
     }
@@ -195,7 +189,7 @@ final class SyncEngine: ObservableObject {
     /// Sync by itself in `seconds`, or as soon after as Overleaf's limits on requests allow.
     private func scheduleSync(after seconds: Double) {
         debounce?.cancel()
-        let wait = max(seconds, max(lastStart.addingTimeInterval(Self.interval), slowUntil).timeIntervalSinceNow, 0)
+        let wait = max(seconds, max(lastStart.addingTimeInterval(backend?.pace.interval ?? 0), slowUntil).timeIntervalSinceNow, 0)
         debounce = Task { [weak self] in
             try? await Task.sleep(for: .seconds(wait))
             guard !Task.isCancelled else { return }
@@ -291,20 +285,20 @@ final class SyncEngine: ObservableObject {
         // Files moved here move there first, so that what is compared is in the same places. A move
         // cut off after it was done finds the file at its new place already.
         while let move = SyncState.load(root, link: link).moves.first {
-            func there(_ p: String) -> Bool { remoteDir.appendingPathComponent(p).isFolderOnDisk != nil }
+            let there = fm.holds(move.from, in: remoteDir), verb = move.isRename ? "rename" : "move"
             do {
-                let due = there(move.from) && !there(move.to)
+                let due = there && !move.isTaken(in: remoteDir)
                 if due { try await backend.move(move); try fm.move(move, in: remoteDir) }
                 guard epoch == self.epoch else { return }
-                guard update(root, link, { if $0.moves.first == move { $0.finishMove(due || !there(move.from), root: root) } }) else { return }
-                log(root, due ? "moved \(move.from) to \(move.to)" : "no move of \(move.from) needed on Overleaf")
+                guard update(root, link, { if $0.moves.first == move { $0.finishMove(due || !there, root: root) } }) else { return }
+                log(root, due ? "\(verb)d \(move.from) to \(move.to)" : "no \(verb) of \(move.from) needed on Overleaf")
             } catch SyncError.refused(let why) {           // the comparison then brings the file back to where it is there
                 guard epoch == self.epoch, update(root, link, { if $0.moves.first == move { $0.finishMove(true, root: root) } }) else { return }
-                log(root, "could not move \(move.from): \(why)")
-                notes.append("“\(move.from)” couldn't be moved on Overleaf: \(why)")
+                log(root, "could not \(verb) \(move.from): \(why)")
+                notes.append("“\(move.from)” couldn't be \(verb)d on Overleaf: \(why)")
             } catch {
                 guard epoch == self.epoch else { return }
-                log(root, "could not move \(move.from): \(error.localizedDescription)")
+                log(root, "could not \(verb) \(move.from): \(error.localizedDescription)")
                 if case SyncError.offline = error { await showOffline(root); return }
                 show(error); retryLater(error); return
             }
@@ -322,7 +316,7 @@ final class SyncEngine: ObservableObject {
         }
         let backfill = SyncState.makeCopiesFolder(root)
         var uploads: [String] = [], deletions: [String] = [], pulls = 0, sent = 0, found = 0
-        var outputWait: TimeInterval?          // build output held back by `outputInterval`
+        var outputWait: TimeInterval?          // build output held back by `SyncPace.outputInterval`
 
         // All that needs no network, in one step: agreements, pulls and conflicts.
         let unsent = live.unsent
@@ -386,7 +380,7 @@ final class SyncEngine: ObservableObject {
                         log(root, "pulled \(p)")
                     }
                 } else if output || r == b {              // only local changed, or Leaf's own output
-                    let wait = output ? lastOutputUpload.addingTimeInterval(Self.outputInterval).timeIntervalSinceNow : 0
+                    let wait = output ? lastOutputUpload.addingTimeInterval(backend.pace.outputInterval).timeIntervalSinceNow : 0
                     if wait > 0 { outputWait = wait; log(root, String(format: "\(p) goes up in %.0f s", wait)) }
                     else { uploads.append(p) }
                 } else if let both = merged(p) {          // both changed, on different lines: keep all of it
@@ -448,22 +442,29 @@ final class SyncEngine: ObservableObject {
                 }
             }
         }
-        for p in uploads where stop == nil {
+        var batches = backend.pace.together ? [uploads] : uploads.map { [$0] }
+        while stop == nil, !batches.isEmpty {
             guard epoch == self.epoch else { return }
-            guard root.appendingPathComponent(p).isFolderOnDisk == false else { continue }   // taken away meanwhile
+            let batch = batches.removeFirst().filter { root.appendingPathComponent($0).isFolderOnDisk == false }   // the others were taken away meanwhile
+            if batch.isEmpty { continue }
+            let names = batch.joined(separator: ", ")
             do {
-                // The file as it is now, which may be newer than when this sync read it.
+                // The files as they are now, which may be newer than when this sync read them.
                 // What Overleaf then holds is exactly this, so that is what both sides share.
-                var data = try Data(contentsOf: root.appendingPathComponent(p))
-                guard update(root, link, { $0.sending[p] = Snapshot.hash(data) }) else { return }
-                let read = R[p] == nil ? nil : try Data(contentsOf: remoteDir.appendingPathComponent(p))
-                try await backend.upload(relativePath: p, data: data, over: outputs.contains(p) ? .anything : .exactly(read)) { now in
+                var data: [String: Data] = [:], read: [String: Data] = [:]
+                for p in batch {
+                    data[p] = try Data(contentsOf: root.appendingPathComponent(p))
+                    if R[p] != nil, !outputs.contains(p) { read[p] = try Data(contentsOf: remoteDir.appendingPathComponent(p)) }
+                }
+                guard update(root, link, { for (p, d) in data { $0.sending[p] = Snapshot.hash(d) } }) else { return }
+                let files = batch.map { Upload(path: $0, data: data[$0]!, seen: outputs.contains($0) ? .anything : .exactly(read[$0])) }
+                try await backend.upload(files) { p, now in
                     // Someone wrote there since this sync read it: send their edits and the file here as it is now.
                     guard epoch == self.epoch else { throw SyncError.changedMeanwhile }
                     var both: Data?
                     update(root, link) { s in
                         let local = root.appendingPathComponent(p)
-                        guard let merged = Self.merge(mine: try? Data(contentsOf: local), base: read, theirs: now, fit: self.live.unsent.contains(p)),
+                        guard let merged = Self.merge(mine: try? Data(contentsOf: local), base: read[p], theirs: now, fit: self.live.unsent.contains(p)),
                               (try? merged.write(creatingFolderTo: local)) != nil else { return }
                         s.agree(on: now, at: p, root: root)
                         s.sending[p] = Snapshot.hash(merged)
@@ -471,21 +472,24 @@ final class SyncEngine: ObservableObject {
                     }
                     guard let both else { throw SyncError.changedMeanwhile }
                     log(root, "merged \(p) just before sending: it had changed on Overleaf")
-                    data = both
+                    data[p] = both
+                    read[p] = now
                     pulls += 1
                     return both
                 }
-                update(root, link) { $0.agree(on: data, at: p, root: root) }
-                if outputs.contains(p) { lastOutputUpload = Date() }
-                log(root, "uploaded \(p)"); sent += 1
+                update(root, link) { for (p, d) in data { $0.agree(on: d, at: p, root: root) } }
+                if !outputs.isDisjoint(with: batch) { lastOutputUpload = Date() }
+                log(root, "uploaded \(names)"); sent += batch.count
             } catch SyncError.changedMeanwhile {
-                log(root, "held back \(p): it changed on Overleaf while this sync ran")
+                log(root, "held back \(names): it changed on Overleaf while this sync ran")
                 failure = SyncError.changedMeanwhile           // the next sync has both changes in view
             } catch SyncError.offline {
                 guard epoch == self.epoch else { return }
                 await showOffline(root); return
+            } catch SyncError.refused where batch.count > 1 {   // find out which of them it is, and send the others
+                batches = [Array(batch[..<(batch.count / 2)]), Array(batch[(batch.count / 2)...])] + batches
             } catch {                                          // its base stays, so it is sent again
-                log(root, "upload of \(p) failed: \(error.localizedDescription)")
+                log(root, "upload of \(names) failed: \(error.localizedDescription)")
                 failure = error
                 if trouble == nil { trouble = Self.trouble(error) } else { notes.append(error.localizedDescription) }
                 switch error {                                 // stop uploading at once
@@ -570,20 +574,25 @@ final class SyncEngine: ObservableObject {
         if let failure { throw failure }
     }
 
-    /// Move files or folders of the project, here now and online with the next sync, which `noteSaved` starts.
+    /// Move or rename files or folders of the project, here now and online with the next sync, which `noteSaved` starts.
     func move(_ moves: [FileMove], in root: URL) throws {
-        var failure: Error?
+        var failure: Error?, claims: [String] = []
+        let outputs = BuildOutputs.paths(root)
         func go(_ s: inout SyncState) {
             for m in moves where failure == nil {
                 do {
                     let online = !s.online(m.from).isEmpty
                     try FileManager.default.move(m, in: root)
                     [m].record(root)
-                    if online { s.moves.append(m) }
+                    // Build output taken elsewhere is a file of your own from then on, and goes up as a new one;
+                    // what is in a folder stays output.
+                    if online, !outputs.contains(m.from) { s.moves.append(m) }
+                    claims += outputs.filter { $0 != m.from }.compactMap(m.moved)
                 } catch { failure = error }
             }
         }
         change(root, go)
+        for path in claims { BuildOutputs.claim(path, root: root) }
         if let failure { throw failure }
     }
 
@@ -689,6 +698,8 @@ struct ProjectConfig: Codable, Equatable {
     enum Kind: String, Codable, CaseIterable { case none, overleaf, folder }
     var kind: Kind = .none
     var overleafProjectId: String?
+    /// By Overleaf's Git integration, not as its web editor does. The online copy is the same, so its `link` is too.
+    var usesGit: Bool?
     var rootFolderId: String?
     var mirrorFolder: String?
     var engine: String = TeXEngine.pdflatex.rawValue
@@ -726,15 +737,20 @@ struct ProjectConfig: Codable, Equatable {
         }
     }
 
-    func makeBackend() -> SyncBackend? {
+    func makeBackend(root: URL) -> SyncBackend? {
         switch kind {
         case .none: return nil
         case .folder:
             guard let url = mirrorURL else { return nil }
             return FolderBackend(remoteRoot: url)
         case .overleaf:
-            guard let id = overleafProjectId, !id.isEmpty,
-                  let cookie = OverleafSession.load() else { return nil }
+            guard let id = overleafProjectId, !id.isEmpty else { return nil }
+            if usesGit == true {
+                // `-LeafGitHost <url>`: a stand-in, in scripted runs only.
+                let host = Projects.scripted ? UserDefaults.standard.string(forKey: "LeafGitHost").flatMap(URL.init(string:)) : nil
+                return OverleafGitToken.load().flatMap { OverleafGitBackend(projectId: id, token: $0, root: root, host: host ?? OverleafGitBackend.host) }
+            }
+            guard let cookie = OverleafSession.load() else { return nil }
             var overleaf = OverleafWebBackend(projectId: id, sessionCookie: cookie, rootFolderId: rootFolderId)
             // `-LeafOverleafHost <url>`: a stand-in for Overleaf, in scripted runs only.
             if Projects.scripted, let host = UserDefaults.standard.string(forKey: "LeafOverleafHost").flatMap(URL.init(string:)) { overleaf.host = host }
@@ -742,11 +758,12 @@ struct ProjectConfig: Codable, Equatable {
         }
     }
 
-    /// Accepts "https://www.overleaf.com/project/<id>" or a bare id.
+    /// Accepts "https://www.overleaf.com/project/<id>", "https://git.overleaf.com/<id>" (also with
+    /// "git clone" before it, as Overleaf shows it) or a bare id.
     static func projectId(from s: String) -> String {
         let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let r = t.range(of: "/project/") {
-            return String(t[r.upperBound...].prefix { $0.isHexDigit || $0.isLetter || $0.isNumber })
+        for start in ["/project/", "git.\(OverleafSession.domain)/"] {
+            if let r = t.range(of: start) { return String(t[r.upperBound...].prefix { $0.isLetter || $0.isNumber }) }
         }
         return t
     }

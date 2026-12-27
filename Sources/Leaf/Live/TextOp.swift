@@ -1,5 +1,25 @@
 import Foundation
 
+/// A change to a text on Overleaf, in one of the two forms its documents have: `TextOp` or `HistoryOp`.
+protocol LiveOp: Equatable {
+    init()
+    var isEmpty: Bool { get }
+    /// How much of the text it is about.
+    var size: Int { get }
+    /// As it is sent.
+    var json: [Any] { get }
+    /// The changes in an update received; nil if it isn't of this form.
+    static func read(_ json: Any?) -> [Self]?
+    /// Do `next` after this.
+    mutating func append(_ next: Self)
+    /// T(mine, theirs), for changes to the same text: mine to do after theirs, and theirs to do after mine.
+    /// Of two insertions at one place `mine` comes first: the server takes an arriving change for `mine`
+    /// against those it has made already, so on this side too `mine` is what it hasn't made yet.
+    static func transform(_ mine: Self, _ theirs: Self) -> (mine: Self, theirs: Self)
+    /// Where a caret at `place` is afterwards. An insertion right there comes after it, unless `pushed`.
+    func moved(_ place: Int, pushed: Bool) -> Int
+}
+
 /// A change to a text as Overleaf's server knows it: insertions and deletions at UTF-16 offsets, each on
 /// the text the ones before it leave.
 ///
@@ -8,7 +28,7 @@ import Foundation
 /// The server and every editor work T out for themselves, so all must agree to the letter: which of two
 /// insertions at one place comes first, and what becomes of an insertion inside a deletion. So
 /// `transform` follows ShareJS step by step (Ellis and Gibbs, SIGMOD 1989, is where T comes from).
-struct TextOp: Equatable {
+struct TextOp: LiveOp {
     struct Part: Equatable {
         var at: Int
         var text: [UInt16]
@@ -55,7 +75,9 @@ struct TextOp: Equatable {
         }
     }
 
-    var json: [[String: Any]] {
+    static func read(_ json: Any?) -> [TextOp]? { TextOp(json: json).map { [$0] } }
+
+    var json: [Any] {
         parts.map { [$0.inserts ? "i" : "d": String(decoding: $0.text, as: UTF16.self), "p": $0.at] }
     }
 
@@ -120,9 +142,6 @@ struct TextOp: Equatable {
 
     // MARK: Fitting two changes round each other
 
-    /// T(mine, theirs), for changes to the same text: mine to do after theirs, and theirs to do after mine.
-    /// Of two insertions at one place `mine` comes first: the server takes an arriving change for `mine`
-    /// against those it has made already, so on this side too `mine` is what it hasn't made yet.
     static func transform(_ mine: TextOp, _ theirs: TextOp) -> (mine: TextOp, theirs: TextOp) {
         let (a, b) = transform(mine.parts[...], theirs.parts)
         return (a, b)

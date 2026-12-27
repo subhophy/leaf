@@ -36,6 +36,7 @@ final class Bench: NSObject {
         if let paths = UserDefaults.standard.string(forKey: "LeafDelete") { return await delete(paths.split(separator: ",").map(String.init)) }
         if UserDefaults.standard.bool(forKey: "LeafCleanup") { return await cleanUp() }
         if UserDefaults.standard.bool(forKey: "LeafReferences") { return await references() }
+        if let run = UserDefaults.standard.string(forKey: "LeafPlaces") { return await places(leaving: run == "leave") }
         results["contrast"] = Self.contrastTable()
         let t0 = CACurrentMediaTime()
         guard let pdf = await poll(timeout: Self.typesetTimeout, { self.pdfView().flatMap { $0.document == nil ? nil : $0 } })
@@ -691,7 +692,7 @@ final class Bench: NSObject {
 
         let original = store.look.layout
         store.look.layout = .split
-        let all = Self.circuit.map(\.rawValue) + ["sidebar", "divider", "sidebar edge"]
+        let all = Self.circuit.map(\.rawValue) + ["sidebar", "divider", "divider fast", "sidebar edge"]
         for move in Array(repeating: moves ?? all, count: 3).joined() {
             switch move {
             case "sidebar":
@@ -705,6 +706,7 @@ final class Bench: NSObject {
                     }
                 }
             case "divider": await drag(move, panes)
+            case "divider fast": await drag(move, panes, by: 25, count: 8)      // as a hand does: 1500 pt/s
             case "sidebar edge": await drag(move, outer)
             default:
                 guard let l = PaneLayout(rawValue: move), l != store.look.layout else { continue }
@@ -1183,11 +1185,15 @@ final class Bench: NSObject {
 
     /// `-LeafDelete <path,path,…>` instead of the timed phases: once the first sync is over, delete these
     /// files and folders as the sidebar does after its warning, and sync again (`scripts/delete-test.sh`
-    /// checks what is left on both sides). With no paths, only the syncs.
+    /// checks what is left on both sides). A path `<old>:<new>` is moved or renamed. With no paths, only the syncs.
     private func delete(_ paths: [String]) async {
         guard let store = ProjectStore.current, let root = store.root else { return finish("no project") }
         try? await Task.sleep(for: .seconds(4))
-        do { _ = try store.sync.delete(paths, in: root) } catch { return finish(error.localizedDescription) }
+        let moves = paths.map { $0.split(separator: ":").map(String.init) }.filter { $0.count == 2 }.map { FileMove(from: $0[0], to: $0[1]) }
+        do {
+            try store.sync.move(moves, in: root)
+            _ = try store.sync.delete(paths.filter { !$0.contains(":") }, in: root)
+        } catch { return finish(error.localizedDescription) }
         await store.sync.sync()
         try? await Task.sleep(for: .seconds(2))
         results["conflicts"] = store.sync.conflicts.map(\.path)
@@ -1221,6 +1227,83 @@ final class Bench: NSObject {
         store.saveNow()
         results["steps_left"] = store.window?.undoManager?.canUndo == true
         finish(nil)
+    }
+
+    // MARK: Places
+
+    /// `-LeafPlaces leave|look` instead of the timed phases: scroll `part.tex` and `main.tex`, and page and zoom the
+    /// PDF (and `-LeafPlacesShow <file>`, opened last), or leave all as it opened; either way say what shows
+    /// (`scripts/places-test.sh` compares). Reopened by `-LeafWindowsFile`, as places aren't kept in scripted runs.
+    private func places(leaving: Bool) async {
+        guard let store = ProjectStore.current, let root = store.root else { return finish("no project") }
+        func open(_ file: String) async {
+            store.select(root.appendingPathComponent(file))
+            try? await Task.sleep(for: .seconds(1))
+        }
+        func page(_ pdf: PDFControls, _ index: Int) async {
+            guard let v = pdf.view, v.document != nil else { return }
+            v.show(pageIndex: index)
+            v.zoom(in: true)
+            try? await Task.sleep(for: .seconds(1))
+            if let clip = v.scrollView?.contentView { clip.scroll(to: NSPoint(x: clip.bounds.minX, y: clip.bounds.minY + (clip.isFlipped ? 60 : -60))) }
+            try? await Task.sleep(for: .seconds(1))
+        }
+        try? await Task.sleep(for: .seconds(2))
+        if leaving {
+            if store.pdfURL == nil { store.compile() }
+            guard await poll(timeout: Self.typesetTimeout, { store.isCompiling || store.pdfURL == nil ? nil : true }) != nil else { return finish("no PDF") }
+            for (file, top, caret) in [("part.tex", 121, 125), ("main.tex", 300, 40)] {
+                await open(file)
+                guard let tv = textView() as? LeafTextView, let lm = tv.layoutManager, let scroll = tv.enclosingScrollView,
+                      let line = tv.lines().range(ofLine: top) else { return finish("no line \(top) in \(file)") }
+                tv.setSelectedRange(NSRange(location: tv.lines().starts[caret - 1] + 3, length: 0))
+                lm.ensureLayout(forCharacterRange: line)
+                let row = lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: line.location), effectiveRange: nil)
+                let clip = scroll.contentView
+                clip.scroll(to: NSPoint(x: 0, y: row.minY + tv.textContainerOrigin.y + 7 - clip.contentInsets.top))
+                scroll.reflectScrolledClipView(clip)
+                try? await Task.sleep(for: .seconds(1))
+                if file == "part.tex" { results["part"] = Self.shows(tv) }
+            }
+            await page(store.shownPDF, 2)
+            if let file = UserDefaults.standard.string(forKey: "LeafPlacesShow") { await open(file); await page(store.filePDF, 1) }
+        }
+        results["open"] = store.selection.flatMap(store.relativePath)
+        results["shown"] = store.shownFile.flatMap(store.relativePath)
+        results["pdf"] = Self.shows(store.shownPDF.view)
+        results["file"] = Self.shows(store.filePDF.view)
+        results["main"] = Self.shows(textView())
+        if !leaving, store.shownFile == nil {
+            await open("part.tex")
+            results["part"] = Self.shows(textView())
+            await open("main.tex")
+            results["main_again"] = Self.shows(textView())
+        }
+        finish(nil)
+    }
+
+    /// The line at the top of the text and how much of it is hidden, and the line the caret is on.
+    private static func shows(_ view: NSTextView?) -> [String: Any]? {
+        guard let tv = view as? LeafTextView, !tv.isHiddenOrHasHiddenAncestor, let lm = tv.layoutManager, let tc = tv.textContainer,
+              let scroll = tv.enclosingScrollView else { return nil }
+        tv.display()                                       // (behind other windows it may not have been drawn)
+        // Looking a row up can lay out text above it and move the view: again until it stays (as `LeafTextView.place`).
+        var top = CGFloat.nan, glyph = 0
+        while top != scroll.readable.minY {
+            top = scroll.readable.minY
+            glyph = lm.glyphIndex(for: NSPoint(x: 0, y: top - tv.textContainerOrigin.y), in: tc)
+        }
+        func line(_ i: Int) -> String { tv.nsString.substring(with: tv.nsString.lineRange(for: NSRange(location: i, length: 0))) }
+        return ["top": line(lm.characterIndexForGlyph(at: glyph)), "caret": line(tv.selectedRange().location),
+                "hidden": top - tv.textContainerOrigin.y - lm.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minY]
+    }
+
+    /// The page point at the view's top left corner, and the zoom for the view's width.
+    private static func shows(_ view: LeafPDFView?) -> [String: Any]? {
+        guard let view, view.window != nil, !view.isHiddenOrHasHiddenAncestor, let doc = view.document else { return nil }
+        let corner = NSPoint(x: view.bounds.minX + 1, y: view.isFlipped ? view.bounds.minY + 1 : view.bounds.maxY - 1)
+        guard let page = view.page(for: corner, nearest: true) else { return nil }
+        return ["page": doc.index(for: page), "y": view.convert(corner, to: page).y, "zoom": view.scaleFactor / view.bounds.width * 1000]
     }
 
     // MARK: Bibliography

@@ -57,6 +57,9 @@ the arrow beside its heading. ⌥⌘← folds what the cursor is in, and ⌥⌘�
 
 **Find and comment.** ⌘F finds, ⌥⌘F replaces, and ⌘/ comments or uncomments the selected lines.
 
+**Pick up where you left off.** Leaf reopens the projects you had open when you quit, each with the same file at the
+same place in the text and in the PDF. If someone changed a file meanwhile, Leaf finds your place by the text around it.
+
 **Several files.** Leaf typesets the main file, marked with a star in the sidebar. To pick another, right-click it and
 choose *Set as Main File*. ⌥⌘N makes a new file. Pictures and PDFs in the sidebar open in the editor's place.
 
@@ -68,7 +71,10 @@ files until they have synced.
 **Delete files.** Right-click a file or folder in the sidebar and choose *Delete…*. If the project is on Overleaf, this
 deletes it there too, for everyone, and Leaf asks you first. Your copy goes to the Trash, and ⌘Z brings the file back in
 both places. Use this rather than Finder: a file removed in Finder comes back from Overleaf.
-To rename a file, do it on Overleaf and Leaf follows; one renamed in Finder comes back under its old name as well.
+
+**Rename files.** Right-click a file or folder in the sidebar and choose *Rename…*. It is renamed on Overleaf too. If your
+LaTeX uses it, *Rename and Update* corrects the name there. ⌘Z undoes it. A file renamed in Finder comes back under its
+old name as well.
 
 ## Typeset and fix errors
 
@@ -165,7 +171,16 @@ choose.
 
 <img src="guide/conflict.png" width="100%" alt="Your line and Overleaf's line one above the other, with the buttons Decide Later, Keep Mine and Use Overleaf's">
 
-**Not in Leaf:** Overleaf's comments and tracked changes. Use the browser for those.
+<a name="sync-by-git"></a>**Sync by Git.** Overleaf has its own Git integration, which it supports officially. Anyone in a project can use it if
+the project's owner has a paid plan. In *Sync Settings…*, set *Connect by* to *Git* and paste a Git token, which you
+make in your Overleaf account settings. To download a project this way, choose *Use Git…* in *Open from Overleaf…*.
+Signing in is still the better choice on every plan, because Git is slower and not live: your edits go up a few seconds
+after you pause, at most every half minute, and your coauthors' edits arrive when you save, open the project, come back
+to Leaf or choose *Sync Now*. Overleaf also warns that Git can move or lose comments and tracked changes. You can change
+between the two at any time. Git needs Apple's developer tools (`xcode-select --install`).
+
+**Not in Leaf:** Overleaf's comments and tracked changes aren't shown. Use the browser for those. If Track Changes is on
+for you on Overleaf, what you change in Leaf is tracked there too.
 
 ## To-dos
 

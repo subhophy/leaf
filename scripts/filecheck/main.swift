@@ -1,6 +1,6 @@
 // Checks what Leaf does to the files in a project folder (saving, scanning, discarding), what it takes for Overleaf,
 // and how it fits several people's changes to one text together.
-//   swiftc -o /tmp/filecheck scripts/filecheck/main.swift Sources/Leaf/TeX/TeXText.swift Sources/Leaf/App/FileNode.swift Sources/Leaf/Sync/FileLock.swift Sources/Leaf/Sync/OverleafSession.swift Sources/Leaf/Sync/Snapshot.swift Sources/Leaf/App/Arrival.swift Sources/Leaf/App/FileMoves.swift Sources/Leaf/Sync/TextMerge.swift Sources/Leaf/Live/TextOp.swift Sources/Leaf/Live/EditHistory.swift && /tmp/filecheck
+//   swiftc -o /tmp/filecheck scripts/filecheck/main.swift Sources/Leaf/TeX/TeXText.swift Sources/Leaf/TeX/TextAnchor.swift Sources/Leaf/App/FileNode.swift Sources/Leaf/Sync/FileLock.swift Sources/Leaf/Sync/OverleafSession.swift Sources/Leaf/Sync/Snapshot.swift Sources/Leaf/App/Arrival.swift Sources/Leaf/App/FileMoves.swift Sources/Leaf/Sync/TextMerge.swift Sources/Leaf/Live/TextOp.swift Sources/Leaf/Live/LiveText.swift Sources/Leaf/Live/HistoryText.swift Sources/Leaf/Sync/OverleafDoc.swift Sources/Leaf/Live/EditHistory.swift && /tmp/filecheck
 import Foundation
 
 let fm = FileManager.default
@@ -89,6 +89,19 @@ try! fm.createSymbolicLink(at: desk.appendingPathComponent("latest.pdf"), withDe
 _ = try! arrive(["latest.pdf"])
 check("a link arrives as the file it leads to", Snapshot.listFiles(paper).contains("latest.pdf"))
 
+// Renaming.
+put("names/a.tex", Data("a".utf8)); put("names/b.tex", Data("b".utf8)); put("names/figures/c.pdf")
+let names = at("names")
+func rename(_ from: String, _ to: String) -> Bool { (try? fm.move(FileMove(from: from, to: to), in: names)) != nil }
+check("a name in use is taken", FileMove(from: "a.tex", to: "b.tex").isTaken(in: names) && !FileMove(from: "a.tex", to: "d.tex").isTaken(in: names))
+check("and the file there stays", !rename("a.tex", "b.tex") && bytes("names/b.tex") == Data("b".utf8) && bytes("names/a.tex") == Data("a".utf8))
+check("a file can change the case of its name", !FileMove(from: "a.tex", to: "A.tex").isTaken(in: names) && rename("a.tex", "A.tex")
+      && fm.holds("A.tex", in: names) && !fm.holds("a.tex", in: names) && bytes("names/A.tex") == Data("a".utf8))
+check("so can a folder", rename("figures", "Figures") && Snapshot.listFiles(names) == ["A.tex", "Figures/c.pdf", "b.tex"] && !fm.holds("figures/c.pdf", in: names))
+check("a rename stays in its folder", FileMove(from: "x/a.tex", to: "x/b.tex").isRename && !FileMove(from: "x/a.tex", to: "a.tex").isRename)
+check("names Leaf or Overleaf can't use", ["a/b", "a\\b", "a*", ".a", "a.aux", "a\u{7}", String(repeating: "a", count: 150)].allSatisfy { FileNode.problem(withName: $0) != nil })
+check("and one they can", FileNode.problem(withName: "Kapitel 1 – Größen.tex") == nil)
+
 // Names of moved files in the sources.
 func renamed(_ text: String, _ moves: [(String, String)], main: String = "main.tex", files: Set<String> = ["main.tex", "a.pdf", "figures/b.png", "chapters/one.tex", "refs.bib", "code/run.py"]) -> String {
     let out = NSMutableString(string: text)
@@ -106,6 +119,9 @@ check("a name found through \\graphicspath stays", renamed("\\graphicspath{{figu
 check("and is written out once it isn't", renamed("\\graphicspath{{figures/}}\\includegraphics{b}", [("figures/b.png", "old/b.png")]) == "\\graphicspath{{figures/}}\\includegraphics{old/b}")
 check("the language of a listing isn't a file", renamed("\\inputminted{python}{code/run.py}", [("code/run.py", "run.py")]) == "\\inputminted{python}{run.py}")
 check("names count from the main file's folder too", renamed("\\input{one}", [("tex/one.tex", "one.tex")], main: "tex/main.tex", files: ["tex/main.tex", "tex/one.tex"]) == "\\input{../one}")
+check("a renamed file's name follows", renamed("\\input{chapters/one} \\includegraphics{a}", [("chapters/one.tex", "chapters/intro.tex"), ("a.pdf", "plot.pdf")]) == "\\input{chapters/intro} \\includegraphics{plot}")
+check("with its ending, once TeX wouldn't add it", renamed("\\input{chapters/one}", [("chapters/one.tex", "chapters/one.txt")]) == "\\input{chapters/one.txt}")
+check("and without, if it still does", renamed("\\includegraphics{a}", [("a.pdf", "a.png")]) == "\\includegraphics{a}")
 check("moves follow each other", [FileMove(from: "a", to: "b/a"), FileMove(from: "b", to: "c/b")].moved("a/x.tex") == "c/b/a/x.tex" && [FileMove(from: "a", to: "b")].moved("ab") == "ab")
 
 // Paths from a project's own `.leaf/` can't lead out of it; only Overleaf's own hosts are Overleaf.
@@ -140,6 +156,50 @@ for _ in 0..<20_000 {
 }
 check("two people's changes lead to one text", converge)
 check("a change can be taken back", invert)
+
+// The same in Overleaf's newer form of document, some of it deleted or inserted as tracked changes (see `HistoryText`).
+var convergeToo = true, reported = true
+for _ in 0..<5_000 {
+    let marks = [(0, "delete"), (3, "insert"), (6, "delete")].map { at, type in
+        ["range": ["pos": at, "length": Int.random(in: 1...3)], "tracking": ["type": type, "userId": "u", "ts": ""]] as [String: Any]
+    }
+    let doc = HistoryText(json: ["content": "abcdefghij", "trackedChanges": marks])!, shown = doc.shown as String
+    func change() -> HistoryOp { var d = doc.copy; return d.edit(randomOp(shown), Bool.random() ? Tracker(user: "me") : nil) }
+    let a = change(), b = change(), (a2, b2) = HistoryOp.transform(a, b)
+    var one = doc.copy, other = doc.copy
+    let editor = NSMutableString(string: shown)
+    for op in [a, b2] { one.take(op).apply(to: editor) }
+    for op in [b, a2] { other.make(op) }
+    convergeToo = convergeToo && one.shown == other.shown
+    reported = reported && one.shown.isEqual(to: editor as String)
+}
+check("so do changes to a text with tracked changes", convergeToo)
+check("and the editor is told what they do to what it shows", reported)
+
+// The server numbers changes in that form as their senders did, and says some twice: once read, once heard.
+do {
+    let doc = OverleafDoc(id: "d", ack: [NSNull(), ["content": "ab"], 5, [Any](), [String: Any](), "history-ot"])!
+    var live = doc.live(edits: TextOp(at: 0, old: "", new: "X"), nil)
+    let mine = live.next(from: "me")!
+    func theirs(_ v: Int, _ text: String, before n: Int) -> [String: Any] {
+        ["doc": "d", "v": v, "op": [["textOperation": [text, n] as [Any]]], "meta": ["source": "them", "ts": v]]
+    }
+    let first = theirs(5, "1", before: 2)
+    _ = live.read([first, ["doc": "d", "v": 5, "op": mine.op, "meta": ["source": "me"]] as [String: Any]], over: "me")
+    let once = live.isSettled && live.version == 7 && live.again(from: "me") == nil
+    _ = try live.made(first, early: false)
+    _ = try live.made(["doc": "d", "v": 5], early: false)
+    check("a change read already isn't made again when it is heard", once && live.version == 7)
+    live.edited(TextOp(at: 0, old: "", new: "Y"), nil)
+    _ = live.next(from: "me")
+    let late = (try? live.made(theirs(6, "2", before: live.server.count), early: false)) == nil
+    _ = live.read([theirs(6, "2", before: live.server.count)], over: "me")
+    _ = try live.made(theirs(6, "2", before: 0), early: true)
+    check("one that isn't known is read, and what is on its way waits", late && live.version == 8 && live.isSending)
+    _ = try live.made(theirs(7, "3", before: live.server.count), early: false)
+    _ = try live.made(["doc": "d", "v": 7], early: false)
+    check("then changes are taken as they come, whatever their number", live.version == 10 && live.isSettled && live.server.count == 7)
+}
 
 check("edits of one line fit together", Merge3.merge(mine: "a big cat\n", base: "a cat\n", theirs: "a cat sat\n") == nil
       && Merge3.fit(mine: "a big cat\n", base: "a cat\n", theirs: "a cat sat\n") == "a big cat sat\n")
@@ -179,6 +239,33 @@ MainActor.assumeIsolated {
     check("and the typing before it, not theirs inside it", shown as String == "one __two")
     manager.redo(); manager.redo()
     check("Redo brings both back", shown as String == "ONE red __two" || shown as String == "ONE r__ed two" || shown as String == "ONE __red two")
+}
+
+// A place in a text, found again by the text around it once others have changed the file.
+do {
+    func line(_ i: Int) -> String { "Line \(i) says that $x_{\(i)} = \(i * i)$.\n\\begin{equation}\n  a = b\n\\end{equation}\n" }
+    let text = (0..<500).map(line).joined(), mark = "says that $x_{250}"
+    let at = (text as NSString).range(of: mark).location
+    func found(_ now: String, _ place: Int? = nil) -> Int { TextAnchor(place ?? at, in: text as NSString).place(in: now as NSString) }
+    func isAtMark(_ now: String) -> Bool { found(now) == (now as NSString).range(of: mark).location }
+    let above = "New.\n" + text, below = text + "New.\n"
+    check("a place in the same text", found(text) == at && found(text, 0) == 0 && found(text, text.utf16.count) == text.utf16.count)
+    check("text put in above it, below it, both", isAtMark(above) && isAtMark(below) && isAtMark(above + "More.\n"))
+    let part = line(249) + line(250) + line(251)
+    check("its part moved to the start", isAtMark(part + text.replacingOccurrences(of: part, with: "")))
+    check("the lines around it rewritten", isAtMark(text.replacingOccurrences(of: line(249), with: "Other.\n").replacingOccurrences(of: line(251), with: "Words.\n")))
+    check("its own line changed at both sides", isAtMark("New.\n" + text.replacingOccurrences(of: "Line 250 says", with: "Row says").replacingOccurrences(of: "x_{250} = ", with: "x_{250} := ")))
+    let gone = text.replacingOccurrences(of: line(250), with: "")
+    check("its line deleted: in the one after it", (gone as NSString).lineRange(for: NSRange(location: found(gone), length: 0)).location == (gone as NSString).range(of: line(251)).location)
+    let second = (text as NSString).range(of: "  a = b", options: .backwards).location
+    check("of repeated text, the same one", found(above, second) == second + 5)
+    check("another text altogether, a shorter one, none", (0...5).contains(found("Other")) && found("") == 0)
+    let accents = "Schrödinger’s 𝜓 "
+    check("characters of two units stay whole", TextAnchor(accents.utf16.count - 1, in: accents as NSString).place(in: ("𝜓" + accents) as NSString) == accents.utf16.count + 1)
+    let saved = try! JSONEncoder().encode(TextAnchor(at, in: text as NSString))
+    check("saved and read again", try! JSONDecoder().decode(TextAnchor.self, from: saved).place(in: above as NSString) == at + 5)
+    let odd = #"{"at":-9223372036854775808,"rest":9223372036854775807,"near":"abc","inside":-7}"#
+    check("nonsense in the file does no harm", (0...3).contains(try! JSONDecoder().decode(TextAnchor.self, from: Data(odd.utf8)).place(in: "xyz")))
 }
 
 print(failures == 0 ? "all passed" : "\(failures) failed")
