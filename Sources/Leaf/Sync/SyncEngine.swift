@@ -310,6 +310,28 @@ final class SyncEngine: ObservableObject {
             }
         }
 
+        // To most Macs `a.tex` and `A.tex` are one file, so one that took the other name there takes it here first.
+        let respelled = await Task.detached(priority: .utility) {
+            [FileMove](respelling: Snapshot.listFiles(root), as: Snapshot.listFiles(remoteDir))
+        }.value
+        guard epoch == self.epoch else { return }
+        var pulls = 0
+        update(root, link) { s in
+            guard s.moves.isEmpty else { return }
+            // One that is edited live, or waits for your choice, stays until it doesn't.
+            let isBusy = Snapshot.listFiles(root).contains { p in
+                respelled.moved(p) != p && (liveFiles.contains(LiveFiles.lock(p)) || s.conflicts.contains { $0.path == p })
+            }
+            for move in respelled where !isBusy {
+                guard root.appendingPathComponent(move.to).isFolderOnDisk != nil, !move.isTaken(in: root),
+                      (try? fm.move(move, in: root)) != nil else { break }
+                s.follow(move, root: root)
+                [move].record(root)
+                pulls += 1
+                log(root, "renamed \(move.from) to \(move.to), as on Overleaf")
+            }
+        }
+
         let outputs = BuildOutputs.paths(root)
         let R = await Self.manifest(remoteDir)
         let L = await Self.manifest(root)
@@ -321,7 +343,7 @@ final class SyncEngine: ObservableObject {
             show(error); retryLater(error); return
         }
         let backfill = SyncState.makeCopiesFolder(root)
-        var uploads: [String] = [], deletions: [String] = [], pulls = 0, sent = 0, found = 0
+        var uploads: [String] = [], deletions: [String] = [], sent = 0, found = 0, isLeft = false
         var outputWait: TimeInterval?          // build output held back by `outputInterval`
 
         // All that needs no network, in one step: agreements, pulls and conflicts.
@@ -364,7 +386,8 @@ final class SyncEngine: ObservableObject {
                     // while the sync ran). Then it is left alone, and the next sync sees both changes.
                     // One that is there but can't be read (it is still in iCloud, say) is not a deleted one.
                     guard Self.hashOfFile(local) == l, l != nil || local.isFolderOnDisk == nil else {
-                        log(root, "left \(p) for the next sync: it changed here while this one ran, or can't be read"); continue
+                        log(root, "left \(p) for the next sync: it changed here while this one ran, or can't be read")
+                        isLeft = true; continue
                     }
                     do {
                         if r == nil { try fm.discard(local); fm.removeEmptyFolders(from: local.deletingLastPathComponent(), below: root) }
@@ -498,11 +521,11 @@ final class SyncEngine: ObservableObject {
 
         guard epoch == self.epoch else { return }
         lastSynced = Date()
-        if failure == nil { backoff = 0 }
+        if failure == nil, !isLeft { backoff = 0 }
         log(root, String(format: "sync done in %.1f s: %d sources on Overleaf, %d differ from here; pulled %d, uploaded %d, %d new conflict(s)",
                          Date().timeIntervalSince(started), Set(R.keys).subtracting(outputs).count,
                          Set(L.keys).union(R.keys).subtracting(outputs).filter { L[$0] != R[$0] }.count, pulls, sent, found))
-        if let failure { retryLater(failure) } else if let outputWait, waitingSince == nil { scheduleSync(after: outputWait) }
+        if let failure { retryLater(failure) } else if isLeft { retryLater(SyncError.remote("Left for the next sync")) } else if let outputWait, waitingSince == nil { scheduleSync(after: outputWait) }
         if let stop { show(stop) }
         else if !conflicts.isEmpty { state = .conflict(conflicts.map(\.path)) }      // else shown as the sync ends
         if failure == nil {                                    // now the open file may be the same on both sides
