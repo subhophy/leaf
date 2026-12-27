@@ -106,7 +106,7 @@ Files in Overleaf's newer document format are not edited live. They go by sync a
 ## Leaf's own files
 
 Leaf keeps its own files for a project in a hidden `.leaf` folder inside it. `.leaf/sync.log` has a line for each
-sync.
+sync, and `.leaf/places.json` what you had open and where you were in it. None of them go to Overleaf.
 
 ## Try a change
 
@@ -122,5 +122,6 @@ open -n build/Leaf.app --args -LeafOpenProject /tmp/leaf-test -LeafTypesetOnOpen
 - `scripts/share-test.sh`, `scripts/delete-test.sh` and `scripts/livetest` run built copies of Leaf against each other or a
   stand-in server, and check that no text is lost. Each says at the top how to run it.
 - `scripts/cleanup-test.sh` checks what Code Cleanup deletes in a built copy, and that ⌘Z brings it back.
+- `scripts/places-test.sh` checks that a project reopens where it was left, in every view.
 - `scripts/references-test.sh` checks the fixes of Check Bibliography and Write Out Bibliography in the same way.
 - `scripts/make-stress-projects.py` makes projects of up to 50,000 lines.
