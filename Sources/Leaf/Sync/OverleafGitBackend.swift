@@ -58,7 +58,7 @@ actor OverleafGitBackend: SyncBackend {
     }
 
     func move(_ move: FileMove) async throws {
-        try await push("Move “\(move.from)” to “\(move.to)”") { there in
+        try await push("\(move.isRename ? "Rename" : "Move") “\(move.from)” to “\(move.to)”") { there in
             let moved = there.compactMap { path, entry in move.moved(path).map { (from: path, to: $0, entry: entry) } }
             guard !moved.contains(where: { there[$0.to] != nil }) else { throw SyncError.refused("Overleaf already has “\(move.to)”") }
             return Change(remove: moved.map(\.from), link: moved.map { ($0.to, $0.entry) })
