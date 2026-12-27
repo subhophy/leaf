@@ -8,9 +8,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // Needed when launched via `swift run` (no .app bundle): become a normal foreground app.
-        NSApp.setActivationPolicy(.regular)
-        NSApp.activate(ignoringOtherApps: true)
+        // Launched via `swift run` (no .app bundle): become a normal foreground app. As an app, macOS brings
+        // Leaf to the front itself, unless it was asked not to (`open -g`).
+        if Bundle.main.bundleIdentifier == nil {
+            NSApp.setActivationPolicy(.regular)
+            NSApp.activate(ignoringOtherApps: true)
+        }
         PaperGrain.prepare()
         Bench.startIfRequested()
     }
@@ -84,6 +87,7 @@ struct ProjectWindow: View {
             .onChange(of: store.root) { _, new in if let new, url != new { url = new } }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.willResignActiveNotification)) { _ in
                 store.saveNow(quietly: true)
+                store.keepPlaces()
             }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                 store.sync.cameToFront()
@@ -93,6 +97,7 @@ struct ProjectWindow: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
                 store.saveNow()
+                store.keepPlaces()
             }
     }
 }

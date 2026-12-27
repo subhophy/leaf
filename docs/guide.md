@@ -57,6 +57,9 @@ the arrow beside its heading. ⌥⌘← folds what the cursor is in, and ⌥⌘�
 
 **Find and comment.** ⌘F finds, ⌥⌘F replaces, and ⌘/ comments or uncomments the selected lines.
 
+**Pick up where you left off.** Leaf reopens the projects you had open when you quit, each with the same file at the
+same place in the text and in the PDF. If someone changed a file meanwhile, Leaf finds your place by the text around it.
+
 **Several files.** Leaf typesets the main file, marked with a star in the sidebar. To pick another, right-click it and
 choose *Set as Main File*. ⌥⌘N makes a new file. Pictures and PDFs in the sidebar open in the editor's place.
 
