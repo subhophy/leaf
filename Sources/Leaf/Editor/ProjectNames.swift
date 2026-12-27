@@ -232,7 +232,7 @@ struct ProjectNames: Sendable {
     private static func re(_ p: String, _ o: NSRegularExpression.Options = []) -> NSRegularExpression { try! NSRegularExpression(pattern: p, options: o) }
     /// `\def\foo`, `\newcommand{\foo}`, `\DeclareMathOperator{\foo}`, `\let\foo`, …
     private static let commandDefinition = re(
-        #"\\(?:[egx]?def|let|(?:re)?newcommand\*?|providecommand\*?|DeclareRobustCommand\*?|(?:New|Renew|Provide|Declare)(?:Expandable)?DocumentCommand|DeclareMathOperator\*?|DeclareMath(?:Symbol|Delimiter|Accent|Radical|Alphabet)|DeclareText(?:Symbol|Command|Accent|CompositeCommand)(?:Default)?|DeclareSymbolFontAlphabet|DeclareOldFontCommand|DeclarePairedDelimiter[XP]*|(?:math)?chardef|countdef|dimendef|skipdef|toksdef|new(?:count|dimen|skip|muskip|toks|length|box|savebox|if))\s*\{?\s*\\([A-Za-z@]+)"#)
+        #"\\(?:[egx]?def|let|(?:re)?newcommand\*?|providecommand\*?|DeclareRobustCommand\*?|(?:New|Renew|Provide|Declare)(?:Expandable)?DocumentCommand|DeclareMathOperator\*?|DeclareMath(?:Symbol|Delimiter|Accent|Radical|Alphabet)|DeclareText(?:Symbol|Command|FontCommand|Accent|CompositeCommand)(?:Default)?|DeclareSymbolFontAlphabet|DeclareOldFontCommand|DeclarePairedDelimiter[XP]*|(?:math)?chardef|countdef|dimendef|skipdef|toksdef|new(?:count|dimen|skip|muskip|toks|length|box|savebox|if))\s*\{?\s*\\([A-Za-z@]+)"#)
     /// `\newenvironment{foo}`, `\newtheorem{foo}`, `\NewDocumentEnvironment{foo}`, …
     private static let environmentDefinition = re(
         #"\\(?:(?:re)?newenvironment|(?:New|Renew|Provide|Declare)DocumentEnvironment|newtheorem\*?|declaretheorem|newmdenv|newtcolorbox|newfloat|DeclareFloatingEnvironment)\s*(?:\[[^\]]*\])?\s*\{([A-Za-z@*]+)\}"#)
