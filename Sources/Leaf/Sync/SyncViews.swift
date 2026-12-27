@@ -7,7 +7,7 @@ struct SyncBadge: View {
     var onOpenSettings: () -> Void
 
     var body: some View {
-        SyncBadgeContent(sync: store.sync, live: store.sync.live, unsaved: store.dirty, onOpenSettings: onOpenSettings,
+        SyncBadgeContent(sync: store.sync, live: store.sync.live, unsaved: store.dirty, usesGit: store.config.usesGit == true, onOpenSettings: onOpenSettings,
                          onResolve: { store.showConflicts = true },
                          onPutOnOverleaf: store.canPutOnOverleaf ? { store.putOnOverleaf() } : nil)
     }
@@ -18,6 +18,7 @@ private struct SyncBadgeContent: View {
     @ObservedObject var live: LiveSession
     /// The open file has edits not saved yet: "Edited", as saved ones are until they are sent.
     var unsaved: Bool
+    var usesGit: Bool
     var onOpenSettings: () -> Void
     var onResolve: () -> Void
     var onPutOnOverleaf: (() -> Void)?
@@ -89,7 +90,7 @@ private struct SyncBadgeContent: View {
             if case .conflict = sync.state {
                 Button("Resolve Conflicts…", action: onResolve)
             }
-            if case .signedOut = sync.state { Button("Sign In to Overleaf…", action: onOpenSettings) }
+            if case .signedOut = sync.state { Button(usesGit ? "Renew the Git Token…" : "Sign In to Overleaf…", action: onOpenSettings) }
             if case .error(let why) = sync.state { Text(why) }
             Divider()
             if let onPutOnOverleaf { Button("Put on Overleaf…", action: onPutOnOverleaf) }
@@ -129,7 +130,7 @@ private struct SyncBadgeContent: View {
             return "Edited both here and on Overleaf: \(p.joined(separator: ", ")). "
                 + "Choose Resolve Conflicts… to compare and pick a version. Until then these files aren't synced."
         case .error(let m): return m
-        case .signedOut: return "You are signed out of Overleaf. Your edits are saved here and go up once you sign in again."
+        case .signedOut: return "Leaf isn't signed in to Overleaf, or its Git token has ended. Your edits are saved here and go up once that is renewed."
         case .notConfigured: return "This project is only on this Mac. Sync Settings… links it to Overleaf."
         default: return "Edits are saved locally and sent when you're online."
         }
@@ -141,6 +142,8 @@ struct SyncSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var kind: ProjectConfig.Kind = .none
     @State private var projectRef = ""
+    @State private var usesGit = false
+    @State private var token = ""
     @State private var cookie = ""
     @State private var rootFolderId = ""
     @AppStorage(LiveSession.setting) private var isLive = true
@@ -157,16 +160,29 @@ struct SyncSettingsView: View {
 
             if kind == .overleaf {
                 TextField("Overleaf project URL or id", text: $projectRef)
+                Picker("Connect by", selection: $usesGit) {
+                    Text("Sign-in (recommended)").tag(false)
+                    Text("Git (paid plans)").tag(true)
+                }
+                .pickerStyle(.segmented)
+            }
+            if kind == .overleaf, usesGit {
+                GitTokenField(token: $token)
+            } else if kind == .overleaf {
                 HStack {
                     SignInButtons { _ in }
                     if account.connected { Label("Signed in", systemImage: "checkmark").foregroundStyle(.secondary) }
                 }
                 Toggle("Edit live with others", isOn: $isLive)
                 DisclosureGroup("Advanced") {
-                    SecureField("Paste overleaf_session2 cookie instead", text: $cookie)
-                    TextField("Root folder id (blank = find automatically)", text: $rootFolderId)
+                    VStack {
+                        SecureField("Paste overleaf_session2 cookie instead", text: $cookie)
+                        TextField("Root folder id (blank = find automatically)", text: $rootFolderId)
+                    }
+                    .padding(4)             // the group cuts off what reaches its edges
                 }
-                Text("Unofficial: this talks to Overleaf the way its own web editor does. Overleaf does not "
+                Text("Works on every plan, and is the only way to edit live. "
+                     + "Unofficial: Leaf talks to Overleaf the way its own web editor does. Overleaf does not "
                      + "support it, may change it, and its usage policy may not allow it. Only the session "
                      + "cookie is kept, in a private file on this Mac. While a project is open, Leaf "
                      + "stays connected to edit live with others; turned off, it only syncs after saves.")
@@ -182,8 +198,10 @@ struct SyncSettingsView: View {
                         OverleafSession.save(cookie.trimmingCharacters(in: .whitespacesAndNewlines))
                         account.refresh()
                     }
+                    GitTokenField.save(token)
                     store.relink {
                         $0.kind = kind
+                        $0.usesGit = usesGit ? true : nil
                         $0.overleafProjectId = projectRef.isEmpty ? nil : ProjectConfig.projectId(from: projectRef)
                         $0.rootFolderId = rootFolderId.isEmpty ? nil : rootFolderId
                     }
@@ -198,6 +216,38 @@ struct SyncSettingsView: View {
             kind = store.config.kind == .overleaf ? .overleaf : .none
             projectRef = store.config.overleafProjectId ?? ""
             rootFolderId = store.config.rootFolderId ?? ""
+            usesGit = store.config.usesGit == true
         }
+    }
+}
+
+/// The token for Overleaf's Git integration, and what syncing by it means.
+struct GitTokenField: View {
+    @Binding var token: String
+    private let isSaved = OverleafGitToken.load() != nil
+
+    var body: some View {
+        Group {                             // rows of their own, so that in a form they line up with the others
+            LabeledContent("Git token") {
+                HStack {
+                    SecureField("Git token", text: $token, prompt: Text(isSaved ? "Saved. Paste a new one to replace it" : "Paste a Git token"))
+                        .labelsHidden()
+                    Link("Get a Token…", destination: OverleafGitToken.page)
+                }
+            }
+            Text("Overleaf's own Git integration, for projects whose owner has a paid plan. Edits go up at most every "
+                 + "half minute, and nothing is live. Overleaf warns that comments and tracked changes in a file can "
+                 + "move or get lost when Git changes it. The token is kept in a private file on this Mac, and Overleaf ends it after a year.")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// Keep a token that was pasted; every project that syncs by Git takes it up.
+    @MainActor static func save(_ token: String) {
+        let token = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty else { return }
+        OverleafGitToken.save(token)
+        OverleafAccount.shared.refresh()
     }
 }
