@@ -86,8 +86,9 @@
     while (i < n) {
         NSRange run;
         NSDictionary *had = [_backing attributesAtIndex:i effectiveRange:&run], *wanted = [known objectForKey:had];
-        if (!wanted) [known setObject:wanted = made(had) forKey:had];
-        [_backing setAttributes:wanted range:NSMakeRange(i, NSMaxRange(run) - i)];
+        [_backing setAttributes:wanted ?: made(had) range:NSMakeRange(i, NSMaxRange(run) - i)];
+        // Kept as the text holds it: given any other dictionary, it looks for its own like it, run after run.
+        if (!wanted) [known setObject:[_backing attributesAtIndex:i effectiveRange:NULL] forKey:had];
         i = NSMaxRange(run);
     }
     [self beginEditing];
