@@ -131,7 +131,6 @@ struct EditorView: NSViewRepresentable {
         let newText = revision != c.revision
         tv.isEditable = document != nil                  // with no file open, typing would go nowhere
         if newText {   // another file, or new text (a pull…)
-            let sameFile = document == c.document
             c.keepPlace()
             let back = document.flatMap { places[text: $0] }
             tv.load(text)

@@ -273,7 +273,7 @@ final class LeafTextView: NSTextView {
 
     func restore(_ p: Place) {
         guard let scroll = enclosingScrollView else { return }
-        guard window != nil, !scroll.contentSize.isEmpty else { return kept = (p, nil) }
+        guard window != nil, !scroll.bounds.isEmpty else { return kept = (p, nil) }
         // Going there can lay out text above the row, which moves it, and AppKit then scrolls by
         // its own anchor: go again until the row stays.
         for _ in 0..<4 {
