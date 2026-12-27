@@ -145,21 +145,12 @@ final class MacroPromotion: ObservableObject {
             guard let source = other.source, let list = edits[other.file] else { continue }
             let text = NSMutableString(string: source.text)
             for (r, s) in lastFirst(list) { text.replaceCharacters(in: r, with: s) }
-            Self.swap(other.url, from: source.text, to: text as String, undo: undo)
+            undo?.swap(other.url, from: source.text, to: text as String)
         }
         let mine = lastFirst(edits[open.file] ?? [])
         guard apply(mine), let sel = selection else { return nil }
         let shift = mine.filter { $0.0.location < sel.range.location }.reduce(0) { $0 + ($1.1 as NSString).length - $1.0.length }
         return NSRange(location: sel.range.location + shift, length: (p.call(used, copy: 0) as NSString).length)
-    }
-
-    /// Write `replacement` over `url` if it still reads `current`, undoably.
-    private static func swap(_ url: URL, from current: String, to replacement: String, undo: UndoManager?) {
-        guard String(textFile: url) == current, (try? replacement.write(textFile: url)) != nil,
-              let undo else { return }
-        undo.registerUndo(withTarget: undo) { u in
-            MainActor.assumeIsolated { swap(url, from: replacement, to: current, undo: u) }
-        }
     }
 }
 
