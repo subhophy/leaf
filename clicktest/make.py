@@ -42,10 +42,10 @@ def fill(t):
     t = t.replace('%LONGROWS', '\n'.join('¤ & ditto & ¢ \\\\' for _ in range(70))).replace('%PARAGRAPHS', '\n' + paragraphs(9)).replace('%REPEATS', repeats())
     return re.sub('[¤¢]', lambda m: word() if m[0] == '¤' else number(), t)
 IMG = '\\documentclass[border=4pt]{standalone}\\begin{document}\\begin{tabular}{c}%s\\\\ and some words\\end{tabular}\\end{document}\n'
-for name in 'article book twocolumn beamer scripts luascripts ams revtex biblatex biblatexnumeric repeats'.split():
+for name in 'article book twocolumn beamer scripts luascripts ams revtex biblatex biblatexnumeric repeats citing citingnumeric boxes turned pages'.split():
     d = out / name; d.mkdir(parents=True, exist_ok=True)
     main = fill((here / (name.replace('numeric', '') + '.tex')).read_text())
-    if name == 'biblatexnumeric': main = main.replace('style=authoryear', 'style=numeric')
+    if name.endswith('numeric'): main = main.replace('style=authoryear', 'style=numeric').replace('[authoryear]', '[numbers]')
     (d / 'main.tex').write_text(main)
     if 'refs}' in main: (d / 'refs.bib').write_text(fill((here / 'refs.bib').read_text()))
     if 'many.bib}' in main: (d / 'many.bib').write_text(fill((here / 'many.bib').read_text()))
