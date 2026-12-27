@@ -304,14 +304,13 @@ struct AppearanceMenu: View {
     let look: LookPrefs
 
     var body: some View {
-        TitlebarFit(steps: 1) { step in
-            if step == 0 {
-                TitlebarGroup {
-                    TitlebarMenu(help: "Appearance") { AppearanceItems(look: look) } label: {
-                        TitlebarSymbol(name: "paintpalette")
-                    }
+        TitlebarFit(steps: 1) {
+            TitlebarGroup {
+                TitlebarMenu(help: "Appearance") { AppearanceItems(look: look) } label: {
+                    TitlebarSymbol(name: "paintpalette")
                 }
             }
+            .titlebarForms(0...0)
         }
     }
 }
@@ -390,26 +389,22 @@ enum FocusMode {
 }
 
 /// The PDF's groups on a title bar: zoom and page, then Export and Present. Short of room, Export
-/// and Present, then zoom and page are `gone` into the » menu (`TitlebarFit`).
+/// and Present, then zoom and page go into the » menu (`TitlebarFit`).
 struct PDFControlGroups: View {
     static let steps = 2
     @EnvironmentObject var store: ProjectStore
     let pdf: PDFControls
-    let gone: Int
+    @Environment(\.titlebarStep) private var step
 
     var body: some View {
-        if gone < 2 {
-            PDFNavigation(pdf: pdf)
-            TitlebarDivider()
+        PDFNavigation(pdf: pdf).titlebarForms(0...1)
+        TitlebarDivider().titlebarForms(0...1)
+        TitlebarGroup { PDFActions() }.titlebarForms(0...0)
+        TitlebarOverflow {
+            if step == 2 { PDFNavigation.items(pdf: pdf); Divider() }
+            PDFActions.items(store: store)
         }
-        if gone == 0 {
-            TitlebarGroup { PDFActions() }
-        } else {
-            TitlebarOverflow {
-                if gone == 2 { PDFNavigation.items(pdf: pdf); Divider() }
-                PDFActions.items(store: store)
-            }
-        }
+        .titlebarForms(1...2)
     }
 }
 

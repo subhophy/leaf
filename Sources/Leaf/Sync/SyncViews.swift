@@ -60,7 +60,10 @@ private struct SyncBadgeContent: View {
 
     /// Short of room, the dot alone.
     var body: some View {
-        TitlebarFit(steps: 1) { step in badge(worded: step == 0) }
+        TitlebarFit(steps: 1) {
+            badge(worded: true).titlebarForms(0...0)
+            badge(worded: false).titlebarForms(1...1)
+        }
     }
 
     /// The dot sits beside the menu, not in its label: a menu's label shows only text and images.
