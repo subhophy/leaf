@@ -689,7 +689,7 @@ final class Bench: NSObject {
 
         let original = store.look.layout
         store.look.layout = .split
-        let all = Self.circuit.map(\.rawValue) + ["sidebar", "divider", "sidebar edge"]
+        let all = Self.circuit.map(\.rawValue) + ["sidebar", "divider", "divider fast", "sidebar edge"]
         for move in Array(repeating: moves ?? all, count: 3).joined() {
             switch move {
             case "sidebar":
@@ -703,6 +703,7 @@ final class Bench: NSObject {
                     }
                 }
             case "divider": await drag(move, panes)
+            case "divider fast": await drag(move, panes, by: 25, count: 8)      // as a hand does: 1500 pt/s
             case "sidebar edge": await drag(move, outer)
             default:
                 guard let l = PaneLayout(rawValue: move), l != store.look.layout else { continue }
