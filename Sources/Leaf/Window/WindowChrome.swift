@@ -21,7 +21,7 @@ struct TitlebarClear: NSViewRepresentable {
 /// after it (`TitlebarPlacement.afterTitle`), on one pill, as a group of controls is. It is the
 /// same pill as theirs (`TitlebarGlass`), in the same tone, lying under everything on the bar.
 /// (The window buttons need none: the content fades out under them, see
-/// `TitlebarHaze`.)
+/// `TitlebarHaze`, and over a page they take its tone.)
 struct TitlebarBacking: NSViewRepresentable {
     func makeNSView(context: Context) -> Anchor { Anchor() }
     func updateNSView(_ v: Anchor, context: Context) {
@@ -108,7 +108,23 @@ struct TitlebarBacking: NSViewRepresentable {
         }
 
         // Once a frame, however much moved (see `TitlebarHost.Anchor`).
-        override func layout() { super.layout(); place() }
+        override func layout() { super.layout(); toneButtons(); place() }
+
+        /// The window buttons have no pill, so over a page they take its tone, light or dark: the
+        /// system draws them for the window's, and in a window at the back they are only a tint.
+        private func toneButtons() {
+            guard let w = window else { return }
+            let buttons = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton]
+                .compactMap { w.standardWindowButton($0) }
+            let area = buttons.filter { $0.window === w }.map { $0.convert($0.bounds, to: nil) }   // (none in full screen)
+                .reduce(NSRect.null) { $0.union($1) }
+            let page = area.isNull ? nil : TitlebarPaper.page(under: area, in: w, was: buttons.first?.appearance != nil)
+            let tone: NSAppearance.Name? = page.map { Contrast.luminance($0) > 0.18 ? .aqua : .darkAqua }
+            for b in buttons where b.appearance?.name != tone {
+                b.appearance = tone.flatMap(NSAppearance.init(named:))
+                b.needsDisplay = true
+            }
+        }
 
         /// A control's height, centred in the bar, from the ink of the first thing it backs to
         /// the ink of the last, with the room an icon has in its control on either side. What it
@@ -417,17 +433,43 @@ struct WindowClearBackground: NSViewRepresentable {
 /// so a page seemed to reach a point further than the editor. A 1 pt line of the panes' own
 /// colour round the window, following its rounded corners, gives the edge one look all round
 /// (over a pane it is the pane's own colour, so unseen). Opaque panes as white as a page need none:
-/// the rim shows on neither, and the line would cut the shade round the pages.
+/// the rim shows on neither, and the line would cut the shade round the pages. Nor does a window in
+/// full screen, which has no edge.
 struct WindowEdge: ViewModifier {
     var look: Look
+    @State private var fullScreen = false
 
     func body(content: Content) -> some View {
         content.overlay {
-            if look.isClear || !look.panesLikePaper {
+            if !fullScreen, look.isClear || !look.panesLikePaper {
                 PaneBackground(look: look, textured: false)   // a 1 pt line: the paper's average is enough
                     .mask { outline }
                     .ignoresSafeArea()
                     .allowsHitTesting(false)
+            }
+        }
+        .background(FullScreen(on: $fullScreen))
+    }
+
+    /// Whether the window is in full screen: from when it has got there until it starts to leave.
+    private struct FullScreen: NSViewRepresentable {
+        @Binding var on: Bool
+        func makeNSView(context: Context) -> Probe { Probe() }
+        func updateNSView(_ v: Probe, context: Context) {
+            v.report = { now in DispatchQueue.main.async { if on != now { on = now } } }   // never during a view update
+        }
+
+        final class Probe: NSView {
+            var report: (Bool) -> Void = { _ in }
+            private let observers = Observers()
+
+            override func viewDidMoveToWindow() {
+                super.viewDidMoveToWindow()
+                observers.removeAll()
+                guard let w = window else { return }
+                observers.observe(NSWindow.didEnterFullScreenNotification, object: w) { [weak self] _ in self?.report(true) }
+                observers.observe(NSWindow.willExitFullScreenNotification, object: w) { [weak self] _ in self?.report(false) }
+                report(w.styleMask.contains(.fullScreen))
             }
         }
     }
@@ -573,16 +615,29 @@ struct MaterialBackground: NSViewRepresentable {
             super.init(frame: .zero)
             blendingMode = .behindWindow
             state = .active                // the same in background windows as in the key window
-            lift.wantsLayer = true
-            lift.layer?.backgroundColor = CGColor(gray: 0.08, alpha: 1)
-            lift.layer?.compositingFilter = "linearDodgeBlendMode"
-            lift.autoresizingMask = [.width, .height]
             addSubview(lift)
         }
         required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
     }
 
+    /// The light, and over it white that keeps only what is darker (`darken`): the sum can pass
+    /// white, and a display with room above white (while anything in HDR is on screen) shows that,
+    /// so the panes shone brighter than the pages, which then looked grey or yellowish.
     final class LiftView: NSView {
+        init() {
+            super.init(frame: .zero)
+            wantsLayer = true
+            autoresizingMask = [.width, .height]
+            for (grey, blend) in [(0.08, "linearDodgeBlendMode"), (1, "darkenBlendMode")] as [(CGFloat, String)] {
+                let light = CALayer()
+                light.backgroundColor = CGColor(gray: grey, alpha: 1)
+                light.compositingFilter = blend
+                light.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+                layer?.addSublayer(light)
+            }
+        }
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 }

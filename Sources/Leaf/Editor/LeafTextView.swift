@@ -621,7 +621,10 @@ final class LeafTextView: NSTextView {
             let label = String(i + 1) as NSString
             let size = label.size(withAttributes: attrs)
             var a = attrs
-            if let mark = flagged[s], mark.tintsNumber { a[.foregroundColor] = mark.color(signals) }   // see `markedLines`
+            if let mark = flagged[s] {      // see `markedLines`
+                a[.foregroundColor] = mark.color(signals)
+                if mark.dotsNumber { a[.underlineStyle] = NSUnderlineStyle([.thick, .patternDot]).rawValue }
+            }
             label.draw(at: NSPoint(x: textLeft - font.pointSize - barsWidth - size.width, y: frag.minY + baseline - nf.ascender),
                        withAttributes: a)
         }

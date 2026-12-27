@@ -125,6 +125,16 @@ extension String {
     var staysInside: Bool { !hasPrefix("/") && !split(separator: "/").contains("..") }
 }
 
+extension UndoManager {
+    /// Write `replacement` over the text file `url`, as a step to undo, if it still reads `current`.
+    @MainActor func swap(_ url: URL, from current: String, to replacement: String) {
+        guard String(textFile: url) == current, (try? replacement.write(textFile: url)) != nil else { return }
+        registerUndo(withTarget: self) { undo in
+            MainActor.assumeIsolated { undo.swap(url, from: replacement, to: current) }
+        }
+    }
+}
+
 extension Data {
     /// Write to `url` in one step (never half written), making its folder first if need be.
     func write(creatingFolderTo url: URL) throws {
