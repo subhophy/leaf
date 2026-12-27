@@ -101,11 +101,6 @@ enum EditorMark {
         case .todo(let m): return 2 + m.todo.level.rawValue
         }
     }
-    /// Whether its line number takes its colour, with line numbers shown.
-    var tintsNumber: Bool {
-        if case .issue(let m) = self { return m.issue.severity != .layout }
-        return true
-    }
 }
 
 extension LeafTextView {
