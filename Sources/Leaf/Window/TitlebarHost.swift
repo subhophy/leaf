@@ -819,9 +819,14 @@ private struct TitlebarForms: ViewModifier {
     @Environment(\.titlebarStep) private var step
 
     func body(content: Content) -> some View {
-        let shows = forms?.contains(step) == true
+        let shows = forms?.contains(step) == true, isThere = forms != nil
         content
             .opacity(shows ? 1 : 0)
+            // Come with a view, it fades in as the panes settle: the switcher, on its way, passes over its place until
+            // then. (Only this opacity: its place, and its steps into the » menu, are as they are at once.)
+            .animation(isThere ? .easeOut(duration: PaneSlide.duration / 3).delay(PaneSlide.duration * 0.45) : nil) {
+                $0.opacity(isThere ? 1 : 0)
+            }
             .accessibilityHidden(!shows)
             .disabled(!shows)                       // out of the Tab key's way too
             .transformPreference(TitlebarCells.self) { if !shows { $0 = [] } }
