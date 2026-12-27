@@ -37,18 +37,20 @@ enum Shell {
     }
 
     /// Run `tool args…` in `cwd`, off the main thread. `background`: at low priority, so it never
-    /// competes with typing or a typeset. Cancelling the task stops the process.
+    /// competes with typing or a typeset. Cancelling the task stops the process. `reading` takes
+    /// what it prints piece by piece, as it comes, for output too long to keep (`stdout` is then empty).
     static func run(_ tool: String,
                     _ args: [String],
                     cwd: URL,
                     env: [String: String] = [:],
-                    background: Bool = false) async -> ShellResult {
+                    background: Bool = false,
+                    reading: (@Sendable (Data) -> Void)? = nil) async -> ShellResult {
         let p = Process()
         p.qualityOfService = background ? .utility : .userInitiated
         return await withTaskCancellationHandler {
             await withCheckedContinuation { cont in
                 DispatchQueue.global(qos: background ? .utility : .userInitiated).async {
-                    cont.resume(returning: run(p, tool, args, cwd: cwd, env: env))
+                    cont.resume(returning: run(p, tool, args, cwd: cwd, env: env, reading: reading))
                 }
             }
         } onCancel: {
@@ -56,7 +58,8 @@ enum Shell {
         }
     }
 
-    private static func run(_ p: Process, _ tool: String, _ args: [String], cwd: URL, env: [String: String]) -> ShellResult {
+    private static func run(_ p: Process, _ tool: String, _ args: [String], cwd: URL, env: [String: String],
+                            reading: (@Sendable (Data) -> Void)?) -> ShellResult {
         guard let exe = which(tool) else {
             return ShellResult(status: 127, stdout: "", stderr: "\(tool): not found on PATH (\(searchPath))")
         }
@@ -76,7 +79,12 @@ enum Shell {
         var outData = Data(), errData = Data()
         let group = DispatchGroup()
         group.enter()
-        DispatchQueue.global().async { outData = out.fileHandleForReading.readDataToEndOfFile(); group.leave() }
+        DispatchQueue.global().async {
+            if let reading {
+                while case let piece = out.fileHandleForReading.availableData, !piece.isEmpty { reading(piece) }
+            } else { outData = out.fileHandleForReading.readDataToEndOfFile() }
+            group.leave()
+        }
         group.enter()
         DispatchQueue.global().async { errData = err.fileHandleForReading.readDataToEndOfFile(); group.leave() }
         do {
