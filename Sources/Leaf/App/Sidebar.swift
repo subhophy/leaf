@@ -503,6 +503,15 @@ final class MenuAction: NSMenuItem {
 private final class SidebarOutline: NSOutlineView {
     var dragLeft: () -> Void = {}
 
+    /// While the sidebar is shut, what its scroll view would show: with nothing in view it would drop its rows, and make them
+    /// all anew as the sidebar comes back.
+    override var visibleRect: NSRect {
+        let seen = super.visibleRect
+        guard seen.isEmpty, window != nil, let clip = superview as? NSClipView else { return seen }
+        let kept = clip.documentVisibleRect.intersection(bounds)
+        return kept.isEmpty ? seen : kept
+    }
+
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
         scroll(near: convert(sender.draggingLocation, from: nil).y)
         return super.draggingUpdated(sender)
