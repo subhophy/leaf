@@ -25,6 +25,8 @@ which is free. Writing and syncing work without it.
 
 ## The window
 
+<img src="guide/window.png" width="100%" alt="A Leaf window with the numbers 1 to 7 on the parts described below">
+
 1. **Sidebar.** The project's files, then the document's outline: sections, theorems, labelled equations, figures
    and tables. Click an entry to go there. ⌃⌘S hides the sidebar.
 2. **File name and sync status.** Click the status for sync commands. Right-click the name for *Show in Finder* and
@@ -45,6 +47,8 @@ In a narrow window, some of these move into a » menu. Everything is also in the
 your project has. ↑ and ↓ choose, Tab or Return takes one, Esc closes the list. You don't need the start of a name:
 `ener` finds `eq:energy`. Taking an environment also writes its `\end`.
 
+<img src="guide/complete.png" width="75%" alt="After \ref{e, a list offers two equations, each with its formula">
+
 **Finish a line.** When a line starts the way you have often written it, the rest appears in grey. Tab takes it, Esc
 dismisses it, and typing on ignores it. Leaf learns this from the project's own files, on your Mac.
 
@@ -64,6 +68,7 @@ files until they have synced.
 **Delete files.** Right-click a file or folder in the sidebar and choose *Delete…*. If the project is on Overleaf, this
 deletes it there too, for everyone, and Leaf asks you first. Your copy goes to the Trash, and ⌘Z brings the file back in
 both places. Use this rather than Finder: a file removed in Finder comes back from Overleaf.
+To rename a file, do it on Overleaf and Leaf follows; one renamed in Finder comes back under its old name as well.
 
 ## Typeset and fix errors
 
@@ -71,6 +76,8 @@ both places. Use this rather than Finder: a file removed in Finder comes back fr
 
 Errors and warnings are underlined in the text. Click one to read what TeX said. If Leaf can work out a fix, such as
 the right spelling of a command or a missing `$`, the card has a button for it. ⌘Z undoes a fix.
+
+<img src="guide/error.png" width="100%" alt="The misspelt \farc is underlined, and its card offers \frac">
 
 **Overfull and underfull boxes.** Leaf says what sticks out and by how much, such as “Equation too wide by 36.5 pt”, and
 marks its line in the margin. The card offers edits for that spot: a break in the equation before a particular `+` or `=`, a
@@ -138,6 +145,8 @@ both changed the same lines, or the file isn't text, Leaf asks you to choose *Ke
 It also asks if one of you deleted a file that the other changed. *Decide Later* leaves the file alone until you
 choose.
 
+<img src="guide/conflict.png" width="100%" alt="Your line and Overleaf's line one above the other, with the buttons Decide Later, Keep Mine and Use Overleaf's">
+
 **Not in Leaf:** Overleaf's comments and tracked changes. Use the browser for those.
 
 ## To-dos
@@ -146,6 +155,8 @@ Write `% TODO: check the sign` anywhere, or press ⌃⌘T. Leaf also knows the n
 and `easy-todo` packages, so it shows your coauthors' notes too.
 
 To-dos are listed in the sidebar and beside Typeset. Click one to go to it, and *Resolve* to remove it from the source.
+
+<img src="guide/todos.png" width="60%" alt="The list beside Typeset with two to-dos and their sections">
 
 *Typeset ▸ Show To-Dos in PDF* shows or hides the packages' notes in the PDF. It changes only the packages' own options,
 so the file gives the same result on Overleaf. Comments never appear in the PDF.
@@ -160,6 +171,8 @@ press its fix. It sets the width of the notes and leaves the text where it is.
 3. Type a name. Leaf finds similar places in the project, and the parts that differ become arguments. Open the list of
    places to tick the ones to replace.
 4. Press *Promote*. Leaf writes the `\newcommand` and replaces every ticked place. One ⌘Z undoes all of it.
+
+<img src="guide/macro.png" width="85%" alt="Promote to Macro with the name \ket, its definition and one more place to replace">
 
 ## Clean up unused code
 
@@ -182,6 +195,8 @@ says which definition you get.
 
 The palette beside the file name, or *View ▸ Appearance*, has the theme (light, dark or matching macOS), eight color
 schemes, the background and the font. ⌘+ and ⌘− change the text size.
+
+<img src="guide/themes.png" width="100%" alt="The eight color schemes in light: Classic, Paper, Seaside, Coral, Picnic, Fern, Blossom and Lavender">
 
 The background can be *Opaque*, *Frosted*, *Light* or *Clear*. The last two show more of your desktop and read best over
 a calm wallpaper.
