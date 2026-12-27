@@ -115,11 +115,12 @@ import AppKit
     private func watch() {
         NSCursor.resizeLeftRight.set()
         moves = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .cursorUpdate]) { [weak self] e in
-            MainActor.assumeIsolated {
-                guard let self, let w = e.window, w === self.host?.window, self.covers(e.locationInWindow) else { return e }
+            let kept = MainActor.assumeIsolated {
+                guard let self, let w = e.window, w === self.host?.window, self.covers(e.locationInWindow) else { return false }
                 NSCursor.resizeLeftRight.set()
-                return nil
+                return true
             }
+            return kept ? nil : e
         }
         presses = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] e in
             MainActor.assumeIsolated {
