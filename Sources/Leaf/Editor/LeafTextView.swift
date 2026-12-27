@@ -8,7 +8,7 @@ extension NSTextView {
 }
 
 /// NSTextView that reports ⌘-click as "show this line in the PDF".
-final class LeafTextView: NSTextView {
+final class LeafTextView: NSTextView, MarginClicks {
     var onCommandClick: ((Int) -> Void)?
 
     /// The text, which tells the typesetter where LaTeX may wrap (see `TeXTextStorage`). A text
@@ -1038,6 +1038,11 @@ final class LeafTextView: NSTextView {
         b.origin.y = y.rounded()
         clip.scroll(to: clip.constrainBoundsRect(b).origin)
         sv.reflectScrolledClipView(clip)
+    }
+
+    /// A fold's chevron or bar, or a mark, in the margin.
+    func takesMarginClick(at p: NSPoint) -> Bool {
+        p.x < textContainerOrigin.x && (foldTarget(at: p) != nil || mark(inMarginAt: p) != nil)
     }
 
     override func mouseDown(with event: NSEvent) {
