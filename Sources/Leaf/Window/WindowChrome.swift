@@ -615,16 +615,29 @@ struct MaterialBackground: NSViewRepresentable {
             super.init(frame: .zero)
             blendingMode = .behindWindow
             state = .active                // the same in background windows as in the key window
-            lift.wantsLayer = true
-            lift.layer?.backgroundColor = CGColor(gray: 0.08, alpha: 1)
-            lift.layer?.compositingFilter = "linearDodgeBlendMode"
-            lift.autoresizingMask = [.width, .height]
             addSubview(lift)
         }
         required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
     }
 
+    /// The light, and over it white that keeps only what is darker (`darken`): the sum can pass
+    /// white, and a display with room above white (while anything in HDR is on screen) shows that,
+    /// so the panes shone brighter than the pages, which then looked grey or yellowish.
     final class LiftView: NSView {
+        init() {
+            super.init(frame: .zero)
+            wantsLayer = true
+            autoresizingMask = [.width, .height]
+            for (grey, blend) in [(0.08, "linearDodgeBlendMode"), (1, "darkenBlendMode")] as [(CGFloat, String)] {
+                let light = CALayer()
+                light.backgroundColor = CGColor(gray: grey, alpha: 1)
+                light.compositingFilter = blend
+                light.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+                layer?.addSublayer(light)
+            }
+        }
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 }
