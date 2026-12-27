@@ -1,4 +1,5 @@
 import AppKit
+import LeafTextKit
 import SwiftUI
 
 /// Plain text editor for SwiftUI, with LaTeX (and BibTeX) highlighting and no "smart" substitutions.
@@ -241,7 +242,7 @@ struct EditorView: NSViewRepresentable {
         }
 
         func textDidChange(_ note: Notification) {
-            guard let tv = note.object as? NSTextView, let storage = tv.textStorage else { return }
+            guard let tv = note.object as? NSTextView, let storage = tv.textStorage as? LeafTextStorage else { return }
             if let r = pending {
                 pending = nil
                 highlighter.highlight(storage, around: r)
@@ -309,7 +310,7 @@ struct EditorView: NSViewRepresentable {
         }
 
         func rehighlight(_ tv: NSTextView) {
-            guard let storage = tv.textStorage else { return }
+            guard let storage = tv.textStorage as? LeafTextStorage else { return }
             pending = nil
             highlighter.syntax = Syntax(document)
             highlighter.paragraphStyle = tv.defaultParagraphStyle ?? .default
