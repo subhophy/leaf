@@ -8,9 +8,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // Needed when launched via `swift run` (no .app bundle): become a normal foreground app.
-        NSApp.setActivationPolicy(.regular)
-        NSApp.activate(ignoringOtherApps: true)
+        // Launched via `swift run` (no .app bundle): become a normal foreground app. As an app, macOS brings
+        // Leaf to the front itself, unless it was asked not to (`open -g`).
+        if Bundle.main.bundleIdentifier == nil {
+            NSApp.setActivationPolicy(.regular)
+            NSApp.activate(ignoringOtherApps: true)
+        }
         PaperGrain.prepare()
         Bench.startIfRequested()
     }
