@@ -656,7 +656,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
 
         private func show() {
             // (Controls move only as they are placed, but the switcher's thumb slides.)
-            rootView = AnyView(TitlebarHostedRow(row: row, animates: placement == .centre) { content })
+            rootView = AnyView(TitlebarHostedRow(row: row, animates: placement == .centre, atEnd: placement == .trailing) { content })
         }
 
         /// Told by the controls' own layout (`TitlebarRoom`): asked for with new content, and as it was when that is
@@ -800,7 +800,9 @@ private struct TitlebarRoom: Layout {
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         guard let controls = subviews.first else { return }
         guard let span else { return controls.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: nil)) }
-        controls.place(at: CGPoint(x: bounds.minX + span.minX, y: bounds.minY), proposal: ProposedViewSize(width: span.width, height: nil))
+        // (By its end, which stays: a row that has just lost groups is narrower than its span until it is placed again.)
+        controls.place(at: CGPoint(x: bounds.minX + span.maxX, y: bounds.minY), anchor: .topTrailing,
+                       proposal: ProposedViewSize(width: span.width, height: nil))
     }
 }
 
@@ -897,6 +899,8 @@ private struct TitlebarHostedRow<Content: View>: View {
     @ObservedObject var row: TitlebarRowModel
     /// Whether an animation around a change (the sidebar's, the switcher's) reaches the controls.
     let animates: Bool
+    /// Whether they stand at their frame's end, however wide that is until they are placed again.
+    let atEnd: Bool
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -905,7 +909,8 @@ private struct TitlebarHostedRow<Content: View>: View {
             .environment(\.titlebarSpreads, row.spreads)       // (values: the model stays the same object)
             .environment(\.titlebarStep, row.step)
             .environment(\.titlebarOut, row.out)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)   // from the frame's start, however wide it is meanwhile
+            // (A span is from the frame's start.)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: atEnd && row.span == nil ? .trailing : .leading)
             .coordinateSpace(.named(TitlebarCells.space))      // the host's: a gliding row lies further on in it
             .transaction { if !animates { $0.animation = nil } }
     }
