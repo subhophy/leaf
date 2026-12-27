@@ -451,6 +451,7 @@ private final class SidebarSource: NSObject, NSOutlineViewDataSource, NSOutlineV
         })
         menu.addItem(.separator())
         menu.addItem(MenuAction("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) })
+        menu.addItem(MenuAction("Rename…") { store.rename(url) })
         let move = NSMenuItem(title: "Move To", action: nil, keyEquivalent: "")
         move.submenu = NSMenu()
         for (name, place) in folders where store.canMove(url, into: place) { move.submenu?.addItem(MenuAction(name) { store.move([url], into: place) }) }

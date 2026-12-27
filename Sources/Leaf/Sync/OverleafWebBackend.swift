@@ -15,6 +15,7 @@ import Foundation
 ///              plus "relativePath" for files in sub-folders; same name overwrites
 ///   tree     : the editor's real-time channel (`OverleafChannel`) hands it out, with every id
 ///   move     : POST /project/{id}/{doc|file|folder}/{entity id}/move  {"folder_id":…}, ids from that tree
+///   rename   : POST /project/{id}/{doc|file|folder}/{entity id}/rename  {"name":…}
 ///   folder   : POST /project/{id}/folder  {"name":…,"parent_folder_id":…}  → {"_id":…}
 ///   delete   : DELETE /project/{id}/{doc|file|folder}/{entity id}
 ///
@@ -173,16 +174,19 @@ struct OverleafWebBackend: SyncBackend {
 
     func move(_ move: FileMove) async throws {
         let files = try await withRealtime { await $0.files }
-        guard let entry = files.entry(at: move.from) else { throw SyncError.refused("Overleaf has no “\(move.from)”") }
-        var target = files.root, path = ""
-        for name in move.to.split(separator: "/").dropLast() {
-            path += (path.isEmpty ? "" : "/") + name
-            if let there = files.entry(at: path) { target = there.id; continue }
-            let made = try await postJSON("/project/\(projectId)/folder", ["name": String(name), "parent_folder_id": target ?? ""])
-            target = (try? JSONSerialization.jsonObject(with: made) as? [String: Any])?["_id"] as? String
+        guard let entry = files.entry(at: move.from), let name = move.to.split(separator: "/").last else { throw SyncError.refused("Overleaf has no “\(move.from)”") }
+        if !move.isRename {
+            var target = files.root, path = ""
+            for name in move.to.split(separator: "/").dropLast() {
+                path += (path.isEmpty ? "" : "/") + name
+                if let there = files.entry(at: path) { target = there.id; continue }
+                let made = try await postJSON("/project/\(projectId)/folder", ["name": String(name), "parent_folder_id": target ?? ""])
+                target = (try? JSONSerialization.jsonObject(with: made) as? [String: Any])?["_id"] as? String
+            }
+            guard let place = target else { throw SyncError.refused("Overleaf did not make the folder for “\(move.to)”") }
+            _ = try await postJSON("\(address(entry))/move", ["folder_id": place])
         }
-        guard let place = target else { throw SyncError.refused("Overleaf did not make the folder for “\(move.to)”") }
-        _ = try await postJSON("\(address(entry))/move", ["folder_id": place])
+        if name != entry.name { _ = try await postJSON("\(address(entry))/rename", ["name": String(name)]) }
         Self.cacheLock.withLock {                    // the moved files' versions go with them, for `holds`
             Self.fileVersions[projectId] = Self.fileVersions[projectId].map { versions in
                 Dictionary(versions.map { (move.moved($0.key) ?? $0.key, $0.value) }, uniquingKeysWith: { _, new in new })
@@ -214,7 +218,7 @@ struct OverleafWebBackend: SyncBackend {
         }
     }
 
-    /// Where the entry is moved and deleted.
+    /// Where the entry is moved, renamed and deleted.
     private func address(_ entry: RemoteFiles.Entry) -> String { "/project/\(projectId)/\(entry.kind.rawValue)/\(entry.id)" }
 
     private func remove(_ entry: RemoteFiles.Entry, _ channel: OverleafChannel) async throws {
