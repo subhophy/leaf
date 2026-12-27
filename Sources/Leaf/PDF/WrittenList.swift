@@ -91,7 +91,7 @@ enum WrittenList: String {
     }
 
     /// What stands in the brace groups of `line`, outermost ones only.
-    private static func groups(of line: String) -> [String] {
+    static func groups(of line: String) -> [String] {
         let s = Array(line)
         var groups: [String] = [], i = 0
         while i < s.count {
@@ -116,14 +116,57 @@ enum WrittenList: String {
             }
             return LayoutAlign.SourceLine(start, said.joined(separator: " "), manuscript.context)
         }
-        let words = LayoutAlign.runs(glyphs).flatMap { LayoutAlign.words($0, glyphs) }.map { $0.flatMap { glyphs[$0].scalars } }
-        let shown = words.filter { $0.count >= 6 }.compactMap { word -> Int? in
+        let shown = LayoutAlign.runs(glyphs).flatMap { words($0, glyphs) }.filter { $0.count >= 6 }.compactMap { word -> Int? in
             guard let k = entries.firstIndex(where: { $0.scalars.firstRange(of: word) != nil }),
                   entries.lastIndex(where: { $0.scalars.firstRange(of: word) != nil }) == k else { return nil }
             return k
         }
         guard let first = shown.min(), let last = shown.max() else { return [] }
         return Array(entries[first...last])
+    }
+
+    /// The words and numbers of `run`, each on its own even where a tight line has hardly a gap
+    /// between them. They tell entries apart: the letters alone of "visited on" are in any.
+    private static func words(_ run: LayoutAlign.Run, _ glyphs: [LayoutAlign.Glyph]) -> [ArraySlice<UInt32>] {
+        LayoutAlign.words(run, glyphs).flatMap { word in
+            word.flatMap { glyphs[$0].scalars }.split { u in !(UnicodeScalar(u).map { Character($0).isLetter || Character($0).isNumber } ?? false) }
+        }
+    }
+
+    /// The lines `found` for `glyphs`, with each text line of the references given to one of their
+    /// `entries` whole. An entry starts on a text line of its own and goes on until the next one
+    /// starts, so of all ways to give them out in order it is the one where they read most like it.
+    static func inOrder(_ found: [Int?], of entries: [LayoutAlign.SourceLine], on glyphs: [LayoutAlign.Glyph]) -> [Int?] {
+        guard !entries.isEmpty else { return found }
+        var rows: [LayoutAlign.Run] = []
+        for run in LayoutAlign.runs(glyphs) {
+            if let last = rows.last, abs(last.rect.midY - run.rect.midY) < run.rect.height / 2 {
+                rows[rows.count - 1] = .init(glyphs: last.glyphs.lowerBound..<run.glyphs.upperBound, rect: last.rect)
+            } else { rows.append(run) }
+        }
+        let lines = Set(entries.map(\.line))
+        /// How well the text lines so far read if the last one is this entry's, and which entry the one before is then.
+        var score = [Int](repeating: 0, count: entries.count), before: [[Int]] = [], given: [LayoutAlign.Run] = []
+        for row in rows {
+            let words = words(row, glyphs)
+            let said = entries.map { entry in words.filter { entry.scalars.firstRange(of: $0) != nil }.reduce(0) { $0 + $1.count } }
+            // (not the heading, which another line prints)
+            if let line = LayoutAlign.majority(row.glyphs.compactMap({ found[$0] })), !lines.contains(line), 2 * said.max()! < row.glyphs.count { continue }
+            var best = 0
+            before.append(entries.indices.map { e in
+                if score[e] > score[best] { best = e }
+                return best
+            })
+            score = entries.indices.map { score[before.last![$0]] + said[$0] }
+            given.append(row)
+        }
+        var out = found, entry = score.indices.max { score[$0] < score[$1] }
+        for (row, before) in zip(given, before).reversed() {
+            guard let e = entry else { break }
+            for k in row.glyphs { out[k] = entries[e].line }
+            entry = before[e]
+        }
+        return out
     }
 
     /// A line of a biblatex `.bbl` that says something the reference prints: a name, a field, an
