@@ -83,36 +83,35 @@ struct LayoutSwitcher: View {
     }
 
     var body: some View {
-        TitlebarFit(steps: 1) { step in
-            if step == 0 {
-                HStack(spacing: 0) {
-                    ForEach(PaneLayout.allCases) { segment($0) }
-                }
-                // One thumb, always under the icons, moved (not swapped) to the view chosen, or
-                // following the pointer while dragged.
-                .background(alignment: .leading) {
-                    Thumb().padding(.leading, thumb)
-                }
-                // Dragged, the thumb follows the pointer (from where it was, if the drag began on
-                // it; else centred under it) and the view changes where it is let go, as a
-                // switch's does. A click still goes to the icon under it.
-                .simultaneousGesture(DragGesture(minimumDistance: 4)
-                    .onChanged { drag in
-                        let rest = Self.rest(look.layout)
-                        let x = (rest...rest + Self.cell).contains(drag.startLocation.x)
-                            ? rest + drag.translation.width : drag.location.x - Self.cell / 2
-                        dragged = min(max(x, 0), Self.rest(.windows))
-                    }
-                    .onEnded { _ in
-                        let chosen = nearest
-                        withAnimation(Self.slide) {
-                            dragged = nil
-                            look.layout = chosen
-                        }
-                    })
-                .modifier(TitlebarGlass(fadesInk: false))      // the icons fade one by one, off the thumb
-                .animation(Self.slide, value: look.layout)
+        TitlebarFit(steps: 1) {
+            HStack(spacing: 0) {
+                ForEach(PaneLayout.allCases) { segment($0) }
             }
+            // One thumb, always under the icons, moved (not swapped) to the view chosen, or
+            // following the pointer while dragged.
+            .background(alignment: .leading) {
+                Thumb().padding(.leading, thumb)
+            }
+            // Dragged, the thumb follows the pointer (from where it was, if the drag began on
+            // it; else centred under it) and the view changes where it is let go, as a
+            // switch's does. A click still goes to the icon under it.
+            .simultaneousGesture(DragGesture(minimumDistance: 4)
+                .onChanged { drag in
+                    let rest = Self.rest(look.layout)
+                    let x = (rest...rest + Self.cell).contains(drag.startLocation.x)
+                        ? rest + drag.translation.width : drag.location.x - Self.cell / 2
+                    dragged = min(max(x, 0), Self.rest(.windows))
+                }
+                .onEnded { _ in
+                    let chosen = nearest
+                    withAnimation(Self.slide) {
+                        dragged = nil
+                        look.layout = chosen
+                    }
+                })
+            .modifier(TitlebarGlass(fadesInk: false))      // the icons fade one by one, off the thumb
+            .animation(Self.slide, value: look.layout)
+            .titlebarForms(0...0)
         }
     }
 
@@ -178,9 +177,9 @@ struct WindowTitlebarControls: View {
         // The PDF's own controls only where the PDF is: in Separate Windows they are in its window
         // (and the File and View menus), not repeated here.
         let showsPDF = layout.showsPDF && !focus
-        TitlebarFit(steps: showsPDF ? PDFControlGroups.steps : 0) { gone in
+        TitlebarFit(steps: showsPDF ? PDFControlGroups.steps : 0) {
             if showsPDF {
-                PDFControlGroups(pdf: store.panePDF, gone: gone)
+                PDFControlGroups(pdf: store.panePDF)
                 TitlebarDivider()
             }
             typeset
@@ -213,7 +212,7 @@ struct PDFTitlebarControls: View {
     let pdf: PDFControls
 
     var body: some View {
-        TitlebarFit(steps: PDFControlGroups.steps) { PDFControlGroups(pdf: pdf, gone: $0) }
+        TitlebarFit(steps: PDFControlGroups.steps) { PDFControlGroups(pdf: pdf) }
     }
 }
 
