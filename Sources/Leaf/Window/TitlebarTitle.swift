@@ -137,8 +137,8 @@ import SwiftUI
         // Shown on whole device pixels on the way; at its own place there. (Should that turn out
         // other than foreseen, the last bit glides too.)
         let split = window.flatMap(LeafSplitView.panes(of:)), settled = split?.settled() != nil
-        var shown = glide.follow([text.minX], on: bar, glides: goal != nil || !rests, jump: goal == nil || settled ? 0.5 : 12,
-                                 pace: split?.pace)[0]
+        var shown = glide.follow([text.minX], on: bar, glides: goal != nil || !rests, jump: 0.5,
+                                 pace: split?.pace, rides: goal != nil && !settled)[0]
         if shown != text.minX { shown = bar.backingAlignedRect(NSRect(x: shown, y: 0, width: 1, height: 1), options: .alignAllEdgesNearest).minX }
         // (By the title bar's own view that holds it, which clips nothing on the way.)
         chain.dropLast(chain.count > 1 ? 1 : 0).last?.slideContent(shown - x)

@@ -415,8 +415,8 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         /// Their two edges, gliding when their place jumps (a view changes, the sidebar comes or goes,
         /// or the divider takes the switcher to the other pane).
         private lazy var glide = Glide { [weak self] in self?.needsLayout = true }
-        /// Whether the row spread when it was last placed (see `follow`).
-        private var spread = false
+        /// Whether the row spread when it was last placed (see `follow`), among which panes, and over which of them.
+        private var spread = false, seat: (panes: [NSRect], home: Int?) = ([], nil)
 
         /// Where the controls are shown for their place `rect`: between their two edges, each gliding
         /// there on its own (a row that spreads re-spreads as it goes, so each control keeps its own
@@ -427,10 +427,15 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             // The start of a row that spreads is its group to centre: one that has only just come is there at once,
             // not sent across the pane from where the row used to start.
             if host.spreads, !spread { glide.jump(0, to: rect.minX - origin) }
+            let split = window.flatMap(LeafSplitView.panes(of:)), panes = panes(in: parent, full: parent.bounds)
+            let home = placement == .centre ? panes.firstIndex { $0.maxX > rect.midX } : nil
+            // Moved by the edge of a pane, over the same one as before.
+            let rides = split?.settled() == nil && spread == host.spreads && seat.home == home
+                && seat.panes.count == panes.count && seat.panes != panes
             spread = host.spreads
-            let split = window.flatMap(LeafSplitView.panes(of:))
+            seat = (panes, home)
             let at = glide.follow([rect.minX - origin, rect.maxX - origin], on: self, glides: host.frame.width > 0,
-                                  jump: split?.settled() == nil ? 12 : 1, pace: split?.pace).map { $0 + origin }
+                                  jump: split?.settled() == nil ? 12 : 1, pace: split?.pace, rides: rides).map { $0 + origin }
             // (A point over, so that rounding to pixels never leaves them short and a step down.)
             let lo = min(at[0], at[1] - min(host.wanted.rounded(.up) + 1, rect.width))
             return NSRect(x: lo, y: rect.minY, width: at[1] - lo, height: rect.height)
