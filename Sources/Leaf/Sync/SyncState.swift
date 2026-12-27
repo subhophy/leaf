@@ -55,11 +55,15 @@ struct SyncState: Equatable {
         deletions = deletions.filter { place.moved(moves.moved($0)) == nil }
     }
 
-    /// The first move waiting is dealt with. What is known of its files follows them, unless both
-    /// places are taken online (not `done`): then each is compared as it is.
+    /// The first move waiting is dealt with. Unless both places are taken online (not
+    /// `done`), its files count as moved; else each is compared as it is.
     mutating func finishMove(_ done: Bool, root: URL) {
         let move = moves.removeFirst()
-        guard done else { return }
+        if done { follow(move, root: root) }
+    }
+
+    /// What is known of the files that moved goes with them.
+    mutating func follow(_ move: FileMove, root: URL) {
         for p in Set(base.keys).union(sending.keys) {
             guard let new = move.moved(p) else { continue }
             let text = copy(of: p, root: root)

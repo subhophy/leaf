@@ -98,6 +98,9 @@ check("and the file there stays", !rename("a.tex", "b.tex") && bytes("names/b.te
 check("a file can change the case of its name", !FileMove(from: "a.tex", to: "A.tex").isTaken(in: names) && rename("a.tex", "A.tex")
       && fm.holds("A.tex", in: names) && !fm.holds("a.tex", in: names) && bytes("names/A.tex") == Data("a".utf8))
 check("so can a folder", rename("figures", "Figures") && Snapshot.listFiles(names) == ["A.tex", "Figures/c.pdf", "b.tex"] && !fm.holds("figures/c.pdf", in: names))
+let respelled = [FileMove](respelling: ["a.tex", "b.tex", "bulk/x/f.tex", "bulk/x/g.tex", "mine.tex"], as: ["A.tex", "Bulk/X/F.tex", "Bulk/X/g.tex", "b.tex", "c.tex"])
+check("names differing in case follow those on Overleaf", respelled.map(\.to) == ["A.tex", "Bulk", "Bulk/X", "Bulk/X/F.tex"]
+      && respelled.map(\.from) == ["a.tex", "bulk", "Bulk/x", "Bulk/X/f.tex"])
 check("a rename stays in its folder", FileMove(from: "x/a.tex", to: "x/b.tex").isRename && !FileMove(from: "x/a.tex", to: "a.tex").isRename)
 check("names Leaf or Overleaf can't use", ["a/b", "a\\b", "a*", ".a", "a.aux", "a\u{7}", String(repeating: "a", count: 150)].allSatisfy { FileNode.problem(withName: $0) != nil })
 check("and one they can", FileNode.problem(withName: "Kapitel 1 – Größen.tex") == nil)
