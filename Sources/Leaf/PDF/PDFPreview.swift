@@ -848,7 +848,10 @@ extension PDFDocument {
             doc.delegate = LeafPages.shared
             return doc
         }
-        guard let image = NSImage(contentsOf: url), let page = PDFPage(image: image) else { return nil }
+        // An empty or damaged PDF, as a typeset cut off leaves it, makes an image too, but one that can't be
+        // drawn, and PDFKit raises an exception for that.
+        guard let image = NSImage(contentsOf: url), image.cgImage(forProposedRect: nil, context: nil, hints: nil) != nil,
+              let page = PDFPage(image: image) else { return nil }
         let doc = ImageDocument()
         doc.insert(page, at: 0)
         return doc
