@@ -22,9 +22,15 @@ import AppKit
 
     /// Where the places are now on their way to `goals`: there, or gliding (which starts only if
     /// `glides`, for a goal that moves by more than `jump` at once), with the frames of `view`'s screen;
-    /// at the sidebar's `pace` while that comes or goes (`LeafSplitView.pace`).
-    func follow(_ goals: [CGFloat], on view: NSView, glides: Bool = true, jump: CGFloat = 12, pace: CGFloat? = nil) -> [CGFloat] {
+    /// at the sidebar's `pace` while that comes or goes (`LeafSplitView.pace`). `rides`: the goals move with an edge
+    /// that is dragged, however fast, and the places with them, in the same step; what glides then keeps its distance.
+    func follow(_ goals: [CGFloat], on view: NSView, glides: Bool = true, jump: CGFloat = 12, pace: CGFloat? = nil,
+                rides: Bool = false) -> [CGFloat] {
         defer { self.goals = goals }
+        if rides {
+            guard ticker != nil else { return goals }
+            for i in springs.indices { springs[i].x += goals[i] - self.goals[i] }
+        }
         if ticker == nil {
             guard glides, zip(goals, self.goals).contains(where: { abs($0 - $1) > jump }),
                   !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return goals }
