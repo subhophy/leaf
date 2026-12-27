@@ -232,18 +232,21 @@ final class LeafSplitView: NSSplitView {
         let old = bounds.width - dividerThickness, first = arrangedSubviews.first?.frame.width ?? 0
         super.setFrameSize(newSize)               // resizes the panes, asking the delegate which
         if holdsTrailing || settled() != nil || heldShare != nil { shareWanted = nil }
-        else if old > 0, bounds.width - dividerThickness != old { keepLeast(sharing: shareWanted ?? first / old) }
+        else if old > 0, bounds.width - dividerThickness != old { keepLeast(from: old, sharing: shareWanted ?? first / old) }
         holdsTrailing = false
     }
     /// The leading pane's share before a pane was at its least width as the window got narrower: the panes go back to it
     /// as the window gets wider.
     private var shareWanted: CGFloat?
     /// A window resized shares the change between the panes, neither getting narrower than its least width (as in a drag
-    /// of the divider) while the room has both.
-    private func keepLeast(sharing share: CGFloat) {
-        let least = (delegate as? ShareHolder)?.least ?? (left: 0, right: 0), room = bounds.width - dividerThickness
-        guard room >= least.left + least.right, arrangedSubviews.count == 2, !arrangedSubviews.contains(where: \.isHidden) else { return }
-        let wanted = (room * share).rounded(), x = min(max(wanted, least.left), room - least.right)
+    /// of the divider); in a room too small for both, each gives up as much of it in proportion, however fast the room
+    /// went from `old` to that. (Panes dragged narrower in such a room stay so.)
+    private func keepLeast(from old: CGFloat, sharing share: CGFloat) {
+        let least = (delegate as? ShareHolder)?.least ?? (left: 0, right: 0), both = least.left + least.right
+        let room = bounds.width - dividerThickness, part = both > room ? room / both : 1
+        guard part == 1 || old >= both || shareWanted != nil,
+              arrangedSubviews.count == 2, !arrangedSubviews.contains(where: \.isHidden) else { return }
+        let wanted = (room * share).rounded(), x = min(max(wanted, (least.left * part).rounded()), (room - least.right * part).rounded())
         shareWanted = x == wanted ? nil : share
         if abs(arrangedSubviews[0].frame.width - x) >= 1 { setPosition(x, ofDividerAt: 0) }
     }
