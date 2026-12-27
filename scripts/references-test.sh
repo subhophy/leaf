@@ -43,7 +43,7 @@ for new in 'Jane Doe and Richard Roe and Anna Smith' '{Dirac}' '{3}' '$y^{2}$'; 
 cp -R . "$WORK/mended"
 step write
 grep -qF '\bibitem{names}' main.tex || fail "nothing was written out"
-! grep -qF '\bibliography{' main.tex || fail "the document still reads the .bib file"
+! grep -q '^[^%]*\\bibliography{' main.tex || fail "the document still reads the .bib file"
 step unwrite; same "$WORK/mended" "writing out"
 step unmend; same "$WORK/before" "the fixes"
 for i in $(seq 1 60); do [ -e "$WORK/out.json" ] && break; sleep 1; done

@@ -1232,7 +1232,12 @@ final class Bench: NSObject {
         guard let store = ProjectStore.current else { return finish("no project") }
         func step(_ name: String, _ run: () async -> Bool) async -> Bool {
             guard await poll(timeout: 60, { FileManager.default.fileExists(atPath: self.out.path + "." + name) ? true : nil }) != nil,
-                  await poll(timeout: 120, { store.isCompiling ? nil : true }) != nil, await run() else { return false }
+                  await poll(timeout: 120, { store.isCompiling ? nil : true }) != nil else { return false }
+            // You would choose each step in the menu. What happens without an event in between is one step to undo.
+            if let e = NSEvent.otherEvent(with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                          windowNumber: 0, context: nil, subtype: 0, data1: 0, data2: 0) { NSApp.postEvent(e, atStart: false) }
+            try? await Task.sleep(for: .milliseconds(200))
+            guard await run() else { return false }
             try? await Task.sleep(for: .seconds(1))
             store.saveNow()
             return FileManager.default.createFile(atPath: out.path + "." + name + ".done", contents: nil)

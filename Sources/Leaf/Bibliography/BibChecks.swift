@@ -172,7 +172,7 @@ struct BibChecks {
                 let end = u[(i + 1)...].firstIndex(of: TeXChar.dollar) ?? u.count - 1
                 out.append((i..<(end + 1), true))
                 i = end
-            case 126, _ where Self.joints.contains(c): close(i)             // ~
+            case _ where c == 126 || Self.joints.contains(c): close(i)      // ~
             default:
                 if TeXChar.isBlank(c) { close(i) } else if depth == 0, start == nil { start = i }
             }
@@ -344,7 +344,7 @@ struct BibChecks {
         for (name, value) in known where name != "journal" {
             guard let f = entry[name] ?? (name == "pages" ? entry["eid"] : nil), !f.isBare || Int(file.value(f)) != nil else { continue }
             let v = file.value(f).trimmingCharacters(in: .whitespaces), first = v.prefix { $0.isLetter || $0.isNumber }
-            guard !first.isEmpty, first.contains(where: \.isNumber), name == "pages" ? first.drop { $0 == "0" } != value.drop { $0 == "0" } : Int(first) != nil && Int(first) != Int(value) else { continue }
+            guard !first.isEmpty, first.contains(where: \.isNumber), name == "pages" ? first.drop(while: { $0 == "0" }) != value.drop(while: { $0 == "0" }) : Int(first) != nil && Int(first) != Int(value) else { continue }
             // JHEP's volume is its year too, with the DOI's number as the issue.
             if name == "volume", known.contains(where: { $0.name == "year" && $0.value == first }) {
                 guard let number = file.value(entry, "number") else {
