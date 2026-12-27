@@ -34,6 +34,7 @@ final class Bench: NSObject {
         results["launch_to_editor_ms"] = Self.processAge() * 1000
         if let name = UserDefaults.standard.string(forKey: "LeafShare") { return await share(tv, as: name) }
         if let paths = UserDefaults.standard.string(forKey: "LeafDelete") { return await delete(paths.split(separator: ",").map(String.init)) }
+        if UserDefaults.standard.bool(forKey: "LeafCleanup") { return await cleanUp() }
         results["contrast"] = Self.contrastTable()
         let t0 = CACurrentMediaTime()
         guard let pdf = await poll(timeout: Self.typesetTimeout, { self.pdfView().flatMap { $0.document == nil ? nil : $0 } })
@@ -1189,6 +1190,34 @@ final class Bench: NSObject {
         await store.sync.sync()
         try? await Task.sleep(for: .seconds(2))
         results["conflicts"] = store.sync.conflicts.map(\.path)
+        finish(nil)
+    }
+
+    // MARK: Code Cleanup
+
+    /// `-LeafCleanup YES` instead of the timed phases: delete what Code Cleanup ticks by itself, and undo
+    /// it once `<out>.undo` is there (`scripts/cleanup-test.sh` compares the files each time).
+    private func cleanUp() async {
+        guard let store = ProjectStore.current, let root = store.root, let main = store.mainFile.flatMap(store.relativePath) else { return finish("no project") }
+        let cleanup = store.cleanup
+        cleanup.look(in: root, main: main, engine: store.engine)
+        guard await poll(timeout: 120, { if case .looking = cleanup.phase { nil } else { true } }) != nil else { return finish("still looking") }
+        if case .failed(let why) = cleanup.phase { return finish(why) }
+        results["found"] = cleanup.found.items.map { "\($0.isSuggested ? "ticked" : "unticked") \($0.isExact ? "same" : "look") \($0.kind) \($0.name)" }
+        results["clashes"] = cleanup.found.clashes.map(\.name)
+        var deleted = false
+        cleanup.cleanUp(in: root, engine: store.engine) { items, sources in
+            deleted = store.remove(items, from: sources)
+            return deleted
+        }
+        guard await poll(timeout: 120, { cleanup.isChecking ? nil : true }) != nil, deleted else { return finish(cleanup.refusal ?? "nothing deleted") }
+        store.saveNow()
+        FileManager.default.createFile(atPath: out.path + ".deleted", contents: nil)
+        guard await poll(timeout: 60, { FileManager.default.fileExists(atPath: self.out.path + ".undo") ? true : nil }) != nil else { return finish("no word to undo") }
+        store.window?.undoManager?.undo()
+        try? await Task.sleep(for: .seconds(1))
+        store.saveNow()
+        results["steps_left"] = store.window?.undoManager?.canUndo == true
         finish(nil)
     }
 
