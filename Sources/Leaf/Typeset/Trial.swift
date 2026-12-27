@@ -7,10 +7,13 @@ import Foundation
 struct Trial {
     /// Everything TeX said, pinned to the changed sources.
     let issues: [CompileIssue]
+    /// What each reference prints, by its key.
+    let references: [String: String]
 
     /// `edits`: the new text of each file that changes, by its path. `main` is relative to `root`.
+    /// `references`: which BibTeX or Biber is to write anew.
     /// Nil if the copy can't be made, or the task was cancelled.
-    static func run(_ edits: [String: String], root: URL, main: String, engine: TeXEngine) async -> Trial? {
+    static func run(_ edits: [String: String], root: URL, main: String, engine: TeXEngine, references: Compiler.References = .asTheyAre) async -> Trial? {
         let fm = FileManager.default
         let copy = fm.temporaryDirectory.appendingPathComponent("leaf-trial-" + UUID().uuidString)
         defer { try? fm.removeItem(at: copy) }
@@ -19,8 +22,10 @@ struct Trial {
             guard file.staysInside, (try? text.write(textFile: copy.appendingPathComponent(file))) != nil else { return nil }
         }
         guard !Task.isCancelled else { return nil }
-        let issues = await Compiler.check(main: copy.appendingPathComponent(main), root: copy, engine: engine)
-        return Task.isCancelled ? nil : Trial(issues: issues)
+        let file = copy.appendingPathComponent(main)
+        let issues = await Compiler.check(main: file, root: copy, engine: engine, references: references)
+        let build = Compiler.pdf(for: file, in: copy).deletingPathExtension(), read = { String(texOutput: build.appendingPathExtension($0)) ?? "" }
+        return Task.isCancelled ? nil : Trial(issues: issues, references: references != .asTheyAre ? BibPrinted(read("bbl"), aux: read("aux")).comparable : [:])
     }
 
     /// The `candidates` that TeX confirms clear `issue` and make nothing worse: the first that
@@ -29,7 +34,10 @@ struct Trial {
                           root: URL, main: String, engine: TeXEngine) async -> [IssueFix] {
         let all = candidates.enumerated().flatMap { kind, fixes in fixes.map { (kind: kind, fix: $0) } }
         guard !all.isEmpty else { return [] }
-        async let untouched = run([:], root: root, main: main, engine: engine)
+        // Fixes that are ready are the bibliography's.
+        let edited = issue.fixes.isEmpty ? [] : all.map { $0.fix.file ?? issue.file }
+        let references: Compiler.References = edited.isEmpty ? .asTheyAre : edited.allSatisfy { $0.hasSuffix(".bib") } ? .written : .citedAnew
+        async let untouched = run([:], root: root, main: main, engine: engine, references: references)
         var found: [Int: IssueFix] = [:], next = 0
         let width = max(2, ProcessInfo.processInfo.activeProcessorCount / 2)
         while next < all.count, found.count < limit, !Task.isCancelled {
@@ -42,21 +50,27 @@ struct Trial {
                 for (k, one) in batch.enumerated() {
                     let file = one.fix.file ?? issue.file
                     guard let old = String(textFile: root.appendingPathComponent(file)), let new = one.fix.applied(to: old) else { continue }
-                    group.addTask { (k, await run([file: new], root: root, main: main, engine: engine)) }
+                    group.addTask { (k, await run([file: new], root: root, main: main, engine: engine, references: references)) }
                 }
                 var trials: [Int: Trial] = [:]
                 for await (k, trial) in group { trials[k] = trial }
                 return trials
             }
-            guard let before = await untouched?.issues else { return [] }
+            guard let old = await untouched else { return [] }
+            let before = old.issues
             for (k, one) in batch.enumerated() where found[one.kind] == nil {
-                guard let after = trials[k]?.issues, let others = FixCheck.cleared(issue, by: one.fix, before: before, after: after) else { continue }
+                guard let trial = trials[k], trial.keepsReferences(of: old), case let after = trial.issues, let others = FixCheck.cleared(issue, by: one.fix, before: before, after: after) else { continue }
                 var fix = one.fix
                 fix.others = others
                 found[one.kind] = fix
             }
         }
         return Task.isCancelled ? [] : found.sorted { $0.key < $1.key }.prefix(limit).map(\.value)
+    }
+
+    /// Whether at most one reference reads otherwise than in `before`, and none but one is gone.
+    func keepsReferences(of before: Trial) -> Bool {
+        before.references.filter { references[$0.key] != $0.value }.count <= 1
     }
 }
 
@@ -71,7 +85,9 @@ enum FixCheck {
         let new = fix.line.components(separatedBy: "\n").count, end = fix.number + fix.count - 1
         func moved(_ l: Int, last: Bool) -> Int { !inside || l < fix.number ? l : l > end ? l + new - fix.count : last ? fix.number + new - 1 : fix.number }
         let then = (from: moved(place.from, last: false), to: moved(place.to, last: true))
-        let same = { (i: CompileIssue) in i.message == issue.message && i.file == issue.file && (i.line == 0 || (then.from...then.to).contains(i.line)) }
+        /// What an issue says, whichever entry shows how others do it: `“Smith, J.” is “Smith, Jane” in “key”`.
+        func gist(_ i: CompileIssue) -> String { i.message.replacingOccurrences(of: #" in “[^”]*”$"#, with: "", options: .regularExpression) }
+        let was = gist(issue), same = { (i: CompileIssue) in gist(i) == was && i.file == issue.file && (i.line == 0 || (then.from...then.to).contains(i.line)) }
         if issue.severity == .error {
             // An error after the fix may be new: one that TeX, thrown off by the mistake, never reached.
             let known = Set(before.filter { $0.severity == .error }.map(\.id))
@@ -83,8 +99,8 @@ enum FixCheck {
 
         // A warning: gone from its place, and none that wasn't there before.
         let old = before.filter { $0.severity == .warning }, left = after.filter { $0.severity == .warning }
-        let known = Set(old.map(\.message))
-        guard left.count <= old.count, left.allSatisfy({ known.contains($0.message) }),
+        let known = Set(old.map(gist))
+        guard left.count <= old.count, left.allSatisfy({ known.contains(gist($0)) }),
               !left.contains(where: same)
         else { return nil }
         return max(0, old.count - left.count - 1)

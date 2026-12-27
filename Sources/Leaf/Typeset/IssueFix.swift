@@ -1,7 +1,12 @@
 import Foundation
 
+/// A stretch of text, in UTF-16 units, and what takes its place.
+struct TextEdit: Hashable, Sendable {
+    let range: NSRange, new: String
+}
+
 /// A fix for an issue: a line of its file, or a few in a row, rewritten.
-struct IssueFix: Equatable, Sendable {
+struct IssueFix: Hashable, Sendable {
     /// The file, when it isn't the issue's own.
     var file: String?
     /// The first line rewritten, 1-based.
@@ -15,6 +20,11 @@ struct IssueFix: Equatable, Sendable {
     let label: String
     /// How many other issues of its kind it clears too.
     var others = 0
+    /// The lines as they were when the fix was worked out ahead of its card: it is good only for those.
+    var was: String?
+    /// What it changes within those lines, counted from the start of the first, when it leaves the rest
+    /// alone: such fixes can be made together.
+    var edits: [TextEdit]?
 
     /// What turns `old`, the text of `file`, into `new`: the lines from the first that differs to
     /// the last. Nil if nothing does.
@@ -30,7 +40,8 @@ struct IssueFix: Equatable, Sendable {
     /// `text` with the fix made; nil if it doesn't have those lines.
     func applied(to text: String) -> String? {
         var lines = text.components(separatedBy: "\n")
-        guard number >= 1, count >= 1, number + count - 1 <= lines.count else { return nil }
+        guard number >= 1, count >= 1, number + count - 1 <= lines.count,
+              was == nil || lines[(number - 1)..<(number + count - 1)].joined(separator: "\n") == was else { return nil }
         lines.replaceSubrange((number - 1)..<(number + count - 1), with: [line])
         return lines.joined(separator: "\n")
     }
@@ -57,7 +68,7 @@ enum NameFixes {
     /// The name TeX couldn't find, as the line has it, and what kind of name that is.
     private static func missing(_ issue: CompileIssue) -> (String, ProjectNames.Kind)? {
         guard let token = issue.token else { return nil }
-        let m = issue.message
+        let m = issue.said ?? issue.message
         let ns = m as NSString
         if let env = environment.firstMatch(in: m, range: NSRange(location: 0, length: ns.length)) {
             return (ns.substring(with: env.range(at: env.range(at: 1).location != NSNotFound ? 1 : 2)), .environment)
@@ -66,7 +77,8 @@ enum NameFixes {
                                                     ("Reference ", .label), ("File ", .file)]
         guard let kind = kinds.first(where: { m.hasPrefix($0.0) })?.1 else { return nil }
         // The token is the name itself: the control sequence, or the term the message quotes.
-        return kind == .command ? (token.hasPrefix("\\") ? (String(token.dropFirst()), kind) : nil) : (token, kind)
+        // One that a package has isn't misspelt.
+        return kind == .command ? (token.hasPrefix("\\") && Preamble.packages[String(token.dropFirst())] == nil ? (String(token.dropFirst()), kind) : nil) : (token, kind)
     }
 }
 
