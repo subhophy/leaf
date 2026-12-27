@@ -1,83 +1,158 @@
 import Foundation
 
-/// One of Overleaf's text documents while it is edited here and there at once. At any moment
+/// The text as the server has it. In the newer form that is more than what anyone is `shown`.
+protocol LiveServerText {
+    associatedtype Op: LiveOp
+    associatedtype Here: LiveHere where Here.Op == Op
+    init?(_ doc: OverleafDoc)
+    var shown: NSString { get }
+    /// The same text, for the side of the editor.
+    var here: Here { get }
+    /// One of its own.
+    var copy: Self { get }
+    /// Whether they can be made, one after the other.
+    func fits(_ ops: [Op]) -> Bool
+    mutating func make(_ op: Op)
+    func difference(to other: Self) -> Op
+    func inWhole(_ shown: Int) -> Int
+}
+
+/// What stands between the text in the editor and the server's: turns a change of one into one of the other.
+protocol LiveHere {
+    associatedtype Op: LiveOp
+    /// You made `edit`. It is a tracked change if `tracker` says whose.
+    mutating func edit(_ edit: TextOp, _ tracker: Tracker?) -> Op
+    mutating func take(_ op: Op) -> TextOp
+    func inShown(_ whole: Int) -> Int
+}
+
+/// Whose edits Overleaf is to keep as tracked changes: yours, while Track Changes is on for you.
+struct Tracker: Equatable { let user: String }
+
+/// A change to send: `before` names the connections it went out on already, for the server to tell whether it has it;
+/// `after` works out the text that it leads to, which the server checks in the older form; nil in the newer.
+struct Outgoing {
+    let op: [Any], before: [String], after: (@Sendable () -> String)?
+}
+
+/// One of Overleaf's text documents while it is edited here and there at once.
+protocol LiveDocument {
+    var id: String { get }
+    /// The number of changes the server has made to the text known here.
+    var version: Int { get }
+    var isSettled: Bool { get }
+    /// Whether a change is on its way.
+    var isSending: Bool { get }
+    /// The server's text at `version`, as it is shown, and once it has made the change on its way.
+    var server: String { get }
+    var withSent: String? { get }
+
+    /// Someone here changed the text.
+    mutating func edited(_ edit: TextOp, _ tracker: Tracker?)
+    /// The change to send now over the connection `source`, if none is on its way.
+    mutating func next(from source: String) -> Outgoing?
+    /// A new connection, `source`: what to send again, as its answer was never heard.
+    mutating func again(from source: String) -> Outgoing?
+    /// The server made the change numbered `v`: `op` as received, by `source`; nil for one of ours. Answers with what
+    /// it changes in the text here.
+    mutating func made(_ v: Int, _ op: Any?, by source: String?) throws -> [TextOp]
+    /// The server's text is now `doc`, and what happened in between isn't known: take the difference for one
+    /// change by someone else. Answers with what it changes in the text here.
+    mutating func jumped(to doc: OverleafDoc) throws -> TextOp
+    /// Where a place in the server's text, by line and column from 0, is in the text here.
+    func place(row: Int, column: Int) -> Int
+}
+
+enum LiveTrouble: Error {
+    /// A change is missing, or doesn't fit the text: what is known here isn't what is there.
+    case lost
+}
+
+extension OverleafDoc {
+    /// The document for live editing, with `edits` made here that the server doesn't have.
+    func live(edits: TextOp, _ tracker: Tracker?) -> LiveDocument {
+        history == nil ? LiveText<PlainText>(self, edits: edits, tracker)! : LiveText<HistoryText>(self, edits: edits, tracker)!
+    }
+}
+
+/// At any moment
 ///
 ///     the text here = the server's text, as far as it is known here, then `sent`, then `waiting`
 ///
 /// where `sent` is the one change on its way and `waiting` what was typed since. A change by someone else
-/// is fitted round both (`TextOp.transform`), so typing never waits for the network and nobody's text is
+/// is fitted round both (`LiveOp.transform`), so typing never waits for the network and nobody's text is
 /// replaced. The server numbers the changes it makes, which tells a repeated one and a missing one.
-struct LiveText {
+struct LiveText<Text: LiveServerText>: LiveDocument {
+    typealias Op = Text.Op
     let id: String
-    /// The number of changes the server has made to the text known here.
     private(set) var version: Int
-    /// The server's text at `version`.
-    let server: NSMutableString
-    private(set) var sent: TextOp?
-    private(set) var waiting = TextOp()
+    private var text: Text, here: Text.Here
+    private var sent: Op?, waiting = Op()
     /// The names of the connections `sent` went out on: the server tells by them that it has it already.
-    private(set) var sources: [String] = []
+    private var sources: [String] = []
 
     var isSettled: Bool { sent == nil && waiting.isEmpty }
+    var isSending: Bool { sent != nil }
+    var server: String { text.shown as String }
 
-    enum Trouble: Error {
-        /// A change is missing, or doesn't fit the text: what is known here isn't what is there.
-        case lost
-    }
-
-    /// The document as the server has it, with `edits` made here that it doesn't have.
-    init(_ doc: OverleafDoc, edits: TextOp) {
+    init?(_ doc: OverleafDoc, edits: TextOp, _ tracker: Tracker?) {
+        guard let text = Text(doc) else { return nil }
         id = doc.id
         version = doc.version
-        server = NSMutableString(string: doc.text)
-        waiting = edits
+        self.text = text
+        here = text.here
+        edited(edits, tracker)
     }
 
-    /// Someone here changed the text.
-    mutating func edited(_ op: TextOp) { waiting.append(op) }
+    mutating func edited(_ edit: TextOp, _ tracker: Tracker?) { waiting.append(here.edit(edit, tracker)) }
 
-    /// The change to send now over the connection `source`, if none is on its way.
-    mutating func next(from source: String) -> TextOp? {
+    mutating func next(from source: String) -> Outgoing? {
         guard sent == nil, !waiting.isEmpty else { return nil }
         sent = waiting
-        waiting = TextOp()
-        sources = [source]
-        return sent
+        waiting = Op()
+        sources = []
+        return again(from: source)
     }
 
-    /// A new connection, `source`: what to send again, as its answer was never heard, with the names it went out under.
-    mutating func again(from source: String) -> (op: TextOp, before: [String])? {
+    mutating func again(from source: String) -> Outgoing? {
         guard let sent else { return nil }
         defer { sources.append(source) }
-        return (sent, sources)
+        var after: (@Sendable () -> String)?
+        if Text.self == PlainText.self {
+            let text = text.copy
+            after = { var with = text; with.make(sent); return with.shown as String }
+        }
+        return Outgoing(op: sent.json, before: sources, after: after)
     }
 
-    /// The server made the change numbered `v`: `op`, by `source`; nil for one of ours. Answers with what it
-    /// changes in the text here.
-    mutating func made(_ v: Int, _ op: TextOp?, by source: String?) throws -> TextOp {
-        guard v >= version else { return TextOp() }                         // known already
-        guard v == version else { throw Trouble.lost }
+    mutating func made(_ v: Int, _ op: Any?, by source: String?) throws -> [TextOp] {
+        // In the newer form the server numbers a change as whoever sent it did, though it may have made others first.
+        // Then only reading on from here tells whether it is a repeated one.
+        let exact = Text.self == PlainText.self
+        guard v >= version || (op == nil && !exact) else { if exact { return [] }; throw LiveTrouble.lost }
+        guard v <= version else { throw LiveTrouble.lost }
         if op == nil || source.map(sources.contains) == true {
-            guard let sent, sent.fits(server) else { throw Trouble.lost }
-            sent.apply(to: server)
+            guard let sent, text.fits([sent]) else { throw LiveTrouble.lost }
+            text.make(sent)
             self.sent = nil
             version += 1
-            return TextOp()
+            return []
         }
-        guard let op, op.fits(server) else { throw Trouble.lost }
+        guard let ops = Op.read(op), text.fits(ops) else { throw LiveTrouble.lost }
         version += 1
-        return fit(op)
+        return ops.map { fit($0) }
     }
 
-    /// The server's text is now `doc`, and what happened in between isn't known: take the difference for one
-    /// change by someone else. Answers with what it changes in the text here.
-    mutating func jumped(to doc: OverleafDoc) -> TextOp {
-        var theirs = Self.difference(server as String, doc.text)
+    mutating func jumped(to doc: OverleafDoc) throws -> TextOp {
+        guard let now = Text(doc) else { throw LiveTrouble.lost }
+        var theirs = text.difference(to: now)
         // `sent` may be in it. It is if the text there is closer to one with it.
-        if let sent, let withSent {
-            let rest = Self.difference(withSent, doc.text)
+        if let sent {
+            var with = text.copy
+            with.make(sent)
+            let rest = with.difference(to: now)
             if rest.size < theirs.size {
-                sent.apply(to: server)
+                text = with
                 self.sent = nil
                 theirs = rest
             }
@@ -86,9 +161,17 @@ struct LiveText {
         return fit(theirs)
     }
 
-    /// Where a place in the server's text, by line and column from 0, is in the text here.
+    private mutating func fit(_ theirs: Op) -> TextOp {
+        var op = theirs
+        text.make(op)
+        if let mine = sent { (sent, op) = Op.transform(mine, op) }
+        (waiting, op) = Op.transform(waiting, op)
+        return here.take(op)
+    }
+
     func place(row: Int, column: Int) -> Int {
         // Line by line through copies of its characters: asking for each by itself is slow in a long text.
+        let server = text.shown
         var start = 0, end = server.length, line = 0, at = 0
         var units = [UInt16](repeating: 0, count: 4096)
         search: while at < server.length {
@@ -101,27 +184,39 @@ struct LiveText {
             }
             at += n
         }
-        let place = min(start + max(column, 0), end)
-        return waiting.moved(sent?.moved(place) ?? place)
+        let place = text.inWhole(min(start + max(column, 0), end))
+        return here.inShown(waiting.moved(sent?.moved(place, pushed: false) ?? place, pushed: false))
     }
 
-    private mutating func fit(_ theirs: TextOp) -> TextOp {
-        var op = theirs
-        op.apply(to: server)
-        if let mine = sent { (sent, op) = TextOp.transform(mine, op) }
-        (waiting, op) = TextOp.transform(waiting, op)
-        return op
-    }
-
-    private static func difference(_ a: String, _ b: String) -> TextOp {
-        TextOp(LineEdit.byWord(a, b), in: Array(a.utf16))
-    }
-
-    /// The server's text once it has made `sent`.
     var withSent: String? {
         guard let sent else { return nil }
-        let s = server.mutableCopy() as! NSMutableString
-        sent.apply(to: s)
-        return s as String
+        var with = text.copy
+        with.make(sent)
+        return with.shown as String
+    }
+}
+
+/// The text of a document of the older form, ShareJS text: what there is of it is shown.
+struct PlainText: LiveServerText {
+    private let text: NSMutableString
+
+    init?(_ doc: OverleafDoc) { text = NSMutableString(string: doc.text) }
+    private init(_ text: NSMutableString) { self.text = text }
+
+    var shown: NSString { text }
+    var here: AsIs { AsIs() }
+    var copy: PlainText { PlainText(text.mutableCopy() as! NSMutableString) }
+    func fits(_ ops: [TextOp]) -> Bool { ops.allSatisfy { $0.fits(text) } }          // an update here holds one
+    mutating func make(_ op: TextOp) { op.apply(to: text) }
+    func difference(to other: PlainText) -> TextOp {
+        TextOp(LineEdit.byWord(text as String, other.text as String), in: Array((text as String).utf16))
+    }
+    func inWhole(_ shown: Int) -> Int { shown }
+
+    /// A change to it is the same in the editor.
+    struct AsIs: LiveHere {
+        mutating func edit(_ edit: TextOp, _ tracker: Tracker?) -> TextOp { edit }
+        mutating func take(_ op: TextOp) -> TextOp { op }
+        func inShown(_ whole: Int) -> Int { whole }
     }
 }

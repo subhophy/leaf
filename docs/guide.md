@@ -145,7 +145,8 @@ after you pause, at most every half minute, and your coauthors' edits come with 
 can move or lose comments and tracked changes. You can change between the two at any time. Git needs Apple's developer
 tools (`xcode-select --install`).
 
-**Not in Leaf:** Overleaf's comments and tracked changes. Use the browser for those.
+**Not in Leaf:** Overleaf's comments and tracked changes aren't shown. Use the browser for those. If Track Changes is on
+for you on Overleaf, what you change in Leaf is tracked there too.
 
 ## To-dos
 

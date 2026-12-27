@@ -59,7 +59,7 @@ All paths are inside `Sources/Leaf` unless they start with `scripts` or `Resourc
 | `Typeset` | Runs `latexmk`, reads the log, and shows errors and their fixes. |
 | `PDF` | The PDF view, and the jumps between source and PDF. |
 | `Sync` | Sync, conflicts, and the Overleaf requests and sign-in. |
-| `Live` | Live editing with others: the connection, fitting changes together, Undo and the others' carets. |
+| `Live` | Live editing with others: the connection, fitting changes together, Undo and the others' carets. Sync uses the same connection. |
 
 `Sources/LeafTextKit` is a small text storage in Objective-C, because one written in Swift is much slower in
 long files.
@@ -103,7 +103,17 @@ the server's rule, $T(a,b)=(a',b')$ with $b'\circ a = a'\circ b$, so both sides 
 change on its way at a time and gathers the rest. A change that arrives passes through both, and through your Undo
 steps, before the editor shows it.
 
-Files in Overleaf's newer document format are not edited live. They go by sync alone.
+Overleaf has two formats for a text file: plain text (`Live/TextOp.swift`), and a newer one that also carries tracked
+changes and comments (`Live/HistoryText.swift`). Both are edited live. While Track Changes is on for you on Overleaf,
+your changes in Leaf are marked as tracked there.
+
+## The connection to Overleaf
+
+An open project has one connection (`Live/OverleafChannel.swift`), which sync and live editing share. It is a
+WebSocket, or repeated web requests where a network lets no WebSocket through. Over it Overleaf says what changes in
+the project, so Leaf keeps the list of files (`Live/RemoteFiles.swift`) and their texts at hand, and a sync asks only
+for what is new. After ten minutes that is no longer relied on: the next sync reads
+them again.
 
 ## Leaf's own files
 
