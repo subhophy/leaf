@@ -415,8 +415,9 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         /// Their two edges, gliding when their place jumps (a view changes, the sidebar comes or goes,
         /// or the divider takes the switcher to the other pane).
         private lazy var glide = Glide { [weak self] in self?.needsLayout = true }
-        /// Whether the row spread when it was last placed (see `follow`), among which panes, and over which of them.
-        private var spread = false, seat: (panes: [NSRect], home: Int?) = ([], nil)
+        /// Whether the row spread when it was last placed (see `follow`), among which panes, over which of them, and when
+        /// those last moved.
+        private var spread = false, seat: (panes: [NSRect], home: Int?, moved: CFTimeInterval) = ([], nil, 0)
 
         /// Where the controls are shown for their place `rect`: between their two edges, each gliding
         /// there on its own (a row that spreads re-spreads as it goes, so each control keeps its own
@@ -429,11 +430,13 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             if host.spreads, !spread { glide.jump(0, to: rect.minX - origin) }
             let split = window.flatMap(LeafSplitView.panes(of:)), panes = panes(in: parent, full: parent.bounds)
             let home = placement == .centre ? panes.firstIndex { $0.maxX > rect.midX } : nil
-            // Moved by the edge of a pane, over the same one as before.
+            // Moved by the edge of a pane, over the same one as before. (Placed more than once in a step: again once
+            // what they stand beside has its place.)
+            let now = CACurrentMediaTime(), moved = seat.panes == panes ? seat.moved : now
             let rides = split?.settled() == nil && spread == host.spreads && seat.home == home
-                && seat.panes.count == panes.count && seat.panes != panes
+                && seat.panes.count == panes.count && now - moved < TitlebarTitle.still
             spread = host.spreads
-            seat = (panes, home)
+            seat = (panes, home, moved)
             let at = glide.follow([rect.minX - origin, rect.maxX - origin], on: self, glides: host.frame.width > 0,
                                   jump: split?.settled() == nil ? 12 : 1, pace: split?.pace, rides: rides).map { $0 + origin }
             // (A point over, so that rounding to pixels never leaves them short and a step down.)
