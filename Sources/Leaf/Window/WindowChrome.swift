@@ -697,7 +697,6 @@ final class TitlebarHaze: NSView {
         super.init(frame: frame)
         wantsLayer = true
         layer?.masksToBounds = true
-        FocusMode.add(self)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }

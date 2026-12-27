@@ -10,7 +10,7 @@ import AppKit
     /// How long the bar still shows once the pointer has come to rest on it, and once it has left.
     private static let rest: TimeInterval = 2, leave: TimeInterval = 0.6
 
-    /// The bar's controls (off it in full screen) and pills, and the haze over a PDF's pages under it.
+    /// The bar's controls (off it in full screen) and pills. (Not the haze under it, in any pane: the window's buttons stay.)
     private static let own = NSHashTable<NSView>.weakObjects()
     static func add(_ view: NSView) { own.add(view) }
 
