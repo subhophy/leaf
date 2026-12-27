@@ -248,6 +248,11 @@ struct LeafCommands: Commands {
         }
         CommandMenu("Maintenance") {
             Button("Code Cleanup…") { store?.showCleanup = true }.disabled(store?.mainFile == nil)
+            Divider()
+            Button("Check Bibliography…") { store?.checkBibliography() }.disabled(store?.mainFile == nil)
+            Button("Look Up Reference Online…") { store?.lookUpReference() }.disabled(store?.livePath == nil)
+            Button("Write Out Bibliography…") { store?.writeOutBibliography() }
+                .disabled(store?.mainFile == nil || store?.isWritingBibliography == true)
         }
     }
 

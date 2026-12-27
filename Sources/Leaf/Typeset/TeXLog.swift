@@ -1,6 +1,6 @@
 import Foundation
 
-/// One problem that TeX, LaTeX or BibTeX reported, tied to the place in the project it points at.
+/// One problem that TeX, LaTeX or BibTeX reported, or Leaf found, tied to the place in the project it points at.
 struct CompileIssue: Identifiable, Hashable {
     enum Severity: Int, Comparable, CaseIterable {
         /// TeX stopped or skipped something: the PDF may be wrong.
@@ -35,6 +35,10 @@ struct CompileIssue: Identifiable, Hashable {
     var span: NSRange?
     /// Those characters, as they were when the issue was located.
     var token: String?
+    /// Fixes known already, by kind; the others are worked out when its card opens.
+    var fixes: [[IssueFix]] = []
+    /// For one about the references, or a citation of one, which and how bad.
+    var reference: ReferenceIssue?
 
     var id: String { "\(severity.rawValue)|\(file)|\(line)|\(message)" }
     var column: Int? { span.map { $0.location + 1 } }
@@ -42,7 +46,7 @@ struct CompileIssue: Identifiable, Hashable {
     var isInProject: Bool { !file.isEmpty && !file.hasPrefix("/") }
 }
 
-/// Reads TeX's log (and BibTeX's or Biber's) into issues, and pins each to the exact characters
+/// Reads TeX's log into issues, and pins each to the exact characters
 /// it is about.
 enum TeXLog {
     /// Stops TeX wrapping its log at 79 characters, so each message, file name and `l.N` context
@@ -141,7 +145,7 @@ enum TeXLog {
             found.removeAll { match(abort, $0.message) != nil }
         }
         var seen = Set<String>()
-        return found.filter { seen.insert($0.id).inserted }
+        return found.filter { seen.insert($0.id + ($0.reading ?? "")).inserted }
     }
 
     /// An error from its first line at `start`: its message (with a package's continuation lines),
@@ -211,32 +215,6 @@ enum TeXLog {
         return s.trimmingCharacters(in: .whitespaces)
     }
 
-    // MARK: BibTeX and Biber
-
-    private static let bibtexLocation = re(#"^(.*)---line (\d+) of file (.+)$"#)
-    private static let bibtexWarning = re(#"^Warning--(.+)$"#)
-    private static let biberMessage = re(#"(ERROR|WARN) - (.+)$"#)
-
-    static func bibliographyIssues(in blg: String) -> [CompileIssue] {
-        let lines = blg.components(separatedBy: .newlines)
-        var found: [CompileIssue] = []
-        for (i, line) in lines.enumerated() {
-            if let m = match(bibtexLocation, line) {
-                let text = m[1]!.isEmpty && i > 0 ? lines[i - 1] : m[1]!
-                guard !text.hasPrefix("Warning--") else { continue }       // read with its warning below
-                found.append(CompileIssue(severity: .error, file: normalized(m[3]!), line: Int(m[2]!) ?? 0, message: plain(text)))
-            } else if let m = match(bibtexWarning, line) {
-                let at = i + 1 < lines.count ? match(re(#"^--line (\d+) of file (.+)$"#), lines[i + 1]) : nil
-                found.append(CompileIssue(severity: .warning, file: at.map { normalized($0[2]!) } ?? "",
-                                          line: at.flatMap { Int($0[1]!) } ?? 0, message: plain(m[1]!)))
-            } else if let m = match(biberMessage, line) {
-                found.append(CompileIssue(severity: m[1] == "ERROR" ? .error : .warning, file: "", line: 0,
-                                          message: plain(m[2]!)))
-            }
-        }
-        return found
-    }
-
     // MARK: Pinning issues to characters
 
     /// Pin each issue to the characters it is about, in its file as it is now. A path TeX printed
@@ -258,9 +236,14 @@ enum TeXLog {
             }
             let text = issue.isInProject ? sources.lines(issue.file) : nil
             if let text { issue = locate(issue, lines: text) }
+            // biblatex prints the entries from the document's own line.
+            if issue.message == "Undefined control sequence", let name = issue.reading, let text, !text[max(0, min(issue.line, text.count) - 1)...].prefix(1).contains(where: { $0.contains(name) }),
+               let p = sources.places(of: NSRegularExpression.escapedPattern(for: name) + "(?![A-Za-z])", extensions: ["bib"]).first {
+                (issue.file, issue.line, issue.span, issue.token) = (p.file, p.line, p.span, name)
+            }
             if issue.file.hasSuffix(".bbl"), let text { issue = inBibliography(issue, bbl: text, sources) }
             issue = Warnings.located(issue, in: sources)
-            if located.contains(where: { Warnings.same($0, issue) }) { continue }
+            if located.contains(where: { $0.id == issue.id || Warnings.same($0, issue) }) { continue }
             if issue.severity == .error, issue.isInProject, let text = sources.lines(issue.file) {
                 let para = paragraph(before: issue.line, in: text)
                 let echo = located.contains {
@@ -274,7 +257,7 @@ enum TeXLog {
         return located
     }
 
-    private static let bibItem = re(#"\\bibitem\s*(?:\[[\s\S]*?\])?\s*\{([^}]+)\}"#)
+    private static let bibItem = re(#"\\bibitem\s*(?:\[[\s\S]*?\])?[\s%]*\{([^}]+)\}"#)
 
     /// An issue in the bibliography BibTeX wrote, moved to the entry it was written from.
     private static func inBibliography(_ issue: CompileIssue, bbl: [String], _ sources: ProjectSources) -> CompileIssue {
@@ -283,6 +266,11 @@ enum TeXLog {
               let entry = sources.entry(key) else { return issue }
         var issue = issue
         (issue.file, issue.line, issue.span) = (entry.file, entry.line, entry.span)
+        // A command stands in one of the entry's lines.
+        if let token = issue.token, token.hasPrefix("\\"), let lines = sources.lines(entry.file) {
+            let rest = lines[(entry.line - 1)...], end = rest.dropFirst().firstIndex { $0.hasPrefix("@") } ?? lines.count
+            if let at = rest[..<end].firstIndex(where: { $0.contains(token) }) { (issue.line, issue.span) = (at + 1, (lines[at] as NSString).range(of: token)) }
+        }
         issue.box?.above = 0
         issue.box?.rows = 0
         return issue

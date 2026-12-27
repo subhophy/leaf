@@ -19,6 +19,9 @@ final class ProjectSources {
         return lines
     }
 
+    /// The project's files with one of `extensions`.
+    func paths(_ extensions: Set<String>) -> [String] { files.filter { extensions.contains(($0 as NSString).pathExtension.lowercased()) } }
+
     struct Place { let file: String, line: Int, span: NSRange }
 
     /// Where `pattern` (its first group, if it has one) is outside comments: in `file` if given,
@@ -100,7 +103,7 @@ enum Warnings {
 
     /// Sums up warnings that are listed one by one, or is about the pass itself.
     private static let summaries = try! NSRegularExpression(
-        pattern: #"^There were (?:undefined|multiply-defined)|^Size substitutions with differences|^Some font shapes were not available|^Label\(s\) may have changed|^rerunfilecheck: |^\\pdfdraftmode enabled|^I didn't find a database entry"#)
+        pattern: #"^(?:natbib: )?(?:There were (?:undefined|multiply-defined)|(?:Label|Citation)\(s\) may have changed)|^Size substitutions with differences|^Some font shapes were not available|^rerunfilecheck: |^\\pdfdraftmode enabled"#)
 
     static func isSummary(_ issue: CompileIssue) -> Bool { match(summaries, issue.message) != nil }
 
@@ -149,6 +152,9 @@ enum Warnings {
         return sources.places(of: #"\\(?:usepackage|RequirePackage)\s*(?:\[[^\]]*\])?\s*\{(?:[^}]*,)?\s*"# + name + #"\s*(?:,[^}]*)?\}"#, extensions: ["tex", "sty", "cls"], upTo: .max).last
     }
 
+    /// The package that defines the command an error is about.
+    private static func package(for m: Match) -> String? { m.issue.token.flatMap { $0.hasPrefix("\\") ? Preamble.packages[String($0.dropFirst())] : nil } }
+
     // MARK: The rules
 
     private static let rules: [Rule] = [
@@ -187,6 +193,13 @@ enum Warnings {
              says: { "\\maketitle has no \\\($0[1]) to print" },
              place: { _, s in s.places(of: #"\\maketitle(?![A-Za-z])"#).first },
              fixes: { m, s in [s.rewritten("\\\(m[1]){}\n" + s.line, "Leave it out on purpose:", "\\\(m[1]){}")] }),
+
+        // A command of a package that isn't there
+        Rule(#"^Undefined control sequence"#,
+             says: { m in package(for: m).map { "\(m.issue.token!) is defined by the package “\($0)”, which isn't loaded" } },
+             fixes: { m, s in
+                 package(for: m).map { [s.adding(Preamble.loading($0))] } ?? []
+             }),
 
         // Clashes between packages
         Rule(#"^Option clash for package ([^\s.]+)"#,
@@ -307,7 +320,7 @@ enum Warnings {
              },
              fixes: { _, s in [s.adding("\\usepackage{lmodern}", label: "lmodern") + s.adding("\\usepackage{bold-extra}", label: "bold-extra")] }),
         Rule(#"^“(.)” is missing from the PDF"#,
-             place: { m, s in s.places(of: m.quoted, in: m.issue.file.isEmpty ? nil : m.issue.file).first ?? s.places(of: m.quoted).first },
+             place: { m, s in s.places(of: m.quoted, in: m.issue.file.isEmpty ? nil : m.issue.file).first ?? s.places(of: m.quoted).first ?? s.places(of: m.quoted, extensions: ["bib"]).first },
              fixes: { m, s in
                  guard let name = TeXOutline.symbols.first(where: { $0.value == m[1] && $0.key != "varepsilon" })?.key else { return [] }
                  return [s.rewritten(s.line.replacingOccurrences(of: m[1], with: "\\ensuremath{\\\(name)}"), "Write it as", "\\ensuremath{\\\(name)}")]
@@ -325,11 +338,6 @@ enum Warnings {
              says: { _ in "Two transparent pictures share a page, which is almost always harmless" },
              place: { _, s in s.places(of: #"\\usepackage(?:\[[^\]]*\])?\{[^}]*graphicx[^}]*\}"#).first },
              fixes: { _, s in [s.adding("\\pdfsuppresswarningpagegroup=1")] }),
-
-        // The bibliography
-        Rule(#"^empty (.+) in (\S+)$"#,
-             says: { "Reference “\($0[2])” has no \($0[1])" }, place: { m, s in s.entry(m[2]) }),
-        Rule(#"^(?!\w[\w-]*: ).* (?:in|for) “?([^\s“”]+)”?$"#, place: { m, s in m.issue.line > 0 ? nil : s.entry(m[1]) }),
 
         // Anything else a package says without naming a line of the project: where it is loaded.
         Rule(#"^(\w[\w-]*): "#, place: { m, s in m.issue.isInProject && m.issue.line > 0 ? nil : loading(m[1], s) }),

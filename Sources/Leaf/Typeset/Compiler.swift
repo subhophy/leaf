@@ -98,7 +98,7 @@ enum Compiler {
         }
         let build = outDir.appendingPathComponent(main.deletingPathExtension().lastPathComponent)
         func read(_ result: ShellResult) -> (log: String, issues: [CompileIssue]) {
-            let log = String(textFile: build.appendingPathExtension("log")) ?? result.combined
+            let log = String(texOutput: build.appendingPathExtension("log")) ?? result.combined
             return (log, TeXLog.issues(in: log))
         }
 
@@ -134,13 +134,6 @@ enum Compiler {
         }
 
         let pdf = Self.pdf(for: main, in: root)
-        issues += (String(textFile: build.appendingPathExtension("blg")).map(TeXLog.bibliographyIssues) ?? [])
-        // Biber's part still to do at the end means it couldn't run. latexmk tries a failed tool again only when made to.
-        if byLatexmk, !issues.contains(where: { $0.severity == .error }), issues.contains(where: { $0.message.contains("(re)run Biber") }) {
-            issues.append(CompileIssue(severity: .error, file: "", line: 0, message: "Biber, which makes the bibliography, didn't run, "
-                                           + "so citations are missing. Updating it in TeX Live usually helps: sudo tlmgr update --self biber"))
-            LeafFolder.remove(stampName, root: root)
-        }
         // TeX looks in the project folder before the build folder, so a leftover <main>.bbl
         // next to the .tex silently replaces the bibliography Leaf just built.
         let strayBbl = main.deletingPathExtension().appendingPathExtension("bbl")
@@ -149,7 +142,13 @@ enum Compiler {
                                        line: 0, message: "An old \(strayBbl.lastPathComponent) next to your .tex overrides "
                                            + "the bibliography Leaf builds. Rename or delete it to see your references"))
         }
-        issues = TeXLog.locate(issues, in: ProjectSources(root: root, main: relMain))
+        issues = await located(issues, build: build, root: root, main: relMain)
+        // Biber's part still to do at the end means it couldn't run. latexmk tries a failed tool again only when made to.
+        if byLatexmk, !issues.contains(where: { $0.severity == .error }), issues.contains(where: { $0.message.contains("(re)run Biber") }) {
+            issues.append(CompileIssue(severity: .error, file: "", line: 0, message: "Biber, which makes the bibliography, didn't run, "
+                                           + "so citations are missing. Updating it in TeX Live usually helps: sudo tlmgr update --self biber"))
+            LeafFolder.remove(stampName, root: root)
+        }
         // Written just now (with a second's slack for coarse file times), or left by latexmk as nothing has changed.
         let written = pdf.modificationDate.map { $0 >= started.addingTimeInterval(-1) || byLatexmk && result.ok } ?? false
         let texts = await sources
@@ -177,30 +176,75 @@ enum Compiler {
         ]
     }
 
-    /// What TeX says in one quick pass over `main`, writing no PDF, with what the last typeset
-    /// left in the build folder (cross-references, the bibliography).
-    static func check(main: URL, root: URL, engine: TeXEngine) async -> [CompileIssue] {
-        let rel = main.path(inside: root) ?? main.path
-        _ = await Shell.run(engine.rawValue, [engine == .xelatex ? "-no-pdf" : "-draftmode", "-interaction=nonstopmode",
-                                              "-file-line-error", "-output-directory=\(buildDirName)", rel],
-                            cwd: root, env: TeXLog.environment, background: true)
-        let log = String(textFile: root.appendingPathComponent(buildDirName)
-            .appendingPathComponent(main.deletingPathExtension().lastPathComponent + ".log")) ?? ""
-        return TeXLog.locate(TeXLog.issues(in: log), in: ProjectSources(root: root, main: rel))
+    /// `issues`, TeX's, each at its place in the project, with the bibliography's.
+    private static func located(_ issues: [CompileIssue], build: URL, root: URL, main: String) async -> [CompileIssue] {
+        let sources = ProjectSources(root: root, main: main), tex = TeXLog.locate(issues, in: sources)
+        let bibliography = await Bibliography(build: build, sources: sources) { name in
+            let found = await Shell.run("kpsewhich", [name], cwd: root).stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+            return found.isEmpty ? nil : String(textFile: URL(fileURLWithPath: found, relativeTo: root))
+        }
+        return bibliography?.issues(with: tex) ?? tex
     }
 
-    /// The page around margin notes (see `NoteMargins`): TeX runs `main`'s preamble once more, under
-    /// a job name of its own, and stops as the document begins.
+    /// Before a document gets its references another way (`WrittenBibliography`): drop what TeX noted of
+    /// them, which the next typeset would trip over. The PDF stays.
+    static func forgetReferences(main: URL, root: URL) {
+        let build = pdf(for: main, in: root).deletingPathExtension()
+        for ext in ["aux", "bbl", "bcf", "blg", "fdb_latexmk", "out", "run.xml"] { try? FileManager.default.removeItem(at: build.appendingPathExtension(ext)) }
+    }
+
+    /// How much of the references a `check` has written anew: none, what the `.bib` files say, or
+    /// which are cited too.
+    enum References { case asTheyAre, written, citedAnew }
+
+    /// What TeX says in one quick pass over `main`, writing no PDF, with what the last typeset
+    /// left in the build folder (cross-references, the bibliography). `references`: what to write anew first.
+    static func check(main: URL, root: URL, engine: TeXEngine, references: References = .asTheyAre) async -> [CompileIssue] {
+        let rel = main.path(inside: root) ?? main.path
+        let build = root.appendingPathComponent(buildDirName).appendingPathComponent(main.deletingPathExtension().lastPathComponent)
+        let pass = {
+            _ = await Shell.run(engine.rawValue, [engine == .xelatex ? "-no-pdf" : "-draftmode", "-interaction=nonstopmode",
+                                                  "-file-line-error", "-output-directory=\(buildDirName)", rel],
+                                cwd: root, env: TeXLog.environment, background: true)
+        }
+        if references == .citedAnew { await pass() }                // which lists the citations and the files
+        if references != .asTheyAre { await writeBibliography(build: build, root: root) }
+        await pass()
+        let log = String(texOutput: build.appendingPathExtension("log")) ?? ""
+        return await located(TeXLog.issues(in: log), build: build, root: root, main: rel)
+    }
+
+    /// Run BibTeX, or Biber for biblatex, on what the last typeset cited.
+    private static func writeBibliography(build: URL, root: URL) async {
+        let rel = buildDirName + "/" + build.lastPathComponent
+        for ext in ["bbl", "bcf"] {                                // which latexmk puts aside after an error
+            try? FileManager.default.moveItem(at: build.appendingPathExtension(ext + "-SAVE-ERROR"), to: build.appendingPathExtension(ext))
+        }
+        let isBiber = String(textFile: build.appendingPathExtension("aux")).map(BibPrinted.isBiblatex) == true
+        // REVTeX keeps its notes in a .bib of its own in the build folder.
+        let env = TeXLog.environment.merging(["openout_any": "a", "BIBINPUTS": buildDirName + ":"]) { $1 }
+        _ = await Shell.run(isBiber ? "biber" : "bibtex", [rel], cwd: root, env: env, background: true)
+    }
+
+    /// The page around margin notes (see `NoteMargins`): TeX runs `main`'s preamble once more, and
+    /// stops as the document begins.
     static func noteMargins(main: URL, root: URL, engine: TeXEngine) async -> NoteMargins? {
-        let turn = await FileLock.wait("margins", root: root)
+        await probe(NoteMargins.probe + "\\input{\(main.path(inside: root) ?? main.path)}", as: "margins", of: main, root: root, engine: engine).flatMap(NoteMargins.init(log:))
+    }
+
+    /// The log of `tex`, run on its own in the project for what TeX says of it, under a job name beside `main`'s.
+    static func probe(_ tex: String, as name: String, of main: URL, root: URL, engine: TeXEngine) async -> String? {
+        let turn = await FileLock.wait(name, root: root)
         defer { turn?.release() }
-        let rel = main.path(inside: root) ?? main.path, job = main.deletingPathExtension().lastPathComponent + "-margins"
-        let log = root.appendingPathComponent(buildDirName).appendingPathComponent(job + ".log")
+        let job = main.deletingPathExtension().lastPathComponent + "-" + name, file = root.appendingPathComponent(buildDirName).appendingPathComponent(job)
+        let log = file.appendingPathExtension("log"), source = file.appendingPathExtension("tex")
         try? FileManager.default.removeItem(at: log)
+        guard (try? tex.write(textFile: source)) != nil else { return nil }
+        defer { try? FileManager.default.removeItem(at: source) }
         _ = await Shell.run(engine.rawValue, [engine == .xelatex ? "-no-pdf" : "-draftmode", "-interaction=nonstopmode",
-                                              "-output-directory=\(buildDirName)", "-jobname=\(job)", NoteMargins.probe + "\\input{\(rel)}"],
+                                              "-output-directory=\(buildDirName)", "-jobname=\(job)", buildDirName + "/" + job + ".tex"],
                             cwd: root, env: TeXLog.environment, background: true)
-        return String(textFile: log).flatMap(NoteMargins.init(log:))
+        return String(texOutput: log)
     }
 }
 
