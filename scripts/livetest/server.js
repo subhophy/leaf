@@ -1,6 +1,6 @@
 // A stand-in for Overleaf's real-time server, for run.js: it combines edits with Overleaf's own code, keeps the
 // changes made, checks hashes, recognises repeats, and can lose connections and confirmations (DROP), answer late
-// (LAG, ms), remember few changes (KEEP) and refuse. POST /ctl {reset, kick, refuse, away, edit, type, event} steers
+// (LAG, ms), remember few changes (KEEP), let no WebSocket through (POLL) and refuse. POST /ctl {reset, kick, refuse, away, edit, type, event} steers
 // it; `away` keeps out whoever is signed in with that cookie, as if off the network, until it is ''.
 const http = require('http'),
   crypto = require('crypto'),
@@ -192,7 +192,7 @@ const srv = http.createServer((q, r) => {
     r.end()
   })
 })
-const io = sio.listen(srv, { 'log level': 0, transports: ['xhr-polling'] }),
+const io = sio.listen(srv, { 'log level': 0, transports: process.env.POLL ? ['xhr-polling'] : ['websocket', 'xhr-polling'] }),
   answer = srv.emit
 srv.emit = function (event, q, ...rest) {
   if (event == 'request' && isAway(q.headers)) return q.socket.destroy()
@@ -242,10 +242,12 @@ io.sockets.on('connection', (s) => {
       later(s, () => cb(...ans))
     }, J())
   })
+  s.on('leaveDoc', (id, cb) => later(s, cb))
   s.on('clientTracking.getConnectedUsers', (cb) => cb(null, []))
-  s.on('clientTracking.updatePosition', (c) => {
+  s.on('clientTracking.updatePosition', (c, cb) => {
     for (const o of all())
       if (o !== s) o.emit('clientTracking.clientUpdated', { ...c, id: s.pid, name: 'Ada Example', user_id: 'u1' })
+    if (cb) cb()
   })
   s.on('applyOtUpdate', (id, u, cb) => {
     if (!joined.has(id)) stats.errors.push('not joined')
@@ -282,4 +284,5 @@ io.sockets.on('connection', (s) => {
   })
 })
 reset({ 'main.tex': 'start\n' })
+srv.on('connection', (c) => c.on('error', () => {})) // socket.io listens for a lost one's errors only until it closes it
 srv.listen(PORT, '127.0.0.1', () => console.log('up'))

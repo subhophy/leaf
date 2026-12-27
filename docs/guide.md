@@ -171,7 +171,8 @@ choose.
 
 <img src="guide/conflict.png" width="100%" alt="Your line and Overleaf's line one above the other, with the buttons Decide Later, Keep Mine and Use Overleaf's">
 
-**Not in Leaf:** Overleaf's comments and tracked changes. Use the browser for those.
+**Not in Leaf:** Overleaf's comments and tracked changes aren't shown. Use the browser for those. If Track Changes is on
+for you on Overleaf, what you change in Leaf is tracked there too.
 
 ## To-dos
 

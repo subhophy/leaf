@@ -5,7 +5,7 @@
 // connection now and then; `apart` gives the second copy a project folder of its own, as on another computer, and
 // `away` takes its network for the middle third of the run; `refuse` has the server refuse three edits in a row, which hands
 // the file to sync for a while; `undo` ends with undoing all that Leaf typed; `big` adds 20,000 lines to the file.
-// LAG, DROP and KEEP go to server.js.
+// LAG, DROP, KEEP and POLL go to server.js.
 // The apps need bundle ids of their own that aren't signed in, so that your Leaf's settings and sign-in are left alone.
 const { spawn, execFileSync: X } = require('child_process'),
   fs = require('fs'),
