@@ -145,6 +145,11 @@ struct ContentView: View {
                     WindowTitlebarControls(layout: layout).environmentObject(store)
                 }
             }
+            .overlay(alignment: .top) {
+                TitlebarStrip(placement: .end, height: bar, inputs: ObjectIdentifier(store)) {
+                    TypesetControls().environmentObject(store)
+                }
+            }
             // One surface behind both panes (the PDF's surround is see-through), so the window's
             // edge and corners are drawn over the same backing everywhere and the divider is just
             // a line on it.

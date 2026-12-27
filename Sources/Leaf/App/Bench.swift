@@ -654,7 +654,7 @@ final class Bench: NSObject {
             }
             for case let bar as TitlebarLayer in titlebar?.subviews ?? [] where !bar.isHidden {
                 at["\(bar.placement) opacity (%)"] = Double(bar.layer?.presentation()?.opacity ?? 1) * 100
-                // Its controls, counted from its end (Typeset is always the last).
+                // Its controls, counted from its end, by which they stand.
                 for (i, cell) in bar.cells.reversed().enumerated() {
                     let name = "\(bar.placement) control -\(i + 1)"
                     at[name] = x(bar, cell.midX)

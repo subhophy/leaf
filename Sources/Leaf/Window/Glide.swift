@@ -105,14 +105,20 @@ extension NSView {
     /// place, unless it moves them, as `TitlebarHost.Host` does). By the layer's sublayers: AppKit
     /// sets the layer's own transform back whenever it lays the title bar out, which dropped what
     /// glides there to its place mid-way; it leaves the sublayers' alone.
-    func slideContent(_ dx: CGFloat) {
-        guard dx != 0 || layer != nil else { return }
+    /// Drawn at `scale` too, about the point `x` along its middle.
+    func slideContent(_ dx: CGFloat, scale k: CGFloat = 1, about x: CGFloat = 0) {
+        guard dx != 0 || k != 1 || layer != nil else { return }
         wantsLayer = true
-        guard let layer, layer.sublayerTransform.m41 != dx else { return }
+        guard let layer else { return }
+        // (A sublayer transform is about the layer's anchor.)
+        let b = layer.bounds, a = CGPoint(x: b.minX + layer.anchorPoint.x * b.width, y: b.minY + layer.anchorPoint.y * b.height)
+        let to = CATransform3DMakeAffineTransform(CGAffineTransform(a: k, b: 0, c: 0, d: k, tx: dx + (1 - k) * (x - a.x),
+                                                                    ty: (1 - k) * (b.midY - a.y)))
+        guard !CATransform3DEqualToTransform(layer.sublayerTransform, to) else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        layer.sublayerTransform = CATransform3DMakeTranslation(dx, 0, 0)
+        layer.sublayerTransform = to
         CATransaction.commit()
-        if dx == 0 { (self as? any TitlebarLayer)?.pointerMoved() }     // put down: what the pointer is over now
+        if dx == 0, k == 1 { (self as? any TitlebarLayer)?.pointerMoved() }     // put down: what the pointer is over now
     }
 }

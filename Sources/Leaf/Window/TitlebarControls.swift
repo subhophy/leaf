@@ -163,9 +163,8 @@ struct LayoutSwitcher: View {
     }
 }
 
-/// The project window's title bar actions, at its end: the PDF's controls (when the window shows
-/// the PDF), then Typeset. Short of room, the PDF's step into the »
-/// menu (`PDFControlGroups`); Typeset stays.
+/// The PDF's controls in the project window's title bar, when it shows the PDF, before Typeset. Short of room, they step
+/// into the » menu (`PDFControlGroups`).
 struct WindowTitlebarControls: View {
     @EnvironmentObject var store: ProjectStore
     var layout: PaneLayout
@@ -177,11 +176,15 @@ struct WindowTitlebarControls: View {
         TitlebarFit(steps: showsPDF ? PDFControlGroups.steps : 0) {
             PDFControlGroups(pdf: store.panePDF, shown: showsPDF)
             TitlebarDivider().titlebarForms(showsPDF ? 0...PDFControlGroups.steps : nil)
-            typeset
         }
     }
+}
 
-    private var typeset: some View {
+/// The project window's last title bar controls, always at its end: what is wrong, and Typeset.
+struct TypesetControls: View {
+    @EnvironmentObject var store: ProjectStore
+
+    var body: some View {
         TitlebarGroup {
             IssuesButton()
             typesetButton

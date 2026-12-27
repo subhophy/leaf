@@ -630,11 +630,14 @@ final class PaneView: NSView {
     private let sidebar: Sidebar?
     typealias Sidebar = (outer: NSSplitView, view: NSView, from: CGFloat, to: CGFloat)
     /// Keeping step with the sidebar; off (back to the spring, from rest) if it hasn't started to
-    /// move within 0.1 s. Ends at 1.5 s at the latest, should the sidebar stop short.
+    /// move within 0.1 s, or at once if it still goes the other way (it is turned round only once it is done with that).
+    /// Ends at 1.5 s at the latest, should the sidebar stop short.
     private(set) var follows = false
     /// How far along the spring is, when not keeping step with the sidebar.
     private var p: CGFloat = 0
     private var link: CADisplayLink?
+    /// The window, kept from being moved meanwhile.
+    private weak var held: NSWindow?
     nonisolated static let duration: CFTimeInterval = 0.45
     /// The spring's rate: (1 + ωT) e^-ωT = 0.001 at T = `duration`.
     nonisolated static let omega = 9.23 / duration
@@ -694,6 +697,8 @@ final class PaneView: NSView {
         let link = split.displayLink(target: self, selector: #selector(step(_:)))
         link.add(to: .main, forMode: .common)
         self.link = link
+        // (A window that can be moved works out anew, each time a view has moved, where it can be dragged by.)
+        if let w = split.window, w.isMovable { w.isMovable = false; held = w }
     }
 
     /// The room the panes beside the sidebar end with as it comes or goes: `split`'s width, less
@@ -796,9 +801,9 @@ final class PaneView: NSView {
     /// How far the sidebar has come or gone, as laid out now.
     private var sidebarProgress: CGFloat? { sidebar.map(Self.progress(of:)) }
 
-    static func progress(of s: Sidebar) -> CGFloat {
-        return min(max((width(of: s.view, in: s.outer) - s.from) / (s.to - s.from), 0), 1)
-    }
+    static func progress(of s: Sidebar) -> CGFloat { min(max(way(of: s), 0), 1) }
+    private static func recedes(_ s: Sidebar) -> Bool { way(of: s) < 0 }
+    private static func way(of s: Sidebar) -> CGFloat { (width(of: s.view, in: s.outer) - s.from) / (s.to - s.from) }
 
     /// How far along the divider is at time `t` after the start: a critically damped spring from
     /// rest (or, turned round on its way, from the `speed` it had, in ways a second), as the system's own motion is (no overshoot, a quick start and a long gentle settle),
@@ -822,7 +827,7 @@ final class PaneView: NSView {
         if follows, let q = sidebarProgress {
             // In step with the sidebar, however the system moves it; done when it is.
             if elapsed > 1.5 { follows = false }                    // the spring is at its end by then
-            else if q == 0, elapsed > 0.1 { follows = false; elapsed = 0; push = 0 }
+            else if q == 0, elapsed > 0.1 || sidebar.map(Self.recedes) == true { follows = false; elapsed = 0; push = 0 }
             else { p = q }
         }
         if !follows { move(way) }
@@ -840,6 +845,7 @@ final class PaneView: NSView {
         guard let link else { return }
         link.invalidate()
         self.link = nil
+        held?.isMovable = true
         if sidebar != nil { split?.settles(end: end, share: holder?.share ?? 0.5, for: 0.3) }
         split?.slide = nil
         holder?.slide = nil

@@ -144,6 +144,11 @@ final class LeafTextView: NSTextView, MarginClicks {
         override var isFlipped: Bool { true }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }           // clicks go to the text
         override func draw(_ dirtyRect: NSRect) { textView?.drawMargin(in: dirtyRect) }
+        /// Its whole width once any of it shows, so that it is drawn once as its pane slides open.
+        override var visibleRect: NSRect {
+            let r = super.visibleRect
+            return r.isEmpty ? r : NSRect(x: bounds.minX, y: r.minY, width: bounds.width, height: r.height)
+        }
 
         // The pointer over the margin shows what a click there folds.
         override func updateTrackingAreas() {
