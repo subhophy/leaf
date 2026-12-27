@@ -80,8 +80,9 @@ the right spelling of a command or a missing `$`, the card has a button for it. 
 <img src="guide/error.png" width="100%" alt="The misspelt \farc is underlined, and its card offers \frac">
 
 **Overfull and underfull boxes.** Leaf says what sticks out and by how much, such as “Equation too wide by 36.5 pt”, and
-puts dots under its line's number; click the number for the card. The card offers edits for that spot: a break in the equation before a particular `+` or `=`, a
-picture as wide as its column, less space between a table's columns, or a place where a long formula or word may break.
+puts dots under its line's number; click the number for the card. The card offers edits for that spot: a break in the
+equation before a particular `+` or `=`, a picture as wide as its column, less space between a table's columns, or a
+place where a long formula or word may break.
 
 **Other warnings.** Leaf also has fixes for common warnings about floats, page headers, bookmarks, fonts, link names, class
 options and pictures, and for packages that clash or load in the wrong order. For a bibliography warning it opens the entry in your `.bib` file.
