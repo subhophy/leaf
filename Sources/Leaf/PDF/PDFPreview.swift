@@ -294,9 +294,9 @@ final class LeafPDFView: PDFView {
         return visiblePages.map { frame(of: $0).intersection(across) }.filter { !$0.isNull && !$0.isEmpty }
     }
 
-    /// The pages in view for the haze under the title bar: whole, in window coordinates, each
-    /// with its colours.
-    private var sheets: [TitlebarHaze.Sheet] {
+    /// The pages in view for the title bar (its haze, `TitlebarPaper.page`): whole, in window
+    /// coordinates, each with its colours.
+    var sheets: [TitlebarHaze.Sheet] {
         guard !leaving else { return [] }
         return visiblePages.map { TitlebarHaze.Sheet(frame: frame(of: $0), ground: ground($0)) }
     }
