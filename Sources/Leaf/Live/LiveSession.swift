@@ -250,31 +250,29 @@ final class LiveSession: ObservableObject {
     }
 
     /// Changes the server made to the open document, in order.
-    private func made(_ updates: [[String: Any]]) {
+    private func made(_ updates: [[String: Any]], early: Int = 0) {
         guard let open else { return }
         if host?.isComposing == true {                       // wait, with all that comes after
             pending = (open.text.id, updates)
             Task {
                 while host?.isComposing == true { try? await Task.sleep(for: .milliseconds(50)) }
-                caughtUp(open)
+                caughtUp(open, early: early)
             }
             return
         }
-        do {
-            for u in updates {
-                guard let v = u["v"] as? Int else { throw LiveTrouble.lost }
-                for theirs in try open.text.made(v, u["op"], by: Self.source(u)) where !theirs.isEmpty { host?.take(theirs) }
-                if u["op"] == nil { open.refused = 0 }
+        for (i, u) in updates.enumerated() {
+            guard let theirs = try? open.text.made(u, early: i < early) else {
+                log?("live: out of step with \(open.path), reading it again")
+                pending = (open.text.id, Array(updates[i...]))                    // nothing is taken before that is done
+                Task { await resume() }
+                return
             }
-            flush()
-            showState()
-        } catch {
-            log?("live: out of step with \(open.path), reading it again")
-            Task { await resume() }
+            for op in theirs where !op.isEmpty { host?.take(op) }
+            if u["op"] == nil { open.refused = 0 }
         }
+        flush()
+        showState()
     }
-
-    private static func source(_ update: [String: Any]) -> String? { (update["meta"] as? [String: Any])?["source"] as? String }
 
     /// Learn whether what is typed here is to be tracked.
     private func follow(_ channel: OverleafChannel) async throws {
@@ -282,11 +280,11 @@ final class LiveSession: ObservableObject {
         if channel === self.channel { tracker = now }
     }
 
-    /// Take what came in while `open` could not.
-    private func caughtUp(_ open: Open) {
+    /// Take what came in while `open` could not; the first `early` ones before its changes were read.
+    private func caughtUp(_ open: Open, early: Int = 0) {
         let updates = pending?.updates ?? []
         pending = nil
-        if open === self.open { made(updates) }
+        if open === self.open { made(updates, early: early) }
     }
 
     // MARK: Starting and ending
@@ -367,28 +365,25 @@ final class LiveSession: ObservableObject {
     private func resume() async {
         guard let open, let channel, let joined, !open.resuming else { return }
         open.resuming = true
-        pending = (open.text.id, [])
+        if pending == nil { pending = (open.text.id, []) }
         do {
             let from = open.text.version, id = open.text.id, path = open.path
             var answer: (doc: OverleafDoc?, updates: [Any])
             try await follow(channel)
+            let early = pending?.updates.count ?? 0
             do { answer = try await join(id, path, channel, from: from) }
             catch SyncError.refused { answer = try await join(id, path, channel) }
             while host?.isComposing == true { try await Task.sleep(for: .milliseconds(50)) }
             guard open === self.open, channel === self.channel else { open.resuming = false; return }
             guard let doc = answer.doc else { throw LiveTrouble.lost }
-            for (i, u) in answer.updates.enumerated() {
-                guard let u = u as? [String: Any], let op = u["op"],
-                      let theirs = try? open.text.made(from + i, op, by: Self.source(u)) else { break }
-                for op in theirs where !op.isEmpty { host?.take(op) }
-            }
+            for op in open.text.read(answer.updates, over: joined.publicId) where !op.isEmpty { host?.take(op) }
             let known = open.text.version == doc.version && open.text.server == doc.text
             if !known { host?.take(try open.text.jumped(to: doc)) }
             open.resuming = false
             open.channel = channel
             log?("live: \(path) again\(known ? "" : ", by comparison")")
             if let change = open.text.again(from: joined.publicId) { send(change) }
-            caughtUp(open)
+            caughtUp(open, early: early)
             showState()
             showCarets()
             tellCaret()
@@ -572,7 +567,7 @@ final class LiveSession: ObservableObject {
             let at = (doc: open.text.id, row: place.row, column: place.column)
             guard told.map({ $0 != at }) ?? true else { return }
             told = at
-            _ = try? await channel.emit([("clientTracking.updatePosition", [["row": at.row, "column": at.column, "doc_id": at.doc]])])
+            await channel.tell("clientTracking.updatePosition", [["row": at.row, "column": at.column, "doc_id": at.doc]])
         }
     }
 }

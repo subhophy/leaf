@@ -7,7 +7,7 @@ import Foundation
 /// WebSocket  /socket.io/1/websocket/{sid}?…               → each message is a packet "type:id:endpoint:data", both ways
 /// poll       GET  /socket.io/1/xhr-polling/{sid}?…        → packets,
 ///                 several framed as U+FFFD len U+FFFD packet …; it answers when there is something to say
-/// emit       POST the same URL, body 5:N+::{"name":…,"args":[…]}  → ack packet 6:::N+[…], or 6:::N
+/// emit       POST the same URL, body 5:N+::{"name":…,"args":[…]}  → ack packet 6:::N+[…], or 6:::N; 5::: asks for none
 /// Given projectId in the handshake, the server joins the project by itself and says
 /// 5:::{"name":"joinProjectResponse","args":[{"publicId":…,"project":{…},"permissionsLevel":…}]}.
 ///
@@ -157,7 +157,7 @@ actor OverleafChannel {
             for p in packets {
                 asked.insert(p.id)
                 do { try await socket.send(.string(p.body)) } catch { end(SyncError.offline); throw SyncError.offline }
-                try await wait(until: { asked.count < 16 }, "answer \(events[0].0)", within: limit)
+                try await wait(until: { asked.filter(ids.contains).count < 16 }, "answer \(events[0].0)", within: limit)
             }
         } else {
             try await withThrowingTaskGroup(of: Void.self) { group in
@@ -173,6 +173,13 @@ actor OverleafChannel {
         }
         for id in ids { try await wait(until: { acks[id] != nil }, "answer \(events[id - ids.lowerBound].0)", within: limit) }
         return ids.map { acks.removeValue(forKey: $0) ?? [] }
+    }
+
+    /// Say something that needs no answer.
+    func tell(_ event: String, _ args: [Any]) async {
+        guard ended == nil, let body = try? "5:::" + Self.json(["name": event, "args": args]) else { return }
+        if let socket { do { try await socket.send(.string(body)) } catch { end(SyncError.offline) } }
+        else { _ = try? await backend.send(packet(body)) }
     }
 
     // MARK: The project's texts
