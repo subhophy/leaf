@@ -99,7 +99,7 @@ final class SyntaxHighlighter {
              group: 1, attributes: { [.foregroundColor: $0.environment] }),
         // Sectioning titles in semibold
         Rule(regex: re(#"\\(?:part|chapter|section|subsection|subsubsection|paragraph)\*?\{([^}\n]*)\}"#),
-             group: 1, attributes: { [.font: $0.bold, .foregroundColor: $0.heading] }),
+             group: 1, attributes: { [.font: $0.bold, .leafBold: true, .foregroundColor: $0.heading] }),
         // Comments: % to end of line, unless escaped as \%
         Rule(regex: re(#"(?<!\\)%.*$"#, [.anchorsMatchLines]),
              group: 0, attributes: { [.foregroundColor: $0.comment] }),
@@ -117,10 +117,10 @@ final class SyntaxHighlighter {
              group: 1, attributes: { [.foregroundColor: $0.environment] }),
         // Entry types: @article, @book, @string, …
         Rule(regex: re(#"^[ \t]*(@[A-Za-z]+)"#, [.anchorsMatchLines]),
-             group: 1, attributes: { [.font: $0.bold, .foregroundColor: $0.command] }),
+             group: 1, attributes: { [.font: $0.bold, .leafBold: true, .foregroundColor: $0.command] }),
         // Citation keys: @article{key,
         Rule(regex: re(#"^[ \t]*@[A-Za-z]+[ \t]*[{(][ \t]*([^,\s{}()]+)"#, [.anchorsMatchLines]),
-             group: 1, attributes: { [.font: $0.bold, .foregroundColor: $0.heading] }),
+             group: 1, attributes: { [.font: $0.bold, .leafBold: true, .foregroundColor: $0.heading] }),
         // Comments: % lines (biber's), and @comment
         Rule(regex: re(#"^[ \t]*(?:%|@comment\b).*$"#, [.anchorsMatchLines, .caseInsensitive]),
              group: 0, attributes: { [.foregroundColor: $0.comment] }),
@@ -162,13 +162,11 @@ final class SyntaxHighlighter {
         storage.endEditing()
     }
 
-    /// Set highlighted text in `theme`'s font instead of that of `old`: what is what in it stays, so nothing is read again.
-    func refont(_ storage: LeafTextStorage, from old: Theme) {
+    /// Set highlighted text in `theme`'s font: what is what in it stays, so nothing is read again.
+    func refont(_ storage: LeafTextStorage) {
         storage.mapAttributes { had in
             var a = had
-            // (A character that the font lacks holds another, and the font it was given beside it.)
-            let was = (a.removeValue(forKey: .givenFont) ?? had[.font]) as? NSFont
-            a[.font] = was == old.bold ? theme.bold : theme.font
+            a[.font] = had[.leafBold] != nil ? theme.bold : theme.font
             let style = had[.paragraphStyle] as? NSParagraphStyle
             a[.paragraphStyle] = had[.leafSection] != nil ? sectionStyle : (style?.paragraphSpacing ?? 0) > 0 ? blankStyle : paragraphStyle
             return a
@@ -255,6 +253,6 @@ extension SyntaxHighlighter {
 extension NSAttributedString.Key {
     /// A sectioning command's line (see `EditorAids.sectionLines`).
     static let leafSection = NSAttributedString.Key("LeafSection")
-    /// The font AppKit was given for a character it shows in another, as the font lacks it (`fixAttributes`).
-    fileprivate static let givenFont = NSAttributedString.Key("NSOriginalFont")
+    /// Set in the theme's bold (the font itself doesn't tell: a character it lacks holds another).
+    fileprivate static let leafBold = NSAttributedString.Key("LeafBold")
 }

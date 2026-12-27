@@ -298,7 +298,7 @@ struct EditorView: NSViewRepresentable {
 
         /// `again`: the text is highlighted already.
         private func applyFont(to tv: LeafTextView, again: Bool) {
-            let old = highlighter.theme, sameAids = highlighter.aids.intersection(SyntaxHighlighter.aids) == parent.aids.intersection(SyntaxHighlighter.aids)
+            let sameAids = highlighter.aids.intersection(SyntaxHighlighter.aids) == parent.aids.intersection(SyntaxHighlighter.aids)
             highlighter.theme = .init(font: parent.font, size: parent.fontSize, color: inks.ink)
             highlighter.aids = parent.aids
             tv.typingAttributes = [
@@ -306,7 +306,7 @@ struct EditorView: NSViewRepresentable {
                 .foregroundColor: highlighter.theme.text,
                 .paragraphStyle: tv.defaultParagraphStyle ?? NSParagraphStyle.default,
             ]
-            if again, sameAids, let storage = tv.textStorage as? LeafTextStorage { highlighter.refont(storage, from: old) } else { rehighlight(tv) }
+            if again, sameAids, let storage = tv.textStorage as? LeafTextStorage { highlighter.refont(storage) } else { rehighlight(tv) }
             tv.fitInsets()            // the numbers' width follows the font
         }
 
