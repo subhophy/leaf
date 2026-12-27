@@ -11,7 +11,10 @@ struct OverleafProjectsView: View {
     @State private var query = ""
     @State private var selection: OverleafProject.ID?
     // By Git, which can't list the projects.
-    @State private var gitLink = "", gitName = "", token = "", gitTrouble: String?
+    @State private var gitLink = ""
+    @State private var gitName = ""
+    @State private var token = ""
+    @State private var gitTrouble: String?
     @AppStorage(Self.folderKey) private var parentPath = Self.defaultFolder
     /// Where downloaded projects go (also in Settings ▸ General).
     static let folderKey = "overleafParentFolder"

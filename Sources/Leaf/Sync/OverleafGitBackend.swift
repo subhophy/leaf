@@ -37,7 +37,7 @@ actor OverleafGitBackend: SyncBackend {
         try await fetch()
         guard let head else { return [] }
         try await withIndex(on: head) { index in
-            try await self.git(["-c", "core.symlinks=false", "checkout-index", "--all", "--force"], in: dir, index: index)
+            _ = try await self.git(["-c", "core.symlinks=false", "checkout-index", "--all", "--force"], in: dir, index: index)
         }
         return []
     }
