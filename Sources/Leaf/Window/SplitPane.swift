@@ -806,7 +806,7 @@ final class PaneView: NSView {
     static func progress(_ t: CFTimeInterval, from speed: Double = 0) -> CGFloat {
         guard t < duration else { return 1 }
         let t = max(t, 0)
-        return 1 - (1 + (omega - speed) * t) * exp(-omega * t)
+        return 1 - (1 + max(omega - speed, 0) * t) * exp(-omega * t)     // (as in `Glide`: never past the end)
     }
 
     /// The same motion for SwiftUI (the sidebar), so what moves together moves alike: a spring

@@ -104,18 +104,16 @@ struct LayoutSwitcher: View {
                 }
                 .onEnded { _ in
                     let chosen = nearest
-                    withAnimation(Self.slide) {
+                    withAnimation(PaneSlide.animation) {
                         dragged = nil
                         look.layout = chosen
                     }
                 })
             .modifier(TitlebarGlass(fadesInk: false))      // the icons fade one by one, off the thumb
-            .animation(Self.slide, value: look.layout)
+            .animation(PaneSlide.animation, value: look.layout)     // with the panes, and no bounce
             .titlebarForms(0...0)
         }
     }
-
-    private static let slide = Animation.snappy(duration: 0.25)
 
     private func segment(_ layout: PaneLayout) -> some View {
         Button { look.layout = layout } label: {

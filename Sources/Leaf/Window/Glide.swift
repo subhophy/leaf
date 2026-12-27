@@ -84,12 +84,15 @@ import AppKit
         lastPace = nil
     }
 
-    /// A critically damped spring at `x`, moving at `speed`, solved exactly over each step.
+    /// A critically damped spring at `x`, moving at `speed`, solved exactly over each step. Its distance from the goal
+    /// is (off + push · t) e^-ωt, which passes the goal only if the two have different signs: when a new goal lies
+    /// nearer than its speed carries it. It is slowed then to what just doesn't, so nothing ever swings back.
     private struct Spring {
         var x: CGFloat, speed: CGFloat = 0
         func step(to goal: CGFloat, _ dt: CGFloat) -> Spring {
-            let w = PaneSlide.omega, k = exp(-w * dt), off = x - goal, push = speed + w * off
-            return Spring(x: goal + (off + push * dt) * k, speed: (speed - w * push * dt) * k)
+            let w = PaneSlide.omega, k = exp(-w * dt), off = x - goal
+            let push = off * (speed + w * off) > 0 ? speed + w * off : 0
+            return Spring(x: goal + (off + push * dt) * k, speed: (push - w * (off + push * dt)) * k)
         }
         func rests(at goal: CGFloat) -> Bool { abs(x - goal) < 0.25 && abs(speed) < 4 }
     }
