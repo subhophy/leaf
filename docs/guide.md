@@ -171,6 +171,14 @@ choose.
 
 <img src="guide/conflict.png" width="100%" alt="Your line and Overleaf's line one above the other, with the buttons Decide Later, Keep Mine and Use Overleaf's">
 
+<a name="sync-by-git"></a>**Sync by Git.** Overleaf has its own Git integration, which it supports officially. Anyone in a project can use it if
+the project's owner has a paid plan. In *Sync Settings…*, set *Connect by* to *Git* and paste a Git token, which you
+make in your Overleaf account settings. To download a project this way, choose *Use Git…* in *Open from Overleaf…*.
+Signing in is still the better choice on every plan, because Git is slower and not live: your edits go up a few seconds
+after you pause, at most every half minute, and your coauthors' edits arrive when you save, open the project, come back
+to Leaf or choose *Sync Now*. Overleaf also warns that Git can move or lose comments and tracked changes. You can change
+between the two at any time. Git needs Apple's developer tools (`xcode-select --install`).
+
 **Not in Leaf:** Overleaf's comments and tracked changes aren't shown. Use the browser for those. If Track Changes is on
 for you on Overleaf, what you change in Leaf is tracked there too.
 
