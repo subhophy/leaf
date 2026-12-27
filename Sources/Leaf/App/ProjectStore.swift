@@ -472,7 +472,7 @@ final class ProjectStore: ObservableObject {
     }
     private var stepToOffer: ((ProjectStore) -> Void)?
 
-    // MARK: Moving files
+    // MARK: Moving and renaming files
 
     /// Whether `url` can go into `folder`: it isn't there already, and isn't that folder or one it is in.
     func canMove(_ url: URL, into folder: URL) -> Bool {
@@ -480,20 +480,36 @@ final class ProjectStore: ObservableObject {
         return relativePath(url) != nil && Projects.key(url.deletingLastPathComponent()) != to && from != to && !to.hasPrefix(from + "/")
     }
 
-    /// Move files or folders of the project into `folder`, here and on Overleaf. If the sources name any
-    /// of them, asks whether to change those names too, unless `updating` says.
-    func move(_ urls: [URL], into folder: URL, updating: Bool? = nil) {
-        guard let root, saveNow() else { return }
+    /// Move files or folders of the project into `folder`, here and on Overleaf.
+    func move(_ urls: [URL], into folder: URL) {
         let to = relativePath(folder).map { $0 + "/" } ?? ""
-        let moves = urls.filter { canMove($0, into: folder) }.compactMap { url in
+        move(urls.filter { canMove($0, into: folder) }.compactMap { url in
             relativePath(url).map { FileMove(from: $0, to: to + url.lastPathComponent) }
-        }
-        guard !moves.isEmpty else { return }
-        if let taken = moves.first(where: { root.appendingPathComponent($0.to).isFolderOnDisk != nil }) {
-            return alert("“\(folder.lastPathComponent)” already has something named “\((taken.to as NSString).lastPathComponent)”.", "Nothing was moved.")
+        })
+    }
+
+    /// Ask for another name for a file or folder of the project, and rename it, here and on Overleaf.
+    func rename(_ url: URL) {
+        guard let path = relativePath(url) else { return }
+        let old = url.lastPathComponent
+        // What you mostly change is the name without its ending.
+        let part = url.isFolderOnDisk == true ? old : (old as NSString).deletingPathExtension
+        guard let new = askForName("Rename “\(old)”", "", old, selecting: part, button: "Rename"), new != old else { return }
+        let folder = (path as NSString).deletingLastPathComponent
+        move([FileMove(from: path, to: (folder as NSString).appendingPathComponent(new))])
+    }
+
+    /// Make `moves` in the project. If the sources name any of what moves, asks whether to change those
+    /// names too, unless `updating` says.
+    private func move(_ moves: [FileMove], updating: Bool? = nil) {
+        guard let root, let first = moves.first, saveNow() else { return }
+        let verb = first.isRename ? "Rename" : "Move"
+        if let taken = moves.first(where: { $0.isTaken(in: root) }) {
+            let place = root.appendingPathComponent(taken.to)
+            return alert("“\(place.deletingLastPathComponent().lastPathComponent)” already has something named “\(place.lastPathComponent)”.", "Nothing was \(verb.lowercased())d.")
         }
         if sync.conflicts.contains(where: { c in moves.contains { $0.moved(c.path) != nil } }) {
-            return alert("Choose a version first.", "A file you are moving was changed here and on Overleaf. Once you have chosen what to keep, it can move.")
+            return alert("Choose a version first.", "A file you want to \(verb.lowercased()) was changed here and on Overleaf. Choose what to keep, then \(verb.lowercased()) it.")
         }
         let main = mainFile.flatMap(relativePath)
         Task {
@@ -505,13 +521,15 @@ final class ProjectStore: ObservableObject {
             }
             guard self.root == root else { return }
             do { try sync.move(moves, in: root) } catch {
-                alert("Couldn't move \(Self.list(moves.map { ($0.from as NSString).lastPathComponent })).", error.localizedDescription)
+                alert("Couldn't \(verb.lowercased()) \(Self.list(moves.map { ($0.from as NSString).lastPathComponent })).", error.localizedDescription)
                 followMoves()
                 return refreshTree()
             }
             followMoves()
             if let main, let new = moves.lazy.compactMap({ $0.moved(main) }).first { setMainFile(root.appendingPathComponent(new)) }
-            offerUndo("Move \(Self.list(moves.map { ($0.from as NSString).lastPathComponent }))") { [update] in $0.moveBack(moves, updating: update) }
+            offerUndo("\(verb) \(Self.list(moves.map { ($0.from as NSString).lastPathComponent }))") { [update] in
+                $0.move(moves.reversed().map { FileMove(from: $0.to, to: $0.from) }, updating: update)
+            }
             if update { make(edits, name: "Update File Names", retypeset: false) }
             refreshTree()
             sync.noteSaved()
@@ -533,22 +551,15 @@ final class ProjectStore: ObservableObject {
         }.value
     }
 
-    private func moveBack(_ moves: [FileMove], updating: Bool) {
-        guard let root else { return }
-        for (folder, list) in Dictionary(grouping: moves, by: { ($0.from as NSString).deletingLastPathComponent }) {
-            move(list.map { root.appendingPathComponent($0.to) }, into: folder.isEmpty ? root : root.appendingPathComponent(folder), updating: updating)
-        }
-    }
-
     /// Whether to change the names in the sources with the move; nil: don't move.
     private func askToUpdate(_ edits: [TodoEdit], for moves: [FileMove]) async -> Bool? {
-        let ask = NSAlert(), one = edits.count == 1
-        ask.messageText = one ? "One place in the project names what you are moving." : "\(edits.count) places in the project name what you are moving."
-        ask.informativeText = "Leaf can change \(one ? "it" : "them") to the new location, for example “\(edits[0].old ?? "")” to “\(edits[0].new)”. "
+        let ask = NSAlert(), one = edits.count == 1, verb = moves[0].isRename ? "Rename" : "Move", doing = verb.lowercased().dropLast() + "ing"
+        ask.messageText = one ? "One place in the project names what you are \(doing)." : "\(edits.count) places in the project name what you are \(doing)."
+        ask.informativeText = "Leaf can change \(one ? "it" : "them") to match, for example “\(edits[0].old ?? "")” to “\(edits[0].new)”. "
             + "Otherwise LaTeX won't find the \(moves.count == 1 ? "file" : "files")."
-        ask.addButton(withTitle: "Move and Update")
+        ask.addButton(withTitle: "\(verb) and Update")
         ask.addButton(withTitle: "Cancel")
-        ask.addButton(withTitle: "Move Only")
+        ask.addButton(withTitle: "\(verb) Only")
         switch await ask.answer() {
         case .alertFirstButtonReturn: return true
         case .alertThirdButtonReturn: return false
@@ -559,9 +570,9 @@ final class ProjectStore: ObservableObject {
     /// The open file is no longer where it was: if it was moved, by any copy of Leaf, go with it.
     private func followMoves() {
         func follow(_ url: URL?) -> URL? {
-            guard let root, let url, url.isFolderOnDisk == nil, let path = relativePath(url) else { return nil }
-            let new = root.appendingPathComponent([FileMove].recent(root).moved(path))
-            return new.isFolderOnDisk == false ? new : nil
+            guard let root, let url, let path = relativePath(url), !FileManager.default.holds(path, in: root) else { return nil }
+            let new = [FileMove].recent(root).moved(path)
+            return new != path && FileManager.default.holds(new, in: root) ? root.appendingPathComponent(new) : nil
         }
         if let new = follow(mainFile) { mainFile = new }
         if let new = follow(selection) { selection = new }
@@ -570,21 +581,31 @@ final class ProjectStore: ObservableObject {
 
     /// Ask for the name of a new folder in the project's own and move `urls` into it.
     func moveToNewFolder(_ urls: [URL]) {
-        guard let root else { return }
+        guard let root, let name = askForName("New Folder", "\(Self.list(urls.map(\.lastPathComponent))) \(urls.count == 1 ? "moves" : "move") into it.",
+                                              "", button: "Move") else { return }
+        move(urls, into: root.appendingPathComponent(name))
+    }
+
+    /// Ask for the name of a file or folder, starting from `name` with `selecting` of it selected; nil: cancelled,
+    /// or a name that Leaf or Overleaf can't use.
+    private func askForName(_ title: String, _ info: String, _ name: String, selecting: String = "", button: String) -> String? {
         let ask = NSAlert(), field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
-        ask.messageText = "New Folder"
-        ask.informativeText = "\(Self.list(urls.map(\.lastPathComponent))) \(urls.count == 1 ? "moves" : "move") into it."
-        field.placeholderString = "figures"
+        ask.messageText = title
+        ask.informativeText = info
+        field.stringValue = name
         ask.accessoryView = field
-        ask.addButton(withTitle: "Move")
+        ask.addButton(withTitle: button)
         ask.addButton(withTitle: "Cancel")
         ask.window.initialFirstResponder = field
-        let name: () -> String = { field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) }
-        guard ask.runModal() == .alertFirstButtonReturn, !name().isEmpty else { return }
-        guard name().staysInside, !name().hasPrefix("."), !FileNode.isHidden(URL(fileURLWithPath: name())) else {
-            return alert("“\(name())” can't be a folder's name here.", "Leaf wouldn't show or sync it.")
+        // Once the alert has given the field the keys, which selects all of it.
+        RunLoop.main.perform(inModes: [.modalPanel]) {
+            MainActor.assumeIsolated { field.currentEditor()?.selectedRange = NSRange(location: 0, length: (selecting as NSString).length) }
         }
-        move(urls, into: root.appendingPathComponent(name()))
+        guard ask.runModal() == .alertFirstButtonReturn else { return nil }
+        let new = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !new.isEmpty else { return nil }
+        if let problem = FileNode.problem(withName: new) { alert("“\(new)” can't be a name here.", problem); return nil }
+        return new
     }
 
     /// “a.png”, or “a.png” and 3 more.

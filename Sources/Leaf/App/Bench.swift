@@ -1181,11 +1181,15 @@ final class Bench: NSObject {
 
     /// `-LeafDelete <path,path,…>` instead of the timed phases: once the first sync is over, delete these
     /// files and folders as the sidebar does after its warning, and sync again (`scripts/delete-test.sh`
-    /// checks what is left on both sides). With no paths, only the syncs.
+    /// checks what is left on both sides). A path `<old>:<new>` is moved or renamed. With no paths, only the syncs.
     private func delete(_ paths: [String]) async {
         guard let store = ProjectStore.current, let root = store.root else { return finish("no project") }
         try? await Task.sleep(for: .seconds(4))
-        do { _ = try store.sync.delete(paths, in: root) } catch { return finish(error.localizedDescription) }
+        let moves = paths.map { $0.split(separator: ":").map(String.init) }.filter { $0.count == 2 }.map { FileMove(from: $0[0], to: $0[1]) }
+        do {
+            try store.sync.move(moves, in: root)
+            _ = try store.sync.delete(paths.filter { !$0.contains(":") }, in: root)
+        } catch { return finish(error.localizedDescription) }
         await store.sync.sync()
         try? await Task.sleep(for: .seconds(2))
         results["conflicts"] = store.sync.conflicts.map(\.path)

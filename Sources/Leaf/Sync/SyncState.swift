@@ -66,8 +66,8 @@ struct SyncState: Equatable {
             base[new] = base.removeValue(forKey: p)
             sending[new] = sending.removeValue(forKey: p)
             if deletions.remove(p) != nil { deletions.insert(new) }
+            Self.storeCopy(nil, of: p, root: root)            // first: the two may be one file but for case
             Self.storeCopy(text, of: new, root: root)
-            Self.storeCopy(nil, of: p, root: root)
         }
     }
 

@@ -43,6 +43,16 @@ struct FileNode: Identifiable, Hashable {
             || buildEndings.contains { name.hasSuffix($0) || family.hasSuffix($0) }
     }
 
+    /// Why a file or folder of a project can't be called `name`, if so: by what Leaf hides and what Overleaf
+    /// takes (its `SafePath`, and less than 150 characters).
+    static func problem(withName name: String) -> String? {
+        if name.hasPrefix(".") || isHidden(URL(fileURLWithPath: "/" + name)) { return "Leaf doesn't show or sync files with such a name." }
+        if name.contains(where: { "/\\*".contains($0) }) || name.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) {
+            return "Overleaf doesn't allow /, \\ or * in a name."
+        }
+        return name.utf16.count < 150 ? nil : "It is too long for Overleaf."
+    }
+
     /// Whether TeX made the build file `url` from one of `documents` (names without `.tex`): it is
     /// named after it (`paper.aux`, `paper-figure0.md5`), or is minted's. Another program's `.log` isn't.
     private static func isOutput(_ url: URL, of documents: Set<String>) -> Bool {
@@ -162,9 +172,21 @@ extension FileManager {
 
     /// Move a file or folder of `root`, making the folders it needs.
     func move(_ move: FileMove, in root: URL) throws {
-        let place = root.appendingPathComponent(move.to)
+        let item = root.appendingPathComponent(move.from), place = root.appendingPathComponent(move.to)
         try createDirectory(at: place.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try moveItem(at: root.appendingPathComponent(move.from), to: place)
+        // Another case of its own name is taken, to `moveItem`.
+        if place.isFolderOnDisk != nil, !move.isTaken(in: root), rename(item.path, place.path) == 0 { return }
+        try moveItem(at: item, to: place)
+    }
+
+    /// Whether `path` of `root` is there by just this name: on most Macs `a.tex` finds `A.tex` too.
+    func holds(_ path: String, in root: URL) -> Bool {
+        var folder = root
+        for name in path.split(separator: "/").map(String.init) {
+            guard (try? contentsOfDirectory(atPath: folder.path))?.contains(name) == true else { return false }
+            folder.appendPathComponent(name)
+        }
+        return true
     }
 
     /// Copy the files `paths` (relative, "/"-separated) of `source` to the same places in `destination`.

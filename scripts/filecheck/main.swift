@@ -89,6 +89,19 @@ try! fm.createSymbolicLink(at: desk.appendingPathComponent("latest.pdf"), withDe
 _ = try! arrive(["latest.pdf"])
 check("a link arrives as the file it leads to", Snapshot.listFiles(paper).contains("latest.pdf"))
 
+// Renaming.
+put("names/a.tex", Data("a".utf8)); put("names/b.tex", Data("b".utf8)); put("names/figures/c.pdf")
+let names = at("names")
+func rename(_ from: String, _ to: String) -> Bool { (try? fm.move(FileMove(from: from, to: to), in: names)) != nil }
+check("a name in use is taken", FileMove(from: "a.tex", to: "b.tex").isTaken(in: names) && !FileMove(from: "a.tex", to: "d.tex").isTaken(in: names))
+check("and the file there stays", !rename("a.tex", "b.tex") && bytes("names/b.tex") == Data("b".utf8) && bytes("names/a.tex") == Data("a".utf8))
+check("a file can change the case of its name", !FileMove(from: "a.tex", to: "A.tex").isTaken(in: names) && rename("a.tex", "A.tex")
+      && fm.holds("A.tex", in: names) && !fm.holds("a.tex", in: names) && bytes("names/A.tex") == Data("a".utf8))
+check("so can a folder", rename("figures", "Figures") && Snapshot.listFiles(names) == ["A.tex", "Figures/c.pdf", "b.tex"] && !fm.holds("figures/c.pdf", in: names))
+check("a rename stays in its folder", FileMove(from: "x/a.tex", to: "x/b.tex").isRename && !FileMove(from: "x/a.tex", to: "a.tex").isRename)
+check("names Leaf or Overleaf can't use", ["a/b", "a\\b", "a*", ".a", "a.aux", "a\u{7}", String(repeating: "a", count: 150)].allSatisfy { FileNode.problem(withName: $0) != nil })
+check("and one they can", FileNode.problem(withName: "Kapitel 1 – Größen.tex") == nil)
+
 // Names of moved files in the sources.
 func renamed(_ text: String, _ moves: [(String, String)], main: String = "main.tex", files: Set<String> = ["main.tex", "a.pdf", "figures/b.png", "chapters/one.tex", "refs.bib", "code/run.py"]) -> String {
     let out = NSMutableString(string: text)
@@ -106,6 +119,9 @@ check("a name found through \\graphicspath stays", renamed("\\graphicspath{{figu
 check("and is written out once it isn't", renamed("\\graphicspath{{figures/}}\\includegraphics{b}", [("figures/b.png", "old/b.png")]) == "\\graphicspath{{figures/}}\\includegraphics{old/b}")
 check("the language of a listing isn't a file", renamed("\\inputminted{python}{code/run.py}", [("code/run.py", "run.py")]) == "\\inputminted{python}{run.py}")
 check("names count from the main file's folder too", renamed("\\input{one}", [("tex/one.tex", "one.tex")], main: "tex/main.tex", files: ["tex/main.tex", "tex/one.tex"]) == "\\input{../one}")
+check("a renamed file's name follows", renamed("\\input{chapters/one} \\includegraphics{a}", [("chapters/one.tex", "chapters/intro.tex"), ("a.pdf", "plot.pdf")]) == "\\input{chapters/intro} \\includegraphics{plot}")
+check("with its ending, once TeX wouldn't add it", renamed("\\input{chapters/one}", [("chapters/one.tex", "chapters/one.txt")]) == "\\input{chapters/one.txt}")
+check("and without, if it still does", renamed("\\includegraphics{a}", [("a.pdf", "a.png")]) == "\\includegraphics{a}")
 check("moves follow each other", [FileMove(from: "a", to: "b/a"), FileMove(from: "b", to: "c/b")].moved("a/x.tex") == "c/b/a/x.tex" && [FileMove(from: "a", to: "b")].moved("ab") == "ab")
 
 // Paths from a project's own `.leaf/` can't lead out of it; only Overleaf's own hosts are Overleaf.
