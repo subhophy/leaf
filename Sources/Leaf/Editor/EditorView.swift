@@ -271,8 +271,8 @@ struct EditorView: NSViewRepresentable {
             if font != appliedFont {
                 // Keeping your place: a new font size reflows every line, and the same offset would show other text.
                 let place = appliedFont.isEmpty ? nil : tv.place()
+                applyFont(to: tv, again: !appliedFont.isEmpty)
                 appliedFont = font
-                applyFont(to: tv)
                 if let place { tv.restore(place) }
             }
         }
@@ -296,17 +296,18 @@ struct EditorView: NSViewRepresentable {
             tv.selectedTextAttributes = [.backgroundColor: p.selection]
         }
 
-        private func applyFont(to tv: LeafTextView) {
+        /// `again`: the text is highlighted already.
+        private func applyFont(to tv: LeafTextView, again: Bool) {
+            let sameAids = highlighter.aids.intersection(SyntaxHighlighter.aids) == parent.aids.intersection(SyntaxHighlighter.aids)
             highlighter.theme = .init(font: parent.font, size: parent.fontSize, color: inks.ink)
             highlighter.aids = parent.aids
-            tv.font = highlighter.theme.font
-            tv.fitInsets()            // the numbers' width follows the font
             tv.typingAttributes = [
                 .font: highlighter.theme.font,
                 .foregroundColor: highlighter.theme.text,
                 .paragraphStyle: tv.defaultParagraphStyle ?? NSParagraphStyle.default,
             ]
-            rehighlight(tv)
+            if again, sameAids, let storage = tv.textStorage as? LeafTextStorage { highlighter.refont(storage) } else { rehighlight(tv) }
+            tv.fitInsets()            // the numbers' width follows the font
         }
 
         func rehighlight(_ tv: NSTextView) {

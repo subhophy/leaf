@@ -399,17 +399,18 @@ struct PDFControlGroups: View {
     static let steps = 2
     @EnvironmentObject var store: ProjectStore
     let pdf: PDFControls
+    var shown = true
     @Environment(\.titlebarStep) private var step
 
     var body: some View {
-        PDFNavigation(pdf: pdf).titlebarForms(0...1)
-        TitlebarDivider().titlebarForms(0...1)
-        TitlebarGroup { PDFActions() }.titlebarForms(0...0)
+        PDFNavigation(pdf: pdf).titlebarForms(shown ? 0...1 : nil)
+        TitlebarDivider().titlebarForms(shown ? 0...1 : nil)
+        TitlebarGroup { PDFActions() }.titlebarForms(shown ? 0...0 : nil)
         TitlebarOverflow {
             if step == 2 { PDFNavigation.items(pdf: pdf); Divider() }
             PDFActions.items(store: store)
         }
-        .titlebarForms(1...2)
+        .titlebarForms(shown ? 1...2 : nil)
     }
 }
 

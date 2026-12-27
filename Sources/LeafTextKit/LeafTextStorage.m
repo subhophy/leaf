@@ -78,4 +78,22 @@
     [self endEditing];
 }
 
+- (void)mapAttributes:(NS_NOESCAPE NSDictionary<NSAttributedStringKey, id> *(^)(NSDictionary<NSAttributedStringKey, id> *))made {
+    NSMapTable *known = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsStrongMemory | NSPointerFunctionsObjectPointerPersonality
+                                              valueOptions:NSPointerFunctionsStrongMemory];
+    NSUInteger i = 0, n = _backing.length;
+    if (n == 0) return;
+    while (i < n) {
+        NSRange run;
+        NSDictionary *had = [_backing attributesAtIndex:i effectiveRange:&run], *wanted = [known objectForKey:had];
+        [_backing setAttributes:wanted ?: made(had) range:NSMakeRange(i, NSMaxRange(run) - i)];
+        // Kept as the text holds it: given any other dictionary, it looks for its own like it, run after run.
+        if (!wanted) [known setObject:[_backing attributesAtIndex:i effectiveRange:NULL] forKey:had];
+        i = NSMaxRange(run);
+    }
+    [self beginEditing];
+    [self edited:NSTextStorageEditedAttributes range:NSMakeRange(0, n) changeInLength:0];
+    [self endEditing];
+}
+
 @end
