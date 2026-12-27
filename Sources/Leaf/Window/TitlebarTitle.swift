@@ -4,8 +4,8 @@ import SwiftUI
 /// A window's title, moved with the panes. AppKit draws the title and moves it its own way as the
 /// panes change, the sidebar comes or goes or its edge is dragged: late, in steps, not with the
 /// panes. So on the way it is shown where it should be, by its layer (`slideContent`), and with it
-/// what stands with it on the bar: its pill and the controls after it, which are placed once, by
-/// where it will rest (`place`, `carry`), and the control before it (`TitlebarBacking.Mark`), which
+/// what stands with it on the bar: its pill and the controls after it, which are placed once
+/// (`Place.behind`, `carry`), and the control before it (`TitlebarBacking.Mark`), which
 /// AppKit moves too.
 ///
 /// It rests a fixed way from where the panes start (`Rests.inset`), but never before a fixed place
@@ -13,9 +13,11 @@ import SwiftUI
 /// with how far after the control before it (`lead`).
 @MainActor final class TitlebarTitle {
     /// The title's text (not its field, which can be wider) where it rests or will, in the title
-    /// bar's coordinates; how far that is `ahead` of where AppKit has it; and the `room` its field
-    /// has there (on the way AppKit may squeeze it, so then none is told).
-    struct Place: Equatable { var field: NSTextField, text: NSRect, ahead: CGFloat, room: CGFloat }
+    /// bar's coordinates; how far that is `ahead` of where AppKit has it; the `room` its field
+    /// has there (on the way AppKit may squeeze it, so then none is told); and how far `behind` it
+    /// what is carried with it is placed: while an edge is dragged, where it last rested, as every
+    /// frame moved in the title bar has AppKit lay the whole bar out again.
+    struct Place: Equatable { var field: NSTextField, text: NSRect, ahead: CGFloat, room: CGFloat, behind: CGFloat }
 
     /// Where AppKit rests a title (the same in every window): `floor` by whether the PDF shows
     /// alone, as the window then has no sidebar button before the title. Kept from one launch to
@@ -57,12 +59,14 @@ import SwiftUI
     /// its font later). A longer one is shortened in its middle, which keeps a file's extension, and
     /// is whole in its tooltip.
     private func width(of field: NSTextField) -> CGFloat {
-        if let m = measured, m.field === field, m.text == field.stringValue, m.font == field.font, m.limit == limit { return m.width }
+        // (A title with room to spare is as wide whatever the limit, which changes with every step of a drag.)
+        if let m = measured, m.field === field, m.text == field.stringValue, m.font == field.font,
+           m.limit == limit || max(m.width, m.whole) <= min(m.limit, limit) { return m.width }
         let text = field.attributedStringValue, whole = text.size().width, line = CTLineCreateWithAttributedString(text)
         let dots = CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: text.length > 0 ? text.attributes(at: 0, effectiveRange: nil) : nil))
         let short = whole > limit ? CTLineCreateTruncatedLine(line, limit, .middle, dots) : nil
         let width = short.map { CGFloat(CTLineGetTypographicBounds($0, nil, nil, nil)) } ?? whole
-        measured = (field, field.stringValue, field.font, limit, width)
+        measured = (field, field.stringValue, field.font, limit, whole, width)
         field.lineBreakMode = .byTruncatingMiddle
         field.toolTip = short == nil ? nil : field.stringValue
         if narrows?.firstItem !== field {
@@ -74,7 +78,9 @@ import SwiftUI
         narrows?.isActive = short != nil
         return width
     }
-    private var measured: (field: NSTextField, text: String, font: NSFont?, limit: CGFloat, width: CGFloat)?
+    /// How wide the title is with nothing left out (measured as it is placed).
+    var whole: CGFloat { measured?.whole ?? .infinity }
+    private var measured: (field: NSTextField, text: String, font: NSFont?, limit: CGFloat, whole: CGFloat, width: CGFloat)?
     private var narrows: NSLayoutConstraint?
 
     /// The control before the title, and its middle where it rests or will, in the title bar's coordinates.
@@ -96,12 +102,14 @@ import SwiftUI
     /// Whether the title is where AppKit has it, the panes still.
     private(set) var rests = true
     private var last: Place?
+    /// Where the title last rested or was to rest, for what is carried with it.
+    private var rested: CGFloat?
     /// Where the panes start, and since when.
     private var panes: (start: CGFloat, since: CFTimeInterval)?
     /// The title's own place among still panes, and since when.
     private var own: (x: CGFloat, since: CFTimeInterval)?
     /// How long the panes and the title hold still at rest.
-    private static let still: CFTimeInterval = 0.1
+    static let still: CFTimeInterval = 0.1
 
     /// Shows `view`, placed by `place`, with the title on its way.
     func carry(_ view: NSView) {
@@ -110,6 +118,8 @@ import SwiftUI
     }
     /// How far what is carried is drawn from its place.
     private var offset: CGFloat = 0
+    /// How far the control before the title is drawn from its place.
+    private(set) var leadOffset: CGFloat = 0
 
     /// Where the title rests or will; and shows it on its way there. Asked as the bar is laid out,
     /// each frame of a glide, and as AppKit moves the title.
@@ -126,11 +136,16 @@ import SwiftUI
 
         // Shown on whole device pixels on the way; at its own place there. (Should that turn out
         // other than foreseen, the last bit glides too.)
-        var shown = glide.follow([text.minX], on: bar, glides: goal != nil || !rests, jump: goal == nil ? 0.5 : 12)[0]
+        let split = window.flatMap(LeafSplitView.panes(of:)), settled = split?.settled() != nil
+        var shown = glide.follow([text.minX], on: bar, glides: goal != nil || !rests, jump: goal == nil || settled ? 0.5 : 12,
+                                 pace: split?.pace)[0]
         if shown != text.minX { shown = bar.backingAlignedRect(NSRect(x: shown, y: 0, width: 1, height: 1), options: .alignAllEdgesNearest).minX }
         // (By the title bar's own view that holds it, which clips nothing on the way.)
         chain.dropLast(chain.count > 1 ? 1 : 0).last?.slideContent(shown - x)
-        offset = shown - text.minX
+        // Placed where the title rests, or will if that is known; else, an edge being dragged, where it last did.
+        if goal == nil || settled { rested = text.minX }
+        let behind = text.minX - (rested ?? text.minX)
+        offset = shown - text.minX + behind
         carried.allObjects.forEach { $0.slideContent(offset) }
         // The control before it, one for one (by the toolbar's item that holds it).
         // As the bar takes its size, another view may be that item: the one before goes back to its place.
@@ -138,12 +153,13 @@ import SwiftUI
             let item = leadChain.last { $0.bounds.width < bar.bounds.width }
             let lead = goal == nil && offset == 0 ? nil : Self.known.lead
             let dx = lead.map { shown - $0 - bar.convert(mark.bounds, from: mark).midX } ?? 0
+            leadOffset = dx
             for v in leadChain where v === item || !chain.contains(v) { v.slideContent(v === item ? dx : 0) }
         }
 
-        let place = Place(field: field, text: text, ahead: text.minX - x, room: room), rested = rests
+        let place = Place(field: field, text: text, ahead: text.minX - x, room: room, behind: behind), wasStill = rests
         rests = goal == nil
-        if place != last || rests != rested {
+        if place != last || rests != wasStill {
             last = place
             if let window { NotificationCenter.default.post(name: .titlebarTitleMoved, object: window) }
         }

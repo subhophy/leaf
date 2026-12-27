@@ -10,7 +10,8 @@
 const { spawn, execFileSync: X } = require('child_process'),
   fs = require('fs'),
   path = require('path'),
-  os = require('os')
+  os = require('os'),
+  crypto = require('crypto')
 const [apps, secs, N, ...flags] = process.argv.slice(2),
   kick = flags.includes('kick'),
   undo = flags.includes('undo'),
@@ -28,8 +29,12 @@ if (flags.includes('big'))
   for (let i = 1; i <= 10000; i++) text += `Line ${i} of a long text, as in a book.\n${i % 5 ? '%' : ''}\n`
 text += '% notes\n% end\n\\end{document}\n'
 for (const P of new Set(folders)) {
-  fs.mkdirSync(P + '/.leaf', { recursive: true })
+  fs.mkdirSync(P + '/.leaf/base', { recursive: true })
   fs.writeFileSync(P + '/main.tex', text)
+  // The text as last synced, so that a copy that connects after another has typed can merge.
+  fs.writeFileSync(P + '/.leaf/base/main.tex', text)
+  const sha = crypto.createHash('sha256').update(text).digest('hex')
+  fs.writeFileSync(P + '/.leaf/base.json', JSON.stringify({ 'main.tex': sha }))
   fs.writeFileSync(
     P + '/.leaf/config.json',
     JSON.stringify({ kind: 'overleaf', overleafProjectId: 'p1', engine: 'pdflatex', mainFile: 'main.tex' }),

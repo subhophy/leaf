@@ -25,7 +25,16 @@ struct WindowHooks: NSViewRepresentable {
         c.store = store
         c.document = document
         c.attach(v.window)
-        if let w = v.window, w.representedURL != document { w.representedURL = document }
+        if let w = v.window, w.representedURL != document {
+            // A file that comes or goes does so with a change of view (PDF Only shows none): once that has moved, as
+            // AppKit lays the title bar out again for it.
+            if (w.representedURL == nil) == (document == nil) { w.representedURL = document }
+            else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + PaneSlide.duration + 0.05) { [weak w, weak c] in
+                    if let w, let c, w.representedURL != c.document { w.representedURL = c.document }
+                }
+            }
+        }
         if let w = v.window, let root = store.root { c.place(w, for: root) }
     }
 
@@ -158,6 +167,13 @@ extension NSWindow {
     func takeFrame(savedAs name: String) -> Bool {
         guard let saved = UserDefaults.standard.string(forKey: "Frame " + name) else { return false }
         setFrame(from: saved)
+        // That only moves a window that isn't resizable, as SwiftUI's first isn't until it is laid out.
+        let numbers = saved.split(separator: " ").compactMap { Double($0) }
+        if !styleMask.contains(.resizable), numbers.count >= 4 {
+            let room = screen?.visibleFrame.size ?? frame.size
+            let size = NSSize(width: min(numbers[2], room.width), height: min(numbers[3], room.height))
+            setFrame(NSRect(x: frame.minX, y: frame.maxY - size.height, width: size.width, height: size.height), display: false)
+        }
         return true
     }
 

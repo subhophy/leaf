@@ -31,8 +31,6 @@ struct EditorPalette: Equatable {
     let background, text, command, environment, math, brace, comment, heading, selection, cursor: NSColor
     /// Paper with a faint texture of fibres and grain (`PaperGrain`) behind the text.
     var grain = false
-    /// What a PDF's pages lie on, when not the paper itself.
-    var pdfGround: NSColor? = nil
 
     static func hex(_ v: UInt32, _ a: CGFloat = 1) -> NSColor {
         NSColor(srgbRed: CGFloat((v >> 16) & 0xFF) / 255, green: CGFloat((v >> 8) & 0xFF) / 255,
@@ -46,8 +44,7 @@ struct EditorPalette: Equatable {
         func mix(_ c: NSColor) -> NSColor { c.blended(withFraction: fraction, of: text) ?? c }
         return EditorPalette(name: "\(name)+\(fraction)", isDark: isDark, background: background, text: text,
                              command: command, environment: environment, math: math, brace: mix(brace),
-                             comment: mix(comment), heading: heading, selection: selection, cursor: cursor, grain: grain,
-                             pdfGround: pdfGround)
+                             comment: mix(comment), heading: heading, selection: selection, cursor: cursor, grain: grain)
     }
 }
 
@@ -199,6 +196,13 @@ struct Look: Equatable {
     let paneColor: NSColor
 
     var isClear: Bool { transparency != nil }
+
+    /// Whether the panes are as white as a page (within 0.02 in OKLab; the tinted papers are 0.04
+    /// or more from white), so a page beside the editor needs its edge marked (`LeafSplitView.seam`).
+    var panesLikePaper: Bool {
+        let (L, C, _) = Contrast.oklch(paneColor)
+        return hypot(1 - L, C) < 0.02
+    }
 
     /// `paneColor` for a pane whose paper texture lies over it: the two average the paper's colour,
     /// as on an opaque pane (see `PaperGrain.base`).
