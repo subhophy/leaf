@@ -1201,7 +1201,7 @@ final class Bench: NSObject {
         guard let store = ProjectStore.current, let root = store.root, let main = store.mainFile.flatMap(store.relativePath) else { return finish("no project") }
         let cleanup = store.cleanup
         cleanup.look(in: root, main: main, engine: store.engine)
-        guard await poll(timeout: 120, { if case .looking = cleanup.phase { nil } else { true } }) != nil else { return finish("still looking") }
+        guard await poll(timeout: 120, { () -> Bool? in if case .looking = cleanup.phase { nil } else { true } }) != nil else { return finish("still looking") }
         if case .failed(let why) = cleanup.phase { return finish(why) }
         results["found"] = cleanup.found.items.map { "\($0.isSuggested ? "ticked" : "unticked") \($0.isExact ? "same" : "look") \($0.kind) \($0.name)" }
         results["clashes"] = cleanup.found.clashes.map(\.name)

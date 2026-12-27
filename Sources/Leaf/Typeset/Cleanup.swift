@@ -263,7 +263,7 @@ final class CleanupBench: @unchecked Sendable {            // set up once, then 
             _ = await Shell.run(engine.rawValue, [engine == .xelatex ? "-no-pdf" : "-draftmode", "-interaction=nonstopmode",
                                                   "-output-directory=\(Compiler.buildDirName)", "-jobname=\(job)",
                                                   CleanupTrace.probe + "\\input{\(file)}"],
-                                cwd: copy, env: Self.environment, background: true, reading: reader.read)
+                                cwd: copy, env: Self.environment, background: true, reading: { reader.read($0) })
             return reader.finish()
         }
     }
