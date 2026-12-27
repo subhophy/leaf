@@ -639,8 +639,10 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
 
         /// Draws the groups that come and go `out` of the row's last. Whether that changed.
         func comes(_ out: CGFloat) -> Bool {
-            guard row.out != out else { return false }
-            row.out = out
+            guard row.growth.out != out else { return false }
+            let way: TitlebarRowModel.Way = out == 0 ? .gone : out == 1 ? .there : .moving
+            row.growth.out = out
+            if row.way != way { row.way = way }
             pointerMoved()
             return true
         }
@@ -718,7 +720,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         /// Where the pointer is now, over these controls or not. On their way they pass under it by chance: none is lit,
         /// which would have it grow and shrink as they go, until they are put down.
         func pointerMoved() {
-            guard let w = window, shown == nil, abs(carried) <= 1, row.out == 0 || row.out == 1 else {
+            guard let w = window, shown == nil, abs(carried) <= 1, row.way != .moving else {
                 if pointer.location != nil { pointer.location = nil }
                 return
             }
@@ -819,11 +821,10 @@ struct TitlebarFit<Content: View>: View {
     @Environment(\.titlebarRow) private var row
     @Environment(\.titlebarSpreads) private var spreads
     @Environment(\.titlebarStep) private var step
-    @Environment(\.titlebarOut) private var out
+    @Environment(\.titlebarWay) private var way
 
     var body: some View {
-        TitlebarRow(steps: steps, step: min(step, steps), spreads: spreads, leaves: out > 0, model: row) { content }
-            .coordinateSpace(.named(TitlebarRowSpace.name))
+        TitlebarRow(steps: steps, step: min(step, steps), spreads: spreads, leaves: way != .gone, model: row) { content }
     }
 }
 
@@ -836,30 +837,51 @@ extension View {
 private struct TitlebarForms: ViewModifier {
     let forms: ClosedRange<Int>?
     @Environment(\.titlebarStep) private var step
-    @Environment(\.titlebarOut) private var out
+    @Environment(\.titlebarWay) private var way
     @Environment(\.titlebarRow) private var row
+    @State private var place = Place()
 
     func body(content: Content) -> some View {
-        // Come or gone with the view, it grows out of the row's last group, which stays, and shrinks back into it: drawn
-        // so about the middle of that, so no two groups ever overlap on the way. (Drawn only: its place is as it is.)
-        let shows = forms?.contains(step) == true, there = shows && out == 1, out = out, last = row?.last ?? 0
+        let shows = forms?.contains(step) == true, there = shows && way == .there
         content
-            .opacity(shows || forms == nil && out > 0 ? 1 : 0)
-            .visualEffect { v, g in
-                let middle = (g.bounds(of: .named(TitlebarRowSpace.name))?.maxX ?? g.size.width) - last / 2
-                return v.scaleEffect(max(out, 0.01), anchor: UnitPoint(x: middle / max(g.size.width, 1), y: 0.5)).opacity(out)
-            }
+            .modifier(Grown(growth: row?.growth ?? .still, place: place))
+            .opacity(shows || forms == nil && way != .gone ? 1 : 0)
             .accessibilityHidden(!shows)
-            .disabled(!shows && out == 0 || forms?.contains(step) == false)     // out of the Tab key's way too
+            .disabled(!shows && way == .gone || forms?.contains(step) == false)     // out of the Tab key's way too
             .allowsHitTesting(there)
             .transformPreference(TitlebarCells.self) { if !there { $0 = [] } }
             .layoutValue(key: Key.self, value: forms)
+            .layoutValue(key: Place.Key.self, value: place)
     }
     struct Key: LayoutValueKey { static let defaultValue: ClosedRange<Int>? = 0...Int.max }
-}
 
-/// The coordinate space of a row of groups (`TitlebarRow`).
-private enum TitlebarRowSpace { static let name = "titlebarRow" }
+    /// Where a group stood in its row when that last had all its groups, from the middle of the row's last one, as the
+    /// row notes it.
+    final class Place {
+        var start: CGFloat?
+        struct Key: LayoutValueKey { static let defaultValue: Place? = nil }
+    }
+
+    /// Come or gone with the view, a group grows out of the row's last, which stays, and shrinks back into it: drawn
+    /// so about the middle of that, so no two groups ever overlap on the way. Drawn only, and all that is made anew in
+    /// a frame of it: the controls in it aren't told, nor laid out again.
+    private struct Grown: ViewModifier {
+        @ObservedObject var growth: TitlebarRowModel.Growth
+        let place: Place
+        func body(content: Content) -> some View {
+            content.modifier(Scale(out: growth.out, place: place).ignoredByLayout()).opacity(growth.out)
+        }
+    }
+
+    private struct Scale: GeometryEffect {
+        let out: CGFloat, place: Place
+        func effectValue(size: CGSize) -> ProjectionTransform {
+            guard out < 1 else { return ProjectionTransform() }
+            let k = max(out, 0.01), x = -(place.start ?? 0), y = size.height / 2
+            return ProjectionTransform(CGAffineTransform(a: k, b: 0, c: 0, d: k, tx: (1 - k) * x, ty: (1 - k) * y))
+        }
+    }
+}
 
 /// What a host's controls are shown (`room`, whether they `spread`), and what their row tells
 /// of itself (`forms`, `around`).
@@ -870,10 +892,18 @@ final class TitlebarRowModel: ObservableObject {
     @Published var span: NSRect?
     /// How far down the row steps (`TitlebarFit`) in its room.
     @Published var step = 0
-    /// How far the groups that come and go with the view (`titlebarForms`) are out of the last one.
-    @Published var out: CGFloat = 1
-    /// Whether none of them is gone; where each group that showed then started, from the row's end; the last one's width.
-    var isWhole = true, places: [Int: CGFloat] = [:], last: CGFloat = 0
+    /// Whether the groups that come and go with the view (`titlebarForms`) are there, gone or on their way.
+    @Published var way = Way.there
+    enum Way { case gone, moving, there }
+    /// How far they are out of the last one: told to what draws them alone, as it changes in every frame.
+    let growth = Growth()
+    final class Growth: ObservableObject {
+        @Published var out: CGFloat = 1
+        /// For groups in no host.
+        static let still = Growth()
+    }
+    /// Whether none of them is gone.
+    var isWhole = true
     /// The row's forms: how wide each is, and the group it centres (`TitlebarCentred`), if it has one.
     var forms: [(width: CGFloat, centred: CGFloat?)] = []
     /// The width of what stands around the row; of all the controls, for those that don't step down.
@@ -908,7 +938,7 @@ private struct TitlebarHostedRow<Content: View>: View {
             .environment(\.titlebarRow, row)
             .environment(\.titlebarSpreads, row.spreads)       // (values: the model stays the same object)
             .environment(\.titlebarStep, row.step)
-            .environment(\.titlebarOut, row.out)
+            .environment(\.titlebarWay, row.way)
             // (A span is from the frame's start.)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: atEnd && row.span == nil ? .trailing : .leading)
             .coordinateSpace(.named(TitlebarCells.space))      // the host's: a gliding row lies further on in it
@@ -941,7 +971,6 @@ private struct TitlebarRow: Layout {
             if model.forms.map(\.width) != forms.map(\.width) { DispatchQueue.main.async { model.reshaped() } }
             model.forms = forms
             model.isWhole = subviews.allSatisfy { $0[TitlebarForms.Key.self] != nil }
-            model.last = sizes.last?.width ?? 0
         }
         return (sizes, forms.map(\.width))
     }
@@ -964,16 +993,17 @@ private struct TitlebarRow: Layout {
         // The room over: after the group to centre, else before them all (packed at the end).
         let over = spreads ? max(bounds.width - cache.widths[step], 0) : 0
         var x = bounds.minX + (centres ? 0 : over)
-        if let model, model.isWhole { model.places = [:] }
+        // (From the middle of the last group, which the others grow out of.)
+        let middle = bounds.maxX - (cache.sizes.last?.width ?? 0) / 2
         for i in shown {
-            if let model, model.isWhole { model.places[i] = x - bounds.maxX }
+            if model?.isWhole == true { subviews[i][TitlebarForms.Place.Key.self]?.start = x - middle }
             subviews[i].place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(cache.sizes[i]))
             x += cache.sizes[i].width + TitlebarStrip<EmptyView>.spacing + (centres && i == shown[0] ? over : 0)
         }
         // The rest wait far above the window; one that has just gone leaves from its old place.
         for i in subviews.indices where !shown.contains(i) {
-            let old = leaves && subviews[i][TitlebarForms.Key.self] == nil ? model?.places[i] : nil
-            let at = old.map { CGPoint(x: bounds.maxX + $0, y: bounds.midY) } ?? CGPoint(x: bounds.minX, y: bounds.midY - 10_000)
+            let old = leaves && subviews[i][TitlebarForms.Key.self] == nil ? subviews[i][TitlebarForms.Place.Key.self]?.start : nil
+            let at = old.map { CGPoint(x: middle + $0, y: bounds.midY) } ?? CGPoint(x: bounds.minX, y: bounds.midY - 10_000)
             subviews[i].place(at: at, anchor: .leading, proposal: ProposedViewSize(cache.sizes[i]))
         }
     }
@@ -998,7 +1028,7 @@ extension View {
 private struct TitlebarRowKey: EnvironmentKey { static let defaultValue: TitlebarRowModel? = nil }
 private struct TitlebarSpreadsKey: EnvironmentKey { static let defaultValue = false }
 private struct TitlebarStepKey: EnvironmentKey { static let defaultValue = 0 }
-private struct TitlebarOutKey: EnvironmentKey { static let defaultValue: CGFloat = 1 }
+private struct TitlebarWayKey: EnvironmentKey { static let defaultValue = TitlebarRowModel.Way.there }
 
 extension EnvironmentValues {
     /// The row model of the host the controls are in (`TitlebarRow`).
@@ -1011,10 +1041,10 @@ extension EnvironmentValues {
         get { self[TitlebarSpreadsKey.self] }
         set { self[TitlebarSpreadsKey.self] = newValue }
     }
-    /// How far the row's groups that come and go are out (`TitlebarRowModel.out`).
-    fileprivate var titlebarOut: CGFloat {
-        get { self[TitlebarOutKey.self] }
-        set { self[TitlebarOutKey.self] = newValue }
+    /// Whether the row's groups that come and go are there (`TitlebarRowModel.way`).
+    fileprivate var titlebarWay: TitlebarRowModel.Way {
+        get { self[TitlebarWayKey.self] }
+        set { self[TitlebarWayKey.self] = newValue }
     }
     /// How far down the controls' row has stepped (`TitlebarFit`).
     var titlebarStep: Int {
