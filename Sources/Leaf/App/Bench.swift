@@ -35,6 +35,7 @@ final class Bench: NSObject {
         if let name = UserDefaults.standard.string(forKey: "LeafShare") { return await share(tv, as: name) }
         if let paths = UserDefaults.standard.string(forKey: "LeafDelete") { return await delete(paths.split(separator: ",").map(String.init)) }
         if UserDefaults.standard.bool(forKey: "LeafCleanup") { return await cleanUp() }
+        if UserDefaults.standard.bool(forKey: "LeafReferences") { return await references() }
         results["contrast"] = Self.contrastTable()
         let t0 = CACurrentMediaTime()
         guard let pdf = await poll(timeout: Self.typesetTimeout, { self.pdfView().flatMap { $0.document == nil ? nil : $0 } })
@@ -1219,6 +1220,49 @@ final class Bench: NSObject {
         store.saveNow()
         results["steps_left"] = store.window?.undoManager?.canUndo == true
         finish(nil)
+    }
+
+    // MARK: Bibliography
+
+    /// `-LeafReferences YES` instead of the timed phases: make the fixes that Check Bibliography ticks by itself,
+    /// write the bibliography out, and undo both (`scripts/references-test.sh` compares the
+    /// files after each step). A step starts when `<out>.<step>` is there, and leaves `<out>.<step>.done`.
+    private func references() async {
+        guard let store = ProjectStore.current else { return finish("no project") }
+        func step(_ name: String, _ run: () async -> Bool) async -> Bool {
+            guard await poll(timeout: 60, { FileManager.default.fileExists(atPath: self.out.path + "." + name) ? true : nil }) != nil,
+                  await poll(timeout: 120, { store.isCompiling ? nil : true }) != nil, await run() else { return false }
+            try? await Task.sleep(for: .seconds(1))
+            store.saveNow()
+            return FileManager.default.createFile(atPath: out.path + "." + name + ".done", contents: nil)
+        }
+        func undo() -> Bool { store.window?.undoManager?.undo(); return true }
+        guard await poll(timeout: 120, { store.issues.contains { $0.reference != nil } && !store.isCompiling ? true : nil }) != nil else { return finish("nothing found") }
+        let ticked = store.issues.filter { $0.reference.map { $0.rank < .untidy && !$0.isGuess } == true && !$0.fixes.isEmpty }
+        results["found"] = (store.issues.filter { $0.reference != nil } + store.untidyReferences).map { "\($0.file):\($0.line) \($0.message)" }
+        let mended = await step("mend") {
+            guard let left = await store.mend(ticked) else { return false }
+            results["left"] = left.map(\.message)
+            return true
+        }
+        guard mended else { return finish("the fixes weren't made") }
+        let written = await step("write") {
+            store.writeOutBibliography()
+            guard await poll(timeout: 120, { NSApp.modalWindow }) != nil else { return false }
+            results["asked"] = NSApp.modalWindow?.contentView.map(Self.texts)
+            (NSApp.modalWindow?.defaultButtonCell?.controlView as? NSButton)?.performClick(nil)
+            return await poll(timeout: 30, { store.isWritingBibliography ? nil : true }) != nil
+        }
+        guard written, await poll(timeout: 120, { store.isCompiling ? nil : true }) != nil else { return finish("the bibliography wasn't written out") }
+        let errors = store.issues.filter { $0.severity == .error }.map(\.message)
+        results["errors_written_out"] = errors
+        guard await step("unwrite", undo), await step("unmend", undo) else { return finish("an undo didn't end") }
+        guard errors.isEmpty else { return finish("errors once written out") }
+        finish(nil)
+    }
+
+    private static func texts(in view: NSView) -> [String] {
+        ((view as? NSTextField)?.stringValue).map { [$0] } ?? view.subviews.flatMap(texts)
     }
 
     // MARK: Soak

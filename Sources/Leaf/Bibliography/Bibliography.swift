@@ -139,7 +139,7 @@ struct Bibliography {
             if ids.insert(i.id).inserted { found.append(i) }
         }
         // What biblatex says of a run that an error here cut short, and TeX of the formula it opened.
-        let unfinished = #"^Command \\\S+ invalid in math mode|^Empty bibliography|^biblatex: Please \(re\)run|^name\{cite\."#
+        let unfinished = #"^Command \\\S+ invalid in math mode|^Empty bibliography|^biblatex: Please \(re\)run|^hyperref: Rerun|^name\{cite\."#
         let breaks = found.contains { $0.severity == .error }
         var out: [CompileIssue] = []
         for var i in tex {
@@ -158,10 +158,11 @@ struct Bibliography {
                 i.message = "Citation “\(key)” undefined"
                 i = undefined(key, i)
                 i.reference = ReferenceIssue(key: key, rank: .breaks, kind: .entry)
-            } else if i.severity == .error, i.file.hasSuffix(".bib") {
+            } else if i.file.hasSuffix(".bib"), i.severity == .error || missing(i) != nil {
                 let main = sources.lines(sources.main)?.joined(separator: "\n") ?? ""
                 i.fixes += character(i) + Warnings.candidates(for: i, lines: sources.lines(i.file) ?? [], number: i.line, main: (sources.main, main))
                 i.reference = ReferenceIssue(rank: .breaks, kind: .formulas)
+                if missing(i) != nil { i.fixes = character(i) }
                 if let c = Self.match(#"Unicode character (\S) \(U\+"#, i.said ?? i.message)?[0].first, i.fixes.isEmpty, BibText.isVietnamese(c) {
                     i.message = "“\(c)” isn't in this document's fonts: Vietnamese needs LuaLaTeX, or an encoding of its own (T5)"
                 }
@@ -321,9 +322,12 @@ struct Bibliography {
         return issue
     }
 
+    /// A character that the font lacks, which XeLaTeX and LuaLaTeX leave out with a word in the log.
+    private func missing(_ issue: CompileIssue) -> Character? { Self.match(#"^“(\S)” is missing from the PDF"#, issue.said ?? issue.message)?[0].first }
+
     /// A character of an entry that TeX's fonts lack, written as LaTeX.
     private func character(_ issue: CompileIssue) -> [[IssueFix]] {
-        guard let c = Self.match(#"Unicode character (\S) \(U\+"#, issue.said ?? issue.message)?[0].first, let file = files.first(where: { $0.path == issue.file }),
+        guard let c = Self.match(#"Unicode character (\S) \(U\+"#, issue.said ?? issue.message)?[0].first ?? missing(issue), let file = files.first(where: { $0.path == issue.file }),
               let entry = file.entries.first(where: { file.lines.line(at: $0.range.location) <= issue.line && file.lines.line(at: NSMaxRange($0.range)) >= issue.line }) else { return [] }
         guard let tex = Formulas.written(c) ?? BibText.accent(c) ?? (hasASCII ? BibText.stacked(c) : nil) else { return [] }
         let edits = entry.fields.filter { !BibFields.verbatim.contains($0.name) }.compactMap { f -> (range: NSRange, new: String)? in

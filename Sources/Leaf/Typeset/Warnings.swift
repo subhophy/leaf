@@ -320,7 +320,7 @@ enum Warnings {
              },
              fixes: { _, s in [s.adding("\\usepackage{lmodern}", label: "lmodern") + s.adding("\\usepackage{bold-extra}", label: "bold-extra")] }),
         Rule(#"^“(.)” is missing from the PDF"#,
-             place: { m, s in s.places(of: m.quoted, in: m.issue.file.isEmpty ? nil : m.issue.file).first ?? s.places(of: m.quoted).first },
+             place: { m, s in s.places(of: m.quoted, in: m.issue.file.isEmpty ? nil : m.issue.file).first ?? s.places(of: m.quoted).first ?? s.places(of: m.quoted, extensions: ["bib"]).first },
              fixes: { m, s in
                  guard let name = TeXOutline.symbols.first(where: { $0.value == m[1] && $0.key != "varepsilon" })?.key else { return [] }
                  return [s.rewritten(s.line.replacingOccurrences(of: m[1], with: "\\ensuremath{\\\(name)}"), "Write it as", "\\ensuremath{\\\(name)}")]

@@ -122,4 +122,5 @@ open -n build/Leaf.app --args -LeafOpenProject /tmp/leaf-test -LeafTypesetOnOpen
 - `scripts/share-test.sh`, `scripts/delete-test.sh` and `scripts/livetest` run built copies of Leaf against each other or a
   stand-in server, and check that no text is lost. Each says at the top how to run it.
 - `scripts/cleanup-test.sh` checks what Code Cleanup deletes in a built copy, and that ⌘Z brings it back.
+- `scripts/references-test.sh` checks the fixes of Check Bibliography and Write Out Bibliography in the same way.
 - `scripts/make-stress-projects.py` makes projects of up to 50,000 lines.
