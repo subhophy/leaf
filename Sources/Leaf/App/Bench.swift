@@ -1259,6 +1259,7 @@ final class Bench: NSObject {
                 clip.scroll(to: NSPoint(x: 0, y: row.minY + tv.textContainerOrigin.y + 7 - clip.contentInsets.top))
                 scroll.reflectScrolledClipView(clip)
                 try? await Task.sleep(for: .seconds(1))
+                if file == "part.tex" { results["part"] = Self.shows(tv) }
             }
             await page(store.shownPDF, 2)
             if let file = UserDefaults.standard.string(forKey: "LeafPlacesShow") { await open(file); await page(store.filePDF, 1) }

@@ -47,18 +47,12 @@ def check(then, now, keys):
         ok = was is not None and same(was, b.get(key))
         print("ok    " if ok else "FAILED", now, key, "" if ok else f"{was} -> {b.get(key)} {b.get('error', '')}")
         bad += not ok
-def part(now):
-    global bad
-    p = read(now).get("part") or {}
-    ok = p.get("top", "").startswith("Part line 101 ") and p.get("caret", "").startswith("Part line 105 ")
-    print("ok    " if ok else "FAILED", now, "part", "" if ok else p); bad += not ok
-check("left", "split", "open pdf main main_again")
+check("left", "split", "open pdf main main_again part")
 check("left", "pdf", "open pdf")
-check("left", "editor", "open main main_again")
-check("left", "windows", "open pdf main main_again")
-check("left", "changed", "open pdf main main_again")
-for run in ["split", "editor", "windows", "changed"]: part(run)
-check("left-windows", "windows-again", "open pdf main main_again")
+check("left", "editor", "open main main_again part")
+check("left", "windows", "open pdf main main_again part")
+check("left", "changed", "open pdf main main_again part")
+check("left-windows", "windows-again", "open pdf main main_again part")
 check("left-file", "file", "open shown pdf file")
 sys.exit(bool(bad))
 PY
