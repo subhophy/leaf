@@ -8,7 +8,7 @@
 set -e
 APP=$(cd "$1" && pwd)
 WORK=$(mktemp -d /tmp/leaf-places.XXXXXX)
-mkdir -p "$WORK/project/.leaf"
+mkdir -p "$WORK/project/.leaf" "$WORK/tmp"
 cd "$WORK/project"
 { printf '\\documentclass{article}\n\\begin{document}\n\\input{part}\n'
   for i in $(seq 1 600); do echo "Main line $i of the paper."; [ $((i % 5)) != 0 ] || echo; done
@@ -19,7 +19,7 @@ printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><array><strin
 
 run() {   # name, view, leave or look, more arguments
     name=$1 view=$2 how=$3; shift 3
-    open -gnW "$APP" --args -LeafWindowsFile "$WORK/windows.plist" -LeafPlaces "$how" -LeafBench "$WORK/$name.json" -editorLayout "$view" "$@"
+    open -gnW --env TMPDIR="$WORK/tmp" "$APP" --args -LeafWindowsFile "$WORK/windows.plist" -LeafPlaces "$how" -LeafBench "$WORK/$name.json" -editorLayout "$view" "$@"
 }
 run left split leave
 for view in split pdf editor windows; do run "$view" "$view" look; done
