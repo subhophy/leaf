@@ -178,10 +178,8 @@ struct WindowTitlebarControls: View {
         // (and the File and View menus), not repeated here.
         let showsPDF = layout.showsPDF && !focus
         TitlebarFit(steps: showsPDF ? PDFControlGroups.steps : 0) {
-            if showsPDF {
-                PDFControlGroups(pdf: store.panePDF)
-                TitlebarDivider()
-            }
+            PDFControlGroups(pdf: store.panePDF, shown: showsPDF)
+            TitlebarDivider().titlebarForms(showsPDF ? 0...PDFControlGroups.steps : nil)
             typeset
         }
     }

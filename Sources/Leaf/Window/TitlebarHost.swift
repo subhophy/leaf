@@ -810,23 +810,25 @@ struct TitlebarFit<Content: View>: View {
 }
 
 extension View {
-    /// The forms of its row (`TitlebarFit`) that a group of controls shows in; 0 is the full one.
-    func titlebarForms(_ forms: ClosedRange<Int>) -> some View { modifier(TitlebarForms(forms: forms)) }
+    /// The forms of its row (`TitlebarFit`) that a group of controls shows in; 0 is the full one. Nil: none for now.
+    /// (Rather than leave it out: made anew as the view changes, it held up the first frame.)
+    func titlebarForms(_ forms: ClosedRange<Int>?) -> some View { modifier(TitlebarForms(forms: forms)) }
 }
 
 private struct TitlebarForms: ViewModifier {
-    let forms: ClosedRange<Int>
+    let forms: ClosedRange<Int>?
     @Environment(\.titlebarStep) private var step
 
     func body(content: Content) -> some View {
-        let shows = forms.contains(step)
+        let shows = forms?.contains(step) == true
         content
             .opacity(shows ? 1 : 0)
             .accessibilityHidden(!shows)
+            .disabled(!shows)                       // out of the Tab key's way too
             .transformPreference(TitlebarCells.self) { if !shows { $0 = [] } }
             .layoutValue(key: Key.self, value: forms)
     }
-    struct Key: LayoutValueKey { static let defaultValue = 0...Int.max }
+    struct Key: LayoutValueKey { static let defaultValue: ClosedRange<Int>? = 0...Int.max }
 }
 
 /// What a host's controls are shown (`room`, whether they `spread`), and what their row tells
@@ -904,7 +906,7 @@ private struct TitlebarRow: Layout {
 
     /// The groups that show in the form `step`.
     private func shown(_ step: Int, of subviews: Subviews) -> [Int] {
-        subviews.indices.filter { subviews[$0][TitlebarForms.Key.self].contains(step) }
+        subviews.indices.filter { subviews[$0][TitlebarForms.Key.self]?.contains(step) == true }
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
