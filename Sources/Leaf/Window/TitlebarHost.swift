@@ -405,6 +405,8 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         /// Their two edges, gliding when their place jumps (a view changes, the sidebar comes or goes,
         /// or the divider takes the switcher to the other pane).
         private lazy var glide = Glide { [weak self] in self?.needsLayout = true }
+        /// How far the groups that come and go with the view are out of the row's last (`TitlebarForms`), as last followed.
+        private var out: CGFloat = 1
         /// Whether the row spread when it was last placed (see `follow`), among which panes, over which of them, and when
         /// those last moved.
         private var spread = false, seat: (panes: [NSRect], home: Int?, moved: CFTimeInterval) = ([], nil, 0)
@@ -427,8 +429,12 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
                 && seat.panes.count == panes.count && now - moved < TitlebarTitle.still
             spread = host.spreads
             seat = (panes, home, moved)
-            let at = glide.follow([rect.minX - origin, rect.maxX - origin], on: self, glides: host.frame.width > 0,
-                                  jump: split?.settled() == nil ? 12 : 1, pace: split?.pace, rides: rides).map { $0 + origin }
+            // (The groups that come or go do so on the same glide, as a place 0 or `whole`: with the panes, from the first frame.)
+            let whole: CGFloat = 400, places = [rect.minX - origin, rect.maxX - origin, host.row.isWhole ? whole : 0]
+            let followed = glide.follow(places, on: self, glides: host.frame.width > 0,
+                                        jump: split?.settled() == nil ? 12 : 1, pace: split?.pace, rides: rides)
+            let at = followed.map { $0 + origin }
+            out = min(max(followed[2] / whole, 0), 1)
             // (A point over, so that rounding to pixels never leaves them short and a step down.)
             let lo = min(at[0], at[1] - min(host.wanted.rounded(.up) + 1, rect.width))
             return NSRect(x: lo, y: rect.minY, width: at[1] - lo, height: rect.height)
@@ -571,7 +577,8 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
                 else { host.slideContent(spreads ? 0 : placement == .centre ? shown.midX - frame.midX : shown.maxX - frame.maxX) }
                 // The frame takes effect in this frame's drawing, the row's new span only at SwiftUI's
                 // next update: lay it out now, so both are drawn together.
-                if host.span(spreads ? shown : nil, in: frame) || resized { host.layoutSubtreeIfNeeded() }
+                let spans = host.span(spreads ? shown : nil, in: frame), comes = host.comes(out)
+                if spans || comes || resized { host.layoutSubtreeIfNeeded() }
             }
             guard let w = window else { return }
             if moved {
@@ -627,6 +634,14 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             let span = rect.map { NSRect(x: $0.minX - frame.minX, y: 0, width: $0.width, height: frame.height) }
             guard row.span != span else { return false }
             row.span = span
+            return true
+        }
+
+        /// Draws the groups that come and go `out` of the row's last. Whether that changed.
+        func comes(_ out: CGFloat) -> Bool {
+            guard row.out != out else { return false }
+            row.out = out
+            pointerMoved()
             return true
         }
 
@@ -703,7 +718,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         /// Where the pointer is now, over these controls or not. On their way they pass under it by chance: none is lit,
         /// which would have it grow and shrink as they go, until they are put down.
         func pointerMoved() {
-            guard let w = window, shown == nil, abs(carried) <= 1 else {
+            guard let w = window, shown == nil, abs(carried) <= 1, row.out == 0 || row.out == 1 else {
                 if pointer.location != nil { pointer.location = nil }
                 return
             }
@@ -802,9 +817,11 @@ struct TitlebarFit<Content: View>: View {
     @Environment(\.titlebarRow) private var row
     @Environment(\.titlebarSpreads) private var spreads
     @Environment(\.titlebarStep) private var step
+    @Environment(\.titlebarOut) private var out
 
     var body: some View {
-        TitlebarRow(steps: steps, step: min(step, steps), spreads: spreads, model: row) { content }
+        TitlebarRow(steps: steps, step: min(step, steps), spreads: spreads, leaves: out > 0, model: row) { content }
+            .coordinateSpace(.named(TitlebarRowSpace.name))
     }
 }
 
@@ -817,23 +834,30 @@ extension View {
 private struct TitlebarForms: ViewModifier {
     let forms: ClosedRange<Int>?
     @Environment(\.titlebarStep) private var step
+    @Environment(\.titlebarOut) private var out
+    @Environment(\.titlebarRow) private var row
 
     func body(content: Content) -> some View {
-        let shows = forms?.contains(step) == true, isThere = forms != nil
+        // Come or gone with the view, it grows out of the row's last group, which stays, and shrinks back into it: drawn
+        // so about the middle of that, so no two groups ever overlap on the way. (Drawn only: its place is as it is.)
+        let shows = forms?.contains(step) == true, there = shows && out == 1, out = out, last = row?.last ?? 0
         content
-            .opacity(shows ? 1 : 0)
-            // Come with a view, it fades in as the panes settle: the switcher, on its way, passes over its place until
-            // then. (Only this opacity: its place, and its steps into the » menu, are as they are at once.)
-            .animation(isThere ? .easeOut(duration: PaneSlide.duration / 3).delay(PaneSlide.duration * 0.45) : nil) {
-                $0.opacity(isThere ? 1 : 0)
+            .opacity(shows || forms == nil && out > 0 ? 1 : 0)
+            .visualEffect { v, g in
+                let middle = (g.bounds(of: .named(TitlebarRowSpace.name))?.maxX ?? g.size.width) - last / 2
+                return v.scaleEffect(max(out, 0.01), anchor: UnitPoint(x: middle / max(g.size.width, 1), y: 0.5)).opacity(out)
             }
             .accessibilityHidden(!shows)
-            .disabled(!shows)                       // out of the Tab key's way too
-            .transformPreference(TitlebarCells.self) { if !shows { $0 = [] } }
+            .disabled(!shows && out == 0 || forms?.contains(step) == false)     // out of the Tab key's way too
+            .allowsHitTesting(there)
+            .transformPreference(TitlebarCells.self) { if !there { $0 = [] } }
             .layoutValue(key: Key.self, value: forms)
     }
     struct Key: LayoutValueKey { static let defaultValue: ClosedRange<Int>? = 0...Int.max }
 }
+
+/// The coordinate space of a row of groups (`TitlebarRow`).
+private enum TitlebarRowSpace { static let name = "titlebarRow" }
 
 /// What a host's controls are shown (`room`, whether they `spread`), and what their row tells
 /// of itself (`forms`, `around`).
@@ -844,6 +868,10 @@ final class TitlebarRowModel: ObservableObject {
     @Published var span: NSRect?
     /// How far down the row steps (`TitlebarFit`) in its room.
     @Published var step = 0
+    /// How far the groups that come and go with the view (`titlebarForms`) are out of the last one.
+    @Published var out: CGFloat = 1
+    /// Whether none of them is gone; where each group that showed then started, from the row's end; the last one's width.
+    var isWhole = true, places: [Int: CGFloat] = [:], last: CGFloat = 0
     /// The row's forms: how wide each is, and the group it centres (`TitlebarCentred`), if it has one.
     var forms: [(width: CGFloat, centred: CGFloat?)] = []
     /// The width of what stands around the row; of all the controls, for those that don't step down.
@@ -876,6 +904,7 @@ private struct TitlebarHostedRow<Content: View>: View {
             .environment(\.titlebarRow, row)
             .environment(\.titlebarSpreads, row.spreads)       // (values: the model stays the same object)
             .environment(\.titlebarStep, row.step)
+            .environment(\.titlebarOut, row.out)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)   // from the frame's start, however wide it is meanwhile
             .coordinateSpace(.named(TitlebarCells.space))      // the host's: a gliding row lies further on in it
             .transaction { if !animates { $0.animation = nil } }
@@ -890,6 +919,8 @@ private struct TitlebarRow: Layout {
     typealias Cache = (sizes: [CGSize], widths: [CGFloat])
     let steps: Int, step: Int
     let spreads: Bool
+    /// Whether the groups that have gone are still on their way, drawn from where they were.
+    let leaves: Bool
     let model: TitlebarRowModel?
 
     /// Kept until the groups change, as a row is laid out at a new width in every frame of a glide or a drag.
@@ -904,6 +935,8 @@ private struct TitlebarRow: Layout {
         if let model {
             if model.forms.map(\.width) != forms.map(\.width) { DispatchQueue.main.async { model.reshaped() } }
             model.forms = forms
+            model.isWhole = subviews.allSatisfy { $0[TitlebarForms.Key.self] != nil }
+            model.last = sizes.last?.width ?? 0
         }
         return (sizes, forms.map(\.width))
     }
@@ -926,13 +959,17 @@ private struct TitlebarRow: Layout {
         // The room over: after the group to centre, else before them all (packed at the end).
         let over = spreads ? max(bounds.width - cache.widths[step], 0) : 0
         var x = bounds.minX + (centres ? 0 : over)
+        if let model, model.isWhole { model.places = [:] }
         for i in shown {
+            if let model, model.isWhole { model.places[i] = x - bounds.maxX }
             subviews[i].place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(cache.sizes[i]))
             x += cache.sizes[i].width + TitlebarStrip<EmptyView>.spacing + (centres && i == shown[0] ? over : 0)
         }
-        // The rest wait far above the window.
+        // The rest wait far above the window; one that has just gone leaves from its old place.
         for i in subviews.indices where !shown.contains(i) {
-            subviews[i].place(at: CGPoint(x: bounds.minX, y: bounds.minY - 10_000), proposal: ProposedViewSize(cache.sizes[i]))
+            let old = leaves && subviews[i][TitlebarForms.Key.self] == nil ? model?.places[i] : nil
+            let at = old.map { CGPoint(x: bounds.maxX + $0, y: bounds.midY) } ?? CGPoint(x: bounds.minX, y: bounds.midY - 10_000)
+            subviews[i].place(at: at, anchor: .leading, proposal: ProposedViewSize(cache.sizes[i]))
         }
     }
 
@@ -956,6 +993,7 @@ extension View {
 private struct TitlebarRowKey: EnvironmentKey { static let defaultValue: TitlebarRowModel? = nil }
 private struct TitlebarSpreadsKey: EnvironmentKey { static let defaultValue = false }
 private struct TitlebarStepKey: EnvironmentKey { static let defaultValue = 0 }
+private struct TitlebarOutKey: EnvironmentKey { static let defaultValue: CGFloat = 1 }
 
 extension EnvironmentValues {
     /// The row model of the host the controls are in (`TitlebarRow`).
@@ -967,6 +1005,11 @@ extension EnvironmentValues {
     fileprivate var titlebarSpreads: Bool {
         get { self[TitlebarSpreadsKey.self] }
         set { self[TitlebarSpreadsKey.self] = newValue }
+    }
+    /// How far the row's groups that come and go are out (`TitlebarRowModel.out`).
+    fileprivate var titlebarOut: CGFloat {
+        get { self[TitlebarOutKey.self] }
+        set { self[TitlebarOutKey.self] = newValue }
     }
     /// How far down the controls' row has stepped (`TitlebarFit`).
     var titlebarStep: Int {
