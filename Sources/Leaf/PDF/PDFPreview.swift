@@ -294,9 +294,9 @@ final class LeafPDFView: PDFView {
         return visiblePages.map { frame(of: $0).intersection(across) }.filter { !$0.isNull && !$0.isEmpty }
     }
 
-    /// The pages in view for the haze under the title bar: whole, in window coordinates, each
-    /// with its colours.
-    private var sheets: [TitlebarHaze.Sheet] {
+    /// The pages in view for the title bar (its haze, `TitlebarPaper.page`): whole, in window
+    /// coordinates, each with its colours.
+    var sheets: [TitlebarHaze.Sheet] {
         guard !leaving else { return [] }
         return visiblePages.map { TitlebarHaze.Sheet(frame: frame(of: $0), ground: ground($0)) }
     }
@@ -375,37 +375,39 @@ final class LeafPDFView: PDFView {
     private var settled: DispatchWorkItem?
 
     /// Whether what the pages lie on is as white as they are (`Look.panesLikePaper`): each page
-    /// then has a soft shade round it, as at the editor's edge (`LeafSplitView.seam`).
-    var shadesPages = false { didSet { if shadesPages != oldValue { placeShades() } } }
+    /// then has a soft shade round it (`PageShades`).
+    var shadesPages = false {
+        didSet {
+            guard shadesPages != oldValue else { return }
+            placeShades()
+            if let w = window { NotificationCenter.default.post(name: .titlebarPaperMoved, object: w) }
+        }
+    }
 
-    /// The shades of the pages in view and one more either way, whose shade may reach into view.
-    private var shades: [CALayer] = []
+    /// What casts a shade, in window coordinates: the pages in view and one more either way, whose
+    /// shade may reach into view, cut sideways to this view, as they show. At the window's sides
+    /// they go on, so the shade doesn't fade towards those.
+    var shaded: [NSRect] {
+        guard shadesPages, !leaving, let doc = document, let clip = scrollView?.contentView,
+              let sides = window?.contentView.map({ $0.convert($0.bounds, to: nil) }) else { return [] }
+        let shown = visiblePages.map { doc.index(for: $0) }
+        guard let first = shown.min(), let last = shown.max() else { return [] }
+        let across = clip.convert(clip.bounds, to: nil).insetBy(dx: 0, dy: -1e6), past = 2 * PageShades.reach
+        return (max(0, first - 1)...min(doc.pageCount - 1, last + 1)).compactMap { i in
+            guard let page = doc.page(at: i) else { return nil }
+            let sheet = frame(of: page).intersection(across)
+            guard !sheet.isNull, !sheet.isEmpty else { return nil }
+            let left = sheet.minX < sides.minX + 1 ? past : 0, right = sheet.maxX > sides.maxX - 1 ? past : 0
+            return NSRect(x: sheet.minX - left, y: sheet.minY, width: sheet.width + left + right, height: sheet.height)
+        }
+    }
+
+    private let shades = PageShades(zPosition: -10_000)      // under the pages (PDFKit has them at -1100)
     private func placeShades() {
-        guard let pages = documentView, let layer = pages.layer, let doc = document else { return }
-        let shown = shadesPages ? visiblePages.map { doc.index(for: $0) } : []
-        let near = shown.isEmpty ? [] : Array(max(0, shown.min()! - 1)...min(doc.pageCount - 1, shown.max()! + 1))
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
-        while shades.count < near.count {
-            let shade = CALayer()
-            shade.zPosition = -10_000           // under the pages (PDFKit has them at -1100)
-            shade.shadowOpacity = Float(LeafSplitView.seamStrength * 2)   // half of it at the edge
-            shade.shadowOffset = .zero
-            shades.append(shade)
-        }
-        for (i, shade) in shades.enumerated() {
-            shade.isHidden = i >= near.count
-            guard !shade.isHidden, let page = doc.page(at: near[i]) else { continue }
-            if shade.superlayer !== layer { layer.addSublayer(shade) }
-            let sheet = frame(of: page)
-            shade.frame = pages.convertToLayer(pages.convert(sheet, from: nil))
-            // Falls off as the seam does, as wide at every zoom (the pages' layer is scaled by it). Of a page
-            // as wide as the view it goes on past the view's sides, so it doesn't fade towards them.
-            let reach = LeafSplitView.seamWidth * shade.frame.width / max(sheet.width, 1)
-            shade.shadowRadius = reach * 0.44
-            shade.shadowPath = CGPath(rect: shade.bounds.insetBy(dx: sheet.width > bounds.width - 1 ? -2 * reach : 0, dy: 0), transform: nil)
-        }
+        guard let pages = documentView, let layer = pages.layer else { return }
+        func local(_ r: NSRect) -> CGRect { pages.convertToLayer(pages.convert(r, from: nil)) }
+        // (The pages' layer is scaled by the zoom.)
+        shades.place(shaded.map(local), in: layer, scale: local(NSRect(x: 0, y: 0, width: 1, height: 1)).width)
     }
 
     /// The page at the top of what can be read: just below the title bar, not under it.

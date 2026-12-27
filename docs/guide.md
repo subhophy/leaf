@@ -79,6 +79,34 @@ the right spelling of a command or a missing `$`, the card has a button for it. 
 
 <img src="guide/error.png" width="100%" alt="The misspelt \farc is underlined, and its card offers \frac">
 
+**Overfull and underfull boxes.** Leaf says what sticks out and by how much, such as “Equation too wide by 36.5 pt”, and
+puts dots under its line's number; click the number for the card. The card offers edits for that spot: a break in the
+equation before a particular `+` or `=`, a picture as wide as its column, less space between a table's columns, or a
+place where a long formula or word may break.
+
+**Other warnings.** Leaf also has fixes for common warnings about floats, page headers, bookmarks, fonts, link names, class
+options and pictures, and for packages that clash or load in the wrong order.
+
+**Bibliography.** Leaf compares each entry with what it prints, so it also finds mistakes that BibTeX and Biber don't mention:
+“Γ” printed as “γ”, “Bose” as “bose”, a name split in the wrong place, a DOI that belongs to another volume, the same paper
+listed twice. For what they do report, such as a missing comma or field, it opens the entry at the right place, and says so when
+one entry keeps the whole list from being printed. It also finds a `%` inside an entry, where BibTeX skips the rest.
+Formulas in titles are checked the same way: a missing `$`, `$$`, symbols your font lacks, formatting copied from a web page, capitals
+that would turn small, and commands whose package isn't loaded.
+
+Names are checked for what BibTeX does to them: accented letters it cuts in two or sorts after Z, initials it loses (`Smith, JB`),
+“van der”, “Jr” and double surnames read in the wrong place, and one person or journal written in two ways.
+
+Leaf also points out where one entry differs from the rest: a first page alone among page ranges, a word with a hyphen here and
+a dash there, or a volume that is the year in one entry and the month in another.
+
+*Maintenance ▸ Check Bibliography…* typesets and lists only these: what prints wrongly first, then what could be tidier. Tick what you
+want and choose *Fix*. Leaf tries the fixes together on a hidden copy, makes those that work, and one ⌘Z undoes them all. What is a guess
+or a matter of taste starts unticked.
+
+Before it shows a fix, Leaf tries it on a hidden copy of your project. You see only fixes that remove the problem without
+adding an error or making another line worse. If nothing works for a line of text, rewording it usually does.
+
 ⌘' goes to the next problem and ⇧⌘' to the previous one. Click the numbers beside Typeset to see the whole list.
 
 After each typeset without errors, Leaf puts the PDF beside your main file, replacing the last one. TeX's other output
@@ -164,6 +192,45 @@ press its fix. It sets the width of the notes and leaves the text where it is.
 4. Press *Promote*. Leaf writes the `\newcommand` and replaces every ticked place. One ⌘Z undoes all of it.
 
 <img src="guide/macro.png" width="85%" alt="Promote to Macro with the name \ket, its definition and one more place to replace">
+
+## Clean up unused code
+
+*Maintenance ▸ Code Cleanup…* lists the code that never reaches your PDF: commands and environments you defined and don't
+use, packages nothing needs, bibliography entries nobody cites, labels nobody refers to, and files no document reads.
+Tick what you want to delete. ⌘Z brings the code back, and files go to the Trash.
+
+Before it deletes anything, Leaf typesets a hidden copy of your project without the ticked pieces and compares the PDFs.
+Looking through a project takes from a few seconds to a minute or more, and your own typesetting goes on as usual. Your
+documents have to typeset without errors first.
+
+Some pieces start unticked because you may still want them: labels, files, code that is written in text the PDF doesn't
+show, and packages without which the pages look the same but the PDF file differs. If the project is on Overleaf, deletions
+go there too.
+
+*Clashes* lists commands that are defined twice without a warning from LaTeX, by two packages or by a package and you, and
+says which definition you get.
+
+## Look up a reference online
+
+With the caret in an entry of a `.bib` file, or on a key in a `\cite`, choose *Maintenance ▸ Look Up Reference Online…*.
+Leaf asks Crossref about the entry's DOI, or arXiv about its arXiv number, and shows where the entry differs: a wrong year
+or page, a missing author, a retraction or erratum, or a paper that has been published since. An entry with an arXiv number
+and no journal, or with no number, is also searched for at Crossref by its title and authors. Tick what to take over. ⌘Z undoes it.
+
+Leaf sends only that number, or the title and authors, and only when you choose this.
+
+Formulas come in LaTeX, however the publisher wrote them, and are tried in your document first. If one needs a package that isn't
+loaded, such as `amssymb`, Leaf adds it along with the change. A formula of yours that prints the same stays as you wrote it.
+
+## Write out the bibliography
+
+Some journals want the references inside the `.tex` file. *Maintenance ▸ Write Out Bibliography…* replaces `\bibliography{…}`
+with a `thebibliography` that has a `\bibitem` for each reference. Leaf tries it on a hidden copy first and goes ahead only
+if the text of every page stays the same. The `.bib` file stays in the project and the old command stays as a comment, but the
+document no longer reads the file. ⌘Z brings it back.
+
+biblatex can't print `\bibitem`s. For a document that uses it, Leaf switches to natbib in the closest style, so the
+references and citations look a little different.
 
 ## Change how it looks
 

@@ -415,8 +415,9 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         /// Their two edges, gliding when their place jumps (a view changes, the sidebar comes or goes,
         /// or the divider takes the switcher to the other pane).
         private lazy var glide = Glide { [weak self] in self?.needsLayout = true }
-        /// Whether the row spread when it was last placed (see `follow`).
-        private var spread = false
+        /// Whether the row spread when it was last placed (see `follow`), among which panes, over which of them, and when
+        /// those last moved.
+        private var spread = false, seat: (panes: [NSRect], home: Int?, moved: CFTimeInterval) = ([], nil, 0)
 
         /// Where the controls are shown for their place `rect`: between their two edges, each gliding
         /// there on its own (a row that spreads re-spreads as it goes, so each control keeps its own
@@ -427,10 +428,17 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             // The start of a row that spreads is its group to centre: one that has only just come is there at once,
             // not sent across the pane from where the row used to start.
             if host.spreads, !spread { glide.jump(0, to: rect.minX - origin) }
+            let split = window.flatMap(LeafSplitView.panes(of:)), panes = panes(in: parent, full: parent.bounds)
+            let home = placement == .centre ? panes.firstIndex { $0.maxX > rect.midX } : nil
+            // Moved by the edge of a pane, over the same one as before. (Placed more than once in a step: again once
+            // what they stand beside has its place.)
+            let now = CACurrentMediaTime(), moved = seat.panes == panes ? seat.moved : now
+            let rides = split?.settled() == nil && spread == host.spreads && seat.home == home
+                && seat.panes.count == panes.count && now - moved < TitlebarTitle.still
             spread = host.spreads
-            let split = window.flatMap(LeafSplitView.panes(of:))
+            seat = (panes, home, moved)
             let at = glide.follow([rect.minX - origin, rect.maxX - origin], on: self, glides: host.frame.width > 0,
-                                  jump: split?.settled() == nil ? 12 : 1, pace: split?.pace).map { $0 + origin }
+                                  jump: split?.settled() == nil ? 12 : 1, pace: split?.pace, rides: rides).map { $0 + origin }
             // (A point over, so that rounding to pixels never leaves them short and a step down.)
             let lo = min(at[0], at[1] - min(host.wanted.rounded(.up) + 1, rect.width))
             return NSRect(x: lo, y: rect.minY, width: at[1] - lo, height: rect.height)
@@ -1084,6 +1092,26 @@ extension EnvironmentValues {
         return was == true ? paper >= 0.6 : paper > 2.0 / 3
     }
 
+    /// The colour of the page that `rect` lies over (`was`: did already), or nil if it isn't over one.
+    static func page(under rect: NSRect, in window: NSWindow, was: Bool) -> NSColor? {
+        guard overPages(rect, in: window, was: was) else { return nil }
+        func shared(_ sheet: TitlebarHaze.Sheet) -> CGFloat {
+            let part = sheet.frame.intersection(rect)
+            return part.width * part.height
+        }
+        let most = shown(in: window).flatMap(\.sheets).max { shared($0) < shared($1) }
+        return most?.ground.flatMap(NSColor.init(cgColor:)) ?? .white
+    }
+
+    /// The pages in `pane` that cast a shade, in window coordinates (`LeafPDFView.shaded`).
+    static func shaded(in pane: NSView) -> [NSRect] {
+        views.allObjects.filter { $0.isDescendant(of: pane) && !$0.isHiddenOrHasHiddenAncestor }.flatMap(\.shaded)
+    }
+
+    private static func shown(in window: NSWindow) -> [LeafPDFView] {
+        views.allObjects.filter { $0.window === window && !$0.isHiddenOrHasHiddenAncestor }
+    }
+
     /// The narrow gap between one page and the next counts as paper: passing under a control,
     /// it would flip the ink for a moment.
     private static let pageBreak: CGFloat = 24
@@ -1091,8 +1119,7 @@ extension EnvironmentValues {
     /// The share of `rect` (window coordinates) that lies over a page.
     private static func coverage(of rect: NSRect, in window: NSWindow) -> CGFloat {
         guard rect.width > 0, rect.height > 0 else { return 0 }
-        let paper = views.allObjects.filter { $0.window === window && !$0.isHiddenOrHasHiddenAncestor }
-            .flatMap(\.pagesInWindow)
+        let paper = shown(in: window).flatMap(\.pagesInWindow)
             .map { $0.insetBy(dx: 0, dy: -pageBreak / 2).intersection(rect) }.filter { !$0.isNull }
             .reduce(0) { $0 + $1.width * $1.height }
         return min(1, paper / (rect.width * rect.height))           // page breaks may overlap
