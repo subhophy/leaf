@@ -1,6 +1,6 @@
 import AppKit
 
-/// Focus Mode (View menu), in every view and window alike: all that is on the title bar but the window's own buttons
+/// Focus Mode (View menu), in every view and window alike: everything Leaf has on the title bar, and the title,
 /// fades out where it stands, and shows for a while when the pointer comes to the bar. Nothing is laid out for it, so
 /// nothing moves; the fades are Core Animation's, whatever else goes on. Everything the bar does is in the
 /// menu bar too.
@@ -10,7 +10,7 @@ import AppKit
     /// How long the bar still shows once the pointer has come to rest on it, and once it has left.
     private static let rest: TimeInterval = 2, leave: TimeInterval = 0.6
 
-    /// The bar's controls, which are off it in full screen, and the haze over a PDF's pages under it.
+    /// The bar's controls (off it in full screen) and pills, and the haze over a PDF's pages under it.
     private static let own = NSHashTable<NSView>.weakObjects()
     static func add(_ view: NSView) { own.add(view) }
 
@@ -63,8 +63,6 @@ import AppKit
         apply(animated: true)
     }
 
-    private var bar: NSView? { window?.standardWindowButton(.closeButton)?.superview }
-
     /// Whether the bar is still needed: something is pressed or dragged, a popover is open, or it is typed in.
     private var isInUse: Bool {
         NSEvent.pressedMouseButtons != 0 || isTyping
@@ -79,9 +77,13 @@ import AppKit
 
     private func apply(animated: Bool) {
         guard let window else { return }
-        let system = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton, .documentIconButton].map { window.standardWindowButton($0) }
-        let views = (bar?.window === window ? bar?.subviews ?? [] : []).filter { v in !system.contains { $0 === v } }
-        for v in Set(views + Self.own.allObjects.filter { $0.window === window }) { v.fade(shown: shows, animated: animated) }
+        // The system's part of the bar that holds the title and the control before it. (The rest is not Leaf's: the
+        // window's buttons, or what macOS shows for them while the window is shared.)
+        let bar = window.standardWindowButton(.closeButton)?.superview
+        let system = [TitlebarTitle.of(window).field, TitlebarBacking.mark(in: window)].compactMap { v in
+            v.flatMap { sequence(first: $0, next: \.superview).first { $0.superview === bar } }
+        }
+        for v in Set(system + Self.own.allObjects) where v.window === window { v.fade(shown: shows, animated: animated) }
     }
 }
 

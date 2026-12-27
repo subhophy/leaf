@@ -45,6 +45,7 @@ struct TitlebarBacking: NSViewRepresentable {
             leading = make(keyState)
             super.init(frame: .zero)
             pill.rootView = Pill(window: keyState) { [weak self] in self?.onPaper = $0 }
+            [pill, leading].forEach(FocusMode.add)
         }
 
         required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }

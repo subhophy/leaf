@@ -46,10 +46,12 @@ import AppKit
             t.start(on: view)
             ticker = t
         }
+        // A change of view on the way counts the sidebar's way anew: these go on from where they are.
+        let restarts = (pace ?? 1) < (lastPace?.pace ?? 0)
         if let now = frameTime, lastPace?.pace != pace { lastPace = pace.map { ($0, now) } }
         let stopped = (lastPace?.pace ?? 0) > 0 && (frameTime ?? 0) - (lastPace?.since ?? .infinity) > 0.05
         if let pace, pace < 1 || paced != nil, !stopped {
-            if paced?.to != goals { paced = (springs.map(\.x), goals, min(pace, 0.99)) }
+            if paced?.to != goals || restarts { paced = (springs.map(\.x), goals, min(pace, 0.99)) }
             guard let paced, pace < 1 else { stop(); return goals }
             let along = max((pace - paced.at) / (1 - paced.at), 0)
             springs = zip(paced.from, goals).map { Spring(x: $0 + ($1 - $0) * along) }

@@ -163,11 +163,12 @@ final class LeafTextView: NSTextView, MarginClicks {
     /// Drawn again whenever more or less of it shows: as its pane slides open, AppKit doesn't ask for the part that
     /// comes into view.
     override func viewWillDraw() {
-        let shown = marginView.visibleRect.size
+        // (Of its own bounds: what lies beside a view that doesn't clip counts as visible too.)
+        let shown = marginView.visibleRect.intersection(marginView.bounds).width
         if shown != shownMargin { shownMargin = shown; marginView.needsDisplay = true }
         super.viewWillDraw()
     }
-    private var shownMargin = NSSize.zero
+    private var shownMargin: CGFloat = 0
 
     private func fitMarginView() {
         let f = NSRect(x: 0, y: 0, width: textContainerOrigin.x, height: bounds.height)
