@@ -128,21 +128,17 @@ final class SyntaxHighlighter {
 
     /// Paragraph style applied to all text (line spacing).
     var paragraphStyle: NSParagraphStyle = .default
-    /// The editor aids drawn by the highlighter, in LaTeX files (display only): a little air after
-    /// blank lines, and room above sectioning commands, which `NSAttributedString.Key.leafSection`
-    /// marks for the view to draw a rule over.
-    static let aids: EditorAids = [.paragraphSpacing, .sectionLines]
+    /// The editor aid drawn by the highlighter, in LaTeX files (display only): room above sectioning
+    /// commands, which `NSAttributedString.Key.leafSection` marks for the view to draw a rule over.
+    /// All other lines are spaced alike, empty or not, so that typing on one moves none.
+    static let aids: EditorAids = .sectionLines
     var aids: EditorAids = []
 
-    private static let blankLine = re(#"^[ \t]*\n"#, [.anchorsMatchLines])
     private static let sectionLine = re(#"^[ \t]*\\(?:part|chapter|section|subsection)\*?[\[{].*\n?"#, [.anchorsMatchLines])
 
-    private var blankStyle: NSParagraphStyle { spaced(after: 0.4) }
-    private var sectionStyle: NSParagraphStyle { spaced(before: 1) }
-    private func spaced(before: CGFloat = 0, after: CGFloat = 0) -> NSParagraphStyle {
+    private var sectionStyle: NSParagraphStyle {
         let p = paragraphStyle.mutableCopy() as! NSMutableParagraphStyle
-        p.paragraphSpacingBefore = before * theme.font.pointSize
-        p.paragraphSpacing = after * theme.font.pointSize
+        p.paragraphSpacingBefore = theme.font.pointSize
         return p
     }
 
@@ -167,8 +163,7 @@ final class SyntaxHighlighter {
         storage.mapAttributes { had in
             var a = had
             a[.font] = had[.leafBold] != nil ? theme.bold : theme.font
-            let style = had[.paragraphStyle] as? NSParagraphStyle
-            a[.paragraphStyle] = had[.leafSection] != nil ? sectionStyle : (style?.paragraphSpacing ?? 0) > 0 ? blankStyle : paragraphStyle
+            a[.paragraphStyle] = had[.leafSection] != nil ? sectionStyle : paragraphStyle
             return a
         }
     }
@@ -221,11 +216,8 @@ final class SyntaxHighlighter {
             }
         }
         for rule in syntax == .bibtex ? Self.bibtex : Self.latex { paint(rule.regex, rule.group, rule.attributes(theme)) }
-        if syntax == .latex {
-            if aids.contains(.paragraphSpacing) { paint(Self.blankLine, 0, [.paragraphStyle: blankStyle]) }
-            if aids.contains(.sectionLines) {
-                paint(Self.sectionLine, 0, [.paragraphStyle: sectionStyle, .leafSection: true])
-            }
+        if syntax == .latex, aids.contains(.sectionLines) {
+            paint(Self.sectionLine, 0, [.paragraphStyle: sectionStyle, .leafSection: true])
         }
         storage.takeAttributes(of: painted, at: range.location)
     }
