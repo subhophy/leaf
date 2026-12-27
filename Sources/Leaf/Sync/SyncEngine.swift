@@ -285,20 +285,20 @@ final class SyncEngine: ObservableObject {
         // Files moved here move there first, so that what is compared is in the same places. A move
         // cut off after it was done finds the file at its new place already.
         while let move = SyncState.load(root, link: link).moves.first {
-            func there(_ p: String) -> Bool { remoteDir.appendingPathComponent(p).isFolderOnDisk != nil }
+            let there = fm.holds(move.from, in: remoteDir), verb = move.isRename ? "rename" : "move"
             do {
-                let due = there(move.from) && !there(move.to)
+                let due = there && !move.isTaken(in: remoteDir)
                 if due { try await backend.move(move); try fm.move(move, in: remoteDir) }
                 guard epoch == self.epoch else { return }
-                guard update(root, link, { if $0.moves.first == move { $0.finishMove(due || !there(move.from), root: root) } }) else { return }
-                log(root, due ? "moved \(move.from) to \(move.to)" : "no move of \(move.from) needed on Overleaf")
+                guard update(root, link, { if $0.moves.first == move { $0.finishMove(due || !there, root: root) } }) else { return }
+                log(root, due ? "\(verb)d \(move.from) to \(move.to)" : "no \(verb) of \(move.from) needed on Overleaf")
             } catch SyncError.refused(let why) {           // the comparison then brings the file back to where it is there
                 guard epoch == self.epoch, update(root, link, { if $0.moves.first == move { $0.finishMove(true, root: root) } }) else { return }
-                log(root, "could not move \(move.from): \(why)")
-                notes.append("“\(move.from)” couldn't be moved on Overleaf: \(why)")
+                log(root, "could not \(verb) \(move.from): \(why)")
+                notes.append("“\(move.from)” couldn't be \(verb)d on Overleaf: \(why)")
             } catch {
                 guard epoch == self.epoch else { return }
-                log(root, "could not move \(move.from): \(error.localizedDescription)")
+                log(root, "could not \(verb) \(move.from): \(error.localizedDescription)")
                 if case SyncError.offline = error { await showOffline(root); return }
                 show(error); retryLater(error); return
             }
@@ -574,20 +574,25 @@ final class SyncEngine: ObservableObject {
         if let failure { throw failure }
     }
 
-    /// Move files or folders of the project, here now and online with the next sync, which `noteSaved` starts.
+    /// Move or rename files or folders of the project, here now and online with the next sync, which `noteSaved` starts.
     func move(_ moves: [FileMove], in root: URL) throws {
-        var failure: Error?
+        var failure: Error?, claims: [String] = []
+        let outputs = BuildOutputs.paths(root)
         func go(_ s: inout SyncState) {
             for m in moves where failure == nil {
                 do {
                     let online = !s.online(m.from).isEmpty
                     try FileManager.default.move(m, in: root)
                     [m].record(root)
-                    if online { s.moves.append(m) }
+                    // Build output taken elsewhere is a file of your own from then on, and goes up as a new one;
+                    // what is in a folder stays output.
+                    if online, !outputs.contains(m.from) { s.moves.append(m) }
+                    claims += outputs.filter { $0 != m.from }.compactMap(m.moved)
                 } catch { failure = error }
             }
         }
         change(root, go)
+        for path in claims { BuildOutputs.claim(path, root: root) }
         if let failure { throw failure }
     }
 

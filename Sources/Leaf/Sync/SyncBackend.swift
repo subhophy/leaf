@@ -25,7 +25,7 @@ protocol SyncBackend: Sendable {
     /// What someone types in a text while it is being sent must stay.
     func upload(_ files: [Upload], merging: Merging) async throws
 
-    /// Move a file or folder that is there to a place where nothing is, making the folders it needs.
+    /// Move or rename a file or folder that is there to a place where nothing else is, making the folders it needs.
     func move(_ move: FileMove) async throws
 
     /// Delete files for good, and then those of `folders`, the outer ones first, that hold no file any more.

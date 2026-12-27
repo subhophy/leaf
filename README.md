@@ -61,7 +61,7 @@ only for projects you trust.
 - Leaf deletes a file on Overleaf only when you delete it in Leaf's sidebar and confirm. A file that goes missing
   any other way is downloaded again.
 - A file deleted on Overleaf goes to the Trash on your Mac.
-- A file you move to another folder in Leaf's sidebar moves on Overleaf too.
+- A file you rename, or move to another folder, in Leaf's sidebar changes on Overleaf too.
 - The finished PDF is uploaded after you typeset. If you use Leaf on two computers, Overleaf has the PDF of whichever
   typeset last.
 - Files with the endings TeX uses for its own output, such as `.log` and `.bbl`,
