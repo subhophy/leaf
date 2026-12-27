@@ -369,7 +369,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
         private func rowSpan(_ full: NSRect, lead: CGFloat, in parent: NSView) -> (from: CGFloat, to: CGFloat, spreads: Bool) {
             let panes = panes(in: parent, full: full), pane = panes[panes.count - 1], before = Array(panes.dropLast())
             let kept = centrepiece(before: before, parent: parent).map { $0 + 2 * Self.air }
-            let end = min(pane.maxX, parent.bounds.maxX - taken)       // never past the window's edge
+            let end = pixels(min(pane.maxX, parent.bounds.maxX - taken))       // never past the window's edge
             let start = before.isEmpty ? max(pane.minX, lead + (kept ?? 0)) : pane.minX + (kept ?? Self.air)
             guard let from = centred(over: pane, from: start, to: end) else { return (start, end, false) }
             return (from, end, true)
@@ -384,8 +384,11 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
             guard let w = row.form(step)?.centred else { return nil }
             let x = pane.midX - w / 2 - TitlebarStrip<EmptyView>.leading
             // (Whole points, so that rounding to pixels never leaves the row short and a step down.)
-            return Swift.max(Swift.min(x, to - row.width(step).rounded(.up)), from)
+            return pixels(Swift.max(Swift.min(x, to - row.width(step).rounded(.up)), from))
         }
+
+        /// The nearest whole device pixel: a row's stretch lies as its frame will, or it is laid out a hair off its place.
+        private func pixels(_ x: CGFloat) -> CGFloat { let k = window?.backingScaleFactor ?? 2; return (x * k).rounded() / k }
 
         /// Where a pane's row of controls `width` wide starts and ends (see `rowSpan`): spread, from the
         /// stretch's start; packed, at its end. Always up to that end, whatever its width was last told as,
@@ -689,7 +692,7 @@ struct TitlebarHost<Content: View>: NSViewRepresentable {
 
         private func show() {
             // (Controls move only as they are placed, but the switcher's thumb slides.)
-            rootView = AnyView(TitlebarHostedRow(row: row, animates: placement == .centre, atEnd: placement == .trailing) { content })
+            rootView = AnyView(TitlebarHostedRow(row: row, animates: placement == .centre, atEnd: placement.isLast) { content })
         }
 
         /// Told by the controls' own layout (`TitlebarRoom`): asked for with new content, and as it was when that is
