@@ -237,8 +237,9 @@ final class LeafSplitView: NSSplitView {
     /// Dragging the sidebar's edge resizes only the pane beside it, down to its least width: the
     /// trailing pane holds its own, as in Mail, so its page isn't scaled at every step. A window
     /// resized shares the change between the panes, as does a sidebar edge once the leading pane
-    /// has no more to give (half its least width, in a room too small for both panes' own). Decided before the panes are resized, so each is laid out once a step:
-    /// it is the sidebar's edge if the sidebar's width changed in a window that kept its own.
+    /// has no more to give (half its least width, in a room too small for both panes' own). Decided
+    /// before the panes are resized, so each is laid out once a step: it is the sidebar's edge if the
+    /// sidebar's width changed in a window that kept its own.
     override func setFrameSize(_ newSize: NSSize) {
         if newSize.width != frame.width, arrangedSubviews.count == 2 {
             let was = around
@@ -252,13 +253,38 @@ final class LeafSplitView: NSSplitView {
             let least = min(leastLeading(in: newSize.width - dividerThickness), arrangedSubviews[0].frame.width)
             holdsTrailing = dragged && left >= least || both && settling?.holds == true && settled() != nil
         }
+        let old = bounds.width - dividerThickness, first = arrangedSubviews.first?.frame.width ?? 0
         super.setFrameSize(newSize)               // resizes the panes, asking the delegate which
+        if holdsTrailing || settled() != nil || heldShare != nil { shareWanted = nil }
+        else if old > 0, bounds.width - dividerThickness != old { keepLeast(from: old, sharing: shareWanted ?? first / old) }
         holdsTrailing = false
+    }
+    /// The leading pane's share before a pane was at its least width as the window got narrower: the panes go back to it
+    /// as the window gets wider.
+    private var shareWanted: CGFloat?
+    /// A window resized shares the change between the panes, neither getting narrower than its least width (as in a drag
+    /// of the divider), however fast the room went from `old` to that. (Panes that the sidebar's edge took further in a
+    /// room too small for both stay so.)
+    private func keepLeast(from old: CGFloat, sharing share: CGFloat) {
+        let room = bounds.width - dividerThickness, least = least(in: room)
+        guard least.whole || self.least(in: old).whole || shareWanted != nil,
+              arrangedSubviews.count == 2, !arrangedSubviews.contains(where: \.isHidden) else { return }
+        let wanted = (room * share).rounded(), x = min(max(wanted, least.left), room - least.right)
+        shareWanted = x == wanted ? nil : share
+        if abs(arrangedSubviews[0].frame.width - x) >= 1 { setPosition(x, ofDividerAt: 0) }
+    }
+    /// The panes' least widths in the `room` of both: their own (`whole`), or where that is too small for both, the room
+    /// in the same proportion.
+    func least(in room: CGFloat) -> (left: CGFloat, right: CGFloat, whole: Bool) {
+        let own = (delegate as? ShareHolder)?.least ?? (left: 0, right: 0), both = own.left + own.right
+        guard room < both else { return (own.left, own.right, true) }
+        let left = (max(room, 0) * own.left / both).rounded()
+        return (left, max(room, 0) - left, false)
     }
     /// How narrow the leading pane gets, in the `room` of both, for the trailing one to hold its width.
     func leastLeading(in room: CGFloat) -> CGFloat {
-        let least = (delegate as? ShareHolder)?.least ?? (left: 0, right: 0)
-        return room < least.left + least.right ? least.left / 2 : least.left
+        let own = (delegate as? ShareHolder)?.least.left ?? 0
+        return least(in: room).whole ? own : own / 2
     }
     /// Whether the sidebar went by its edge being dragged shut, the leading pane taking all its room: that pane
     /// gives the room back when the sidebar comes again (see `SplitPane.updateNSView`), or the trailing pane would
@@ -314,6 +340,7 @@ final class LeafSplitView: NSSplitView {
             return sidebarRect.contains(p) ? dragSidebar(with: event) : super.mouseDown(with: event)
         }
         heldShare = nil
+        shareWanted = nil
         draggedShut = false
         glow.press()
         super.mouseDown(with: event)              // NSSplitView tracks the drag until the mouse goes up
@@ -531,10 +558,13 @@ struct SplitPane<Left: View, Right: View>: NSViewRepresentable {
         private func isPlacing(_ s: NSSplitView) -> Bool { slide != nil || (s as? LeafSplitView)?.heldShare != nil }
 
         func splitView(_ s: NSSplitView, constrainMinCoordinate p: CGFloat, ofSubviewAt i: Int) -> CGFloat {
-            isPlacing(s) ? p : max(p, minLeft)
+            isPlacing(s) ? p : max(p, least(in: s).left)
         }
         func splitView(_ s: NSSplitView, constrainMaxCoordinate p: CGFloat, ofSubviewAt i: Int) -> CGFloat {
-            isPlacing(s) ? p : min(p, s.bounds.width - minRight - s.dividerThickness)
+            isPlacing(s) ? p : min(p, s.bounds.width - s.dividerThickness - least(in: s).right)
+        }
+        private func least(in s: NSSplitView) -> (left: CGFloat, right: CGFloat) {
+            (s as? LeafSplitView).map { let l = $0.least(in: $0.bounds.width - $0.dividerThickness); return (l.left, l.right) } ?? least
         }
     }
 }
