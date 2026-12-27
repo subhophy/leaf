@@ -78,4 +78,21 @@
     [self endEditing];
 }
 
+- (void)mapAttributes:(NS_NOESCAPE NSDictionary<NSAttributedStringKey, id> *(^)(NSDictionary<NSAttributedStringKey, id> *))made {
+    NSMapTable *known = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsStrongMemory | NSPointerFunctionsObjectPointerPersonality
+                                              valueOptions:NSPointerFunctionsStrongMemory];
+    NSUInteger i = 0, n = _backing.length;
+    if (n == 0) return;
+    while (i < n) {
+        NSRange run;
+        NSDictionary *had = [_backing attributesAtIndex:i effectiveRange:&run], *wanted = [known objectForKey:had];
+        if (!wanted) [known setObject:wanted = made(had) forKey:had];
+        [_backing setAttributes:wanted range:NSMakeRange(i, NSMaxRange(run) - i)];
+        i = NSMaxRange(run);
+    }
+    [self beginEditing];
+    [self edited:NSTextStorageEditedAttributes range:NSMakeRange(0, n) changeInLength:0];
+    [self endEditing];
+}
+
 @end

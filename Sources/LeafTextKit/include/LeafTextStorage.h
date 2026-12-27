@@ -10,6 +10,8 @@ NS_ASSUME_NONNULL_BEGIN
 @interface LeafTextStorage : NSTextStorage
 /// Gives the text from `location` on the attributes of `painted`, the same characters, setting only those that differ.
 - (void)takeAttributesOf:(NSAttributedString *)painted at:(NSInteger)location NS_SWIFT_NAME(takeAttributes(of:at:));
+/// Gives every run what `made` makes of its attributes, asked once for each set of them.
+- (void)mapAttributes:(NS_NOESCAPE NSDictionary<NSAttributedStringKey, id> *(^)(NSDictionary<NSAttributedStringKey, id> *))made;
 /// Told of each replacement right before it is made, whoever makes it: the range, what is there, and what comes.
 @property (nonatomic, copy, nullable) void (^willReplace)(NSRange range, NSString *old, NSString *replacement);
 @end

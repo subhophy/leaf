@@ -137,6 +137,8 @@ final class SyntaxHighlighter {
     private static let blankLine = re(#"^[ \t]*\n"#, [.anchorsMatchLines])
     private static let sectionLine = re(#"^[ \t]*\\(?:part|chapter|section|subsection)\*?[\[{].*\n?"#, [.anchorsMatchLines])
 
+    private var blankStyle: NSParagraphStyle { spaced(after: 0.4) }
+    private var sectionStyle: NSParagraphStyle { spaced(before: 1) }
     private func spaced(before: CGFloat = 0, after: CGFloat = 0) -> NSParagraphStyle {
         let p = paragraphStyle.mutableCopy() as! NSMutableParagraphStyle
         p.paragraphSpacingBefore = before * theme.font.pointSize
@@ -158,6 +160,19 @@ final class SyntaxHighlighter {
             start = end
         }
         storage.endEditing()
+    }
+
+    /// Set highlighted text in `theme`'s font instead of that of `old`: what is what in it stays, so nothing is read again.
+    func refont(_ storage: LeafTextStorage, from old: Theme) {
+        storage.mapAttributes { had in
+            var a = had
+            // (A character that the font lacks holds another, and the font it was given beside it.)
+            let was = (a.removeValue(forKey: .givenFont) ?? had[.font]) as? NSFont
+            a[.font] = was == old.bold ? theme.bold : theme.font
+            let style = had[.paragraphStyle] as? NSParagraphStyle
+            a[.paragraphStyle] = had[.leafSection] != nil ? sectionStyle : (style?.paragraphSpacing ?? 0) > 0 ? blankStyle : paragraphStyle
+            return a
+        }
     }
 
     /// Re-highlight after an edit of `edited` (in current coordinates): the paragraphs it touches,
@@ -209,9 +224,9 @@ final class SyntaxHighlighter {
         }
         for rule in syntax == .bibtex ? Self.bibtex : Self.latex { paint(rule.regex, rule.group, rule.attributes(theme)) }
         if syntax == .latex {
-            if aids.contains(.paragraphSpacing) { paint(Self.blankLine, 0, [.paragraphStyle: spaced(after: 0.4)]) }
+            if aids.contains(.paragraphSpacing) { paint(Self.blankLine, 0, [.paragraphStyle: blankStyle]) }
             if aids.contains(.sectionLines) {
-                paint(Self.sectionLine, 0, [.paragraphStyle: spaced(before: 1.0), .leafSection: true])
+                paint(Self.sectionLine, 0, [.paragraphStyle: sectionStyle, .leafSection: true])
             }
         }
         storage.takeAttributes(of: painted, at: range.location)
@@ -240,4 +255,6 @@ extension SyntaxHighlighter {
 extension NSAttributedString.Key {
     /// A sectioning command's line (see `EditorAids.sectionLines`).
     static let leafSection = NSAttributedString.Key("LeafSection")
+    /// The font AppKit was given for a character it shows in another, as the font lacks it (`fixAttributes`).
+    fileprivate static let givenFont = NSAttributedString.Key("NSOriginalFont")
 }
