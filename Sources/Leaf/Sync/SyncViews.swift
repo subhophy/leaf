@@ -174,8 +174,11 @@ struct SyncSettingsView: View {
                 }
                 Toggle("Edit live with others", isOn: $isLive)
                 DisclosureGroup("Advanced") {
-                    SecureField("Paste overleaf_session2 cookie instead", text: $cookie)
-                    TextField("Root folder id (blank = find automatically)", text: $rootFolderId)
+                    VStack {
+                        SecureField("Paste overleaf_session2 cookie instead", text: $cookie)
+                        TextField("Root folder id (blank = find automatically)", text: $rootFolderId)
+                    }
+                    .padding(4)             // the group cuts off what reaches its edges
                 }
                 Text("Works on every plan, and is the only way to edit live. "
                      + "Unofficial: Leaf talks to Overleaf the way its own web editor does. Overleaf does not "
@@ -223,10 +226,13 @@ struct GitTokenField: View {
     private let isSaved = OverleafGitToken.load() != nil
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                SecureField("Git token", text: $token, prompt: Text(isSaved ? "Saved. Paste a new one to replace it" : "Paste a Git token"))
-                Link("Get a Token…", destination: OverleafGitToken.page)
+        Group {                             // rows of their own, so that in a form they line up with the others
+            LabeledContent("Git token") {
+                HStack {
+                    SecureField("Git token", text: $token, prompt: Text(isSaved ? "Saved. Paste a new one to replace it" : "Paste a Git token"))
+                        .labelsHidden()
+                    Link("Get a Token…", destination: OverleafGitToken.page)
+                }
             }
             Text("Overleaf's own Git integration, for projects whose owner has a paid plan. Edits go up at most every "
                  + "half minute, and nothing is live. Overleaf warns that comments and tracked changes in a file can "

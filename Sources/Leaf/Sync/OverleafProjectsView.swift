@@ -15,6 +15,7 @@ struct OverleafProjectsView: View {
     @State private var gitName = ""
     @State private var token = ""
     @State private var gitTrouble: String?
+    @FocusState private var inGitLink: Bool
     @AppStorage(Self.folderKey) private var parentPath = Self.defaultFolder
     /// Where downloaded projects go (also in Settings ▸ General).
     static let folderKey = "overleafParentFolder"
@@ -57,9 +58,14 @@ struct OverleafProjectsView: View {
             SignInButtons { ok in if ok { Task { await load() } } }
             Spacer()
         case .git:
-            TextField("Project link", text: $gitLink, prompt: Text("The project's address on Overleaf")).textFieldStyle(.roundedBorder)
-            TextField("Folder name", text: $gitName, prompt: Text("A name for its folder on this Mac")).textFieldStyle(.roundedBorder)
-            GitTokenField(token: $token).textFieldStyle(.roundedBorder)
+            Form {
+                TextField("Project link", text: $gitLink, prompt: Text("The project's address on Overleaf"))
+                    .focused($inGitLink)
+                    .onAppear { inGitLink = true }
+                TextField("Folder name", text: $gitName, prompt: Text("A name for its folder on this Mac"))
+                GitTokenField(token: $token)
+            }
+            .textFieldStyle(.roundedBorder)
             if let gitTrouble {
                 Label(gitTrouble, systemImage: "exclamationmark.triangle").fixedSize(horizontal: false, vertical: true)
             }
