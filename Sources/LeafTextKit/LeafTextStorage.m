@@ -58,7 +58,7 @@
 
 // Run by run in both, here rather than in Swift, which bridges each run's attributes to compare them: that took most
 // of each keystroke in a long stretch without a blank line. Runs alike mostly share one dictionary.
-- (void)takeAttributesOf:(NSAttributedString *)painted at:(NSUInteger)location {
+- (void)takeAttributesOf:(NSAttributedString *)painted at:(NSInteger)location {
     NSUInteger i = 0, n = painted.length, first = NSNotFound, last = 0;
     while (i < n) {
         NSRange want, have;

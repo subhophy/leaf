@@ -170,9 +170,10 @@ final class SyntaxHighlighter {
 
     static func paragraphs(around edited: NSRange, in ns: NSString) -> NSRange {
         let n = ns.length
-        // the same notion of "blank line" as the math regex: only spaces, tabs, CR, LF
+        // the same notion of "blank line" as the math regex: only spaces, tabs and CR between two LF
         func isBlank(_ r: NSRange) -> Bool {
-            (r.location..<NSMaxRange(r)).allSatisfy { [32, 9, 13, 10].contains(ns.character(at: $0)) }
+            (r.location == 0 || ns.character(at: r.location - 1) == 10) && ns.character(at: NSMaxRange(r) - 1) == 10
+                && (r.location..<NSMaxRange(r)).allSatisfy { [32, 9, 13, 10].contains(ns.character(at: $0)) }
         }
         let a = min(max(edited.location, 0), n)
         let b = min(max(NSMaxRange(edited), a), n)
