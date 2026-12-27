@@ -312,12 +312,12 @@ extension NSScrollView {
         // The scroller starts below the bar in every pane, whether the content does or not.
         if abs(scrollerInsets.top - (covered - room)) > 0.5 { scrollerInsets.top = covered - room }
         guard automaticallyAdjustsContentInsets || abs(contentInsets.top - room) > 0.5 else { return }
-        let wasAtTop = isAtTop
+        let wasAtTop = isAtTop, text = documentView as? LeafTextView, place = wasAtTop ? nil : text?.place()
         automaticallyAdjustsContentInsets = false
         var insets = contentInsets
         insets.top = room
         contentInsets = insets
-        if wasAtTop { scrollToTop() }
+        if wasAtTop { scrollToTop() } else if let place { text?.restore(place) }
     }
 
     /// The haze under a title bar `covered` points high (`TitlebarHaze`); none with no bar.
@@ -838,11 +838,11 @@ final class TitlebarHaze: NSView {
     }
 }
 
-/// A scroller with a short knob: half the length macOS gives it (the visible share of the
+/// A scroller with a short knob: a `share` of the length macOS gives it (the visible part of the
 /// track), and never under `shortest`. Where the knob stands is a share of the track it leaves
 /// free, so it still runs from end to end. It also shows while the pointer is near it.
 final class ShortScroller: NSScroller {
-    private static let shortest: CGFloat = 40
+    private static let share: CGFloat = 0.75, shortest: CGFloat = 60
 
     override class var isCompatibleWithOverlayScrollers: Bool { true }
 
@@ -854,7 +854,7 @@ final class ShortScroller: NSScroller {
             visibleShare = newValue
             let slot = rect(for: .knobSlot), track = max(slot.width, slot.height)
             super.knobProportion = newValue < 1 && track > Self.shortest
-                ? max(newValue / 2, Self.shortest / track) : newValue       // 1: all in view, no knob
+                ? max(newValue * Self.share, Self.shortest / track) : newValue       // 1: all in view, no knob
         }
     }
 

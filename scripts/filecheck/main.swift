@@ -1,6 +1,6 @@
 // Checks what Leaf does to the files in a project folder (saving, scanning, discarding), what it takes for Overleaf,
 // and how it fits several people's changes to one text together.
-//   swiftc -o /tmp/filecheck scripts/filecheck/main.swift Sources/Leaf/TeX/TeXText.swift Sources/Leaf/App/FileNode.swift Sources/Leaf/Sync/FileLock.swift Sources/Leaf/Sync/OverleafSession.swift Sources/Leaf/Sync/Snapshot.swift Sources/Leaf/App/Arrival.swift Sources/Leaf/App/FileMoves.swift Sources/Leaf/Sync/TextMerge.swift Sources/Leaf/Live/TextOp.swift Sources/Leaf/Live/EditHistory.swift && /tmp/filecheck
+//   swiftc -o /tmp/filecheck scripts/filecheck/main.swift Sources/Leaf/TeX/TeXText.swift Sources/Leaf/TeX/TextAnchor.swift Sources/Leaf/App/FileNode.swift Sources/Leaf/Sync/FileLock.swift Sources/Leaf/Sync/OverleafSession.swift Sources/Leaf/Sync/Snapshot.swift Sources/Leaf/App/Arrival.swift Sources/Leaf/App/FileMoves.swift Sources/Leaf/Sync/TextMerge.swift Sources/Leaf/Live/TextOp.swift Sources/Leaf/Live/EditHistory.swift && /tmp/filecheck
 import Foundation
 
 let fm = FileManager.default
@@ -179,6 +179,33 @@ MainActor.assumeIsolated {
     check("and the typing before it, not theirs inside it", shown as String == "one __two")
     manager.redo(); manager.redo()
     check("Redo brings both back", shown as String == "ONE red __two" || shown as String == "ONE r__ed two" || shown as String == "ONE __red two")
+}
+
+// A place in a text, found again by the text around it once others have changed the file.
+do {
+    func line(_ i: Int) -> String { "Line \(i) says that $x_{\(i)} = \(i * i)$.\n\\begin{equation}\n  a = b\n\\end{equation}\n" }
+    let text = (0..<500).map(line).joined(), mark = "says that $x_{250}"
+    let at = (text as NSString).range(of: mark).location
+    func found(_ now: String, _ place: Int? = nil) -> Int { TextAnchor(place ?? at, in: text as NSString).place(in: now as NSString) }
+    func isAtMark(_ now: String) -> Bool { found(now) == (now as NSString).range(of: mark).location }
+    let above = "New.\n" + text, below = text + "New.\n"
+    check("a place in the same text", found(text) == at && found(text, 0) == 0 && found(text, text.utf16.count) == text.utf16.count)
+    check("text put in above it, below it, both", isAtMark(above) && isAtMark(below) && isAtMark(above + "More.\n"))
+    let part = line(249) + line(250) + line(251)
+    check("its part moved to the start", isAtMark(part + text.replacingOccurrences(of: part, with: "")))
+    check("the lines around it rewritten", isAtMark(text.replacingOccurrences(of: line(249), with: "Other.\n").replacingOccurrences(of: line(251), with: "Words.\n")))
+    check("its own line changed at both sides", isAtMark("New.\n" + text.replacingOccurrences(of: "Line 250 says", with: "Row says").replacingOccurrences(of: "x_{250} = ", with: "x_{250} := ")))
+    let gone = text.replacingOccurrences(of: line(250), with: "")
+    check("its line deleted: in the one after it", (gone as NSString).lineRange(for: NSRange(location: found(gone), length: 0)).location == (gone as NSString).range(of: line(251)).location)
+    let second = (text as NSString).range(of: "  a = b", options: .backwards).location
+    check("of repeated text, the same one", found(above, second) == second + 5)
+    check("another text altogether, a shorter one, none", (0...5).contains(found("Other")) && found("") == 0)
+    let accents = "Schrödinger’s 𝜓 "
+    check("characters of two units stay whole", TextAnchor(accents.utf16.count - 1, in: accents as NSString).place(in: ("𝜓" + accents) as NSString) == accents.utf16.count + 1)
+    let saved = try! JSONEncoder().encode(TextAnchor(at, in: text as NSString))
+    check("saved and read again", try! JSONDecoder().decode(TextAnchor.self, from: saved).place(in: above as NSString) == at + 5)
+    let odd = #"{"at":-9223372036854775808,"rest":9223372036854775807,"near":"abc","inside":-7}"#
+    check("nonsense in the file does no harm", (0...3).contains(try! JSONDecoder().decode(TextAnchor.self, from: Data(odd.utf8)).place(in: "xyz")))
 }
 
 print(failures == 0 ? "all passed" : "\(failures) failed")

@@ -82,6 +82,7 @@ struct ContentView: View {
                       live: [false, true]) {
                 EditorView(text: store.text, revision: store.textRevision, document: store.selection,
                            onEdit: store.edited,
+                           places: store.places,
                            connect: store.connect,
                            jumpToLine: $store.jumpToLine,
                            palette: look.palette,
@@ -114,7 +115,7 @@ struct ContentView: View {
                 .opacity(store.shownFile == nil ? 1 : 0)
                 .overlay {
                     if let file = store.shownFile {
-                        FileView(url: file, revision: store.shownFileRevision, controls: store.filePDF,
+                        FileView(url: file, revision: store.shownFileRevision, places: store.places, controls: store.filePDF,
                                  shadesPages: look.panesLikePaper, besidePDF: layout.showsEditor && layout.showsPDF)
                     }
                 }
@@ -336,7 +337,7 @@ struct PDFPane: View {
     @AppStorage(TodoPins.key) private var showsPins = true
 
     var body: some View {
-        PDFPreview(url: store.pdfURL, revision: store.pdfRevision, highlight: store.pdfHighlight,
+        PDFPreview(url: store.pdfURL, revision: store.pdfRevision, places: store.places, highlight: store.pdfHighlight,
                    controls: controls, underTitlebar: !focus, holdsFit: besideEditor, shadesPages: shadesPages,
                    onCommandClick: onCommandClick,
                    pins: showsPins ? store.todoPins : [], pinColor: colors.pin, onPin: { id in store.todos.item(id).map(store.reveal) })
@@ -371,6 +372,7 @@ struct StatusNotice: ViewModifier {
 struct FileView: View {
     let url: URL
     let revision: Int
+    let places: Places
     @ObservedObject var controls: PDFControls
     /// See `LeafPDFView.shadesPages`.
     var shadesPages = false
@@ -378,7 +380,7 @@ struct FileView: View {
     var besidePDF = false
 
     var body: some View {
-        PDFPreview(url: url, revision: revision, controls: controls, holdsFit: besidePDF, shadesPages: shadesPages)
+        PDFPreview(url: url, revision: revision, places: places, controls: controls, holdsFit: besidePDF, shadesPages: shadesPages)
             .overlay { if controls.pageCount == 0 { Text("No preview").foregroundStyle(.tertiary) } }
     }
 }
