@@ -174,15 +174,17 @@ struct IssueLine {
 }
 
 /// An issue beside its place in the text (the popover points there): TeX's message and, below
-/// it, up to three fixes (see `ProjectStore.fixes`). The full log is in the title-bar list.
+/// it, up to three fixes TeX has confirmed (see `ProjectStore.fixes`). The full log is in the title-bar list.
 struct IssueCard: View {
     let issue: CompileIssue
     let line: IssueLine?
     let find: (CompileIssue, IssueLine) async -> [IssueFix]
+    /// Makes a fix in another file than the issue's.
+    let applyElsewhere: (IssueFix, String) -> Void
     let close: () -> Void
     @State private var fixes: [IssueFix]?
 
-    private var checking: Bool { fixes == nil && line != nil && issue.severity != .layout }
+    private var checking: Bool { fixes == nil && line != nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -198,6 +200,9 @@ struct IssueCard: View {
                     VStack(alignment: .leading, spacing: 4) { buttons(fixes) }
                 }
                 .padding(.leading, 20)
+            } else if fixes != nil, issue.box?.horizontal == true {
+                Text("None of the edits Leaf tried cleared this. Rewording the text here usually does.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.leading, 20)
             }
         }
         .modifier(Narrowest(maxWidth: 400))
@@ -211,7 +216,13 @@ struct IssueCard: View {
     private func buttons(_ fixes: [IssueFix]) -> some View {
         ForEach(fixes, id: \.line) { fix in
             // The font goes on the label: a push button keeps the system font set on itself.
-            Button { line?.replace(fix); close() } label: { Text(fix.label).font(.body.monospaced()) }
+            Button {
+                if let file = fix.file { applyElsewhere(fix, file) } else { line?.replace(fix) }
+                close()
+            } label: {
+                Text(fix.action.map { $0 + " " } ?? "") + Text(fix.label).font(.body.monospaced())
+                    + Text(fix.others > 0 ? "  clears \(fix.others) more" : "").foregroundColor(.secondary)
+            }
                 .keyboardShortcut(fix == fixes.first ? .defaultAction : nil)
         }
     }
