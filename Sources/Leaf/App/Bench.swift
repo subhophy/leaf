@@ -34,6 +34,8 @@ final class Bench: NSObject {
         results["launch_to_editor_ms"] = Self.processAge() * 1000
         if let name = UserDefaults.standard.string(forKey: "LeafShare") { return await share(tv, as: name) }
         if let paths = UserDefaults.standard.string(forKey: "LeafDelete") { return await delete(paths.split(separator: ",").map(String.init)) }
+        if UserDefaults.standard.bool(forKey: "LeafCleanup") { return await cleanUp() }
+        if UserDefaults.standard.bool(forKey: "LeafReferences") { return await references() }
         results["contrast"] = Self.contrastTable()
         let t0 = CACurrentMediaTime()
         guard let pdf = await poll(timeout: Self.typesetTimeout, { self.pdfView().flatMap { $0.document == nil ? nil : $0 } })
@@ -1190,6 +1192,91 @@ final class Bench: NSObject {
         try? await Task.sleep(for: .seconds(2))
         results["conflicts"] = store.sync.conflicts.map(\.path)
         finish(nil)
+    }
+
+    // MARK: Code Cleanup
+
+    /// `-LeafCleanup YES` instead of the timed phases: delete what Code Cleanup ticks by itself, and undo
+    /// it once `<out>.undo` is there (`scripts/cleanup-test.sh` compares the files each time).
+    private func cleanUp() async {
+        guard let store = ProjectStore.current, let root = store.root, let main = store.mainFile.flatMap(store.relativePath) else { return finish("no project") }
+        let cleanup = store.cleanup, start = CACurrentMediaTime()
+        cleanup.look(in: root, main: main, engine: store.engine)
+        guard await poll(timeout: 120, { () -> Bool? in if case .looking = cleanup.phase { nil } else { true } }) != nil else { return finish("still looking") }
+        if case .failed(let why) = cleanup.phase { return finish(why) }
+        results["found_s"] = CACurrentMediaTime() - start
+        results["found"] = cleanup.found.items.map { "\($0.isSuggested ? "ticked" : "unticked") \($0.isExact ? "same" : "look") \($0.kind) \($0.name)" }
+        results["clashes"] = cleanup.found.clashes.map(\.name)
+        var deleted = false
+        cleanup.cleanUp(in: root, engine: store.engine) { items, sources in
+            deleted = store.remove(items, from: sources)
+            return deleted
+        }
+        guard await poll(timeout: 120, { cleanup.isChecking ? nil : true }) != nil, deleted else { return finish(cleanup.refusal ?? "nothing deleted") }
+        store.saveNow()
+        FileManager.default.createFile(atPath: out.path + ".deleted", contents: nil)
+        guard await poll(timeout: 60, { FileManager.default.fileExists(atPath: self.out.path + ".undo") ? true : nil }) != nil else { return finish("no word to undo") }
+        store.window?.undoManager?.undo()
+        try? await Task.sleep(for: .seconds(1))
+        store.saveNow()
+        results["steps_left"] = store.window?.undoManager?.canUndo == true
+        finish(nil)
+    }
+
+    // MARK: Bibliography
+
+    /// `-LeafReferences YES` instead of the timed phases: make the fixes that Check Bibliography ticks by itself,
+    /// undo and redo them from the `.bib` file, write the bibliography out, and undo both (`scripts/references-test.sh` compares the
+    /// files after each step). A step starts when `<out>.<step>` is there, and leaves `<out>.<step>.done`.
+    private func references() async {
+        guard let store = ProjectStore.current else { return finish("no project") }
+        func step(_ name: String, _ run: () async -> Bool) async -> Bool {
+            guard await poll(timeout: 60, { FileManager.default.fileExists(atPath: self.out.path + "." + name) ? true : nil }) != nil,
+                  await poll(timeout: 120, { store.isCompiling ? nil : true }) != nil else { return false }
+            // You would choose each step in the menu. What happens without an event in between is one step to undo.
+            if let e = NSEvent.otherEvent(with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                          windowNumber: 0, context: nil, subtype: 0, data1: 0, data2: 0) { NSApp.postEvent(e, atStart: false) }
+            try? await Task.sleep(for: .milliseconds(200))
+            guard await run() else { return false }
+            try? await Task.sleep(for: .seconds(1))
+            store.saveNow()
+            return FileManager.default.createFile(atPath: out.path + "." + name + ".done", contents: nil)
+        }
+        func undo() -> Bool { store.window?.undoManager?.undo(); return true }
+        guard await poll(timeout: 120, { store.issues.contains { $0.reference != nil } && !store.isCompiling ? true : nil }) != nil else { return finish("nothing found") }
+        let ticked = store.issues.filter { $0.reference.map { $0.rank < .untidy && !$0.isGuess } == true && !$0.fixes.isEmpty }
+        results["found"] = (store.issues.filter { $0.reference != nil } + store.untidyReferences).map { "\($0.file):\($0.line) \($0.message)" }
+        let mended = await step("mend") {
+            guard let left = await store.mend(ticked) else { return false }
+            results["left"] = left.map(\.message)
+            return true
+        }
+        guard mended else { return finish("the fixes weren't made") }
+        // From another file than the one that was open, as you would look at what was fixed.
+        let taken = await step("unmend") {
+            guard let root = store.root, let file = ticked.first?.file else { return false }
+            store.select(root.appendingPathComponent(file))
+            try? await Task.sleep(for: .milliseconds(500))
+            return undo()
+        }
+        guard taken, await step("remend", { store.window?.undoManager?.redo(); return true }) else { return finish("the fixes weren't taken back and made again") }
+        let written = await step("write") {
+            store.writeOutBibliography()
+            guard await poll(timeout: 120, { NSApp.modalWindow }) != nil else { return false }
+            results["asked"] = NSApp.modalWindow?.contentView.map(Self.texts)
+            (NSApp.modalWindow?.defaultButtonCell?.controlView as? NSButton)?.performClick(nil)
+            return await poll(timeout: 30, { store.isWritingBibliography ? nil : true }) != nil
+        }
+        guard written, await poll(timeout: 120, { store.isCompiling ? nil : true }) != nil else { return finish("the bibliography wasn't written out") }
+        let errors = store.issues.filter { $0.severity == .error }.map(\.message)
+        results["errors_written_out"] = errors
+        guard await step("unwrite", undo), await step("unremend", undo) else { return finish("an undo didn't end") }
+        guard errors.isEmpty else { return finish("errors once written out") }
+        finish(nil)
+    }
+
+    private static func texts(in view: NSView) -> [String] {
+        ((view as? NSTextField)?.stringValue).map { [$0] } ?? view.subviews.flatMap(texts)
     }
 
     // MARK: Soak

@@ -46,6 +46,8 @@ final class ProjectStore: ObservableObject {
     private var pdfCheck: Task<Void, Never>?
     @Published private(set) var isCompiling = false
     @Published private(set) var issues: [CompileIssue] = []
+    /// What could be tidier in the references, which only Check Bibliography lists.
+    @Published private(set) var untidyReferences: [CompileIssue] = []
     /// An issue for the editor to go to, with its card (see `reveal`).
     @Published var shownIssue: CompileIssue?
     /// The last issue or to-do revealed, where Next Issue goes on from.
@@ -68,6 +70,13 @@ final class ProjectStore: ObservableObject {
     @Published private(set) var pdfHighlight: SyncTeXTarget?
     @Published var statusMessage: String?
     @Published var showOverleafPicker = false
+    @Published var showCleanup = false
+    let cleanup = CodeCleanup()
+    /// The list of what is wrong with the references.
+    @Published var showBibliography = false
+    @Published private(set) var isWritingBibliography = false
+    /// The reference being looked up online.
+    @Published var lookup: BibQuery?
     @Published var showConflicts = false
     /// The open file changed on disk on the lines you changed here: what `takeInDisk` leaves to you.
     @Published private(set) var overlap: SyncConflict?
@@ -205,7 +214,7 @@ final class ProjectStore: ObservableObject {
         if let mainFile { names.typesetDone(main: mainFile.lastPathComponent) }
         pdfURL = typesetPDF
         pdfRevision += 1
-        issues = []
+        (issues, untidyReferences) = ([], [])
         if let mainFile { select(mainFile) }
         sync.open(root: url)
         watcher = DirectoryWatcher(url: url) { [weak self] in self?.folderChanged($0) }
@@ -471,6 +480,22 @@ final class ProjectStore: ObservableObject {
         window?.undoManager?.setActionName(name)
     }
     private var stepToOffer: ((ProjectStore) -> Void)?
+    /// The last change to several files at once, in the project at `root`.
+    private var lastRewrite: (root: URL, old: [String: String], new: [String: String], name: String)?
+
+    /// The editor has dropped its steps for another file, and with them the last change to several files. It can
+    /// still be taken back from there, as long as they all read as it left them.
+    private func offerLastRewrite() {
+        guard let last = lastRewrite, last.root == root, let undo = window?.undoManager,
+              last.new.allSatisfy({ String(textFile: last.root.appendingPathComponent($0)) == $1 }) else { return }
+        undo.registerUndo(withTarget: self) { store in
+            MainActor.assumeIsolated {
+                if store.root == last.root, store.rewrite(last.old, from: last.new, name: last.name) { return }
+                store.alert("“\(last.name)” can’t be undone.", "One of its files has changed since.")
+            }
+        }
+        undo.setActionName(last.name)
+    }
 
     // MARK: Moving files
 
@@ -706,10 +731,12 @@ final class ProjectStore: ObservableObject {
     }
 
     /// Go to an item of the outline: its file, at its line.
-    func goTo(_ item: OutlineItem) {
+    func goTo(_ item: OutlineItem) { goTo(file: item.file, line: item.line) }
+
+    func goTo(file: String, line: Int) {
         guard let root else { return }
-        select(root.appendingPathComponent(item.file))
-        jumpToLine = item.line
+        select(root.appendingPathComponent(file))
+        jumpToLine = line
     }
 
     /// Leave the open file, without saving it.
@@ -750,7 +777,9 @@ final class ProjectStore: ObservableObject {
         editor.onChange = { [weak live] in live?.edited($0) }
         editor.onLoad = { [weak self, weak live] in
             live?.fileChanged()
-            guard let self, let offer = stepToOffer else { return }
+            guard let self else { return }
+            offerLastRewrite()
+            guard let offer = stepToOffer else { return }
             stepToOffer = nil
             offer(self)
         }
@@ -1059,7 +1088,8 @@ final class ProjectStore: ObservableObject {
         Task {
             let out = await Compiler.compile(main: main, root: root, engine: engine)
             isCompiling = false
-            issues = out.issues
+            issues = out.issues.filter { $0.reference?.rank != .untidy }
+            untidyReferences = out.issues.filter { $0.reference?.rank == .untidy }
             names.typesetDone(main: main.lastPathComponent)
             log = out.log
             if let pdf = out.pdf { pdfURL = pdf; pdfRevision += 1; placePins(); checkNoteMargins(main: main, root: root, engine: engine) }
@@ -1107,66 +1137,51 @@ final class ProjectStore: ObservableObject {
         }
     }
 
-    /// Fixes for an issue, for its card: the right name for a misspelt one, else the edits of a
-    /// `$`, `{` or `}` that TeX, run on a copy of the project, confirms. Only an open card asks,
-    /// and closing it stops the search.
+    /// Fixes for an issue, for its card: the right name for a misspelt one, else the edits that
+    /// TeX, run on a copy of the project, confirms (see `Trial`). Only an open card asks, and
+    /// closing it stops the search.
     func fixes(for issue: CompileIssue, in line: IssueLine) async -> [IssueFix] {
         if let noteFit, noteFit.issue.id == issue.id {         // for the file as it reads now, perhaps edited since
             return (contents(of: issue.file) as String?).flatMap { NoteMargins.fix(noteFit.width, in: $0) }.map { [$0] } ?? []
         }
-        guard let root, let main = mainFile, let rel = main.path(inside: root), issue.severity != .layout else { return [] }
+        guard let root, let main = mainFile.flatMap(relativePath), let mainText = contents(of: main) as String? else { return [] }
         await names.ready()
         // Worked out on the lines around the issue, then numbered as in the file.
-        let (nearNamed, nearCandidates) = await Self.candidates(for: issue, lines: line.lines, number: line.number - line.first + 1,
-                                                                names: names.names)
-        let inFile = { (f: IssueFix) in IssueFix(number: f.number + line.first - 1, line: f.line, label: f.label) }
-        let named = nearNamed.map(inFile), candidates = nearCandidates.map(inFile)
-        if !named.isEmpty || issue.severity != .error { return named }
-        saveNow()
-        let before = Set(issues.filter { $0.severity == .error }.map(\.id)), engine = engine
-        // A few at a time, in order, at low priority, until three work.
-        var confirmed: [IssueFix] = []
-        let width = max(2, ProcessInfo.processInfo.activeProcessorCount / 2)
-        for batch in stride(from: 0, to: candidates.count, by: width) where confirmed.count < 3 && !Task.isCancelled {
-            let tried = Array(candidates[batch..<min(batch + width, candidates.count)])
-            let works = await withTaskGroup(of: (Int, Bool).self) { group in
-                for (k, fix) in tried.enumerated() {
-                    group.addTask { (k, await Self.typesets(fix, in: root, main: rel, engine: engine, clearing: issue, before: before)) }
-                }
-                var works = [Bool](repeating: false, count: tried.count)
-                for await (k, ok) in group { works[k] = ok }
-                return works
-            }
-            confirmed += tried.indices.filter { works[$0] }.map { tried[$0] }
+        let (named, candidates) = await Self.candidates(for: issue, in: line, main: (main, mainText), names: names.names)
+        guard named.isEmpty, !candidates.isEmpty, saveNow() else { return named }
+        var now = issue
+        now.line = line.number                                 // edits since the typeset may have moved it
+        return await Trial.confirmed(candidates, for: now, root: root, main: main, engine: engine)
+    }
+
+    /// The fixes of a misspelt name, and else the edits to try, by kind; worked out off the main thread.
+    nonisolated private static func candidates(for issue: CompileIssue, in line: IssueLine, main: (file: String, text: String),
+                                               names: ProjectNames) async -> ([IssueFix], [[IssueFix]]) {
+        let lines = line.lines, number = line.number - line.first + 1
+        let inFile = { (f: IssueFix) in
+            var f = f
+            if f.file == nil { f.number += line.first - 1 }
+            return f
         }
-        return Task.isCancelled ? [] : Array(confirmed.prefix(3))
-    }
-
-    /// The fixes of a misspelt name, and the delimiter edits to try, worked out off the main thread.
-    nonisolated private static func candidates(for issue: CompileIssue, lines: [String], number: Int,
-                                               names: ProjectNames) async -> ([IssueFix], [IssueFix]) {
         let named = NameFixes.fixes(for: issue, lines: lines, number: number, names: names)
-        return (named, named.isEmpty ? DelimiterFixes.candidates(for: issue, lines: lines, number: number) : [])
+        guard named.isEmpty else { return (named.map(inFile), []) }
+        // Known since the typeset, as numbered then.
+        let known = issue.fixes.map { $0.map { f in var f = f; if f.file == nil { f.number += line.number - issue.line }; return f } }
+        guard known.isEmpty else { return ([], known) }
+        var kinds = issue.severity == .layout ? BoxFixes.candidates(for: issue, lines: lines, number: number, main: main)
+            : Warnings.candidates(for: issue, lines: lines, number: number, main: main)
+        if kinds.isEmpty, issue.severity == .error {
+            kinds = DelimiterFixes.candidates(for: issue, lines: lines, number: number).map { [$0] }
+        }
+        return ([], kinds.map { $0.map(inFile) })
     }
 
-    /// Whether a copy of the project (which APFS clones, costing little room or time) with `fix`
-    /// passes TeX without `issue`, and without any error up to the fix that isn't in `before`. The
-    /// project itself, and its build folder, are never touched.
-    nonisolated private static func typesets(_ fix: IssueFix, in root: URL, main: String, engine: TeXEngine,
-                                             clearing issue: CompileIssue, before: Set<String>) async -> Bool {
-        let fm = FileManager.default
-        let copy = fm.temporaryDirectory.appendingPathComponent("leaf-fix-" + UUID().uuidString)
-        defer { try? fm.removeItem(at: copy) }
-        let file = copy.appendingPathComponent(issue.file)
-        guard (try? fm.copyItem(at: root, to: copy)) != nil,
-              var lines = String(textFile: file)?.components(separatedBy: "\n"),
-              lines.indices.contains(fix.number - 1) else { return false }
-        lines[fix.number - 1] = fix.line
-        guard (try? lines.joined(separator: "\n").write(textFile: file)) != nil,
-              !Task.isCancelled else { return false }
-        // An error after the fix may be new: one that TeX, thrown off by the mistake, never reached.
-        let after = await Compiler.errors(main: copy.appendingPathComponent(main), root: copy, engine: engine)
-        return after.allSatisfy { $0.id != issue.id && (before.contains($0.id) || $0.file != issue.file || $0.line > fix.number) }
+    /// Make a fix that belongs in a file of its own (the main file's preamble).
+    func apply(_ fix: IssueFix, to file: String) {
+        guard let text = contents(of: file), fix.number >= 1 else { return NSSound.beep() }
+        let index = LineIndex(text)
+        guard let first = index.range(ofLine: fix.number), let last = index.range(ofLine: fix.number + fix.count - 1) else { return NSSound.beep() }
+        make([TodoEdit(file: file, range: NSUnionRange(first, last), old: nil, new: fix.line)], name: "Apply Fix", retypeset: false)
     }
 
     /// The PDF of the last typeset, if there is one.
@@ -1487,6 +1502,145 @@ final class ProjectStore: ObservableObject {
             sync.noteSaved()
             refreshTree()
             if retypeset, todoEdits == nil { retypesetIfShown() }
+        }
+    }
+}
+
+// MARK: Maintenance
+
+extension ProjectStore {
+    /// Write the new text of each of `files`, worked out from `old`, as one step to undo: the open one's
+    /// in the editor, the others' on disk. Nothing changes, and false is returned, if one changed since.
+    private func rewrite(_ files: [String: String], from old: [String: String], name: String) -> Bool {
+        guard let root, let undo = window?.undoManager, saveNow(),
+              files.keys.allSatisfy({ old[$0] != nil && String(textFile: root.appendingPathComponent($0)) == old[$0] }) else { return false }
+        guard !files.isEmpty else { return true }
+        if !undo.isUndoing { lastRewrite = (root, old.filter { files[$0.key] != nil }, files, name) }
+        let open = liveView, openPath = livePath
+        open?.breakUndoCoalescing()
+        undo.beginUndoGrouping()
+        for (file, text) in files {
+            guard let old = old[file] else { continue }
+            if let open, file == openPath {
+                let units = Array(old.utf16)
+                for e in LineEdit.between(old, text).reversed().map({ $0.trimmed(in: units) }) { _ = open.replace(NSRange(e.old), with: e.new, actionName: name) }
+            } else { undo.swap(root.appendingPathComponent(file), from: old, to: text) }
+        }
+        undo.endUndoGrouping()
+        undo.setActionName(name)
+        open?.breakUndoCoalescing()
+        sync.noteSaved()
+        refreshTree()
+        retypesetIfShown()                                    // even for the same PDF, as its lines have moved in the source
+        return true
+    }
+
+    /// Delete `items`, found in `sources`; files nothing reads then go as from the sidebar, once you
+    /// have said yes. Nothing is deleted, and false returned, if a source changed since.
+    func remove(_ items: [CleanupItem], from sources: CleanupSources) -> Bool {
+        guard let root, saveNow(), Cleanup.read(root) == sources.texts,
+              rewrite(sources.edits(without: items.filter { $0.kind != .file }).compactMapValues { $0 }, from: sources.texts, name: "Code Cleanup") else { return false }
+        let files = items.filter { $0.kind == .file }.map { root.appendingPathComponent($0.file) }
+        if !files.isEmpty { delete(files) }
+        return true
+    }
+
+    /// Typeset, and list what is wrong with the references.
+    func checkBibliography() {
+        compile()
+        showBibliography = isCompiling
+    }
+
+    /// Make the fixes of `chosen` that a copy of the project shows to work, as one step to undo, and typeset
+    /// to see what is left. Those that didn't are returned; nil if nothing could be tried or written.
+    func mend(_ chosen: [CompileIssue]) async -> [CompileIssue]? {
+        guard let root, let main = mainFile.flatMap(relativePath), saveNow(),
+              let repairs = await BibRepairs.tried(chosen, root: root, main: main, engine: engine), root == self.root else { return nil }
+        guard !repairs.made.isEmpty else { return repairs.left }
+        guard rewrite(repairs.new, from: repairs.old, name: "Fix Bibliography") else { return nil }
+        if !isCompiling { compile(asked: false) }
+        return repairs.left
+    }
+
+    /// Look up the entry the caret is in, or the one cited there.
+    func lookUpReference() {
+        guard let root, let path = livePath, let view = liveView else { return }
+        let text = view.string as NSString, caret = view.selectedRange().location
+        var found: (file: BibFile, entry: BibFile.Entry)?
+        if path.hasSuffix(".bib") {
+            let file = BibFile(path: path, text: text as String)
+            found = file.entries.first { NSLocationInRange(caret, $0.range) || caret == NSMaxRange($0.range) }.map { (file, $0) }
+        } else {
+            let ends = CharacterSet(charactersIn: "{},").union(.whitespacesAndNewlines)
+            let before = text.rangeOfCharacter(from: ends, options: .backwards, range: NSRange(location: 0, length: caret)), after = text.rangeOfCharacter(from: ends, range: NSRange(location: caret, length: text.length - caret))
+            let start = before.location == NSNotFound ? 0 : NSMaxRange(before), end = after.location == NSNotFound ? text.length : after.location
+            let key = text.substring(with: NSRange(location: start, length: end - start)), sources = ProjectSources(root: root, main: path)
+            found = key.isEmpty ? nil : sources.paths(["bib"]).lazy.compactMap { p in
+                let file = BibFile(path: p, text: (sources.lines(p) ?? []).joined(separator: "\n"))
+                return file.entries.first { $0.key == key }.map { (file, $0) }
+            }.first
+        }
+        guard let found else { return alert("Which reference?", "Put the caret in an entry of a .bib file, or on a key in a \\cite, and choose this again.") }
+        let numbers = BibNumber.all(found.entry, in: found.file)
+        guard !numbers.isEmpty else {
+            return alert("“\(found.entry.key)” can’t be looked up.", "It needs a DOI or an arXiv number, or a title and authors.")
+        }
+        let isBiblatex = !ProjectSources(root: root, main: mainFile.flatMap(relativePath) ?? path).places(of: #"\\(?:usepackage|RequirePackage)\s*(?:\[[^\]]*\])?\s*\{[^}]*biblatex"#, extensions: ["tex", "sty", "cls"]).isEmpty
+        lookup = BibQuery(file: found.file, entry: found.entry, numbers: numbers, isBiblatex: isBiblatex)
+    }
+
+    /// How `texts` would print in the document.
+    func proof(of texts: [String]) async -> BibProof? {
+        guard let root, let main = mainFile, saveNow(), Compiler.missingTool(for: engine) == nil else { return nil }
+        return await BibProof.run(texts, main: main, root: root, engine: engine)
+    }
+
+    /// Make the entry say what its record says in `chosen`, and load the `packages` that takes. False if its file changed since.
+    func update(_ query: BibQuery, with chosen: [BibComparison.Difference], loading packages: [String]) -> Bool {
+        let file = query.file
+        var old = [file.path: file.text as String], new = [file.path: BibComparison.apply(chosen, to: query.entry, in: file)]
+        if !packages.isEmpty, let root, let main = mainFile.flatMap(relativePath), saveNow(), let text = String(textFile: root.appendingPathComponent(main)) {
+            (old[main], new[main]) = (text, packages.reduce(text) { Preamble.adding(Preamble.loading($1), to: $0)?.text ?? $0 })
+        }
+        return rewrite(new, from: old, name: "Update Reference")
+    }
+
+    /// Put the references themselves into the document, in place of the command that reads the `.bib`
+    /// file, once a copy of the project shows how that turns out and you have said yes.
+    func writeOutBibliography() {
+        guard let root, let main = mainFile, let path = relativePath(main), !isWritingBibliography else { return }
+        if let tool = Compiler.missingTool(for: engine) { return askForTeX(tool) }
+        guard saveNow() else { return }
+        isWritingBibliography = true
+        statusMessage = "Writing out the bibliography in a copy of the project…"
+        let engine = engine
+        Task {
+            defer { isWritingBibliography = false }
+            let result: Result<WrittenBibliography, Error>
+            do {
+                result = .success(try await WrittenBibliography.make(root: root, main: path, engine: engine) { url in
+                    PDFDocument(url: url).map { pdf in (0..<pdf.pageCount).map { pdf.page(at: $0)?.string ?? "" } }
+                })
+            } catch { result = .failure(error) }
+            statusMessage = nil
+            guard root == self.root else { return }
+            switch result {
+            case .failure(let error):
+                alert("The bibliography stays as it is.", (error as? WrittenBibliography.Failure)?.reason ?? error.localizedDescription)
+            case .success(let written):
+                let count = written.references, ask = NSAlert()
+                ask.messageText = "Write \(count) \(count == 1 ? "reference" : "references") into the document?"
+                ask.informativeText = (written.isExact
+                    ? "Each becomes a \\bibitem. Leaf tried it on a copy, and the text of every page stays the same. "
+                    : "Each becomes a \\bibitem. biblatex can’t print those, so natbib takes its place, in the closest style: the references and citations will look a little different. ")
+                    + "The .bib file stays in the project, but the document no longer reads it. ⌘Z brings it back."
+                ask.addButton(withTitle: "Write Out")
+                ask.addButton(withTitle: "Cancel")
+                guard await ask.answer() == .alertFirstButtonReturn, root == self.root else { return }
+                Compiler.forgetReferences(main: main, root: root)
+                if rewrite(written.files, from: written.old, name: "Write Out Bibliography") { return }
+                alert("The bibliography stays as it is.", "The document changed while Leaf tried it. Choose Write Out Bibliography again.")
+            }
         }
     }
 }
