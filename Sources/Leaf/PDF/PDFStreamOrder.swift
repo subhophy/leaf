@@ -13,8 +13,13 @@ import Foundation
 /// with w₀ the glyph width from the font's /Widths (or /W for CID fonts) in text space, and
 /// TJ adjustments t_x = −n/1000 · T_fs · T_h (PDF 1.7, §9.4.4).
 enum PDFStreamOrder {
-    /// A glyph's baseline origin and the end of its advance, in PDF user space (= PDFKit page space).
-    struct Glyph { let x0: CGFloat; let x1: CGFloat; let y: CGFloat; let size: CGFloat }
+    /// A glyph's baseline origin, in PDF user space (= PDFKit page space), its advance, its font's
+    /// size (0 if a font of pictures doesn't say) and the quarter turns its text is set at.
+    struct Glyph {
+        let x: CGFloat, y: CGFloat, advance: CGFloat, size: CGFloat, turns: Int
+        /// Its origin on the page turned so that its text is upright.
+        var start: CGPoint { LayoutAlign.Glyph.upright(CGRect(x: x, y: y, width: 0, height: 0), turns).origin }
+    }
 
     /// A picture put on the page (\includegraphics): its box, and which glyphs are its own.
     struct Picture { let rect: CGRect; let glyphs: Range<Int> }
@@ -149,7 +154,8 @@ enum PDFStreamOrder {
                 let o = CGPoint.zero.applying(trm)
                 let e = CGPoint(x: adv, y: 0).applying(CGAffineTransform(translationX: 0, y: rise).concatenating(tm).concatenating(ctm))
                 let m = tm.concatenating(ctm)
-                out.append(Glyph(x0: o.x, x1: e.x, y: o.y, size: abs(fs) * hypot(m.c, m.d)))
+                let turns = (Int((atan2(m.b, m.a) / (.pi / 2)).rounded()) + 4) % 4
+                out.append(Glyph(x: o.x, y: o.y, advance: hypot(e.x - o.x, e.y - o.y), size: font.scale == 0.001 ? abs(fs) * hypot(m.c, m.d) : 0, turns: turns))
                 advance(adv)
                 k += step
             }
@@ -278,35 +284,41 @@ enum PDFStreamOrder {
     }
 
     /// Order PDFKit's glyphs (with their true boxes) as the content stream draws them: each takes
-    /// the index of the stream glyph whose baseline lies in its box and whose advance is centred
-    /// nearest to it. Glyphs without a partner keep their place after the previous one.
+    /// the index of the stream glyph whose baseline lies in its box and that starts nearest to where
+    /// the box does (which can go on over the gap after the glyph). Glyphs without a partner keep
+    /// their place after the previous one.
     static func streamRank(of boxes: [CGRect], stream: [Glyph]) -> [Double] {
         var used = [Bool](repeating: false, count: stream.count)
         var rank = [Double](repeating: 0, count: boxes.count)
         // bucket stream glyphs by baseline (2 pt bands) for speed
         var bands: [Int: [Int]] = [:]
         for (k, g) in stream.enumerated() { bands[Int((g.y / 2).rounded(.down)), default: []].append(k) }
-        var last = -1.0
-        for (i, r) in boxes.enumerated() {
-            // The letters of a ligature share its box, and its one glyph.
-            if i > 0, r == boxes[i - 1] { rank[i] = rank[i - 1]; continue }
+        // The letters of a ligature share its box, and its one glyph.
+        func isShared(_ i: Int) -> Bool { i > 0 && boxes[i] == boxes[i - 1] }
+        // A low box tells more surely which glyph is its own than one as high as several text lines.
+        var partner = [Int?](repeating: nil, count: boxes.count)
+        for i in boxes.indices.sorted(by: { (boxes[$0].height, $0) < (boxes[$1].height, $1) }) where !isShared(i) {
+            let r = boxes[i]
             var best: (Int, CGFloat)?
             if r.width > 0 || r.height > 0 {
                 let lo = Int(((r.minY - 1) / 2).rounded(.down)), hi = Int(((r.maxY + 1) / 2).rounded(.down))
                 for b in lo...max(lo, hi) {
                     for k in bands[b] ?? [] {
-                        let g = stream[k]
-                        guard g.y >= r.minY - 1, g.y <= r.maxY + 1 else { continue }
-                        let cx = (g.x0 + g.x1) / 2
-                        var d = abs(cx - r.midX)
-                        guard d <= max(r.width, 2) else { continue }
+                        let g = stream[k], box = LayoutAlign.Glyph.upright(r, g.turns), start = g.start
+                        guard start.y >= box.minY - 1, start.y <= box.maxY + 1 else { continue }
+                        var d = abs(start.x - box.minX)
+                        guard d <= max(box.width, 2) else { continue }
                         if used[k] { d += 1000 }
                         if d < (best?.1 ?? .infinity) { best = (k, d) }
                     }
                 }
             }
-            if let best { used[best.0] = true; rank[i] = Double(best.0); last = rank[i] }
-            else { last += 0.001; rank[i] = last }
+            if let best { used[best.0] = true; partner[i] = best.0 }
+        }
+        var last = -1.0
+        for i in boxes.indices {
+            if !isShared(i) { last = partner[i].map(Double.init) ?? last + 0.001 }
+            rank[i] = last
         }
         // PDFKit gives the two parts of a small fraction nearly the same box, so either could have
         // taken the other's glyph: the higher box has the higher baseline.
@@ -314,7 +326,7 @@ enum PDFStreamOrder {
             let (a, b) = (boxes[i], boxes[i + 1])
             guard abs(a.midX - b.midX) < 0.5, a.midY != b.midY, a.intersects(b) else { continue }
             let (p, q) = (stream[max(0, Int(rank[i]))], stream[max(0, Int(rank[i + 1]))])
-            guard abs(p.x0 - q.x0) < 0.5, p.y != q.y, (a.midY > b.midY) != (p.y > q.y) else { continue }
+            guard abs(p.x - q.x) < 0.5, p.y != q.y, (a.midY > b.midY) != (p.y > q.y) else { continue }
             rank.swapAt(i, i + 1)
         }
         return rank

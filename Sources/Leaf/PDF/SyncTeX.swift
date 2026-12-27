@@ -51,23 +51,25 @@ enum SyncTeX {
 
     /// The place in the source of what a page shows at (`x`, `y`), in SyncTeX coordinates: that of
     /// the glyph there, from the page's text alignment `model`, else what SyncTeX itself says (for a
-    /// frame or display, which it credits to the `\end`, where that starts). Nil in a file TeX wrote.
+    /// frame or display, which it credits to the `\end`, where that starts), and the words there.
+    /// Nil in a file TeX wrote.
     static func place(pageIndex: Int, x: Double, y: Double, pdf: URL, root: URL, manuscript: Manuscript,
-                      model: LayoutPage?) async -> Manuscript.Place? {
-        var number: Int?
+                      model: LayoutPage?) async -> (place: Manuscript.Place, words: [String])? {
+        var number: Int?, words: [String] = []
         if let model, let page = PDFDocument(url: pdf)?.page(at: pageIndex) {
             let box = page.bounds(for: .mediaBox)
-            number = model.line(at: CGPoint(x: box.minX + x, y: box.maxY - y), on: page)
+            let p = CGPoint(x: box.minX + x, y: box.maxY - y)
+            (number, words) = (model.line(at: p), model.words(at: p))
         }
         if number == nil {
             guard let (file, line) = await inverse(pageIndex: pageIndex, x: x, y: y, pdf: pdf, root: root) else { return nil }
             let path = file.path(inside: root) ?? file.path
             guard let found = manuscript.number(path, line) else {
-                return file.deletingPathExtension() == pdf.deletingPathExtension() ? nil : .init(file: path, line: line)
+                return file.deletingPathExtension() == pdf.deletingPathExtension() ? nil : (.init(file: path, line: line), words)
             }
             number = manuscript.environments.first { $0.end == found && collectingEnvironments.contains($0.name) }?.begin ?? found
         }
-        return number.map { WrittenList.origin(of: $0, in: manuscript, root: root) ?? manuscript.places[$0 - 1] }
+        return number.map { (WrittenList.origin(of: $0, in: manuscript, root: root) ?? manuscript.places[$0 - 1], words) }
     }
 
     /// PDF location → source file and line. `x`, `y` are SyncTeX coordinates (top-left origin).
@@ -139,6 +141,13 @@ extension SyncTeX {
         /// The recorded lines, each with those before it that no page has a record of: TeX credits
         /// what it reads as a whole to the line where that ends.
         var printed = IndexSet()
+        /// The box of what the page shows between its head and foot. TeX makes those as it ships the
+        /// page out, so they get the page's own line, but for what they show of boxes made before.
+        var body: CGRect? {
+            func made(_ s: ArraySlice<Int32>) -> Int { s.count { $0 != lines[0] } }
+            let all = made(lines[...])
+            return all == 0 ? nil : boxes.first { 10 * made(lines[$0.records]) >= 9 * all }?.rect
+        }
         /// The lines of the references, if TeX prints them from memory (see `WrittenList.references`).
         var references: [CGRect] = []
 
@@ -193,6 +202,8 @@ extension SyncTeX {
         var open: [(start: Int, rect: CGRect?)] = []
         let printing = manuscript.unnamedReferences.map { $0.lowerBound - 1 }
         let point = 65536 * 72.27 / 72      // TeX's units in a big point
+        /// Where XeTeX's places are counted from, and whether a vertical box's is its top, as in LuaTeX.
+        var offset = CGPoint.zero, fromTop = false
         /// The number at `i` (digits only) and the index after it.
         func number(at i: Int) -> (Int, Int)? {
             var k = i, v = 0
@@ -200,13 +211,15 @@ extension SyncTeX {
             return k > i ? (v, k) : nil
         }
         /// The place in "…:h,v:W,H,D", a box's record: H above the baseline v, D below it.
-        func rect(at i: Int, _ end: Int) -> CGRect? {
+        func rect(at i: Int, _ end: Int, isVertical: Bool) -> CGRect? {
             let f = b[i..<end].split(whereSeparator: { $0 == 58 || $0 == 44 })
                 .compactMap { Double(String(decoding: $0, as: UTF8.self)) }.map { $0 / point }
             guard f.count == 5, f[2] > 0, f[3] + f[4] > 0 else { return nil }
-            return CGRect(x: f[0], y: f[1] - f[3], width: f[2], height: f[3] + f[4])
+            // The page's own box, the first, can't reach above the page.
+            if isVertical, current.lines.count == 1 { fromTop = f[1] < f[3] }
+            return CGRect(x: offset.x + f[0], y: offset.y + f[1] - (isVertical && fromTop ? 0 : f[3]), width: f[2], height: f[3] + f[4])
         }
-        let records: Set<UInt8> = Set("[(hvxkg$".utf8), input = Array("Input:".utf8)
+        let records: Set<UInt8> = Set("[(hvxkg$".utf8), input = Array("Input:".utf8), offsets = Array(" Offset:".utf8)
         var i = 0
         while i < n {
             let start = i
@@ -221,6 +234,10 @@ extension SyncTeX {
                    let path = URL(fileURLWithPath: String(decoding: b[(k + 1)..<end], as: UTF8.self), relativeTo: root).path(inside: root) {
                     files[tag] = path
                 }
+                continue
+            }
+            if end - start > offsets.count, Array(b[(start + 1)..<(start + 1 + offsets.count)]) == offsets, let (v, _) = number(at: start + 1 + offsets.count) {
+                if c == 88 { offset.x = Double(v) / point } else { offset.y = Double(v) / point }                     // X Y
                 continue
             }
             if c == 123 {                                                                     // {
@@ -248,7 +265,7 @@ extension SyncTeX {
             guard let (tag, k) = number(at: start + 1), k < end, b[k] == 44, let file = files[tag],
                   let (written, after) = number(at: k + 1), let line = manuscript.number(file, written) else { continue }
             current.lines.append(Int32(clamping: line))
-            if c == 91 || line == printing && c == 40 { open[open.count - 1].rect = rect(at: after, end) }
+            if c == 91 || line == printing && c == 40 { open[open.count - 1].rect = rect(at: after, end, isVertical: c == 91) }
         }
         let recorded = IndexSet(out.values.flatMap { Set($0.lines) }.map { Int($0) })
         return out.mapValues { page in

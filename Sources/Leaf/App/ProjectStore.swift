@@ -1254,7 +1254,7 @@ final class ProjectStore: ObservableObject {
         let heights = PDFPageHeights(url: pdf)
         Task {
             let typeset = await typeset(pdf: pdf, root: root), manuscript = typeset.manuscript
-            let path = relativePath(file) ?? "", line = await typesetLine(line, of: path, in: manuscript)
+            let path = relativePath(file) ?? "", line = await typesetLines([line], of: path, in: manuscript)[0]
             // SyncTeX credits a collecting environment (a display, a frame) whole, to its \end line:
             // ask about that line.
             let here = manuscript.number(path, line)
@@ -1293,11 +1293,11 @@ final class ProjectStore: ObservableObject {
         guard let root, let pdf = pdfURL else { return }
         Task {
             let typeset = await typeset(pdf: pdf, root: root), model = await layoutPage(pageIndex, of: typeset)
-            guard let place = await SyncTeX.place(pageIndex: pageIndex, x: x, y: y, pdf: pdf, root: root,
-                                                  manuscript: typeset.manuscript, model: model) else {
+            guard let (place, words) = await SyncTeX.place(pageIndex: pageIndex, x: x, y: y, pdf: pdf, root: root,
+                                                           manuscript: typeset.manuscript, model: model) else {
                 flash("No source location here. Typeset (⌘B) and try again."); return
             }
-            let line = await typesetLine(place.line, of: place.file, in: typeset.manuscript, toNow: true)
+            let line = await typesetLines([place.line], of: place.file, in: typeset.manuscript, toNow: true, near: words)[0]
             select(root.appendingPathComponent(place.file))
             jumpToLine = line
         }
@@ -1341,13 +1341,13 @@ final class ProjectStore: ObservableObject {
         return model
     }
 
-    /// Where line `line` of `file` as it is now was when TeX read it, or, `toNow`, the reverse: the
-    /// file may have been edited since.
-    private func typesetLine(_ line: Int, of file: String, in manuscript: Manuscript, toNow: Bool = false) async -> Int {
-        guard let read = manuscript.lines(of: file), let text = contents(of: file) as String? else { return line }
+    /// Where `lines` of `file` as it is now were when TeX read it, or, `toNow`, the reverse (`near`
+    /// are the words meant): the file may have been edited since.
+    private func typesetLines(_ lines: [Int], of file: String, in manuscript: Manuscript, toNow: Bool = false, near: [String] = []) async -> [Int] {
+        guard let read = manuscript.lines(of: file), let text = contents(of: file) as String? else { return lines }
         return await Task.detached(priority: .userInitiated) {
             let now = text.components(separatedBy: "\n").map(LayoutAlign.stripComment)
-            return toNow ? LineDiff.line(line, from: read, to: now) : LineDiff.line(line, from: now, to: read)
+            return lines.map { toNow ? LineDiff.line($0, from: read, to: now, near: near) : LineDiff.line($0, from: now, to: read) }
         }.value
     }
 
@@ -1424,31 +1424,33 @@ final class ProjectStore: ObservableObject {
     }
 
     /// Place a pin in the PDF for each to-do it doesn't typeset (hidden, or a comment), beside
-    /// the text of its line, as SyncTeX finds it: after a typeset, and when the to-dos change.
+    /// the text of its line as typeset, as SyncTeX finds it: after a typeset, and when the to-dos change.
     private func placePins() {
         pinning?.cancel()
         guard let root, let pdf = pdfURL else { return todoPins = [] }
-        var texts: [String: NSString] = [:]
-        let wanted = todos.items.filter { !$0.isInPDF(todos.setup) }.prefix(200).map { todo -> (Todo, Int) in
-            if texts[todo.file] == nil { texts[todo.file] = contents(of: todo.file) ?? "" }
-            return (todo, todo.pinLine(in: texts[todo.file] ?? ""))
-        }
+        let hidden = Dictionary(grouping: todos.items.filter { !$0.isInPDF(todos.setup) }.prefix(200), by: \.file)
+        guard !hidden.isEmpty else { return todoPins = [] }
         pinning = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(400))
-            let heights = PDFPageHeights(url: pdf)
+            guard !Task.isCancelled, let self else { return }
+            let heights = PDFPageHeights(url: pdf), manuscript = await typeset(pdf: pdf, root: root).manuscript
             var pins: [TodoPin] = []
-            for (todo, at) in wanted {
-                guard !Task.isCancelled else { return }
-                // A line SyncTeX still doesn't know (inside a command's argument): a near one.
-                for line in [0, -1, -2, 1, 2, 3].map({ at + $0 }) where line > 0 {
-                    guard let t = await SyncTeX.forward(file: root.appendingPathComponent(todo.file), line: line, pdf: pdf,
-                                                        root: root, pageHeight: heights.height(of:)),
-                          let r = t.rects.first else { continue }
-                    pins.append(TodoPin(todo: todo.id, text: todo.text, pageIndex: t.pageIndex, y: r.midY))
-                    break
+            for (file, todos) in hidden.sorted(by: { $0.key < $1.key }) {
+                let text = contents(of: file) ?? ""
+                let lines = await typesetLines(todos.map { $0.pinLine(in: text) }, of: file, in: manuscript)
+                for (todo, at) in zip(todos, lines) {
+                    // A line SyncTeX still doesn't know (inside a command's argument): a near one.
+                    for line in [0, -1, -2, 1, 2, 3].map({ at + $0 }) where line > 0 {
+                        guard !Task.isCancelled else { return }
+                        guard let t = await SyncTeX.forward(file: root.appendingPathComponent(file), line: line, pdf: pdf,
+                                                            root: root, pageHeight: heights.height(of:)),
+                              let r = t.rects.first else { continue }
+                        pins.append(TodoPin(todo: todo.id, text: todo.text, pageIndex: t.pageIndex, y: r.midY))
+                        break
+                    }
                 }
             }
-            guard !Task.isCancelled, let self else { return }
+            guard !Task.isCancelled else { return }
             pins = TodoPin.spaced(pins)
             if pins != todoPins { todoPins = pins }
         }

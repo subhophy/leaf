@@ -14,7 +14,7 @@ struct Manuscript: Sendable {
     private var numbers: [String: [Int]] = [:]
     /// All environments, outermost first for equal starts.
     let environments: [SyncTeX.EnvSpan]
-    let context: LayoutAlign.RenderContext
+    private(set) var context: LayoutAlign.RenderContext
     /// The lines whose text any page can show (see `LayoutAlign`).
     private(set) var repeated: [LayoutAlign.SourceLine] = []
     /// For each line, the first of its paragraph.
@@ -79,6 +79,16 @@ struct Manuscript: Sendable {
         return out
     }
 
+    /// The lines of the first of the `.aux` files at `jobs` that is there, and of those it reads in.
+    private static func aux(_ jobs: [String], _ contents: (String) -> String?) -> [String] {
+        guard let job = jobs.first(where: { contents($0 + ".aux") != nil }) else { return [] }
+        let folder = (job as NSString).deletingLastPathComponent as NSString
+        return contents(job + ".aux")!.components(separatedBy: "\n").flatMap { line -> [String] in
+            guard line.hasPrefix("\\@input{") else { return [line] }
+            return contents(folder.appendingPathComponent(String(line.dropFirst(8).dropLast())))?.components(separatedBy: "\n") ?? []
+        }
+    }
+
     private init(main: String, jobs: [String], contents: (String) -> String?) {
         (lines, places, numbers) = Self.read(main, jobs: jobs, contents: contents)
         text = lines.joined(separator: "\n")
@@ -89,6 +99,7 @@ struct Manuscript: Sendable {
         unnamedReferences = numbers.first { file, own in
             file.hasSuffix("." + WrittenList.references.rawValue) && own.contains { lines[$0 - 1].contains("\\entry{") }
         }.map { $0.value.first!...$0.value.last! }
+        context.references = References(aux: Self.aux(jobs, contents), bbl: unnamedReferences.map { lines[($0.lowerBound - 1)..<$0.upperBound] } ?? [])
         repeated = LayoutAlign.repeatedLines(self)
     }
 
@@ -120,6 +131,11 @@ struct Manuscript: Sendable {
             s.contains("\\") && pattern.firstMatch(in: s, range: NSRange(location: 0, length: s.utf16.count)) != nil
         }
         return lines[n - 1].allSatisfy(\.isWhitespace) || matches(Self.closing, lines[n - 1]) || matches(Self.opening, lines[n])
+    }
+
+    /// The lines with a match of `pattern`.
+    func lines(with pattern: NSRegularExpression) -> [Int] {
+        pattern.matches(in: text, range: NSRange(location: 0, length: text.utf16.count)).map { index.line(at: $0.range.location) }
     }
 
     /// A command with its first argument, and the short form in brackets before it.

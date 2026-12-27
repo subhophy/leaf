@@ -25,8 +25,9 @@ enum LineDiff {
 
     /// Where line `line` (from 1) of the text `a` is in `b`, another version of it. A line that was
     /// changed is the one of those changed with it that shares most of its words, else the one at the
-    /// same place among them; for one that is gone, what follows it.
-    static func line(_ line: Int, from a: [String], to b: [String]) -> Int {
+    /// same place among them; for one that is gone, what follows it. Of the parts of a line that was
+    /// split, it is the one with most of `near`: the word meant, and those beside it.
+    static func line(_ line: Int, from a: [String], to b: [String], near: [String] = []) -> Int {
         // Most of a text is as it was: compare only what lies between the first and last change.
         let last = max(b.count, 1), start = zip(a, b).prefix { $0 == $1 }.count
         if line <= start { return line }
@@ -43,12 +44,13 @@ enum LineDiff {
             while removed.contains(i + out) { out += 1 }
             while inserted.contains(j + new) { new += 1 }
             if wanted < i + out {
-                let said = words(a[wanted]), place = min(wanted - i, max(new - 1, 0))
-                let likeness = b[j..<(j + new)].map { line -> Double in
-                    let other = words(line)
-                    return Double(2 * said.intersection(other).count) / Double(max(said.count + other.count, 1))
+                let said = words(a[wanted]), meant = near.map(words), place = min(wanted - i, max(new - 1, 0))
+                let likeness = b[j..<(j + new)].map { line -> (meant: Int, all: Double) in
+                    let other = words(line), shared = said.intersection(other).count
+                    let has = meant.indices.filter { !meant[$0].isDisjoint(with: other) }.reduce(0) { $0 + ($1 == 0 ? 2 : 1) }
+                    return (2 * shared > other.count ? has : 0, Double(2 * shared) / Double(max(said.count + other.count, 1)))
                 }
-                let best = likeness.indices.max { (likeness[$0], -abs($0 - place)) < (likeness[$1], -abs($1 - place)) }
+                let best = likeness.indices.max { (likeness[$0].meant, likeness[$0].all, -abs($0 - place)) < (likeness[$1].meant, likeness[$1].all, -abs($1 - place)) }
                 return min(start + j + (best ?? 0) + 1, last)
             }
             i += out; j += new

@@ -46,10 +46,12 @@ enum LayoutAlign {
         /// commands which print a list set above it.
         var macros: [String: Macro] = WrittenList.headingNames.merging([
             "ket": Macro(arguments: 1, body: #"|#1\rangle"#), "bra": Macro(arguments: 1, body: #"\langle#1|"#),
+            "tag": Macro(arguments: 1, body: "(#1)"),
         ]) { $1 }
         var theorems: [String: String] = LayoutAlign.defaultTheorems
         /// Environments whose braced arguments print: beamer's, and those the document defines.
         var titled: Set<String> = ["frame", "block", "alertblock", "exampleblock"]
+        var references = References()
     }
 
     static let defaultTheorems: [String: String] = [
@@ -84,8 +86,12 @@ enum LayoutAlign {
         "LaTeX": "LaTeX", "TeX": "TeX", "S": "§", "P": "¶", "ss": "ß", "o": "ø", "O": "Ø", "ae": "æ", "AE": "Æ",
         "l": "ł", "L": "Ł",
         "tableofcontents": "Contents", "listoffigures": "ListofFigures", "listoftables": "ListofTables",
-        "part": "Part", "chapter": "Chapter",
+        "part": "Part", "chapter": "Chapter", "thepage": pageNumber,
     ]
+
+    /// What stands for the page's number, on the page as in the source.
+    static let pageNumber = "\u{240C}"
+    static let numeral = Set("0123456789ivxlcdmIVXLCDM".unicodeScalars.map(\.value))
 
     /// What stands for a picture, on the page as in the source.
     static let picture = "\u{FFFC}"
@@ -102,7 +108,7 @@ enum LayoutAlign {
 
     /// Commands whose first k braced arguments print nothing.
     static let swallow: [String: Int] = [
-        "label": 1, "ref": 1, "eqref": 1, "cite": 1, "citep": 1, "citet": 1, "nocite": 1, "vspace": 1, "hspace": 1,
+        "label": 1, "nocite": 1, "vspace": 1, "hspace": 1,
         "includegraphics": 1, "color": 1, "textcolor": 1, "colorbox": 1, "fcolorbox": 2, "setbeamercolor": 2,
         "setbeamertemplate": 1, "setbeamerfont": 2, "setlength": 2, "setcounter": 2, "addtocounter": 2,
         "rotatebox": 1, "scalebox": 1, "resizebox": 2, "biblink": 1, "hyperlink": 1, "hypertarget": 1, "href": 1,
@@ -113,9 +119,6 @@ enum LayoutAlign {
         "renewenvironment": 3, "newenvironment": 3, "multicolumn": 2, "cline": 1,
         "contentsline": 1, "numberline": 1, "bibitem": 1,
     ]
-
-    /// What prints for a command all the same: the brackets around a reference's number, a picture.
-    static let leaves = ["cite": "[]", "citep": "[]", "eqref": "()", "includegraphics": picture]
 
     /// The commands whose argument can hold a % that starts no comment.
     private static let literal: Set<String> = ["verb", "url", "href", "path", "lstinline"]
@@ -319,8 +322,12 @@ enum LayoutAlign {
                     }
                     i = k; continue
                 }
+                if ctx.macros[name] == nil, let shown = ctx.references.printed(by: name, s, k) {
+                    out += renderRaw(Array(shown.text), ctx, depth: depth + 1)
+                    i = shown.end; continue
+                }
                 if let n = swallow[name] {
-                    out += leaves[name] ?? ""
+                    if name == "includegraphics" { out += picture }
                     k = skip(k)
                     for _ in 0..<n {
                         while k < s.count, s[k] == " " { k += 1 }
@@ -406,32 +413,46 @@ enum LayoutAlign {
     /// One glyph as the PDF shows it, in content-stream order. `rect` is in PDFKit page space.
     struct Glyph {
         let scalars: [UInt32], rect: CGRect
+        /// The quarter turns, to the left, its text is set at.
+        var turns = 0
+        /// Its box on the page turned so that its text is upright.
+        var upright: CGRect { Glyph.upright(rect, turns) }
+
+        static func upright(_ r: CGRect, _ turns: Int) -> CGRect {
+            switch turns {
+            case 1: CGRect(x: r.minY, y: -r.maxX, width: r.height, height: r.width)
+            case 2: CGRect(x: -r.maxX, y: -r.maxY, width: r.width, height: r.height)
+            case 3: CGRect(x: -r.maxY, y: r.minX, width: r.height, height: r.width)
+            default: r
+            }
+        }
 
         var isPicture: Bool { scalars == [0xFFFC] }
         /// Hebrew, Arabic and their neighbours, presentation forms included.
         var isRightToLeft: Bool { scalars.first.map { (0x590...0x8FF).contains($0) || (0xFB1D...0xFDFF).contains($0) || (0xFE70...0xFEFE).contains($0) } ?? false }
     }
 
-    /// Consecutive glyphs on one baseline with no word-sized gap.
+    /// Consecutive glyphs on one baseline with no word-sized gap; `rect` is upright.
     struct Run { var glyphs: Range<Int>; var rect: CGRect }
 
     static func runs(_ g: [Glyph]) -> [Run] {
         var out: [Run] = []
         for (k, x) in g.enumerated() where !x.rect.isEmpty || !x.scalars.isEmpty {
+            let rect = x.upright
             if var last = out.last {
-                let p = g[last.glyphs.upperBound - 1].rect
-                let h = max(p.height, x.rect.height, 1)
-                let sameLine = abs(p.midY - x.rect.midY) < 0.3 * h
-                let gap = x.rect.minX - p.maxX
+                let before = g[last.glyphs.upperBound - 1], p = before.upright
+                let h = max(p.height, rect.height, 1)
+                let sameLine = before.turns == x.turns && abs(p.midY - rect.midY) < 0.3 * h
+                let gap = rect.minX - p.maxX
                 // The letters of a ligature share its box.
-                if sameLine, gap > -0.15 * h || x.rect == p, gap < 0.45 * h, last.glyphs.upperBound == k {
+                if sameLine, gap > -0.15 * h || rect == p, gap < 0.45 * h, last.glyphs.upperBound == k {
                     last.glyphs = last.glyphs.lowerBound..<(k + 1)
-                    last.rect = last.rect.union(x.rect)
+                    last.rect = last.rect.union(rect)
                     out[out.count - 1] = last
                     continue
                 }
             }
-            out.append(Run(glyphs: k..<(k + 1), rect: x.rect))
+            out.append(Run(glyphs: k..<(k + 1), rect: rect))
         }
         return out
     }
@@ -439,7 +460,7 @@ enum LayoutAlign {
     /// The words of a run: its glyphs between gaps as wide as a space.
     static func words(_ run: Run, _ g: [Glyph]) -> [Range<Int>] {
         var out: [Range<Int>] = [], start = run.glyphs.lowerBound
-        for k in run.glyphs.dropFirst() where g[k].rect.minX - g[k - 1].rect.maxX > 0.15 * g[k].rect.height {
+        for k in run.glyphs.dropFirst() where g[k].upright.minX - g[k - 1].upright.maxX > 0.15 * g[k].upright.height {
             out.append(start..<k)
             start = k
         }
@@ -549,7 +570,7 @@ enum LayoutAlign {
     }
 
     /// The line that occurs most often, the first of several.
-    private static func majority(_ lines: [Int]) -> Int? {
+    static func majority(_ lines: [Int]) -> Int? {
         Dictionary(lines.map { ($0, 1) }, uniquingKeysWith: +).max { ($0.value, -$0.key) < ($1.value, -$1.key) }?.key
     }
 
@@ -652,15 +673,13 @@ enum LayoutAlign {
         }
         let filled: [Int?] = runLine.indices.map { r in
             if !chance[r], let l = runLine[r] { return l }
-            // A bare number, as beside a running head, goes with its text line however far the rest is.
-            let number = rs[r].glyphs.allSatisfy { g[$0].scalars.allSatisfy { (48...57).contains($0) } }
             let order = runLine.indices.filter { $0 != r && abs($0 - r) <= 12 }
                 .sorted { (abs($0 - r), $0 < r ? 1 : 0) < (abs($1 - r), $1 < r ? 1 : 0) }
             for q in order {
                 guard !chance[q], let l = runLine[q] else { continue }
                 let a = rs[r].rect, b = rs[q].rect
                 let h = max(a.height, b.height), gap = max(a.minX - b.maxX, b.minX - a.maxX)
-                if abs(a.midY - b.midY) < h, runLine[r] == nil || number || rs[r].glyphs.count > 1 || gap < 2 * h { return l }
+                if abs(a.midY - b.midY) < h, runLine[r] == nil || rs[r].glyphs.count > 1 || gap < 2 * h { return l }
             }
             // Letters matched by chance with nothing beside them say less than SyncTeX does.
             return rs[r].glyphs.count > 3 ? nil : runLine[r]
@@ -748,9 +767,11 @@ enum LayoutAlign {
             .compactMap { SourceLine($0, manuscript.lines[$0 - 1], manuscript.context) }
     }
 
+    private static let numbering = command("thepage")
+
     /// The lines of `manuscript` that can print on any page, their short forms in brackets included.
     static func repeatedLines(_ manuscript: Manuscript) -> [SourceLine] {
-        IndexSet(manuscript.commands(repeating).flatMap(\.lines)).compactMap { n in
+        IndexSet(manuscript.commands(repeating).flatMap(\.lines) + manuscript.lines(with: numbering)).compactMap { n in
             let line = manuscript.lines[n - 1].replacingOccurrences(of: "[", with: "{").replacingOccurrences(of: "]", with: "}")
             return SourceLine(n, line, manuscript.context)
         }
