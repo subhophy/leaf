@@ -492,10 +492,17 @@ final class LeafTextView: NSTextView, MarginClicks {
         return lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: char), effectiveRange: nil).offsetBy(dx: o.x, dy: o.y)
     }
 
-    /// The baseline of a character's row, in this view.
+    /// The baseline of a character's row, in this view. An empty line's is where text typed there would
+    /// have it; the layout manager puts that at the row's bottom.
     func baseline(of char: Int) -> CGFloat {
         guard let lm = layoutManager else { return 0 }
-        return row(of: char).minY + lm.location(forGlyphAt: lm.glyphIndexForCharacter(at: char)).y
+        let row = row(of: char), y = row.minY + lm.location(forGlyphAt: lm.glyphIndexForCharacter(at: char)).y
+        return y < row.maxY ? y : emptyBaseline(in: row)
+    }
+
+    private func emptyBaseline(in row: NSRect) -> CGFloat {
+        guard let lm = layoutManager, let font else { return row.maxY }
+        return row.maxY - (lm.defaultLineHeight(for: font) - lm.defaultBaselineOffset(for: font))
     }
 
     /// The area `chars` takes on each row it covers, with that row's baseline, in this view: as
@@ -603,20 +610,17 @@ final class LeafTextView: NSTextView, MarginClicks {
         let nf = numberFont(font)
         let attrs: [NSAttributedString.Key: Any] = [.font: nf, .foregroundColor: color]
         let flagged = markedLines(in: chars)
-        var baseline = font.ascender
         // From the first line that starts at or before the drawn text.
         for i in (lines().line(at: chars.location) - 1)..<starts.count {
             let s = starts[i]
             guard s <= NSMaxRange(chars) else { break }
             if folds.hides(s) { continue }
-            var frag: NSRect
+            let baseline: CGFloat
             if s < n {
-                let g = lm.glyphIndexForCharacter(at: s)
-                frag = row(of: s)
-                baseline = lm.location(forGlyphAt: g).y
-            } else {
-                frag = lm.extraLineFragmentRect.offsetBy(dx: textLeft, dy: textContainerOrigin.y)   // the empty last line
+                baseline = self.baseline(of: s)
+            } else {                                                                                // the empty last line
                 if lm.extraLineFragmentRect.isEmpty { break }
+                baseline = emptyBaseline(in: lm.extraLineFragmentRect.offsetBy(dx: 0, dy: textContainerOrigin.y))
             }
             let label = String(i + 1) as NSString
             let size = label.size(withAttributes: attrs)
@@ -625,7 +629,7 @@ final class LeafTextView: NSTextView, MarginClicks {
                 a[.foregroundColor] = mark.color(signals)
                 if mark.dotsNumber { a[.underlineStyle] = NSUnderlineStyle([.thick, .patternDot]).rawValue }
             }
-            label.draw(at: NSPoint(x: textLeft - font.pointSize - barsWidth - size.width, y: frag.minY + baseline - nf.ascender),
+            label.draw(at: NSPoint(x: textLeft - font.pointSize - barsWidth - size.width, y: baseline - nf.ascender),
                        withAttributes: a)
         }
     }
