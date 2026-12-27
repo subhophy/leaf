@@ -101,6 +101,11 @@ enum EditorMark {
         case .todo(let m): return 2 + m.todo.level.rawValue
         }
     }
+    /// Whether its line number has dots under it: for layout advice, whose quiet colour is close to the numbers' own.
+    var dotsNumber: Bool {
+        if case .issue(let m) = self { return m.issue.severity == .layout }
+        return false
+    }
 }
 
 extension LeafTextView {
