@@ -44,7 +44,8 @@ final class LeafSplitView: NSSplitView {
     private func placeShades() {
         guard let layer, arrangedSubviews.count == 2 else { return }
         func local(_ r: NSRect) -> CGRect { convertToLayer(convert(r, from: nil)) }
-        let pages = arrangedSubviews.map { pane in pane.isHidden ? [] : TitlebarPaper.shaded(in: pane).map(local) }
+        let views = arrangedSubviews.map { pane in pane.isHidden ? [] : TitlebarPaper.pdfs(in: pane) }
+        let pages = views.map { $0.flatMap(\.shaded).map(local) }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
@@ -57,7 +58,7 @@ final class LeafSplitView: NSSplitView {
                                              width: PageShades.reach, height: bounds.height))
             side.area.frame = past
             side.area.bounds = past                          // so what is in it is placed as in this view
-            side.shades.place(pages[i], in: side.area)
+            side.shades.place(pages[i], tone: views[i].first?.pageShade, in: side.area)
             let clear = CGMutablePath()
             clear.addRect(past)
             for page in pages[1 - i].map({ $0.intersection(past) }) where !page.isEmpty { clear.addRect(page) }

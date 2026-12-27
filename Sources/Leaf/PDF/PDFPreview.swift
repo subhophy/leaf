@@ -377,11 +377,10 @@ final class LeafPDFView: PDFView {
     }
     private var settled: DispatchWorkItem?
 
-    /// Whether what the pages lie on is as white as they are (`Look.panesLikePaper`): each page
-    /// then has a soft shade round it (`PageShades`).
-    var shadesPages = false {
+    /// The soft shade round each page (`PageShades`); nil: none.
+    var pageShade: PageShades.Tone? {
         didSet {
-            guard shadesPages != oldValue else { return }
+            guard pageShade != oldValue else { return }
             placeShades()
             if let w = window { NotificationCenter.default.post(name: .titlebarPaperMoved, object: w) }
         }
@@ -391,7 +390,7 @@ final class LeafPDFView: PDFView {
     /// shade may reach into view, cut sideways to this view, as they show. At the window's sides
     /// they go on, so the shade doesn't fade towards those.
     var shaded: [NSRect] {
-        guard shadesPages, !leaving, let doc = document, let clip = scrollView?.contentView,
+        guard pageShade != nil, !leaving, let doc = document, let clip = scrollView?.contentView,
               let sides = window?.contentView.map({ $0.convert($0.bounds, to: nil) }) else { return [] }
         let shown = visiblePages.map { doc.index(for: $0) }
         guard let first = shown.min(), let last = shown.max() else { return [] }
@@ -410,7 +409,7 @@ final class LeafPDFView: PDFView {
         guard let pages = documentView, let layer = pages.layer else { return }
         func local(_ r: NSRect) -> CGRect { pages.convertToLayer(pages.convert(r, from: nil)) }
         // (The pages' layer is scaled by the zoom.)
-        shades.place(shaded.map(local), in: layer, scale: local(NSRect(x: 0, y: 0, width: 1, height: 1)).width)
+        shades.place(shaded.map(local), tone: pageShade, in: layer, scale: local(NSRect(x: 0, y: 0, width: 1, height: 1)).width)
     }
 
     /// The page at the top of what can be read: just below the title bar, not under it.
@@ -646,8 +645,8 @@ struct PDFPreview: NSViewRepresentable {
     var underTitlebar = true
     /// See `LeafPDFView.holdsFit`.
     var holdsFit = true
-    /// See `LeafPDFView.shadesPages`.
-    var shadesPages = false
+    /// See `LeafPDFView.pageShade`.
+    var pageShade: PageShades.Tone?
     var onCommandClick: ((Int, Double, Double) -> Void)?
     /// To-dos the PDF doesn't typeset, pinned at their lines, and what a click on one does.
     var pins: [TodoPin] = []
@@ -684,7 +683,7 @@ struct PDFPreview: NSViewRepresentable {
         v.onPin = onPin
         v.underTitlebar = underTitlebar
         v.holdsFit = holdsFit
-        v.shadesPages = shadesPages
+        v.pageShade = pageShade
         reloadIfNeeded(v, context.coordinator)
         pin(pins, in: v, context.coordinator)
         // PDFKit's own scroll view paints a grey backdrop even with a clear backgroundColor;
