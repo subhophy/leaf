@@ -35,8 +35,7 @@ private struct PDFWindowContent: View {
 
     var body: some View {
         let look = settings.look
-        PDFPane(store: store, controls: store.windowPDF, colors: settings.prefs.colors,
-                ground: look.palette.pdfGround,
+        PDFPane(store: store, controls: store.windowPDF, colors: settings.prefs.colors, shadesPages: look.panesLikePaper,
                 onCommandClick: { store.inverseSearch(pageIndex: $0, x: $1, y: $2); store.focus() })
             .modifier(StatusNotice(store: store))
             .modifier(WindowEdge(look: look))
@@ -107,7 +106,7 @@ private struct PDFWindowHooks: NSViewRepresentable {
             shown()
             if let root = store.root, Projects.remembersLast {
                 let name = "PDF " + Projects.key(root)
-                if !w.setFrameUsingName(name), let main = store.window {
+                if !w.takeFrame(savedAs: name), let main = store.window {
                     // Beside the project window, the height of it: on its right where there is room,
                     // else on its left, else as far right as the screen allows (over it).
                     let f = main.frame, width = min(720, f.width * 0.6)
@@ -117,9 +116,11 @@ private struct PDFWindowHooks: NSViewRepresentable {
                         : max(area.minX, area.maxX - width)
                     w.setFrame(NSRect(x: x, y: f.minY, width: width, height: f.height), display: true)
                 }
-                w.setFrameAutosaveName(name)
             }
             c.observers.removeAll()
+            w.saveFrame(c.observers) { [weak store] in
+                Projects.remembersLast ? store?.root.map { "PDF " + Projects.key($0) } : nil
+            }
             c.observers.observe(NSWindow.willCloseNotification, object: w) { [weak store, weak w] _ in
                 guard let store, let w else { return }
                 if store.pdfWindow === w { store.pdfWindow = nil }

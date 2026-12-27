@@ -4,21 +4,25 @@
 
 <h1 align="center">Leaf</h1>
 
-<p align="center">A LaTeX editor for the Mac that works offline and syncs with Overleaf.</p>
+<p align="center">
+  Leaf is a LaTeX editor for the Mac. It works offline and keeps your Overleaf projects in sync.
+</p>
 
 <p align="center">
   <img src="docs/leaf-light.png" width="49%" alt="Leaf in a light theme: files and outline, LaTeX source, and the PDF">
   <img src="docs/leaf-dark.png" width="49%" alt="The same window in a dark theme">
 </p>
 
-Leaf edits LaTeX projects in ordinary folders on your Mac and typesets them with your own TeX installation.
-You can link a folder to an Overleaf project and edit it together with others. Without a connection you keep
-working, and Leaf syncs when it is back. A free Overleaf account is enough.
+A Leaf project is just a folder on your Mac, so you can keep writing without any internet. Leaf typesets it with
+the TeX distribution that you have installed. Once you link the folder to an Overleaf project, Leaf syncs the two
+whenever you are online, and you can also edit the project together with others. A free Overleaf account is enough
+for this.
 
-New to Leaf? Read [the guide](docs/guide.md).
+New to Leaf? You can start with [the guide](docs/guide.md).
 
-Leaf is not made or endorsed by Overleaf. Sync uses the same unofficial interface as Overleaf's web editor,
-so it can stop working if Overleaf changes that. Keep backups of your work.
+Leaf is an independent project and is not affiliated with Overleaf. It syncs through the same interface that
+Overleaf's own web editor uses. This interface is not an official one, so sync can stop working if Overleaf changes
+it. Hence, please keep backups of your work.
 
 ## Install
 

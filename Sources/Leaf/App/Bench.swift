@@ -609,7 +609,8 @@ final class Bench: NSObject {
     /// And how evenly everything moves (`paths`, points across the window unless said): for each
     /// element that moves, where it starts and ends, how far it went the wrong way (`back`) and
     /// the largest change of its step from one frame to the next (`kink`; the panes' spring makes
-    /// that at most 0.12 of the way). `-LeafBenchMoves pdf,split,divider` makes only these moves.
+    /// that at most 0.12 of the way). What moves together should start together, and at once: `starts_ms`
+    /// and `ends_ms` count from the change. `-LeafBenchMoves pdf,split,divider` makes only these moves.
     private func motion(_ tv: NSTextView, in window: NSWindow) async -> [String: Any] {
         guard let store = ProjectStore.current else { return ["error": "no project"] }
         let splits = sequence(first: tv as NSView, next: \.superview).compactMap { $0 as? NSSplitView }
@@ -620,9 +621,14 @@ final class Bench: NSObject {
         /// Where everything that moves is now; `page` is the PDF's page to follow.
         func places(_ page: PDFPage?) -> [String: Double] {
             var at: [String: Double] = [:]
-            // As drawn: what glides in the title bar is moved by its layers (`slideContent`).
+            // As drawn: what glides in the title bar is moved by its layers (`slideContent`), and an animation
+            // shows a layer elsewhere than where it is.
             func x(_ v: NSView, _ x: CGFloat) -> Double {
-                let slid = sequence(first: v, next: \.superview).reduce(CGFloat(0)) { $0 + ($1.layer?.sublayerTransform.m41 ?? 0) }
+                let slid = sequence(first: v, next: \.superview).reduce(CGFloat(0)) { sum, v in
+                    guard let layer = v.layer else { return sum }
+                    let animated = layer.animationKeys() == nil ? nil : layer.presentation()
+                    return sum + layer.sublayerTransform.m41 + (animated.map { $0.frame.minX - layer.frame.minX } ?? 0)
+                }
                 return Double(v.convert(NSPoint(x: x, y: 0), to: nil).x + slid)
             }
             if let side = outer.arrangedSubviews.first, side !== panes { at["sidebar edge"] = side.isHidden ? 0 : x(side, side.bounds.maxX) }
@@ -642,22 +648,25 @@ final class Bench: NSObject {
             }
             return at
         }
-        func path(_ all: [Double]) -> [String: Any]? {
+        func path(_ track: [(ms: Double, x: Double)]) -> [String: Any]? {
+            let all = track.map(\.x)
             guard let a = all.first, let b = all.last, let lo = all.min(), let hi = all.max(), hi - lo > 1 else { return nil }
             let steps = zip(all.dropFirst(), all).map(-), way = b >= a ? 1.0 : -1.0
             let kinks = zip(steps.dropFirst(), steps).map { abs($0 - $1) }
             func round(_ x: Double) -> Double { (x * 10).rounded() / 10 }
             return ["from": round(a), "to": round(b), "back": round(steps.reduce(0) { $0 + max(0, -$1 * way) }),
-                    "kink": round(kinks.max() ?? 0), "track": all.prefix(45).map(round)]
+                    "kink": round(kinks.max() ?? 0),
+                    "starts_ms": round(track.first { abs($0.x - a) > 0.5 }?.ms ?? 0),
+                    "ends_ms": round(track.last { abs($0.x - b) > 0.5 }?.ms ?? 0), "track": all.prefix(45).map(round)]
         }
 
         func watch(_ name: String, seconds: Double = 0.8, step: @escaping (Int) -> Bool) async {
             window.orderFrontRegardless()
             try? await Task.sleep(for: .milliseconds(600))                   // from a still window
-            var tracks: [String: [Double]] = [:], n = 0, moving = true
+            var tracks: [String: [(ms: Double, x: Double)]] = [:], n = 0, moving = true
             let page = pdf?.currentPage
             var m = await frames(in: window) { elapsed in
-                for (k, x) in places(page) { tracks[k, default: []].append(x) }
+                for (k, x) in places(page) { tracks[k, default: []].append((elapsed * 1000, x)) }
                 if moving { moving = step(n); n += 1; return true }
                 return elapsed < seconds
             }

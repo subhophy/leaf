@@ -64,9 +64,39 @@ struct TitlebarBacking: NSViewRepresentable {
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+        private var monitor: Any?
+        /// The control before the title that the button went down on, on its way.
+        private weak var held: MarkView?
+
+        /// Whether this event is of a click on the control before the title while that is drawn away from its place,
+        /// carried with the title, or about to be: the system has other views there, or has moved it on before the
+        /// button is up. The click counts as the button goes up.
+        private func pressed(_ e: NSEvent) -> Bool {
+            guard let w = window, e.window === w else { return false }
+            if e.type == .leftMouseUp {
+                defer { held = nil }
+                held?.press()
+                return held != nil
+            }
+            held = nil
+            let shift = TitlebarTitle.of(w).leadOffset
+            guard abs(shift) > 1 || LeafSplitView.panes(of: w)?.settled() != nil,
+                  let mark = TitlebarBacking.mark(in: w) as? MarkView else { return false }
+            let r = mark.convert(mark.bounds, to: nil).offsetBy(dx: shift, dy: 0), size = TitlebarHover.size
+            guard abs(e.locationInWindow.x - r.midX) <= size.width / 2, abs(e.locationInWindow.y - r.midY) <= size.height / 2 else { return false }
+            held = mark
+            return true
+        }
+
+        deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             observers.removeAll()
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = window == nil ? nil : NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) { [weak self] e in
+                MainActor.assumeIsolated { self?.pressed(e) == true } ? nil : e
+            }
             guard let w = window else { [pill, leading].forEach { $0.removeFromSuperview() }; titleViews = []; titleChanges = []; return }
             keyState.watch(w)                     // in the title bar SwiftUI takes it as inactive
             // What it backs moves with the sidebar and the toolbar; the hosts announce each move.
@@ -110,14 +140,14 @@ struct TitlebarBacking: NSViewRepresentable {
                                                                     options: .alignAllEdgesNearest).minX }
                     return r.insetBy(dx: TitlebarHover.room, dy: 0)
                 }
-            backLeading(title, in: bar)
+            backLeading(title, behind: at?.behind ?? 0, in: bar)
             guard let minX = ink.map(\.minX).min().map({ $0 - icon }),
                   let maxX = ink.map(\.maxX).max().map({ $0 + icon }) else {
                 pill.isHidden = true; return
             }
             if pill.superview !== bar { bar.addSubview(pill, positioned: .below, relativeTo: nil) }
             let h = TitlebarHover.size.height
-            pill.frame = bar.backingAlignedRect(NSRect(x: minX, y: bar.bounds.midY - h / 2, width: maxX - minX, height: h),
+            pill.frame = bar.backingAlignedRect(NSRect(x: minX - (at?.behind ?? 0), y: bar.bounds.midY - h / 2, width: maxX - minX, height: h),
                                                 options: .alignAllEdgesNearest)
             pill.isHidden = false
             title.carry(pill)
@@ -126,13 +156,13 @@ struct TitlebarBacking: NSViewRepresentable {
         }
 
         /// The pill under the control before the title, as high as the others, on its centre.
-        private func backLeading(_ title: TitlebarTitle, in bar: NSView) {
+        private func backLeading(_ title: TitlebarTitle, behind: CGFloat, in bar: NSView) {
             guard let x = title.leading() else {
                 leading.isHidden = true; return
             }
             if leading.superview !== bar { bar.addSubview(leading, positioned: .below, relativeTo: nil) }
             let size = TitlebarHover.size
-            leading.frame = bar.backingAlignedRect(NSRect(x: x - size.width / 2, y: bar.bounds.midY - size.height / 2,
+            leading.frame = bar.backingAlignedRect(NSRect(x: x - behind - size.width / 2, y: bar.bounds.midY - size.height / 2,
                                                           width: size.width, height: size.height), options: .alignAllEdgesNearest)
             leading.isHidden = false
             title.carry(leading)
@@ -190,13 +220,16 @@ struct TitlebarBacking: NSViewRepresentable {
     /// Marks the control a `Room` is for, to measure its pill.
     struct Mark: NSViewRepresentable {
         let room: Room
+        /// What the control does, for a click on it on its way (see `Anchor.pressed`).
+        let press: () -> Void
         func makeNSView(context: Context) -> MarkView { MarkView() }
-        func updateNSView(_ v: MarkView, context: Context) { v.room = room }
+        func updateNSView(_ v: MarkView, context: Context) { v.room = room; v.press = press }
         @MainActor fileprivate static let views = NSHashTable<MarkView>.weakObjects()
     }
 
     final class MarkView: NSView {
         weak var room: Room?
+        var press: () -> Void = {}
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
         override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); Mark.views.add(self); moved() }
         override func setFrameOrigin(_ p: NSPoint) { super.setFrameOrigin(p); moved() }
@@ -233,8 +266,10 @@ extension NSScrollView {
     /// call on every layout.
     func keepOverlayScrollers() {
         guard !(verticalScroller is ShortScroller) else { return }
-        verticalScroller = ShortScroller()
+        let vertical = ShortScroller()
+        verticalScroller = vertical
         horizontalScroller = ShortScroller()
+        vertical.watchPointer(in: self)
         scrollerStyle = .overlay
         OverlayScrollers.add(self)
     }
@@ -258,6 +293,8 @@ extension NSScrollView {
         let covered = titled ? TitlebarHover.band(max(0, area.convert(area.bounds, to: nil).maxY - w.contentLayoutRect.maxY)) : 0
         hazeUnderTitlebar(softEdge ? covered : 0, paper: paper)
         let room = paper == nil ? covered : 0
+        // The scroller starts below the bar in every pane, whether the content does or not.
+        if abs(scrollerInsets.top - (covered - room)) > 0.5 { scrollerInsets.top = covered - room }
         guard automaticallyAdjustsContentInsets || abs(contentInsets.top - room) > 0.5 else { return }
         let wasAtTop = isAtTop
         automaticallyAdjustsContentInsets = false
@@ -379,23 +416,28 @@ struct WindowClearBackground: NSViewRepresentable {
 /// 1 pt inside every window's edge, which shows on the theme's panes but not on white paper,
 /// so a page seemed to reach a point further than the editor. A 1 pt line of the panes' own
 /// colour round the window, following its rounded corners, gives the edge one look all round
-/// (over a pane it is the pane's own colour, so unseen).
+/// (over a pane it is the pane's own colour, so unseen). Opaque panes as white as a page need none:
+/// the rim shows on neither, and the line would cut the shade round the pages.
 struct WindowEdge: ViewModifier {
     var look: Look
 
     func body(content: Content) -> some View {
         content.overlay {
-            PaneBackground(look: look, textured: false)   // a 1 pt line: the paper's average is enough
-                .mask { outline }
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
+            if look.isClear || !look.panesLikePaper {
+                PaneBackground(look: look, textured: false)   // a 1 pt line: the paper's average is enough
+                    .mask { outline }
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+            }
         }
     }
 
     @ViewBuilder private var outline: some View {
         if #available(macOS 26.0, *) {
-            // The window's own corners; half the line lies outside the window, cut off by it.
-            ConcentricRectangle().stroke(lineWidth: 2)
+            // All but the window's shape 1 pt in, so nothing shows between the line and the corners.
+            Rectangle()
+                .overlay { ConcentricRectangle().padding(1).blendMode(.destinationOut) }
+                .compositingGroup()
         } else {
             RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(lineWidth: 1)
         }
@@ -418,7 +460,6 @@ struct PaneBackground: View {
         if look.isClear {
             ZStack {
                 MaterialBackground(dark: look.palette.isDark)
-                if !look.palette.isDark { MaterialLift() }
                 if textured && look.palette.grain {
                     Color(nsColor: look.texturedPaneColor).opacity(look.paneOpacity)
                     PaperSurface(palette: look.palette, opaque: false)
@@ -511,35 +552,39 @@ struct PaperSurface: NSViewRepresentable {
 struct MaterialBackground: NSViewRepresentable {
     var dark: Bool
 
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let v = NSVisualEffectView()
-        v.blendingMode = .behindWindow
-        v.state = .active                // the same in background windows as in the key window
-        return v
-    }
+    func makeNSView(context: Context) -> MaterialView { MaterialView() }
 
-    func updateNSView(_ v: NSVisualEffectView, context: Context) {
+    func updateNSView(_ v: MaterialView, context: Context) {
         // .sidebar is the most see-through of the standard materials, but greys a light desktop;
         // .headerView keeps it light.
         v.material = dark ? .sidebar : .headerView
         v.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)   // match the theme's text colours
+        v.lift.isHidden = dark
     }
-}
 
-/// Light added evenly over the light material, which alone greys what is behind it a little, so
-/// a see-through light pane is as bright as an opaque one.
-struct MaterialLift: NSViewRepresentable {
+    final class MaterialView: NSVisualEffectView {
+        /// Light added evenly over the light material, which alone greys what is behind it a
+        /// little, so a see-through light pane is as bright as an opaque one. Inside the
+        /// material's own view, so it always has the material to add to: beside it, where the two
+        /// are masked (`WindowEdge`), it was drawn on its own, nearly black.
+        let lift = LiftView()
+
+        init() {
+            super.init(frame: .zero)
+            blendingMode = .behindWindow
+            state = .active                // the same in background windows as in the key window
+            lift.wantsLayer = true
+            lift.layer?.backgroundColor = CGColor(gray: 0.08, alpha: 1)
+            lift.layer?.compositingFilter = "linearDodgeBlendMode"
+            lift.autoresizingMask = [.width, .height]
+            addSubview(lift)
+        }
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+    }
+
     final class LiftView: NSView {
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
-    func makeNSView(context: Context) -> LiftView {
-        let v = LiftView()
-        v.wantsLayer = true
-        v.layer?.backgroundColor = CGColor(gray: 0.08, alpha: 1)
-        v.layer?.compositingFilter = "linearDodgeBlendMode"
-        return v
-    }
-    func updateNSView(_ v: LiftView, context: Context) {}
 }
 
 extension View {
@@ -738,10 +783,12 @@ final class TitlebarHaze: NSView {
     }
 }
 
-/// A scroller with a short knob: a third of the length macOS gives it (the visible share of the
-/// document), down to the system's own shortest knob, which stays easy to grab. Where the knob
-/// stands is a share of the track it leaves free, so it still runs from end to end.
+/// A scroller with a short knob: half the length macOS gives it (the visible share of the
+/// track), and never under `shortest`. Where the knob stands is a share of the track it leaves
+/// free, so it still runs from end to end. It also shows while the pointer is near it.
 final class ShortScroller: NSScroller {
+    private static let shortest: CGFloat = 40
+
     override class var isCompatibleWithOverlayScrollers: Bool { true }
 
     /// The document's visible share, as the scroll view set it; only the drawn knob is shorter.
@@ -750,8 +797,48 @@ final class ShortScroller: NSScroller {
         get { visibleShare }
         set {
             visibleShare = newValue
-            super.knobProportion = newValue < 1 ? newValue / 3 : newValue     // 1: all in view, no knob
+            let slot = rect(for: .knobSlot), track = max(slot.width, slot.height)
+            super.knobProportion = newValue < 1 && track > Self.shortest
+                ? max(newValue / 2, Self.shortest / track) : newValue       // 1: all in view, no knob
         }
+    }
+
+    /// The shortest knob is a share of the track, so it goes with the track's length.
+    override func setFrameSize(_ size: NSSize) {
+        super.setFrameSize(size)
+        knobProportion = visibleShare
+    }
+
+    /// No track: under the pointer, macOS widens the knob and lays a pale strip behind it, as
+    /// high as the pane. The knob still widens; the strip isn't drawn.
+    override func drawKnobSlot(in slotRect: NSRect, highlight flag: Bool) {}
+
+    /// The whole capsule, in the system's own colours: a knob in its style's tone with a hairline
+    /// rim in the other, as macOS draws its default knob, so it shows over anything it passes,
+    /// a white page or a dark ground beside it, in any theme. Left to itself, macOS paints a subclass's knob a point
+    /// wider than the layer it goes in, which cuts one side flat, and pales it while it widens.
+    override func drawKnob() {
+        let knob = rect(for: .knob), radius = min(knob.width, knob.height) / 2
+        let isDark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        let isLightKnob = knobStyle == .light || (knobStyle == .default && isDark)
+        let capsule = NSBezierPath(roundedRect: knob.insetBy(dx: 0.5, dy: 0.5), xRadius: radius - 0.5, yRadius: radius - 0.5)
+        (isLightKnob ? NSColor(white: 1, alpha: 0.55) : NSColor(white: 0, alpha: 0.5)).setFill()
+        capsule.fill()
+        (isLightKnob ? NSColor(white: 0, alpha: 0.35) : NSColor(white: 1, alpha: 0.45)).setStroke()
+        capsule.lineWidth = 1
+        capsule.stroke()
+    }
+
+    /// Follow the pointer over the whole of `view`, the scroll view this scroller belongs to.
+    func watchPointer(in view: NSScrollView) {
+        view.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect],
+                                            owner: self, userInfo: nil))
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        guard let view = superview as? NSScrollView, view.verticalScroller === self else { return }
+        if view.convert(event.locationInWindow, from: nil).x > view.bounds.maxX - 28 { view.flashScrollers() }
     }
 }
 

@@ -51,9 +51,6 @@ struct EditorView: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = OverlayScrollView(frame: .zero)
         scroll.softEdge = true
-        scroll.hasVerticalScroller = true
-        scroll.hasHorizontalScroller = false
-        scroll.autohidesScrollers = true
         scroll.borderType = .noBorder
 
         let size = scroll.contentSize
@@ -119,14 +116,9 @@ struct EditorView: NSViewRepresentable {
         let guides = aids.contains(.environmentGuides)
             ? LeafTextView.GuideColors(line: palette.environment.withAlphaComponent(0.3),
                                        active: palette.environment.withAlphaComponent(0.75)) : nil
-        // A change in the margin's width reflows the text: keep your place.
-        let reflows = tv.margin != margin || (tv.lineNumberColor == nil) != (numbers == nil)
-            || (tv.guideColors == nil) != (guides == nil)
-        let place = reflows ? tv.place() : nil
         tv.margin = margin
         tv.lineNumberColor = numbers
         tv.guideColors = guides
-        if let place { tv.restore(place) }
         tv.sectionRuleColor = aids.contains(.sectionLines) ? palette.brace.withAlphaComponent(0.45) : nil
         tv.matchColor = aids.contains(.matchingBrackets) ? palette.selection : nil
         tv.completer.automatic = aids.contains(.autocomplete)
@@ -142,17 +134,16 @@ struct EditorView: NSViewRepresentable {
         if newText {   // another file, or new text (a pull…)
             let sameFile = document == c.document
             // A file left for another keeps its place and caret, to come back to.
-            if !sameFile, let old = c.document, let place = tv.place() { c.places[old] = (place, tv.selectedRange()) }
-            let (place, caret) = sameFile ? (tv.place(), tv.selectedRange())
-                : document.flatMap { c.places[$0] }.map { ($0.place, $0.caret) } ?? (nil, NSRange())
+            let here = tv.place().map { Left(text: tv.string, place: $0, caret: tv.selectedRange().location) }
+            if !sameFile, let old = c.document { c.left[Projects.key(old)] = here }
+            let back = sameFile ? here : document.flatMap { c.left[Projects.key($0)] }
             tv.load(text)
             c.revision = revision
             c.document = document
             tv.window?.undoManager?.removeAllActions()
             c.rehighlight(tv)
-            if let place {                             // the same file, or one come back to: where you were
-                let n = (text as NSString).length
-                tv.setSelectedRange(NSRange(location: min(caret.location, n), length: 0))
+            if let (place, caret) = back?.places(in: text) {     // the same file, or one come back to: where you were
+                tv.setSelectedRange(NSRange(location: caret, length: 0))
                 tv.restore(place)
             } else {                                   // a file opened for the first time: at its top
                 scroll.scrollToTop()
@@ -202,6 +193,19 @@ struct EditorView: NSViewRepresentable {
         }
     }
 
+    /// Where you were in a text.
+    struct Left {
+        let text: String, place: LeafTextView.Place, caret: Int
+
+        /// The same place and caret in `now`, what the text has become since: a sync, a coauthor or another program may
+        /// have changed it.
+        func places(in now: String) -> (LeafTextView.Place, caret: Int) {
+            guard now != text else { return (place, caret) }
+            let change = TextOp(LineEdit.between(text, now), in: Array(text.utf16))
+            return (.init(index: change.moved(place.index), offset: place.offset), change.moved(caret))
+        }
+    }
+
     final class Coordinator: NSObject, NSTextViewDelegate, NSTextStorageDelegate {
         var parent: EditorView
         weak var textView: LeafTextView?
@@ -212,8 +216,8 @@ struct EditorView: NSViewRepresentable {
         /// The store's text revision the view shows, and the file it belongs to.
         var revision = -1
         var document: URL?
-        /// Where each file left for another was, and its caret.
-        var places: [URL: (place: LeafTextView.Place, caret: NSRange)] = [:]
+        /// Where you were in each file left for another, by `Projects.key`.
+        var left: [String: Left] = [:]
         /// The issues the marks were made from, and the open card.
         var issues: [CompileIssue] = []
         var todos: [Todo] = []
