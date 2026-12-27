@@ -480,6 +480,22 @@ final class ProjectStore: ObservableObject {
         window?.undoManager?.setActionName(name)
     }
     private var stepToOffer: ((ProjectStore) -> Void)?
+    /// The last change to several files at once, in the project at `root`.
+    private var lastRewrite: (root: URL, old: [String: String], new: [String: String], name: String)?
+
+    /// The editor has dropped its steps for another file, and with them the last change to several files. It can
+    /// still be taken back from there, as long as they all read as it left them.
+    private func offerLastRewrite() {
+        guard let last = lastRewrite, last.root == root, let undo = window?.undoManager,
+              last.new.allSatisfy({ String(textFile: last.root.appendingPathComponent($0)) == $1 }) else { return }
+        undo.registerUndo(withTarget: self) { store in
+            MainActor.assumeIsolated {
+                if store.root == last.root, store.rewrite(last.old, from: last.new, name: last.name) { return }
+                store.alert("“\(last.name)” can’t be undone.", "One of its files has changed since.")
+            }
+        }
+        undo.setActionName(last.name)
+    }
 
     // MARK: Moving files
 
@@ -761,7 +777,9 @@ final class ProjectStore: ObservableObject {
         editor.onChange = { [weak live] in live?.edited($0) }
         editor.onLoad = { [weak self, weak live] in
             live?.fileChanged()
-            guard let self, let offer = stepToOffer else { return }
+            guard let self else { return }
+            offerLastRewrite()
+            guard let offer = stepToOffer else { return }
             stepToOffer = nil
             offer(self)
         }
@@ -1495,6 +1513,7 @@ extension ProjectStore {
         guard let root, let undo = window?.undoManager, saveNow(),
               files.keys.allSatisfy({ old[$0] != nil && String(textFile: root.appendingPathComponent($0)) == old[$0] }) else { return false }
         guard !files.isEmpty else { return true }
+        if !undo.isUndoing { lastRewrite = (root, old.filter { files[$0.key] != nil }, files, name) }
         let open = liveView, openPath = livePath
         open?.breakUndoCoalescing()
         undo.beginUndoGrouping()

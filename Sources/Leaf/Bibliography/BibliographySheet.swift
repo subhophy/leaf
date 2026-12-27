@@ -7,6 +7,8 @@ struct BibliographySheet: View {
     @EnvironmentObject private var store: ProjectStore
     @Environment(\.dismiss) private var dismiss
     @State private var chosen: Set<CompileIssue.ID> = []
+    /// What you unticked, which stays so when the document is typeset again, wherever it is then.
+    @State private var unticked: Set<[String]> = []
     @State private var mending: Task<Void, Never>?
     /// What became of the last fixes.
     @State private var outcome: String?
@@ -64,8 +66,10 @@ struct BibliographySheet: View {
 
     /// Tick what prints wrongly and has one clear fix. Matters of taste, and guesses, are yours to tick.
     private func suggest() {
-        chosen = Set(found.filter { !$0.fixes.isEmpty && $0.reference!.rank < .untidy && !$0.reference!.isGuess }.map(\.id))
+        chosen = Set(found.filter { !$0.fixes.isEmpty && $0.reference!.rank < .untidy && !$0.reference!.isGuess && !unticked.contains(name(of: $0)) }.map(\.id))
     }
+
+    private func name(of issue: CompileIssue) -> [String] { [issue.file, issue.reference?.key ?? "", issue.message] }
 
     private var list: some View {
         List {
@@ -110,7 +114,9 @@ struct BibliographySheet: View {
     }
 
     private func isChosen(_ issue: CompileIssue) -> Binding<Bool> {
-        Binding { chosen.contains(issue.id) } set: { on in if on { chosen.insert(issue.id) } else { chosen.remove(issue.id) } }
+        Binding { chosen.contains(issue.id) } set: { on in
+            if on { chosen.insert(issue.id); unticked.remove(name(of: issue)) } else { chosen.remove(issue.id); unticked.insert(name(of: issue)) }
+        }
     }
 
     private var footer: some View {
@@ -121,8 +127,11 @@ struct BibliographySheet: View {
             } else if let outcome, !store.isCompiling { Text(outcome).font(.callout).foregroundStyle(.secondary).lineLimit(2) }
             Spacer()
             Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
-            if !store.isCompiling, case let count = found.filter({ chosen.contains($0.id) }).count, found.contains(where: { !$0.fixes.isEmpty }) {
-                Button(count == 0 ? "Fix" : "Fix \(count)", action: mend).keyboardShortcut(.defaultAction).disabled(count == 0 || mending != nil)
+            // It keeps its place while the document is typeset, or Done would move under the pointer.
+            if store.isCompiling || found.contains(where: { !$0.fixes.isEmpty }) {
+                let count = store.isCompiling ? 0 : found.filter { chosen.contains($0.id) }.count
+                Button(action: mend) { Text(count == 0 ? "Fix" : "Fix \(count)").frame(minWidth: 40) }
+                    .keyboardShortcut(.defaultAction).disabled(count == 0 || mending != nil)
             }
         }
     }

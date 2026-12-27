@@ -1226,7 +1226,7 @@ final class Bench: NSObject {
     // MARK: Bibliography
 
     /// `-LeafReferences YES` instead of the timed phases: make the fixes that Check Bibliography ticks by itself,
-    /// write the bibliography out, and undo both (`scripts/references-test.sh` compares the
+    /// undo and redo them from the `.bib` file, write the bibliography out, and undo both (`scripts/references-test.sh` compares the
     /// files after each step). A step starts when `<out>.<step>` is there, and leaves `<out>.<step>.done`.
     private func references() async {
         guard let store = ProjectStore.current else { return finish("no project") }
@@ -1252,6 +1252,14 @@ final class Bench: NSObject {
             return true
         }
         guard mended else { return finish("the fixes weren't made") }
+        // From another file than the one that was open, as you would look at what was fixed.
+        let taken = await step("unmend") {
+            guard let root = store.root, let file = ticked.first?.file else { return false }
+            store.select(root.appendingPathComponent(file))
+            try? await Task.sleep(for: .milliseconds(500))
+            return undo()
+        }
+        guard taken, await step("remend", { store.window?.undoManager?.redo(); return true }) else { return finish("the fixes weren't taken back and made again") }
         let written = await step("write") {
             store.writeOutBibliography()
             guard await poll(timeout: 120, { NSApp.modalWindow }) != nil else { return false }
@@ -1262,7 +1270,7 @@ final class Bench: NSObject {
         guard written, await poll(timeout: 120, { store.isCompiling ? nil : true }) != nil else { return finish("the bibliography wasn't written out") }
         let errors = store.issues.filter { $0.severity == .error }.map(\.message)
         results["errors_written_out"] = errors
-        guard await step("unwrite", undo), await step("unmend", undo) else { return finish("an undo didn't end") }
+        guard await step("unwrite", undo), await step("unremend", undo) else { return finish("an undo didn't end") }
         guard errors.isEmpty else { return finish("errors once written out") }
         finish(nil)
     }

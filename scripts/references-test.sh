@@ -36,16 +36,18 @@ step() {
     for i in $(seq 1 300); do [ -e "$WORK/out.json.$1.done" ] || [ -e "$WORK/out.json" ] || ! kill -0 $pid 2>/dev/null && break; sleep 1; done
     [ -e "$WORK/out.json.$1.done" ] || { echo "Leaf didn't finish “$1”; kept $WORK"; cat "$WORK/out.json" 2>/dev/null; exit 1; }
 }
-same() { for f in main.tex refs.bib; do cmp -s "$f" "$1/$f" || fail "undo after $2 didn't bring back $f"; done; }
+same() { for f in main.tex refs.bib; do cmp -s "$f" "$1/$f" || fail "$f isn't back after $2"; done; }
 
 step mend
 for new in 'Jane Doe and Richard Roe and Anna Smith' '{Dirac}' '{3}' '$y^{2}$'; do grep -qF -- "$new" refs.bib || fail "not mended: $new"; done
 cp -R . "$WORK/mended"
+step unmend; same "$WORK/before" "undoing the fixes from another file"
+step remend; same "$WORK/mended" "redoing them"
 step write
 grep -qF '\bibitem{names}' main.tex || fail "nothing was written out"
 ! grep -q '^[^%]*\\bibliography{' main.tex || fail "the document still reads the .bib file"
-step unwrite; same "$WORK/mended" "writing out"
-step unmend; same "$WORK/before" "the fixes"
+step unwrite; same "$WORK/mended" "undoing the writing out"
+step unremend; same "$WORK/before" "undoing the fixes"
 for i in $(seq 1 60); do [ -e "$WORK/out.json" ] && break; sleep 1; done
 grep -q 'errors_written_out' "$WORK/out.json" && ! grep -q '"error" ' "$WORK/out.json" || fail "Leaf reported an error"
 
