@@ -217,19 +217,20 @@ final class LeafSplitView: NSSplitView {
     func settled() -> [(index: Int, rect: CGRect)]? {
         if let slide { return slide.ending(in: self) }
         guard let s = settling, Date() < s.until else { settling = nil; return nil }
-        return panes(ending: windowWidth - s.beside, share: s.share, showing: arrangedSubviews.map { !$0.isHidden })
+        return panes(ending: windowWidth - s.beside, share: s.share, showing: arrangedSubviews.map { !$0.isHidden }, by: 1 / (window?.backingScaleFactor ?? 1))
     }
 
     /// The panes `showing` (left, right) in the room `end` they end with, `share` of it on the
     /// left when both show: against the window's edge, which stays put while the sidebar comes
-    /// or goes at the other side (the views between may slide along meanwhile).
-    func panes(ending end: CGFloat, share: CGFloat, showing: [Bool]) -> [(index: Int, rect: CGRect)] {
+    /// or goes at the other side (the views between may slide along meanwhile). The divider is put on whole points,
+    /// but where the system lays the panes out, on the screen's pixels: `step` apart.
+    func panes(ending end: CGFloat, share: CGFloat, showing: [Bool], by step: CGFloat = 1) -> [(index: Int, rect: CGRect)] {
         let edge = window?.contentView.map { convert($0.bounds, from: $0).maxX } ?? bounds.maxX
         let h = bounds.height, x0 = edge - end
         guard showing == [true, true] else {
             return showing.indices.filter { showing[$0] }.map { ($0, CGRect(x: x0, y: 0, width: end, height: h)) }
         }
-        let left = ((end - Self.gap) * share).rounded()
+        let left = ((end - Self.gap) * share / step).rounded() * step
         return [(0, CGRect(x: x0, y: 0, width: left, height: h)),
                 (1, CGRect(x: x0 + left + Self.gap, y: 0, width: end - left - Self.gap, height: h))]
     }
