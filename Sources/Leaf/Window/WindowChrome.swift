@@ -45,13 +45,14 @@ struct TitlebarBacking: NSViewRepresentable {
             leading = make(keyState)
             super.init(frame: .zero)
             pill.rootView = Pill(window: keyState) { [weak self] in self?.onPaper = $0 }
+            [pill, leading].forEach(FocusMode.add)
         }
 
         required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
         private let observers = Observers()
-        /// The system's title views, which change size by themselves (the document icon shows
-        /// beside the name when you point at it or click it).
-        private var titleViews: [NSView] = [], titleChanges: [NSKeyValueObservation] = []
+        /// The system's title, which changes size by itself.
+        private weak var titleView: NSView?
+        private var titleChanges: [NSKeyValueObservation] = []
         /// Whether the title's pill lies over pages, as its glass says (`Pill`).
         private var onPaper = false { didSet { if onPaper != oldValue { inkTitle() } } }
 
@@ -97,7 +98,7 @@ struct TitlebarBacking: NSViewRepresentable {
             monitor = window == nil ? nil : NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) { [weak self] e in
                 MainActor.assumeIsolated { self?.pressed(e) == true } ? nil : e
             }
-            guard let w = window else { [pill, leading].forEach { $0.removeFromSuperview() }; titleViews = []; titleChanges = []; return }
+            guard let w = window else { [pill, leading].forEach { $0.removeFromSuperview() }; titleView = nil; titleChanges = []; return }
             keyState.watch(w)                     // in the title bar SwiftUI takes it as inactive
             // What it backs moves with the sidebar and the toolbar; the hosts announce each move.
             for name in [NSWindow.didResizeNotification, NSWindow.didEnterFullScreenNotification,
@@ -128,14 +129,12 @@ struct TitlebarBacking: NSViewRepresentable {
 
         /// A control's height, centred in the bar, from the ink of the first thing it backs to
         /// the ink of the last, with the room an icon has in its control on either side. What it
-        /// backs is whatever shows of the title (its name, and the document icon while that is
-        /// shown) and the controls after it.
+        /// backs is the title and the controls after it.
         func place() {
             guard let w = window, let bar = w.standardWindowButton(.closeButton)?.superview else { return }
-            func local(_ v: NSView) -> NSRect { bar.convert(v.bounds, from: v) }
             let icon = TitlebarBacking.pad
-            let title = TitlebarTitle.of(w), at = title.place(), field = at?.field, documentIcon = w.standardWindowButton(.documentIconButton)
-            watchTitle([field, documentIcon].compactMap { $0 })
+            let title = TitlebarTitle.of(w), at = title.place(), field = at?.field
+            watchTitle(field)
             // The title's views where they rest or will, ahead of where the system has them now.
             var ink: [NSRect] = []
             if let at {
@@ -143,9 +142,6 @@ struct TitlebarBacking: NSViewRepresentable {
                 let i = at.field.alignmentRectInsets
                 ink.append(NSRect(x: at.text.minX + i.left, y: at.text.minY,
                                   width: min(at.text.width, at.room - i.left), height: at.text.height))
-                if let d = documentIcon, !d.isHiddenOrHasHiddenAncestor, d.alphaValue > 0, d.bounds.width > 0 {
-                    ink.append(local(d).offsetBy(dx: at.ahead, dy: 0))
-                }
             }
             ink += bar.subviews.compactMap { $0 as? any TitlebarLayer }
                 .filter { $0.placement == .afterTitle && $0.frame.width > 0 }
@@ -200,17 +196,17 @@ struct TitlebarBacking: NSViewRepresentable {
             }
         }
 
-        /// Places the pill again whenever one of the title's views moves, resizes, shows or hides.
-        private func watchTitle(_ views: [NSView]) {
-            guard views.map(ObjectIdentifier.init) != titleViews.map(ObjectIdentifier.init) else { return }
-            titleViews = views
+        /// Places the pill again whenever the title moves, resizes, shows or hides.
+        private func watchTitle(_ view: NSView?) {
+            guard view !== titleView else { return }
+            titleView = view
             // After the change, never inside the system's own layout of the title.
             let replace = { [weak self] in DispatchQueue.main.async { self?.needsLayout = true } }
-            titleChanges = views.flatMap { v in [
+            titleChanges = view.map { v in [
                 v.observe(\.frame) { _, _ in replace() },
                 v.observe(\.isHidden) { _, _ in replace() },
                 v.observe(\.alphaValue) { _, _ in replace() },
-            ] }
+            ] } ?? []
         }
     }
 
@@ -225,8 +221,7 @@ struct TitlebarBacking: NSViewRepresentable {
     /// The room a control before the title (the sidebar button, in the toolbar) keeps after its
     /// pill, so that the title's pill starts one gap (`TitlebarStrip.spacing`) after it: the
     /// system lays the title out after the toolbar's items, so the room moves the title. It
-    /// follows the title's pill as it grows (the document icon shows beside the name when you
-    /// point at it or click it) and shrinks.
+    /// follows the title's pill as it grows and shrinks.
     @MainActor final class Room: ObservableObject {
         @Published var after = Room.last
         /// What a window that shows such a control again starts with, so its title needs no second move.
@@ -276,9 +271,9 @@ struct TitlebarBacking: NSViewRepresentable {
 
 extension NSView {
     /// How much of this view's top the title bar covers, or in full screen, where it covers
-    /// nothing, the controls' band; nothing if it has no title bar of its own (not `titled`).
-    func titlebarCover(titled: Bool) -> CGFloat {
-        guard titled, let w = window else { return 0 }
+    /// nothing, the controls' band.
+    var titlebarCover: CGFloat {
+        guard let w = window else { return 0 }
         return TitlebarHover.band(max(0, convert(bounds, to: nil).maxY - w.contentLayoutRect.maxY))
     }
 }
@@ -303,17 +298,16 @@ extension NSScrollView {
     /// inset is exactly the part of `area` (the view this scroll view fills) that the bar covers,
     /// so it holds for any window size, full screen, page size or zoom; call it on every layout.
     /// A view resting at the top stays at the top. (AppKit's automatic insets don't apply here:
-    /// the panes run under a see-through title bar.) Without a title bar of its own (`titled`
-    /// false), the content rests at the area's top edge. With a `softEdge`, content under the
+    /// the panes run under a see-through title bar.) With a `softEdge`, content under the
     /// bar fades softly, a haze with every shape kept (no blur), into what lies behind it, under
     /// the bar's controls on their glass pills (`TitlebarGlass`), one even strip across the
     /// window (`TitlebarHaze`): text into the pane's background; print on `paper` into the paper
     /// itself, since seen through, a page turned grey over a dark pane. Pages as wide as the pane
     /// need no room made for the bar: a page's own top margin lies under it, the controls floating
     /// over the margin. They leave `ends` above the first and below the last instead.
-    func fitUnderTitlebar(_ area: NSView, titled: Bool = true, softEdge: Bool = true, paper: NSColor? = nil, ends: CGFloat? = nil) {
+    func fitUnderTitlebar(_ area: NSView, softEdge: Bool = true, paper: NSColor? = nil, ends: CGFloat? = nil) {
         guard area.window != nil else { return }
-        let covered = area.titlebarCover(titled: titled), room = ends ?? covered, bottom = ends ?? contentInsets.bottom
+        let covered = area.titlebarCover, room = ends ?? covered, bottom = ends ?? contentInsets.bottom
         hazeUnderTitlebar(softEdge ? covered : 0, paper: paper)
         // The scroller starts below the bar in every pane, whether the content does or not.
         let below = max(covered - room, 0)
@@ -659,15 +653,6 @@ extension View {
         if #available(macOS 15.0, *) {
             self.toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
                 .windowToolbarFullScreenVisibility(.onHover)
-        } else {
-            self
-        }
-    }
-
-    /// The window's title, or none (macOS 15+): the window keeps its name in the Window menu.
-    @ViewBuilder func windowTitle(shown: Bool) -> some View {
-        if #available(macOS 15.0, *) {
-            self.toolbar(removing: shown ? nil : .title)
         } else {
             self
         }

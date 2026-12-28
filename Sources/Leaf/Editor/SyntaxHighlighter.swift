@@ -1,10 +1,36 @@
 import AppKit
+import LeafTextKit
 import SwiftUI
 
 /// The languages the editor highlights: BibTeX for `.bib` files, LaTeX for the rest.
 enum Syntax {
     case latex, bibtex
     init(_ file: URL?) { self = file?.pathExtension.lowercased() == "bib" ? .bibtex : .latex }
+}
+
+/// The editor's colours as its text holds them: one lasting object for each role, whose colour is
+/// looked up in `palette` whenever it is drawn. So a change of theme only draws again what shows;
+/// setting new colours on the text took 0.8 s in a paper of 10,000 lines.
+final class SyntaxInks {
+    private final class Shown: @unchecked Sendable {      // (drawing is the main thread's)
+        var palette: EditorPalette
+        init(_ palette: EditorPalette) { self.palette = palette }
+    }
+    private let shown: Shown
+    private var made: [KeyPath<EditorPalette, NSColor>: NSColor] = [:]
+    var palette: EditorPalette {
+        get { shown.palette }
+        set { shown.palette = newValue }
+    }
+
+    init(_ palette: EditorPalette) { shown = Shown(palette) }
+
+    func ink(_ role: KeyPath<EditorPalette, NSColor>) -> NSColor {
+        if let ink = made[role] { return ink }
+        let ink = NSColor(name: nil) { [shown] _ in shown.palette[keyPath: role] }
+        made[role] = ink
+        return ink
+    }
 }
 
 /// Regex-based syntax highlighter that paints attributes directly on an NSTextStorage.
@@ -23,16 +49,17 @@ final class SyntaxHighlighter {
 
         init() {}
 
-        init(palette: EditorPalette, font choice: EditorFontChoice, size: CGFloat) {
+        /// `color`: each role's.
+        init(font choice: EditorFontChoice, size: CGFloat, color: (KeyPath<EditorPalette, NSColor>) -> NSColor) {
             font = choice.font(size: size)
             bold = choice.font(size: size, bold: true)
-            text = palette.text
-            command = palette.command
-            environment = palette.environment
-            math = palette.math
-            brace = palette.brace
-            comment = palette.comment
-            heading = palette.heading
+            text = color(\.text)
+            command = color(\.command)
+            environment = color(\.environment)
+            math = color(\.math)
+            brace = color(\.brace)
+            comment = color(\.comment)
+            heading = color(\.heading)
         }
     }
 
@@ -72,7 +99,7 @@ final class SyntaxHighlighter {
              group: 1, attributes: { [.foregroundColor: $0.environment] }),
         // Sectioning titles in semibold
         Rule(regex: re(#"\\(?:part|chapter|section|subsection|subsubsection|paragraph)\*?\{([^}\n]*)\}"#),
-             group: 1, attributes: { [.font: $0.bold, .foregroundColor: $0.heading] }),
+             group: 1, attributes: { [.font: $0.bold, .leafBold: true, .foregroundColor: $0.heading] }),
         // Comments: % to end of line, unless escaped as \%
         Rule(regex: re(#"(?<!\\)%.*$"#, [.anchorsMatchLines]),
              group: 0, attributes: { [.foregroundColor: $0.comment] }),
@@ -90,10 +117,10 @@ final class SyntaxHighlighter {
              group: 1, attributes: { [.foregroundColor: $0.environment] }),
         // Entry types: @article, @book, @string, …
         Rule(regex: re(#"^[ \t]*(@[A-Za-z]+)"#, [.anchorsMatchLines]),
-             group: 1, attributes: { [.font: $0.bold, .foregroundColor: $0.command] }),
+             group: 1, attributes: { [.font: $0.bold, .leafBold: true, .foregroundColor: $0.command] }),
         // Citation keys: @article{key,
         Rule(regex: re(#"^[ \t]*@[A-Za-z]+[ \t]*[{(][ \t]*([^,\s{}()]+)"#, [.anchorsMatchLines]),
-             group: 1, attributes: { [.font: $0.bold, .foregroundColor: $0.heading] }),
+             group: 1, attributes: { [.font: $0.bold, .leafBold: true, .foregroundColor: $0.heading] }),
         // Comments: % lines (biber's), and @comment
         Rule(regex: re(#"^[ \t]*(?:%|@comment\b).*$"#, [.anchorsMatchLines, .caseInsensitive]),
              group: 0, attributes: { [.foregroundColor: $0.comment] }),
@@ -101,27 +128,25 @@ final class SyntaxHighlighter {
 
     /// Paragraph style applied to all text (line spacing).
     var paragraphStyle: NSParagraphStyle = .default
-    /// The editor aids drawn by the highlighter, in LaTeX files (display only): a little air after
-    /// blank lines, and room above sectioning commands, which `NSAttributedString.Key.leafSection`
-    /// marks for the view to draw a rule over.
-    static let aids: EditorAids = [.paragraphSpacing, .sectionLines]
+    /// The editor aid drawn by the highlighter, in LaTeX files (display only): room above sectioning
+    /// commands, which `NSAttributedString.Key.leafSection` marks for the view to draw a rule over.
+    /// All other lines are spaced alike, empty or not, so that typing on one moves none.
+    static let aids: EditorAids = .sectionLines
     var aids: EditorAids = []
 
-    private static let blankLine = re(#"^[ \t]*\n"#, [.anchorsMatchLines])
     private static let sectionLine = re(#"^[ \t]*\\(?:part|chapter|section|subsection)\*?[\[{].*\n?"#, [.anchorsMatchLines])
 
-    private func spaced(before: CGFloat = 0, after: CGFloat = 0) -> NSParagraphStyle {
+    private var sectionStyle: NSParagraphStyle {
         let p = paragraphStyle.mutableCopy() as! NSMutableParagraphStyle
-        p.paragraphSpacingBefore = before * theme.font.pointSize
-        p.paragraphSpacing = after * theme.font.pointSize
+        p.paragraphSpacingBefore = theme.font.pointSize
         return p
     }
 
-    /// Re-highlight the whole storage (on load and when the theme changes): a few paragraphs at a
+    /// Re-highlight the whole storage (on load and when the font changes): a few paragraphs at a
     /// time, from the start, so that each run of attributes goes in near the end of the list the
     /// text keeps them in (see `highlight(_:in:)`). Rule by rule over all of it, each went into
     /// the middle, and a 2 MB file took half a minute.
-    func highlight(_ storage: NSTextStorage) {
+    func highlight(_ storage: LeafTextStorage) {
         let ns = storage.mutableString, n = ns.length
         storage.beginEditing()
         var start = 0
@@ -133,19 +158,30 @@ final class SyntaxHighlighter {
         storage.endEditing()
     }
 
+    /// Set highlighted text in `theme`'s font: what is what in it stays, so nothing is read again.
+    func refont(_ storage: LeafTextStorage) {
+        storage.mapAttributes { had in
+            var a = had
+            a[.font] = had[.leafBold] != nil ? theme.bold : theme.font
+            a[.paragraphStyle] = had[.leafSection] != nil ? sectionStyle : paragraphStyle
+            return a
+        }
+    }
+
     /// Re-highlight after an edit of `edited` (in current coordinates): the paragraphs it touches,
     /// each extended to the blank lines around it. Every rule's match is confined to one such
     /// paragraph (math by its regex, the rest by being single-line), so this repaints exactly what
     /// a full pass would, at the cost of one paragraph instead of the whole document.
-    func highlight(_ storage: NSTextStorage, around edited: NSRange) {
+    func highlight(_ storage: LeafTextStorage, around edited: NSRange) {
         highlight(storage, in: Self.paragraphs(around: edited, in: storage.mutableString))
     }
 
     static func paragraphs(around edited: NSRange, in ns: NSString) -> NSRange {
         let n = ns.length
-        // the same notion of "blank line" as the math regex: only spaces, tabs, CR, LF
+        // the same notion of "blank line" as the math regex: only spaces, tabs and CR between two LF
         func isBlank(_ r: NSRange) -> Bool {
-            (r.location..<NSMaxRange(r)).allSatisfy { [32, 9, 13, 10].contains(ns.character(at: $0)) }
+            (r.location == 0 || ns.character(at: r.location - 1) == 10) && ns.character(at: NSMaxRange(r) - 1) == 10
+                && (r.location..<NSMaxRange(r)).allSatisfy { [32, 9, 13, 10].contains(ns.character(at: $0)) }
         }
         let a = min(max(edited.location, 0), n)
         let b = min(max(NSMaxRange(edited), a), n)
@@ -168,7 +204,7 @@ final class SyntaxHighlighter {
     /// copy of it, and only the stretches whose attributes differ from the text's are set: the text
     /// keeps its attributes as one list of runs for the whole file, and each change moves the
     /// runs after it, so repainting a paragraph whole cost in proportion to the rest of the file.
-    private func highlight(_ storage: NSTextStorage, in range: NSRange) {
+    private func highlight(_ storage: LeafTextStorage, in range: NSRange) {
         guard range.length > 0 else { return }
         let string = storage.mutableString.substring(with: range)
         let painted = NSMutableAttributedString(string: string, attributes: [
@@ -180,32 +216,18 @@ final class SyntaxHighlighter {
             }
         }
         for rule in syntax == .bibtex ? Self.bibtex : Self.latex { paint(rule.regex, rule.group, rule.attributes(theme)) }
-        if syntax == .latex {
-            if aids.contains(.paragraphSpacing) { paint(Self.blankLine, 0, [.paragraphStyle: spaced(after: 0.4)]) }
-            if aids.contains(.sectionLines) {
-                paint(Self.sectionLine, 0, [.paragraphStyle: spaced(before: 1.0), .leafSection: true])
-            }
+        if syntax == .latex, aids.contains(.sectionLines) {
+            paint(Self.sectionLine, 0, [.paragraphStyle: sectionStyle, .leafSection: true])
         }
-        storage.beginEditing()
-        var i = 0
-        while i < range.length {
-            var want = NSRange(), have = NSRange()
-            let wanted = painted.attributes(at: i, effectiveRange: &want)
-            let had = storage.attributes(at: range.location + i, effectiveRange: &have)
-            let end = min(NSMaxRange(want), NSMaxRange(have) - range.location)
-            if !(had as NSDictionary).isEqual(to: wanted) {
-                storage.setAttributes(wanted, range: NSRange(location: range.location + i, length: end - i))
-            }
-            i = end
-        }
-        storage.endEditing()
+        storage.takeAttributes(of: painted, at: range.location)
     }
 }
 
 extension SyntaxHighlighter {
     /// `latex` as the editor paints it with `theme`, for SwiftUI (Settings' preview).
     static func painted(_ latex: String, theme: Theme) -> AttributedString {
-        let storage = NSTextStorage(string: latex)
+        let storage = LeafTextStorage()
+        storage.replaceCharacters(in: NSRange(), with: latex)
         let h = SyntaxHighlighter()
         h.theme = theme
         h.highlight(storage)
@@ -223,4 +245,6 @@ extension SyntaxHighlighter {
 extension NSAttributedString.Key {
     /// A sectioning command's line (see `EditorAids.sectionLines`).
     static let leafSection = NSAttributedString.Key("LeafSection")
+    /// Set in the theme's bold (the font itself doesn't tell: a character it lacks holds another).
+    fileprivate static let leafBold = NSAttributedString.Key("LeafBold")
 }

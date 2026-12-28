@@ -171,7 +171,7 @@ final class LeafPDFView: PDFView {
     /// it the title bar's height, and as much below.
     private var margins: CGSize {
         let least: CGFloat = 24
-        return CGSize(width: least, height: max(least, titlebarCover(titled: underTitlebar)))
+        return CGSize(width: least, height: max(least, titlebarCover))
     }
 
     /// How far the pages are from spanning the width (0) to lying whole in the view (1): as they
@@ -314,14 +314,10 @@ final class LeafPDFView: PDFView {
         if let due { go(to: due) }
     }
 
-    /// The pages run under a title bar of the PDF's own (none in Focus Mode, see `PDFPane`).
-    var underTitlebar = true { didSet { if underTitlebar != oldValue { needsLayout = true } } }
-
     func fitUnderTitlebar() {
         scrollView?.keepOverlayScrollers()                                          // pages to the edge
         scrollView?.scrollerKnobStyle = .dark                                       // it runs over white paper
-        scrollView?.fitUnderTitlebar(self, titled: underTitlebar, paper: .white,      // PDFKit's page colour
-                                     ends: loose * margins.height)
+        scrollView?.fitUnderTitlebar(self, paper: .white, ends: loose * margins.height)     // PDFKit's page colour
         watchScrolling()
         pagesMoved()
     }
@@ -543,9 +539,36 @@ final class LeafPDFView: PDFView {
         static let start = Spot(fitted: true, scale: 1, width: 0, atTop: true, page: 0, point: nil)
     }
 
+    /// Whether the pages in view are drawn: PDFKit draws them in tiles, off the main thread (out of sight too), and shows
+    /// blank paper meanwhile.
+    private var isDrawn: Bool {
+        guard let doc = document, doc.pageCount > 0 else { return true }
+        guard let pages = documentView, let root = pages.layer, let clip = scrollView?.contentView, !visiblePages.isEmpty else { return false }
+        let view = pages.convertToLayer(pages.convert(clip.bounds, from: clip))
+        func area(_ r: CGRect) -> CGFloat { r.isNull ? 0 : r.width * r.height }
+        func drawn(_ layer: CALayer) -> CGFloat {
+            if layer === shades { return 0 }
+            if layer.contents != nil { return area(root.convert(layer.bounds, from: layer).intersection(view)) }
+            return (layer.sublayers ?? []).reduce(0) { $0 + drawn($1) }
+        }
+        let paper = visiblePages.reduce(CGFloat(0)) { sum, page in
+            sum + area(pages.convertToLayer(pages.convert(convert(page.bounds(for: displayBox), from: page), from: self)).intersection(view))
+        }
+        return drawn(root) >= 0.98 * paper
+    }
+
+    /// Runs `show` once the pages in view are drawn, a quarter of a second from now at the latest.
+    func whenDrawn(by limit: Date = Date(timeIntervalSinceNow: 0.25), _ show: @escaping () -> Void) {
+        // (From the next turn of the run loop on: `go(to:)` ends in that one.)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.004) { [weak self] in
+            guard let self, !self.isDrawn, Date() < limit else { return show() }
+            self.whenDrawn(by: limit, show)
+        }
+    }
+
     /// Told to note `spot`, as the pages go out of sight or the project's places are saved.
     var keepPlace: (() -> Void)?
-    func keepPlaceIfShown() { if window != nil, !isHiddenOrHasHiddenAncestor { keepPlace?() } }
+    func keepPlaceIfShown() { if window?.isOrderedOut == false, !isHiddenOrHasHiddenAncestor { keepPlace?() } }
 
     /// Where to go once the view is on screen, laid out: it had no size yet when told.
     private var due: Spot?
@@ -580,7 +603,7 @@ final class LeafPDFView: PDFView {
     /// Go to `spot`: the pages laid out at its zoom first (as it was, for this width, see
     /// `scaleWithWidth`), then scrolled there, and once more on the next turn of the run loop,
     /// after PDFKit's own deferred layout.
-    private func go(to spot: Spot) {
+    func go(to spot: Spot) {
         guard window != nil, !bounds.isEmpty else { return due = spot }
         due = nil
         guard let doc = document else { return }
@@ -693,8 +716,6 @@ struct PDFPreview: NSViewRepresentable {
     var highlight: SyncTeXTarget?
     /// The title bar's zoom buttons and page counter for this view.
     let controls: PDFControls
-    /// See `LeafPDFView.underTitlebar`.
-    var underTitlebar = true
     /// See `LeafPDFView.holdsFit`.
     var holdsFit = true
     /// See `LeafPDFView.pageShade`.
@@ -733,7 +754,6 @@ struct PDFPreview: NSViewRepresentable {
     func updateNSView(_ v: LeafPDFView, context: Context) {
         v.onCommandClick = onCommandClick
         v.onPin = onPin
-        v.underTitlebar = underTitlebar
         v.holdsFit = holdsFit
         v.pageShade = pageShade
         reloadIfNeeded(v, context.coordinator)
@@ -753,7 +773,7 @@ struct PDFPreview: NSViewRepresentable {
     private func reloadIfNeeded(_ v: LeafPDFView, _ c: Coordinator) {
         guard c.loadedRevision != revision || c.loadedURL != url else { return }
         let another = c.loadedURL != url
-        if another { v.keepPlace?() }              // the file left for another
+        if another { v.keepPlaceIfShown() }        // the file left for another
         v.keepPlace = { [weak v] in if let url, let v, v.document != nil { places[pdf: url] = v.spot } }
         c.loadedRevision = revision
         c.loadedURL = url
@@ -899,7 +919,10 @@ extension PDFDocument {
             doc.delegate = LeafPages.shared
             return doc
         }
-        guard let image = NSImage(contentsOf: url), let page = PDFPage(image: image) else { return nil }
+        // An empty or damaged PDF, as a typeset cut off leaves it, makes an image too, but one that can't be
+        // drawn, and PDFKit raises an exception for that.
+        guard let image = NSImage(contentsOf: url), image.cgImage(forProposedRect: nil, context: nil, hints: nil) != nil,
+              let page = PDFPage(image: image) else { return nil }
         let doc = ImageDocument()
         doc.insert(page, at: 0)
         return doc

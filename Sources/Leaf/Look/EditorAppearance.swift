@@ -457,20 +457,18 @@ struct EditorAids: OptionSet, Hashable {
     let rawValue: Int
     /// A number beside each line (one per line, however many rows it wraps to).
     static let lineNumbers = EditorAids(rawValue: 1 << 0)
-    /// A little air after blank lines, so paragraphs stand apart.
-    static let paragraphSpacing = EditorAids(rawValue: 1 << 1)
     /// Room and a hairline above each \part, \chapter, \section and \subsection.
-    static let sectionLines = EditorAids(rawValue: 1 << 2)
+    static let sectionLines = EditorAids(rawValue: 1 << 1)
     /// A thin bar beside every environment, one column per level of nesting (the one around the
     /// caret stronger).
-    static let environmentGuides = EditorAids(rawValue: 1 << 3)
+    static let environmentGuides = EditorAids(rawValue: 1 << 2)
     /// A soft box around the bracket, \left/\right or \begin/\end at the caret and its partner.
-    static let matchingBrackets = EditorAids(rawValue: 1 << 4)
+    static let matchingBrackets = EditorAids(rawValue: 1 << 3)
     /// A list of the project's names (commands, environments, labels, citations, packages, files)
     /// that opens as you type one.
-    static let autocomplete = EditorAids(rawValue: 1 << 5)
+    static let autocomplete = EditorAids(rawValue: 1 << 4)
     /// Ghost text after the caret that finishes the line as the project's LaTeX usually goes on; Tab takes it.
-    static let inlineSuggestions = EditorAids(rawValue: 1 << 6)
+    static let inlineSuggestions = EditorAids(rawValue: 1 << 5)
 
     struct Item: Identifiable {
         let aid: EditorAids, label: String, key: String
@@ -479,7 +477,6 @@ struct EditorAids: OptionSet, Hashable {
     /// Each aid with its name and its stored setting (also a launch argument, e.g. -editorLineNumbers NO).
     static let items = [
         Item(aid: .lineNumbers, label: "Line Numbers", key: "editorLineNumbers"),
-        Item(aid: .paragraphSpacing, label: "Paragraph Spacing", key: "editorParagraphSpacing"),
         Item(aid: .sectionLines, label: "Section Lines", key: "editorSectionLines"),
         Item(aid: .environmentGuides, label: "Environment Guides", key: "editorEnvironmentGuides"),
         Item(aid: .matchingBrackets, label: "Matching Brackets", key: "editorMatchingBrackets"),

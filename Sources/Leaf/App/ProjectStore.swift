@@ -148,7 +148,17 @@ final class ProjectStore: ObservableObject {
         if pdfWindow?.isMiniaturized ?? true { refocusEditorAfterPDFWindow = true }
         if let pdfWindow {
             if pdfWindow.isMiniaturized { pdfWindow.deminiaturize(nil) }
-            pdfWindow.orderFront(nil)
+            if pdfWindow.isOrderedOut {
+                // As a new one opens: in its place, at the pages last read, and once they are drawn.
+                PDFWindow.place(pdfWindow, for: self)
+                panePDF.view?.keepPlaceIfShown()
+                if let pdfURL, let spot = places[pdf: pdfURL] { windowPDF.view?.go(to: spot) }
+                windowPDF.view?.whenDrawn { [weak self] in
+                    if let self, self.look.layout == .windows { self.pdfWindow?.orderFront(nil) }
+                }
+            } else {
+                pdfWindow.orderFront(nil)
+            }
             return
         }
         if let t = pdfWindowRequested, Date().timeIntervalSince(t) < 2 { return }     // on its way
@@ -164,6 +174,17 @@ final class ProjectStore: ObservableObject {
         case .editor: look.layout = .split
         case .windows: openPDFWindow()
         }
+    }
+
+    /// Another view: the PDF window goes out of sight, kept for the next time, as making one takes far longer than showing
+    /// it. (In full screen, in the Dock or under a sheet it is no plain window to take off the screen: it closes.)
+    func hidePDFWindow() {
+        guard let w = pdfWindow, !w.isMiniaturized, !w.styleMask.contains(.fullScreen), w.attachedSheet == nil else {
+            return closePDFWindow()
+        }
+        guard !w.isOrderedOut else { return }
+        windowPDF.view?.keepPlaceIfShown()
+        w.orderOut(nil)
     }
 
     func closePDFWindow() {
@@ -1416,9 +1437,18 @@ final class ProjectStore: ObservableObject {
 
     /// The last typeset's issues in `file`.
     func issues(in file: URL?) -> [CompileIssue] {
-        guard let rel = file.flatMap(relativePath) else { return [] }
+        guard !issues.isEmpty, let rel = shownPath(of: file) else { return [] }
         return issues.filter { $0.file == rel }
     }
+    /// `relativePath` of the file on show, looked up on disk once: the window asks at each of its updates.
+    private func shownPath(of file: URL?) -> String? {
+        guard let file, let root else { return nil }
+        if let known = lookedUp, known.file == file, known.root == root { return known.path }
+        let path = relativePath(file)
+        lookedUp = (file, root, path)
+        return path
+    }
+    private var lookedUp: (file: URL, root: URL, path: String?)?
 
     /// Open the issue's file at its exact place, with its card. One that names a file but no line
     /// shows the file in Finder; one in no file of the project, the log.
@@ -1447,7 +1477,7 @@ final class ProjectStore: ObservableObject {
     // MARK: To-dos
 
     /// The to-dos in `file`.
-    func todos(in file: URL?) -> [Todo] { todos.items(in: file.flatMap(relativePath)) }
+    func todos(in file: URL?) -> [Todo] { todos.items(in: shownPath(of: file)) }
 
     /// Open the to-do's file at its place, with its card.
     func reveal(_ todo: Todo) {

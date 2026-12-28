@@ -60,7 +60,13 @@ actor OverleafChannel {
         self.heard = heard
     }
 
+    /// Shared from here on: whoever else needs the project meanwhile waits for this connection (`visit`).
     func join() async throws -> Joined {
+        Self.lock.withLock { Self.open.append(Open(key: Self.key(backend), listens: heard != nil, channel: self)) }
+        do { return try await connect() } catch { end(error); throw error }
+    }
+
+    private func connect() async throws -> Joined {
         let web = backend.host.absoluteString
         if !(try await open(polling: Self.lock.withLock { Self.noSockets[web].map { $0.timeIntervalSinceNow > -600 } ?? false })) {
             Self.lock.withLock { Self.noSockets[web] = Date() }
@@ -79,7 +85,6 @@ actor OverleafChannel {
             }
             throw error
         }
-        Self.lock.withLock { Self.open.append(Open(key: Self.key(backend), channel: self)) }
         return joined!
     }
 
@@ -186,19 +191,27 @@ actor OverleafChannel {
 
     /// Documents as they are now.
     func docs(_ wanted: [(path: String, id: String)]) async throws -> [OverleafDoc] {
-        var found = texts
-        let unknown = wanted.filter { found[$0.id] == nil }, before = changes
-        // Announcing history-ot support is required: without it the server refuses documents in that form.
-        let acks = try await emit(unknown.map { ("joinDoc", [$0.id, ["supportsHistoryOT": true]]) })
-        for (doc, ack) in zip(unknown, acks) {
-            if let error = ack.first, !(error is NSNull) {
-                throw SyncError.remote("Overleaf would not open \(doc.path) for reading: \(error)")
+        var found = texts, unknown = wanted.filter { found[$0.id] == nil }
+        // One that someone is just making is announced a moment before it can be read, so ask for it again.
+        for wait in [0.5, 1, 2, nil] where !unknown.isEmpty {
+            let before = changes
+            var refused: [(path: String, id: String)] = []
+            // Announcing history-ot support is required: without it the server refuses documents in that form.
+            let acks = try await emit(unknown.map { ("joinDoc", [$0.id, ["supportsHistoryOT": true]]) })
+            for (doc, ack) in zip(unknown, acks) {
+                if let error = ack.first, !(error is NSNull) {
+                    guard wait != nil else { throw SyncError.remote("Overleaf would not open \(doc.path) for reading: \(error)") }
+                    refused.append(doc)
+                    continue
+                }
+                guard let text = OverleafDoc(id: doc.id, ack: ack) else {
+                    throw SyncError.remote("Overleaf sent \(doc.path) in an unexpected form")
+                }
+                found[doc.id] = text
+                if changes[doc.id] == before[doc.id] { texts[doc.id] = text }            // else it changed while it was read
             }
-            guard let text = OverleafDoc(id: doc.id, ack: ack) else {
-                throw SyncError.remote("Overleaf sent \(doc.path) in an unexpected form")
-            }
-            found[doc.id] = text
-            if changes[doc.id] == before[doc.id] { texts[doc.id] = text }            // else it changed while it was read
+            unknown = refused
+            if let wait, !unknown.isEmpty { try await Task.sleep(for: .seconds(wait)) }
         }
         return wanted.compactMap { found[$0.id] }
     }
@@ -238,9 +251,12 @@ actor OverleafChannel {
     /// It was deleted from here, which the server will say too, but maybe not before it matters.
     func removed(_ entry: RemoteFiles.Entry) { files.take(("removeEntity", [entry.id])) }
 
+    /// Until the files are as `done` says, after a change made from here: the server tells of it a moment later.
+    func hear(_ done: (RemoteFiles) -> Bool) async { try? await wait(until: { done(files) }, "tell of a change", within: 5) }
+
     // MARK: Sharing the connection
 
-    private struct Open { let key: String; weak var channel: OverleafChannel? }
+    private struct Open { let key: String, listens: Bool; weak var channel: OverleafChannel? }
     private static let lock = NSLock()
     private static var open: [Open] = []
     /// Where no WebSocket could be opened, and when.
@@ -257,7 +273,9 @@ actor OverleafChannel {
     static func enter(_ backend: OverleafWebBackend) async throws -> OverleafChannel {
         let there = lock.withLock {
             open.removeAll { $0.channel == nil }
-            return open.filter { $0.key == key(backend) }.compactMap(\.channel)
+            let fit = open.filter { $0.key == key(backend) }
+            // The one that listens stays open anyway; another is left alone then, and closes.
+            return (fit.filter(\.listens) + fit.filter { !$0.listens }).compactMap(\.channel)
         }
         for channel in there where await channel.visit() { return channel }
         let new = OverleafChannel(backend)
@@ -268,7 +286,8 @@ actor OverleafChannel {
     }
 
     private func visit() async -> Bool {
-        guard joined != nil, ended == nil, checked.timeIntervalSinceNow > -600 else { return false }
+        while joined == nil, ended == nil { await withCheckedContinuation { waiting.append($0) } }
+        guard ended == nil, checked.timeIntervalSinceNow > -600 else { return false }
         count(1)
         if await isThere() { return true }
         count(-1)

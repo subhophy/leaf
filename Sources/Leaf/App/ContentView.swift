@@ -14,7 +14,6 @@ struct ContentView: View {
     @State private var sidebarMoves = false
     /// The title bar's height, toolbar included.
     @State private var bar: CGFloat = 0
-    @AppStorage(FocusMode.key) private var focus = false
     /// This window's look (Leaf's, with its project's view), see `LookPrefs`.
     private var settings: LookSettings
 
@@ -65,7 +64,6 @@ struct ContentView: View {
         // button, the PDF's name as the title and the PDF's controls in the title bar. The
         // sidebar is only kept out meanwhile: leaving PDF Only shows it again if it was shown.
         let pdfOnly = layout == .pdf
-        let titled = !focus
         return NavigationSplitView(columnVisibility: $shownColumns) {
             Sidebar(outline: store.outline, palette: look.palette)
                 .background {      // a textured paper, lighter, up under the traffic lights too
@@ -137,21 +135,19 @@ struct ContentView: View {
             // Editor and PDF), never across the edge between them (`TitlebarHost`), so it moves
             // with the sidebar and the divider.
             .overlay(alignment: .top) {
-                if !focus {
-                    TitlebarHost(.centre, of: ObjectIdentifier(settings.prefs)) { LayoutSwitcher(look: settings.prefs) }
-                        .frame(height: TitlebarHover.band(bar))
-                        .ignoresSafeArea(.container, edges: .top)
+                TitlebarHost(.centre, of: ObjectIdentifier(settings.prefs)) { LayoutSwitcher(look: settings.prefs) }
+                    .frame(height: TitlebarHover.band(bar))
+                    .ignoresSafeArea(.container, edges: .top)
+            }
+            // The window's controls end its title bar, over the last pane.
+            .overlay(alignment: .top) {
+                TitlebarStrip(height: bar, inputs: [layout, ObjectIdentifier(store)] as [AnyHashable]) {
+                    WindowTitlebarControls(layout: layout).environmentObject(store)
                 }
             }
-            // The window's controls end its title bar, over the last pane that has one: the PDF,
-            // unless Focus Mode takes its title bar off (see `PDFPane`), else the editor. Focus Mode
-            // keeps only the sidebar button and the editor's own controls (Typeset): no title or
-            // sync status.
             .overlay(alignment: .top) {
-                if layout.showsEditor || !focus {
-                    TitlebarStrip(height: bar, overFirst: focus, inputs: [layout, ObjectIdentifier(store)] as [AnyHashable]) {
-                        WindowTitlebarControls(layout: layout).environmentObject(store)
-                    }
+                TitlebarStrip(placement: .end, height: bar, inputs: ObjectIdentifier(store)) {
+                    TypesetControls().environmentObject(store)
                 }
             }
             // One surface behind both panes (the PDF's surround is see-through), so the window's
@@ -165,8 +161,8 @@ struct ContentView: View {
         .overlay(alignment: .top) {
             // The title and the status are over the first pane, on one pill, and the sidebar
             // button on its own (`TitlebarBacking`).
-            TitlebarHost(.afterTitle, of: [titled, ObjectIdentifier(store)] as [AnyHashable]) {
-                if titled { SyncBadge(onOpenSettings: { showSyncSettings = true }).environmentObject(store) }
+            TitlebarHost(.afterTitle, of: ObjectIdentifier(store)) {
+                SyncBadge(onOpenSettings: { showSyncSettings = true }).environmentObject(store)
             }
             .background(TitlebarBacking())
             .frame(height: TitlebarHover.band(bar))
@@ -174,7 +170,7 @@ struct ContentView: View {
         }
         // The appearance menu after them, on its own pill.
         .overlay(alignment: .top) {
-            TitlebarHost(.besideTitle, of: [focus, ObjectIdentifier(settings.prefs)] as [AnyHashable]) { if !focus { AppearanceMenu(look: settings.prefs) } }
+            TitlebarHost(.besideTitle, of: ObjectIdentifier(settings.prefs)) { AppearanceMenu(look: settings.prefs) }
                 .frame(height: TitlebarHover.band(bar))
                 .ignoresSafeArea(.container, edges: .top)
         }
@@ -187,25 +183,24 @@ struct ContentView: View {
         .background(TitlebarHeight(height: $bar))
         .navigationTitle(pdfOnly ? (store.pdfURL?.lastPathComponent ?? store.root?.lastPathComponent ?? "PDF")
                                  : ((store.shownFile ?? store.selection)?.lastPathComponent ?? store.root?.lastPathComponent ?? "Leaf"))
-        .windowTitle(shown: titled)
         .onChange(of: columns) { _, c in UserDefaults.standard.set(c != .detailOnly, forKey: "sidebarShown") }
         // The sidebar comes and goes only with an animation, whatever changed it (a view without
         // one, say): unanimated, AppKit widens the window by the sidebar instead of narrowing the
         // panes. What the split view itself changes (a drag) is the window's own choice.
         .onChange(of: sidebar) { showSidebar() }
         .onChange(of: shownColumns) { _, s in if !pdfOnly { columns = s } }
-        // Separate Windows: the PDF gets its own window, opened and closed with the layout.
+        // Separate Windows: the PDF gets its own window, which comes and goes with the layout.
         .onChange(of: layout, initial: true) { _, l in
             if l == .windows {
-                // Once the panes have moved: making a window takes longer than a frame, and held them up.
-                // (They start after this very update, which takes a while of its own.)
+                // The one kept from before at once; a new one once the panes have moved: making it takes longer than a
+                // frame, and held them up. (They start after this very update, which takes a while of its own.)
                 DispatchQueue.main.async {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + PaneSlide.duration + 0.05) {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + (store.pdfWindow == nil ? PaneSlide.duration : 0)) {
                         if store.look.layout == .windows { store.openPDFWindow() }
                     }
                 }
             } else {
-                store.closePDFWindow()
+                store.hidePDFWindow()
             }
             if l == .pdf {
                 if sidebarBeforePDF == nil { sidebarBeforePDF = columns }
@@ -308,21 +303,20 @@ struct AppearanceMenu: View {
     let look: LookPrefs
 
     var body: some View {
-        TitlebarFit(steps: 1) { step in
-            if step == 0 {
-                TitlebarGroup {
-                    TitlebarMenu(help: "Appearance") { AppearanceItems(look: look) } label: {
-                        TitlebarSymbol(name: "paintpalette")
-                    }
+        TitlebarFit(steps: 1) {
+            TitlebarGroup {
+                TitlebarMenu(help: "Appearance") { AppearanceItems(look: look) } label: {
+                    TitlebarSymbol(name: "paintpalette")
                 }
             }
+            .titlebarForms(0...0)
         }
     }
 }
 
 /// A project's PDF, as a pane: beside the editor, or alone (PDF Only, or its own window,
 /// `PDFWindow`). Its pages run up to the window's top edge, the title bar's controls floating
-/// over them (`TitlebarStrip`). In Focus Mode the PDF has no title bar: nothing is drawn over them.
+/// over them (`TitlebarStrip`).
 struct PDFPane: View {
     @ObservedObject var store: ProjectStore
     /// This view's zoom and page, for its title bar controls.
@@ -334,12 +328,11 @@ struct PDFPane: View {
     /// The PDF shares its window with the editor (see `LeafPDFView.holdsFit`).
     var besideEditor = false
     var onCommandClick: (Int, Double, Double) -> Void
-    @AppStorage(FocusMode.key) private var focus = false
     @AppStorage(TodoPins.key) private var showsPins = true
 
     var body: some View {
         PDFPreview(url: store.pdfURL, revision: store.pdfRevision, places: store.places, highlight: store.pdfHighlight,
-                   controls: controls, underTitlebar: !focus, holdsFit: besideEditor, pageShade: pageShade,
+                   controls: controls, holdsFit: besideEditor, pageShade: pageShade,
                    onCommandClick: onCommandClick,
                    pins: showsPins ? store.todoPins : [], pinColor: colors.pin, onPin: { id in store.todos.item(id).map(store.reveal) })
             .overlay {
@@ -386,35 +379,24 @@ struct FileView: View {
     }
 }
 
-/// Focus Mode (View menu): the editor's title bar keeps only the title, its sync status, and
-/// Typeset with its issues; the sidebar button, the view switcher and the window's controls step
-/// aside, and the PDF has no title bar at all (see `PDFPane`), in every view. Everything they do
-/// stays in the menu bar.
-enum FocusMode {
-    static let key = "titlebarFocus"
-}
-
 /// The PDF's groups on a title bar: zoom and page, then Export and Present. Short of room, Export
-/// and Present, then zoom and page are `gone` into the » menu (`TitlebarFit`).
+/// and Present, then zoom and page go into the » menu (`TitlebarFit`).
 struct PDFControlGroups: View {
     static let steps = 2
     @EnvironmentObject var store: ProjectStore
     let pdf: PDFControls
-    let gone: Int
+    var shown = true
+    @Environment(\.titlebarStep) private var step
 
     var body: some View {
-        if gone < 2 {
-            PDFNavigation(pdf: pdf)
-            TitlebarDivider()
+        PDFNavigation(pdf: pdf).titlebarForms(shown ? 0...1 : nil)
+        TitlebarDivider().titlebarForms(shown ? 0...1 : nil)
+        TitlebarGroup { PDFActions() }.titlebarForms(shown ? 0...0 : nil)
+        TitlebarOverflow {
+            if step == 2 { PDFNavigation.items(pdf: pdf); Divider() }
+            PDFActions.items(store: store)
         }
-        if gone == 0 {
-            TitlebarGroup { PDFActions() }
-        } else {
-            TitlebarOverflow {
-                if gone == 2 { PDFNavigation.items(pdf: pdf); Divider() }
-                PDFActions.items(store: store)
-            }
-        }
+        .titlebarForms(shown ? 1...2 : nil)
     }
 }
 

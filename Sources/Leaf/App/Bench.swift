@@ -119,7 +119,7 @@ final class Bench: NSObject {
 
     /// The settings a run changes as it zooms and switches themes and backgrounds.
     private static let touched = [EditorDefaults.theme, EditorDefaults.background, EditorDefaults.fontSize,
-                                  EditorDefaults.layout, "sidebarShown",                    // the wrap probe and `motion` switch them
+                                  EditorDefaults.layout, "sidebarShown", FocusMode.key,    // the wrap probe and `motion` switch them
                                   "NSSplitView Subview Frames LeafEditorPDFSplit"]          // the divider and motion phases move it
     private static var restorePoint: URL {
         // Named for the app, so a run cut short is put right by the same app only.
@@ -227,7 +227,7 @@ final class Bench: NSObject {
         let extras = ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey])) ?? [])
             .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
             .sorted { $0.path < $1.path }
-        func visibleWindows() -> Int { NSApp.windows.filter { $0.isVisible && $0.representedURL != nil }.count }
+        func visibleWindows() -> Int { NSApp.windows.filter { $0.isVisible && $0.accessibilityDocument() != nil }.count }
         // Announced in `<out>.state` ("idle-3", "typing-5", …), so a profiler can be lined up with them.
         func state(_ s: String) { try? s.write(to: out.appendingPathExtension("state"), atomically: true, encoding: .utf8) }
         func measure() async -> [String: Any] {
@@ -282,7 +282,7 @@ final class Bench: NSObject {
             r["others_untouched"] = others == after
         }
 
-        if let field = TitleMenu.titleField(in: w), let doc = w.representedURL {
+        if let field = TitleMenu.titleField(in: w), let doc = w.accessibilityDocument().flatMap(URL.init(string:)) {
             let f = field.convert(field.bounds, to: nil)
             r["title_field_found"] = true
             r["title_field_in_title_bar"] = f.minY >= w.contentLayoutRect.maxY - 4
@@ -290,7 +290,7 @@ final class Bench: NSObject {
         } else {
             r["title_field_found"] = false
         }
-        r["represented_url_is_open_file"] = w.representedURL == a.selection
+        r["document_is_open_file"] = w.accessibilityDocument() == a.selection?.absoluteString
 
         var released = 0
         var closed: [() -> ProjectStore?] = []
@@ -634,6 +634,8 @@ final class Bench: NSObject {
                 }
                 return Double(v.convert(NSPoint(x: x, y: 0), to: nil).x + slid)
             }
+            /// Down from the window's top: on the title bar that never changes.
+            func y(_ v: NSView, _ y: CGFloat) -> Double { Double(window.frame.height - v.convert(NSPoint(x: 0, y: y), to: nil).y) }
             if let side = outer.arrangedSubviews.first, side !== panes { at["sidebar edge"] = side.isHidden ? 0 : x(side, side.bounds.maxX) }
             let shown = panes.arrangedSubviews.map { !$0.isHidden }
             if shown[0] { at["text"] = x(tv, tv.textContainerOrigin.x) }
@@ -642,18 +644,28 @@ final class Bench: NSObject {
                 let f = pdf.convert(pdf.convert(page.bounds(for: pdf.displayBox), from: page), to: nil)
                 at["page left"] = Double(f.minX); at["page right"] = Double(f.maxX); at["page top (y)"] = Double(f.maxY)
             }
-            if let title = TitleMenu.titleField(in: window) { at["title"] = x(title, 0) }
+            if let title = TitleMenu.titleField(in: window) { at["title"] = x(title, 0); at["title (y)"] = y(title, title.bounds.midY) }
             let button: TitlebarBacking.MarkView? = Self.find(in: window.contentView?.superview) { _ in true }
-            if let button { at["sidebar button"] = x(button, button.bounds.midX) }
-            for case let bar as TitlebarLayer in window.standardWindowButton(.closeButton)?.superview?.subviews ?? [] where !bar.isHidden {
-                // Its controls, counted from its end (Typeset is always the last).
-                for (i, cell) in bar.cells.reversed().enumerated() { at["\(bar.placement) control -\(i + 1)"] = x(bar, cell.midX) }
+            if let button { at["sidebar button"] = x(button, button.bounds.midX); at["sidebar button (y)"] = y(button, button.bounds.midY) }
+            let titlebar = window.standardWindowButton(.closeButton)?.superview
+            at["bar height (y)"] = titlebar.map { Double($0.bounds.height) }
+            for (i, v) in (titlebar?.subviews ?? []).filter({ !($0 is TitlebarLayer) && !$0.isHidden }).enumerated() {
+                at["\(Swift.type(of: v)) \(i) (y)"] = y(v, v.bounds.midY)
+            }
+            for case let bar as TitlebarLayer in titlebar?.subviews ?? [] where !bar.isHidden {
+                at["\(bar.placement) opacity (%)"] = Double(bar.layer?.presentation()?.opacity ?? 1) * 100
+                // Its controls, counted from its end, by which they stand.
+                for (i, cell) in bar.cells.reversed().enumerated() {
+                    let name = "\(bar.placement) control -\(i + 1)"
+                    at[name] = x(bar, cell.midX)
+                    at[name + " (y)"] = y(bar, bar.isFlipped ? cell.midY : bar.bounds.height - cell.midY)
+                }
             }
             return at
         }
-        func path(_ track: [(ms: Double, x: Double)]) -> [String: Any]? {
+        func path(_ name: String, _ track: [(ms: Double, x: Double)]) -> [String: Any]? {
             let all = track.map(\.x)
-            guard let a = all.first, let b = all.last, let lo = all.min(), let hi = all.max(), hi - lo > 1 else { return nil }
+            guard let a = all.first, let b = all.last, let lo = all.min(), let hi = all.max(), hi - lo > (name.hasSuffix("(y)") ? 0.1 : 1) else { return nil }
             let steps = zip(all.dropFirst(), all).map(-), way = b >= a ? 1.0 : -1.0
             let kinks = zip(steps.dropFirst(), steps).map { abs($0 - $1) }
             func round(_ x: Double) -> Double { (x * 10).rounded() / 10 }
@@ -673,7 +685,7 @@ final class Bench: NSObject {
                 if moving { moving = step(n); n += 1; return true }
                 return elapsed < seconds
             }
-            m["paths"] = tracks.compactMapValues(path)
+            m["paths"] = Dictionary(uniqueKeysWithValues: tracks.compactMap { name, track in path(name, track).map { (name, $0) } })
             m["widths"] = (outer.arrangedSubviews + panes.arrangedSubviews).map { $0.isHidden ? 0 : $0.frame.width.rounded() }
             r[name, default: []].append(m)
         }
@@ -692,7 +704,7 @@ final class Bench: NSObject {
 
         let original = store.look.layout
         store.look.layout = .split
-        let all = Self.circuit.map(\.rawValue) + ["sidebar", "divider", "divider fast", "sidebar edge"]
+        let all = Self.circuit.map(\.rawValue) + ["sidebar", "focus", "divider", "divider fast", "sidebar edge"]
         for move in Array(repeating: moves ?? all, count: 3).joined() {
             switch move {
             case "sidebar":
@@ -703,6 +715,13 @@ final class Bench: NSObject {
                         let p = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
                         Self.postMouse(n == 0 ? .leftMouseDown : .leftMouseUp, at: p, in: window)
                         return n == 0
+                    }
+                }
+            case "focus":
+                for on in [true, false] {
+                    await watch("\(store.look.layout.rawValue) focus \(on ? "on" : "off")") { _ in
+                        UserDefaults.standard.set(on, forKey: FocusMode.key)
+                        return false
                     }
                 }
             case "divider": await drag(move, panes)

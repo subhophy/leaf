@@ -65,6 +65,9 @@ enum SidebarToggle {
 /// the one chosen, or dragged along it. Short of room, the slider leaves the bar (`TitlebarFit`); the View menu has every view.
 struct LayoutSwitcher: View {
     @ObservedObject var look: LookPrefs
+    /// Whether its window shows: out of sight the thumb goes to the view chosen at once, not once the window shows again.
+    var isShown: () -> Bool = { true }
+    private var motion: Animation? { isShown() ? PaneSlide.animation : nil }
     /// Where a drag holds the thumb (its leading edge), while the thumb is dragged.
     @State private var dragged: CGFloat?
 
@@ -83,40 +86,37 @@ struct LayoutSwitcher: View {
     }
 
     var body: some View {
-        TitlebarFit(steps: 1) { step in
-            if step == 0 {
-                HStack(spacing: 0) {
-                    ForEach(PaneLayout.allCases) { segment($0) }
-                }
-                // One thumb, always under the icons, moved (not swapped) to the view chosen, or
-                // following the pointer while dragged.
-                .background(alignment: .leading) {
-                    Thumb().padding(.leading, thumb)
-                }
-                // Dragged, the thumb follows the pointer (from where it was, if the drag began on
-                // it; else centred under it) and the view changes where it is let go, as a
-                // switch's does. A click still goes to the icon under it.
-                .simultaneousGesture(DragGesture(minimumDistance: 4)
-                    .onChanged { drag in
-                        let rest = Self.rest(look.layout)
-                        let x = (rest...rest + Self.cell).contains(drag.startLocation.x)
-                            ? rest + drag.translation.width : drag.location.x - Self.cell / 2
-                        dragged = min(max(x, 0), Self.rest(.windows))
-                    }
-                    .onEnded { _ in
-                        let chosen = nearest
-                        withAnimation(Self.slide) {
-                            dragged = nil
-                            look.layout = chosen
-                        }
-                    })
-                .modifier(TitlebarGlass(fadesInk: false))      // the icons fade one by one, off the thumb
-                .animation(Self.slide, value: look.layout)
+        TitlebarFit(steps: 1) {
+            HStack(spacing: 0) {
+                ForEach(PaneLayout.allCases) { segment($0) }
             }
+            // One thumb, always under the icons, moved (not swapped) to the view chosen, or
+            // following the pointer while dragged.
+            .background(alignment: .leading) {
+                Thumb().padding(.leading, thumb)
+            }
+            // Dragged, the thumb follows the pointer (from where it was, if the drag began on
+            // it; else centred under it) and the view changes where it is let go, as a
+            // switch's does. A click still goes to the icon under it.
+            .simultaneousGesture(DragGesture(minimumDistance: 4)
+                .onChanged { drag in
+                    let rest = Self.rest(look.layout)
+                    let x = (rest...rest + Self.cell).contains(drag.startLocation.x)
+                        ? rest + drag.translation.width : drag.location.x - Self.cell / 2
+                    dragged = min(max(x, 0), Self.rest(.windows))
+                }
+                .onEnded { _ in
+                    let chosen = nearest
+                    withAnimation(PaneSlide.animation) {
+                        dragged = nil
+                        look.layout = chosen
+                    }
+                })
+            .modifier(TitlebarGlass(fadesInk: false))      // the icons fade one by one, off the thumb
+            .animation(motion, value: look.layout)     // with the panes, and no bounce
+            .titlebarForms(0...0)
         }
     }
-
-    private static let slide = Animation.snappy(duration: 0.25)
 
     private func segment(_ layout: PaneLayout) -> some View {
         Button { look.layout = layout } label: {
@@ -127,7 +127,11 @@ struct LayoutSwitcher: View {
                 .frame(width: Self.cell, height: TitlebarHover.size.height)
             icon.modifier(TitlebarInk.Fade()).overlay {
                 icon.modifier(Thumb.Ink())
-                    .mask(alignment: .leading) { Thumb(shape: true).offset(x: thumb - Self.rest(layout)) }
+                    // (With its own animation: a button's label, clicked, isn't given the one around it, and its icon
+                    // turned the thumb's ink before the thumb got there: gone meanwhile.)
+                    .mask(alignment: .leading) {
+                        Thumb(shape: true).offset(x: thumb - Self.rest(layout)).animation(motion, value: look.layout)
+                    }
             }
         }
         .buttonStyle(TitlebarButtonStyle())
@@ -166,28 +170,28 @@ struct LayoutSwitcher: View {
     }
 }
 
-/// The project window's title bar actions, at its end: the PDF's controls (when the window shows
-/// the PDF), then Typeset (only Typeset in `FocusMode`). Short of room, the PDF's step into the »
-/// menu (`PDFControlGroups`); Typeset stays.
+/// The PDF's controls in the project window's title bar, when it shows the PDF, before Typeset. Short of room, they step
+/// into the » menu (`PDFControlGroups`).
 struct WindowTitlebarControls: View {
     @EnvironmentObject var store: ProjectStore
     var layout: PaneLayout
-    @AppStorage(FocusMode.key) private var focus = false
 
     var body: some View {
         // The PDF's own controls only where the PDF is: in Separate Windows they are in its window
         // (and the File and View menus), not repeated here.
-        let showsPDF = layout.showsPDF && !focus
-        TitlebarFit(steps: showsPDF ? PDFControlGroups.steps : 0) { gone in
-            if showsPDF {
-                PDFControlGroups(pdf: store.panePDF, gone: gone)
-                TitlebarDivider()
-            }
-            typeset
+        let showsPDF = layout.showsPDF
+        TitlebarFit(steps: showsPDF ? PDFControlGroups.steps : 0) {
+            PDFControlGroups(pdf: store.panePDF, shown: showsPDF)
+            TitlebarDivider().titlebarForms(showsPDF ? 0...PDFControlGroups.steps : nil)
         }
     }
+}
 
-    private var typeset: some View {
+/// The project window's last title bar controls, always at its end: what is wrong, and Typeset.
+struct TypesetControls: View {
+    @EnvironmentObject var store: ProjectStore
+
+    var body: some View {
         TitlebarGroup {
             IssuesButton()
             typesetButton
@@ -213,11 +217,12 @@ struct PDFTitlebarControls: View {
     let pdf: PDFControls
 
     var body: some View {
-        TitlebarFit(steps: PDFControlGroups.steps) { PDFControlGroups(pdf: pdf, gone: $0) }
+        TitlebarFit(steps: PDFControlGroups.steps) { PDFControlGroups(pdf: pdf) }
     }
 }
 
-/// Zoom out, fit (to the page or the width, whichever isn't there) and zoom in, then the page in view (a field to go to another).
+/// Zoom out, fit (to the page or the width, whichever isn't there) and zoom in, then the page in
+/// view (a field to go to another).
 struct PDFNavigation: View {
     @EnvironmentObject var store: ProjectStore
     @ObservedObject var pdf: PDFControls
