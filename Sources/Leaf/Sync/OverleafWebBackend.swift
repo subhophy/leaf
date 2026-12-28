@@ -13,6 +13,7 @@ import Foundation
 ///   edit     : a text doc that is there is changed by "applyOtUpdate", as typing in the editor is
 ///   upload   : any other file, and a new one: POST /project/{id}/upload?folder_id={rootFolderId}  multipart field "qqfile",
 ///              plus "relativePath" for files in sub-folders; same name overwrites
+///   history  : POST /project/{id}/flush, then GET /project/{id}/latest/history  → `ProjectHistory`
 ///   tree     : the editor's real-time channel (`OverleafChannel`) hands it out, with every id
 ///   move     : POST /project/{id}/{doc|file|folder}/{entity id}/move  {"folder_id":…}, ids from that tree
 ///   rename   : POST /project/{id}/{doc|file|folder}/{entity id}/rename  {"name":…}
@@ -106,7 +107,7 @@ struct OverleafWebBackend: SyncBackend {
 
     @discardableResult
     func downloadSnapshot(into dir: URL, here: LocalCopy?) async throws -> [String] {
-        let (docs, files) = try await live()
+        let (docs, files) = try await live(here)
         var same: [String: Data] = [:]
         for (path, hash) in files {
             guard let here, let data = try? Data(contentsOf: here.root.appendingPathComponent(path)),
@@ -335,17 +336,27 @@ struct OverleafWebBackend: SyncBackend {
     /// The zip download comes from Overleaf's stored copy, which lags the live document while
     /// someone has it open in the browser: edits stay in the real-time layer until it flushes,
     /// minutes later or when the last editor leaves. Reading through joinDoc gets those edits
-    /// too, so Leaf neither misses them nor uploads over them.
-    private func live() async throws -> (docs: [String: String], files: [String: String]) {
+    /// too, so Leaf neither misses them nor uploads over them. Documents that are the same in `here` needn't be read.
+    private func live(_ here: LocalCopy?) async throws -> (docs: [String: String], files: [String: String]) {
         try await withRealtime { channel in
             let all = await channel.files
             guard all.root != nil else { throw SyncError.remote("Overleaf's project data has no root folder") }
             let docs = all.files.filter { $0.value.kind == .doc }.map { (path: $0.key, id: $0.value.id) }
             let files = all.files.filter { $0.value.kind == .file }
             Self.cacheLock.withLock { Self.fileVersions[projectId] = files.mapValues(\.version) }
-            let texts = try await channel.docs(docs).map(\.text)
+            let texts = try await channel.contents(docs) { path in here.flatMap { try? Data(contentsOf: $0.root.appendingPathComponent(path)) } }
             return (Dictionary(zip(docs.map(\.path), texts), uniquingKeysWith: { _, new in new }), files.mapValues(\.hash))
         }
+    }
+
+    /// The files' hashes as of this moment, as far as the project's history has them.
+    func history() async throws -> [String: String]? {
+        let limit = 8.0                                     // by then the documents could have been read
+        var flush = request("/project/\(projectId)/flush", method: "POST"), latest = request("/project/\(projectId)/latest/history")
+        flush.timeoutInterval = limit
+        latest.timeoutInterval = limit
+        _ = try await change(flush)
+        return ProjectHistory.hashes(try await send(latest))
     }
 
     /// Run `body` with a connection to the project (see `OverleafChannel.enter`).
