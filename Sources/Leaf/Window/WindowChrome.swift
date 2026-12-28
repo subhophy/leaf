@@ -269,6 +269,14 @@ struct TitlebarBacking: NSViewRepresentable {
     }
 }
 
+extension NSView {
+    /// How much of this view's top the title bar covers, or in full screen, where it covers
+    /// nothing, the controls' band.
+    var titlebarCover: CGFloat {
+        guard let w = window else { return 0 }
+        return TitlebarHover.band(max(0, convert(bounds, to: nil).maxY - w.contentLayoutRect.maxY))
+    }
+}
 
 extension NSScrollView {
     /// Thin overlay scrollers, over the content, even where System Settings says "Show scroll
@@ -294,22 +302,24 @@ extension NSScrollView {
     /// bar fades softly, a haze with every shape kept (no blur), into what lies behind it, under
     /// the bar's controls on their glass pills (`TitlebarGlass`), one even strip across the
     /// window (`TitlebarHaze`): text into the pane's background; print on `paper` into the paper
-    /// itself, since seen through, a page turned grey over a dark pane. Pages need no room made for the
-    /// bar: a page's own top margin lies under it, so on `paper` the content rests at the
-    /// window's top edge, the controls floating over the margin.
-    func fitUnderTitlebar(_ area: NSView, softEdge: Bool = true, paper: NSColor? = nil) {
-        guard let w = area.window else { return }
-        // What the bar covers, or in full screen, where it covers nothing, the controls' band.
-        let covered = TitlebarHover.band(max(0, area.convert(area.bounds, to: nil).maxY - w.contentLayoutRect.maxY))
+    /// itself, since seen through, a page turned grey over a dark pane. Pages as wide as the pane
+    /// need no room made for the bar: a page's own top margin lies under it, the controls floating
+    /// over the margin. They leave `ends` above the first and below the last instead.
+    func fitUnderTitlebar(_ area: NSView, softEdge: Bool = true, paper: NSColor? = nil, ends: CGFloat? = nil) {
+        guard area.window != nil else { return }
+        let covered = area.titlebarCover, room = ends ?? covered, bottom = ends ?? contentInsets.bottom
         hazeUnderTitlebar(softEdge ? covered : 0, paper: paper)
-        let room = paper == nil ? covered : 0
         // The scroller starts below the bar in every pane, whether the content does or not.
-        if abs(scrollerInsets.top - (covered - room)) > 0.5 { scrollerInsets.top = covered - room }
-        guard automaticallyAdjustsContentInsets || abs(contentInsets.top - room) > 0.5 else { return }
+        let below = max(covered - room, 0)
+        if abs(scrollerInsets.top - below) > 0.5 { scrollerInsets.top = below }
+        // (Exact: what a zoom's last frame left out would show as a hairline at the window's edge.)
+        guard automaticallyAdjustsContentInsets || abs(contentInsets.top - room) > 0.01
+                || abs(contentInsets.bottom - bottom) > 0.01 else { return }
         let wasAtTop = isAtTop, text = documentView as? LeafTextView, place = wasAtTop ? nil : text?.place()
         automaticallyAdjustsContentInsets = false
         var insets = contentInsets
         insets.top = room
+        insets.bottom = bottom
         contentInsets = insets
         if wasAtTop { scrollToTop() } else if let place { text?.restore(place) }
     }
@@ -616,8 +626,10 @@ struct MaterialBackground: NSViewRepresentable {
 
     /// The light, and over it white that keeps only what is darker (`darken`): the sum can pass
     /// white, and a display with room above white (while anything in HDR is on screen) shows that,
-    /// so the panes shone brighter than the pages, which then looked grey or yellowish.
+    /// so the panes shone brighter than the pages, which then looked grey or yellowish. Only while it has that room: each
+    /// of the two has all that is under it drawn first, in every frame in which anything moves over the panes.
     final class LiftView: NSView {
+        private let observers = Observers()
         init() {
             super.init(frame: .zero)
             wantsLayer = true
@@ -631,6 +643,20 @@ struct MaterialBackground: NSViewRepresentable {
             }
         }
         required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            observers.removeAll()
+            guard let w = window else { return }
+            // (AppKit tells of a change of that room as one of the screen's parameters.)
+            observers.observe(NSApplication.didChangeScreenParametersNotification) { [weak self] _ in self?.cap() }
+            observers.observe(NSWindow.didChangeScreenNotification, object: w) { [weak self] _ in self?.cap() }
+            cap()
+        }
+        private func cap() {
+            let cap = layer?.sublayers?.last, none = (window?.screen?.maximumExtendedDynamicRangeColorComponentValue ?? 1) <= 1
+            if cap?.isHidden != none { cap?.isHidden = none }           // (told in every frame as the room grows)
+        }
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }

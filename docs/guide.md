@@ -3,7 +3,7 @@
 Leaf edits a LaTeX project that lives in an ordinary folder on your Mac. You write on the left, press ⌘B, and
 read the PDF on the right. If you like, Leaf also keeps the folder in sync with a project on Overleaf.
 
-This guide is for version 0.5.1. To install Leaf, see the [front page](../README.md#install).
+This guide is for version 0.5.2. To install Leaf, see the [front page](../README.md#install).
 
 **Contents:** [Start in five minutes](#start-in-five-minutes) · [The window](#the-window) · [Write](#write) ·
 [Typeset and fix errors](#typeset-and-fix-errors) · [Move between source and PDF](#move-between-source-and-pdf) ·
@@ -277,7 +277,7 @@ are all on at first.
 | Editor, both, PDF, separate windows | ⌥⌘1, ⌥⌘2, ⌥⌘3, ⌥⌘4 |
 | Sidebar, Focus Mode | ⌃⌘S, ⇧⌘F |
 | Text bigger, smaller, normal | ⌘+, ⌘−, ⌘0 |
-| PDF bigger, smaller, to fit | ⌥⌘+, ⌥⌘−, ⌥⌘0 |
+| PDF bigger, smaller, fitted to the width, to the page | ⌥⌘+, ⌥⌘−, ⌥⌘0, ⌥⌘9 |
 | Go to a page, present | ⌥⌘G, ⌥⌘P |
 | Export the PDF | ⇧⌘E |
 | Light or dark | ⌥⌘T |

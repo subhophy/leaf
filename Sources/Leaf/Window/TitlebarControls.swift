@@ -221,7 +221,8 @@ struct PDFTitlebarControls: View {
     }
 }
 
-/// Zoom out, zoom to fit and zoom in, then the page in view (a field to go to another).
+/// Zoom out, fit (to the page or the width, whichever isn't there) and zoom in, then the page in
+/// view (a field to go to another).
 struct PDFNavigation: View {
     @EnvironmentObject var store: ProjectStore
     @ObservedObject var pdf: PDFControls
@@ -230,7 +231,8 @@ struct PDFNavigation: View {
         TitlebarGroup {
             Group {
                 PDFActions.button("minus.magnifyingglass", "Zoom Out (⌥⌘−)") { pdf.zoom(in: false) }
-                PDFActions.button(PDFActions.fitSymbol, "Zoom to Fit (⌥⌘0)") { pdf.zoomToFit() }
+                let fit = pdf.nextFit
+                PDFActions.button(PDFActions.symbol(of: fit), fit == .page ? "Fit to Page (⌥⌘9)" : "Fit to Width (⌥⌘0)") { pdf.zoom(to: fit) }
                 PDFActions.button("plus.magnifyingglass", "Zoom In (⌥⌘+)") { pdf.zoom(in: true) }
             }
             .disabled(store.pdfURL == nil)
@@ -244,7 +246,8 @@ struct PDFNavigation: View {
         Group {
             Button("Zoom In", systemImage: "plus.magnifyingglass") { pdf.zoom(in: true) }
             Button("Zoom Out", systemImage: "minus.magnifyingglass") { pdf.zoom(in: false) }
-            Button("Zoom to Fit", systemImage: PDFActions.fitSymbol) { pdf.zoomToFit() }
+            Button("Fit to Width", systemImage: PDFActions.symbol(of: .width)) { pdf.zoom(to: .width) }
+            Button("Fit to Page", systemImage: PDFActions.symbol(of: .page)) { pdf.zoom(to: .page) }
             Button("Go to Page…") { pdf.askForPage() }
         }
         .disabled(pdf.pageCount == 0)
@@ -267,7 +270,9 @@ struct PDFActions: View {
 
     static let exportSymbol = "arrow.down.doc"
     static let presentSymbol = "rectangle.inset.filled.and.person.filled"
-    static let fitSymbol = "arrow.left.and.right"
+    static func symbol(of fit: LeafPDFView.Fit) -> String {
+        fit == .page ? "arrow.up.and.down" : "arrow.left.and.right"
+    }
 
     static func button(_ symbol: String, _ help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) { TitlebarSymbol(name: symbol) }

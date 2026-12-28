@@ -198,10 +198,17 @@ struct Look: Equatable {
     var isClear: Bool { transparency != nil }
 
     /// Whether the panes are as white as a page (within 0.02 in OKLab; the tinted papers are 0.04
-    /// or more from white), so a page needs its edge marked (`PageShades`).
+    /// or more from white), so nothing but its shade (`pageShade`) marks a page's edge.
     var panesLikePaper: Bool {
         let (L, C, _) = Contrast.oklch(paneColor)
         return hypot(1 - L, C) < 0.02
+    }
+
+    /// The shade round PDF pages: a shadow, which takes the panes' own tint, or on dark panes, where
+    /// a shadow hardly shows and on black not at all, a glow in the theme's colour. Each about as
+    /// faint as the other: 6 steps of lightness (CIE L*) from the pane at the page's edge.
+    var pageShade: PageShades.Tone {
+        palette.isDark ? .init(color: palette.command, strength: 0.08) : .init(color: .black, strength: 0.07)
     }
 
     /// `paneColor` for a pane whose paper texture lies over it: the two average the paper's colour,
