@@ -362,10 +362,11 @@ final class LeafPDFView: PDFView {
         onPagesMoved?()
         // Once more when the pages have settled: PDFKit lays them out again later, without a
         // scroll (a jump to a page just after opening), and the pills kept the tone of where
-        // they were.
+        // they were, and the pages no shade: right after a jump `visiblePages` may still be empty.
         settled?.cancel()
         let again = DispatchWorkItem { [weak self] in
             guard let self else { return }
+            self.placeShades()
             self.scrollView?.titlebarHaze?.limit(to: self.sheets)
             if let w = self.window { NotificationCenter.default.post(name: .titlebarPaperMoved, object: w) }
         }
