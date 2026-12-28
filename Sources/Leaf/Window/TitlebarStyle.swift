@@ -88,7 +88,8 @@ struct TitlebarTone: ViewModifier {
         }
     }
 
-    /// Asks `TitlebarPaper` about its own frame whenever pages or pills move.
+    /// Asks `TitlebarPaper` about its own place whenever pages or pills move: where it is drawn, as pills on their way
+    /// are carried by their layers (`slideContent`), and what the window shows of it.
     private struct Probe: NSViewRepresentable {
         @Binding var overPages: Bool
         func makeNSView(context: Context) -> Tracker { Tracker() }
@@ -121,8 +122,13 @@ struct TitlebarTone: ViewModifier {
 
             func check() {
                 guard let w = window else { return }
-                let place = convert(bounds, to: nil)
+                var place = convert(bounds, to: nil)
                 guard place.minY < w.frame.height else { return }      // waiting out of sight (`TitlebarRow`)
+                if let layer, let all = w.contentView?.superview?.layer {
+                    let drawn = layer.convert(layer.bounds, to: all).intersection(all.bounds)
+                    guard drawn.width >= 1 else { return }
+                    (place.origin.x, place.size.width) = (drawn.minX, drawn.width)
+                }
                 let now = TitlebarPaper.overPages(place, in: w, was: over)
                 guard now != over else { return }
                 over = now
