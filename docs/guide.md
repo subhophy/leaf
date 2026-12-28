@@ -3,7 +3,7 @@
 Leaf edits a LaTeX project that lives in an ordinary folder on your Mac. You write on the left, press ⌘B, and
 read the PDF on the right. If you like, Leaf also keeps the folder in sync with a project on Overleaf.
 
-This guide is for version 0.5. To install Leaf, see the [front page](../README.md#install).
+This guide is for version 0.5.1. To install Leaf, see the [front page](../README.md#install).
 
 **Contents:** [Start in five minutes](#start-in-five-minutes) · [The window](#the-window) · [Write](#write) ·
 [Typeset and fix errors](#typeset-and-fix-errors) · [Move between source and PDF](#move-between-source-and-pdf) ·
@@ -39,7 +39,8 @@ which is free. Writing and syncing work without it.
 
 In a narrow window, some of these move into a » menu. Everything is also in the menu bar.
 
-*View ▸ Focus Mode* (⇧⌘F) hides all of them except the sidebar button and Typeset. Press ⇧⌘F again to get them back.
+*View ▸ Focus Mode* (⇧⌘F) hides all of them, in every view. Move the pointer to the title bar to see them for a moment.
+Press ⇧⌘F again to get them back.
 
 ## Write
 

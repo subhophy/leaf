@@ -46,10 +46,12 @@ import AppKit
             t.start(on: view)
             ticker = t
         }
+        // A change of view on the way counts the sidebar's way anew: these go on from where they are.
+        let restarts = (pace ?? 1) < (lastPace?.pace ?? 0)
         if let now = frameTime, lastPace?.pace != pace { lastPace = pace.map { ($0, now) } }
         let stopped = (lastPace?.pace ?? 0) > 0 && (frameTime ?? 0) - (lastPace?.since ?? .infinity) > 0.05
         if let pace, pace < 1 || paced != nil, !stopped {
-            if paced?.to != goals { paced = (springs.map(\.x), goals, min(pace, 0.99)) }
+            if paced?.to != goals || restarts { paced = (springs.map(\.x), goals, min(pace, 0.99)) }
             guard let paced, pace < 1 else { stop(); return goals }
             let along = max((pace - paced.at) / (1 - paced.at), 0)
             springs = zip(paced.from, goals).map { Spring(x: $0 + ($1 - $0) * along) }
@@ -84,12 +86,15 @@ import AppKit
         lastPace = nil
     }
 
-    /// A critically damped spring at `x`, moving at `speed`, solved exactly over each step.
+    /// A critically damped spring at `x`, moving at `speed`, solved exactly over each step. Its distance from the goal
+    /// is (off + push · t) e^-ωt, which passes the goal only if the two have different signs: when a new goal lies
+    /// nearer than its speed carries it. It is slowed then to what just doesn't, so nothing ever swings back.
     private struct Spring {
         var x: CGFloat, speed: CGFloat = 0
         func step(to goal: CGFloat, _ dt: CGFloat) -> Spring {
-            let w = PaneSlide.omega, k = exp(-w * dt), off = x - goal, push = speed + w * off
-            return Spring(x: goal + (off + push * dt) * k, speed: (speed - w * push * dt) * k)
+            let w = PaneSlide.omega, k = exp(-w * dt), off = x - goal
+            let push = off * (speed + w * off) > 0 ? speed + w * off : 0
+            return Spring(x: goal + (off + push * dt) * k, speed: (push - w * (off + push * dt)) * k)
         }
         func rests(at goal: CGFloat) -> Bool { abs(x - goal) < 0.25 && abs(speed) < 4 }
     }
@@ -100,14 +105,20 @@ extension NSView {
     /// place, unless it moves them, as `TitlebarHost.Host` does). By the layer's sublayers: AppKit
     /// sets the layer's own transform back whenever it lays the title bar out, which dropped what
     /// glides there to its place mid-way; it leaves the sublayers' alone.
-    func slideContent(_ dx: CGFloat) {
-        guard dx != 0 || layer != nil else { return }
+    /// Drawn at `scale` too, about the point `x` along its middle.
+    func slideContent(_ dx: CGFloat, scale k: CGFloat = 1, about x: CGFloat = 0) {
+        guard dx != 0 || k != 1 || layer != nil else { return }
         wantsLayer = true
-        guard let layer, layer.sublayerTransform.m41 != dx else { return }
+        guard let layer else { return }
+        // (A sublayer transform is about the layer's anchor.)
+        let b = layer.bounds, a = CGPoint(x: b.minX + layer.anchorPoint.x * b.width, y: b.minY + layer.anchorPoint.y * b.height)
+        let to = CATransform3DMakeAffineTransform(CGAffineTransform(a: k, b: 0, c: 0, d: k, tx: dx + (1 - k) * (x - a.x),
+                                                                    ty: (1 - k) * (b.midY - a.y)))
+        guard !CATransform3DEqualToTransform(layer.sublayerTransform, to) else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        layer.sublayerTransform = CATransform3DMakeTranslation(dx, 0, 0)
+        layer.sublayerTransform = to
         CATransaction.commit()
-        if dx == 0 { (self as? any TitlebarLayer)?.pointerMoved() }     // put down: what the pointer is over now
+        if dx == 0, k == 1 { (self as? any TitlebarLayer)?.pointerMoved() }     // put down: what the pointer is over now
     }
 }

@@ -237,8 +237,9 @@ final class LeafSplitView: NSSplitView {
     /// Dragging the sidebar's edge resizes only the pane beside it, down to its least width: the
     /// trailing pane holds its own, as in Mail, so its page isn't scaled at every step. A window
     /// resized shares the change between the panes, as does a sidebar edge once the leading pane
-    /// has no more to give (half its least width, in a room too small for both panes' own). Decided before the panes are resized, so each is laid out once a step:
-    /// it is the sidebar's edge if the sidebar's width changed in a window that kept its own.
+    /// has no more to give (half its least width, in a room too small for both panes' own). Decided
+    /// before the panes are resized, so each is laid out once a step: it is the sidebar's edge if the
+    /// sidebar's width changed in a window that kept its own.
     override func setFrameSize(_ newSize: NSSize) {
         if newSize.width != frame.width, arrangedSubviews.count == 2 {
             let was = around
@@ -252,13 +253,38 @@ final class LeafSplitView: NSSplitView {
             let least = min(leastLeading(in: newSize.width - dividerThickness), arrangedSubviews[0].frame.width)
             holdsTrailing = dragged && left >= least || both && settling?.holds == true && settled() != nil
         }
+        let old = bounds.width - dividerThickness, first = arrangedSubviews.first?.frame.width ?? 0
         super.setFrameSize(newSize)               // resizes the panes, asking the delegate which
+        if holdsTrailing || settled() != nil || heldShare != nil { shareWanted = nil }
+        else if old > 0, bounds.width - dividerThickness != old { keepLeast(from: old, sharing: shareWanted ?? first / old) }
         holdsTrailing = false
+    }
+    /// The leading pane's share before a pane was at its least width as the window got narrower: the panes go back to it
+    /// as the window gets wider.
+    private var shareWanted: CGFloat?
+    /// A window resized shares the change between the panes, neither getting narrower than its least width (as in a drag
+    /// of the divider), however fast the room went from `old` to that. (Panes that the sidebar's edge took further in a
+    /// room too small for both stay so.)
+    private func keepLeast(from old: CGFloat, sharing share: CGFloat) {
+        let room = bounds.width - dividerThickness, least = least(in: room)
+        guard least.whole || self.least(in: old).whole || shareWanted != nil,
+              arrangedSubviews.count == 2, !arrangedSubviews.contains(where: \.isHidden) else { return }
+        let wanted = (room * share).rounded(), x = min(max(wanted, least.left), room - least.right)
+        shareWanted = x == wanted ? nil : share
+        if abs(arrangedSubviews[0].frame.width - x) >= 1 { setPosition(x, ofDividerAt: 0) }
+    }
+    /// The panes' least widths in the `room` of both: their own (`whole`), or where that is too small for both, the room
+    /// in the same proportion.
+    func least(in room: CGFloat) -> (left: CGFloat, right: CGFloat, whole: Bool) {
+        let own = (delegate as? ShareHolder)?.least ?? (left: 0, right: 0), both = own.left + own.right
+        guard room < both else { return (own.left, own.right, true) }
+        let left = (max(room, 0) * own.left / both).rounded()
+        return (left, max(room, 0) - left, false)
     }
     /// How narrow the leading pane gets, in the `room` of both, for the trailing one to hold its width.
     func leastLeading(in room: CGFloat) -> CGFloat {
-        let least = (delegate as? ShareHolder)?.least ?? (left: 0, right: 0)
-        return room < least.left + least.right ? least.left / 2 : least.left
+        let own = (delegate as? ShareHolder)?.least.left ?? 0
+        return least(in: room).whole ? own : own / 2
     }
     /// Whether the sidebar went by its edge being dragged shut, the leading pane taking all its room: that pane
     /// gives the room back when the sidebar comes again (see `SplitPane.updateNSView`), or the trailing pane would
@@ -314,6 +340,7 @@ final class LeafSplitView: NSSplitView {
             return sidebarRect.contains(p) ? dragSidebar(with: event) : super.mouseDown(with: event)
         }
         heldShare = nil
+        shareWanted = nil
         draggedShut = false
         glow.press()
         super.mouseDown(with: event)              // NSSplitView tracks the drag until the mouse goes up
@@ -495,6 +522,7 @@ struct SplitPane<Left: View, Right: View>: NSViewRepresentable {
         fade.type = .fade
         fade.duration = 0.18
         fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        fade.fillMode = .backwards                      // the old one from the very first frame, or the new flashes
         split.layer?.add(fade, forKey: "panes")
     }
 
@@ -531,10 +559,13 @@ struct SplitPane<Left: View, Right: View>: NSViewRepresentable {
         private func isPlacing(_ s: NSSplitView) -> Bool { slide != nil || (s as? LeafSplitView)?.heldShare != nil }
 
         func splitView(_ s: NSSplitView, constrainMinCoordinate p: CGFloat, ofSubviewAt i: Int) -> CGFloat {
-            isPlacing(s) ? p : max(p, minLeft)
+            isPlacing(s) ? p : max(p, least(in: s).left)
         }
         func splitView(_ s: NSSplitView, constrainMaxCoordinate p: CGFloat, ofSubviewAt i: Int) -> CGFloat {
-            isPlacing(s) ? p : min(p, s.bounds.width - minRight - s.dividerThickness)
+            isPlacing(s) ? p : min(p, s.bounds.width - s.dividerThickness - least(in: s).right)
+        }
+        private func least(in s: NSSplitView) -> (left: CGFloat, right: CGFloat) {
+            (s as? LeafSplitView).map { let l = $0.least(in: $0.bounds.width - $0.dividerThickness); return (l.left, l.right) } ?? least
         }
     }
 }
@@ -600,11 +631,14 @@ final class PaneView: NSView {
     private let sidebar: Sidebar?
     typealias Sidebar = (outer: NSSplitView, view: NSView, from: CGFloat, to: CGFloat)
     /// Keeping step with the sidebar; off (back to the spring, from rest) if it hasn't started to
-    /// move within 0.1 s. Ends at 1.5 s at the latest, should the sidebar stop short.
+    /// move within 0.1 s, or at once if it still goes the other way (it is turned round only once it is done with that).
+    /// Ends at 1.5 s at the latest, should the sidebar stop short.
     private(set) var follows = false
     /// How far along the spring is, when not keeping step with the sidebar.
     private var p: CGFloat = 0
     private var link: CADisplayLink?
+    /// The window, kept from being moved meanwhile.
+    private weak var held: NSWindow?
     nonisolated static let duration: CFTimeInterval = 0.45
     /// The spring's rate: (1 + ωT) e^-ωT = 0.001 at T = `duration`.
     nonisolated static let omega = 9.23 / duration
@@ -664,6 +698,8 @@ final class PaneView: NSView {
         let link = split.displayLink(target: self, selector: #selector(step(_:)))
         link.add(to: .main, forMode: .common)
         self.link = link
+        // (A window that can be moved works out anew, each time a view has moved, where it can be dragged by.)
+        if let w = split.window, w.isMovable { w.isMovable = false; held = w }
     }
 
     /// The room the panes beside the sidebar end with as it comes or goes: `split`'s width, less
@@ -766,9 +802,9 @@ final class PaneView: NSView {
     /// How far the sidebar has come or gone, as laid out now.
     private var sidebarProgress: CGFloat? { sidebar.map(Self.progress(of:)) }
 
-    static func progress(of s: Sidebar) -> CGFloat {
-        return min(max((width(of: s.view, in: s.outer) - s.from) / (s.to - s.from), 0), 1)
-    }
+    static func progress(of s: Sidebar) -> CGFloat { min(max(way(of: s), 0), 1) }
+    private static func recedes(_ s: Sidebar) -> Bool { way(of: s) < 0 }
+    private static func way(of s: Sidebar) -> CGFloat { (width(of: s.view, in: s.outer) - s.from) / (s.to - s.from) }
 
     /// How far along the divider is at time `t` after the start: a critically damped spring from
     /// rest (or, turned round on its way, from the `speed` it had, in ways a second), as the system's own motion is (no overshoot, a quick start and a long gentle settle),
@@ -776,7 +812,7 @@ final class PaneView: NSView {
     static func progress(_ t: CFTimeInterval, from speed: Double = 0) -> CGFloat {
         guard t < duration else { return 1 }
         let t = max(t, 0)
-        return 1 - (1 + (omega - speed) * t) * exp(-omega * t)
+        return 1 - (1 + max(omega - speed, 0) * t) * exp(-omega * t)     // (as in `Glide`: never past the end)
     }
 
     /// The same motion for SwiftUI (the sidebar), so what moves together moves alike: a spring
@@ -792,7 +828,7 @@ final class PaneView: NSView {
         if follows, let q = sidebarProgress {
             // In step with the sidebar, however the system moves it; done when it is.
             if elapsed > 1.5 { follows = false }                    // the spring is at its end by then
-            else if q == 0, elapsed > 0.1 { follows = false; elapsed = 0; push = 0 }
+            else if q == 0, elapsed > 0.1 || sidebar.map(Self.recedes) == true { follows = false; elapsed = 0; push = 0 }
             else { p = q }
         }
         if !follows { move(way) }
@@ -810,6 +846,7 @@ final class PaneView: NSView {
         guard let link else { return }
         link.invalidate()
         self.link = nil
+        held?.isMovable = true
         if sidebar != nil { split?.settles(end: end, share: holder?.share ?? 0.5, for: 0.3) }
         split?.slide = nil
         holder?.slide = nil
@@ -832,7 +869,7 @@ final class PaneView: NSView {
 /// The window's whole (see-through) title bar, as a band across its top. The panes run up under
 /// the bar, and their scroll views would otherwise take drags there; this keeps the bar moving the
 /// window, with the system's double-click action (zoom or minimise, from System Settings ▸
-/// Desktop & Dock), also where a pane shows no title bar of its own (the PDF in Focus Mode).
+/// Desktop & Dock). It also says when the pointer is on the bar (`FocusMode`).
 /// Clicks below the title bar pass straight through.
 struct TitlebarDragBand: View {
     /// The title bar's height, toolbar included (see `TitlebarHeight`).
@@ -847,10 +884,30 @@ struct TitlebarDragBand: View {
 }
 
 private struct TitlebarDragArea: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView { DragView() }
-    func updateNSView(_ v: NSView, context: Context) {}
+    @AppStorage(FocusMode.key) private var focus = false
+    func makeNSView(context: Context) -> DragView { DragView() }
+    func updateNSView(_ v: DragView, context: Context) { v.focus = focus }
 
     final class DragView: NSView {
+        var focus = false { didSet { mode?.turn(focus, animated: true) } }
+        private var mode: FocusMode?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            mode = window.map(FocusMode.init)
+            mode?.turn(focus, animated: false)
+        }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            trackingAreas.forEach(removeTrackingArea)
+            addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
+                                           owner: self))
+        }
+        override func mouseEntered(with event: NSEvent) { mode?.pointerMoved(away: false) }
+        override func mouseMoved(with event: NSEvent) { mode?.pointerMoved(away: false) }
+        override func mouseExited(with event: NSEvent) { mode?.pointerMoved(away: true) }
+
         override var mouseDownCanMoveWindow: Bool { true }
 
         override func hitTest(_ point: NSPoint) -> NSView? {

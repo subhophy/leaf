@@ -121,7 +121,9 @@ struct TitlebarTone: ViewModifier {
 
             func check() {
                 guard let w = window else { return }
-                let now = TitlebarPaper.overPages(convert(bounds, to: nil), in: w, was: over)
+                let place = convert(bounds, to: nil)
+                guard place.minY < w.frame.height else { return }      // waiting out of sight (`TitlebarRow`)
+                let now = TitlebarPaper.overPages(place, in: w, was: over)
                 guard now != over else { return }
                 over = now
                 report(now)
