@@ -268,7 +268,7 @@ final class SyncEngine: ObservableObject {
         defer { try? fm.removeItem(at: remoteDir) }
         do {
             let missing = try await backend.downloadSnapshot(into: remoteDir, here: LocalCopy(root: root, outputs: BuildOutputs.paths(root)))
-            if let first = missing.first { log(root, "fetched the whole project: \(missing.count) file(s) not the same here, \(first) first") }
+            if let first = missing.first { log(root, "fetched \(missing.count) file(s) not the same here, \(first) first") }
             guard epoch == self.epoch else { return }
             if !isReached { isReached = true; state = .syncing }
         } catch SyncError.offline {

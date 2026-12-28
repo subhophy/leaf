@@ -7,8 +7,8 @@ import Foundation
 /// endpoints and may change them; using them may go against Overleaf's terms.
 ///
 ///   read     : text docs by their live text via joinDoc, which answers in either of Overleaf's two
-///              document forms, see `OverleafDoc`. The tree gives other files' git hashes; only if one
-///              isn't the same here: GET /project/{id}/download/zip  → whole project as .zip
+///              document forms, see `OverleafDoc`. The tree gives other files' git hashes; one that
+///              isn't the same here: GET /project/{id}/file/{entity id}
 ///   csrf     : GET  /project/{id}  → <meta name="ol-csrfToken" content="…">, once per session
 ///   edit     : a text doc that is there is changed by "applyOtUpdate", as typing in the editor is
 ///   upload   : any other file, and a new one: POST /project/{id}/upload?folder_id={rootFolderId}  multipart field "qqfile",
@@ -109,33 +109,30 @@ struct OverleafWebBackend: SyncBackend {
     func downloadSnapshot(into dir: URL, here: LocalCopy?) async throws -> [String] {
         let (docs, files) = try await live(here)
         var same: [String: Data] = [:]
-        for (path, hash) in files {
+        for (path, file) in files {
             guard let here, let data = try? Data(contentsOf: here.root.appendingPathComponent(path)),
-                  Snapshot.gitHash(data) == hash else { continue }
+                  Snapshot.gitHash(data) == file.hash else { continue }
             same[path] = data
         }
         let missing = files.keys.filter { same[$0] == nil && here?.outputs.contains($0) != true }.sorted()
-        if missing.isEmpty {
-            for (path, data) in same { try data.write(creatingFolderTo: dir.appendingPathComponent(path)) }
-        } else {
-            try await unzip(into: dir)
-        }
-        // Text docs: their live text, in place of the zip's stored copies (see `live`).
+        for (path, data) in same { try data.write(creatingFolderTo: dir.appendingPathComponent(path)) }
         for (path, text) in docs { try Data(text.utf8).write(creatingFolderTo: dir.appendingPathComponent(path)) }
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for (i, path) in missing.enumerated() {
+                if i >= 10 { try await group.next() }       // as many at a time as Overleaf's editor asks for
+                group.addTask { try await fetch(files[path]!).write(creatingFolderTo: dir.appendingPathComponent(path)) }
+            }
+            try await group.waitForAll()
+        }
         return missing
     }
 
-    /// The whole project as Overleaf has it stored.
-    private func unzip(into dir: URL) async throws {
-        let data = try await send(request("/project/\(projectId)/download/zip"))
-        guard data.starts(with: [0x50, 0x4B]) else {               // "PK" zip signature
-            throw SyncError.remote("Expected a zip from Overleaf but got something else (session expired?)")
-        }
-        let zip = dir.deletingLastPathComponent().appendingPathComponent("\(UUID().uuidString).zip")
-        try data.write(to: zip)
-        defer { try? FileManager.default.removeItem(at: zip) }
-        let r = await Shell.run("ditto", ["-x", "-k", zip.path, dir.path], cwd: dir)
-        guard r.ok else { throw SyncError.remote("Could not unzip Overleaf snapshot: \(r.stderr)") }
+    /// What a file that isn't a doc holds.
+    private func fetch(_ file: RemoteFiles.Entry) async throws -> Data {
+        let (data, http) = try await sendFull(request(address(file)), allowing: [404])
+        guard http.statusCode != 404 else { throw SyncError.changedMeanwhile }       // deleted or replaced since
+        guard file.hash.isEmpty || Snapshot.gitHash(data) == file.hash else { throw SyncError.remote("“\(file.name)” didn't arrive whole from Overleaf") }
+        return data
     }
 
     /// All that an upload needs is fetched before the file is looked at again, so that hardly any time
@@ -331,13 +328,13 @@ struct OverleafWebBackend: SyncBackend {
     }
 
     /// Every doc's current text, keyed by path, read the way the editor reads it ("joinDoc"), and the
-    /// other files' hashes (`Snapshot.gitHash`).
+    /// other files.
     ///
-    /// The zip download comes from Overleaf's stored copy, which lags the live document while
+    /// Overleaf's zip download comes from Overleaf's stored copy, which lags the live document while
     /// someone has it open in the browser: edits stay in the real-time layer until it flushes,
     /// minutes later or when the last editor leaves. Reading through joinDoc gets those edits
     /// too, so Leaf neither misses them nor uploads over them. Documents that are the same in `here` needn't be read.
-    private func live(_ here: LocalCopy?) async throws -> (docs: [String: String], files: [String: String]) {
+    private func live(_ here: LocalCopy?) async throws -> (docs: [String: String], files: [String: RemoteFiles.Entry]) {
         try await withRealtime { channel in
             let all = await channel.files
             guard all.root != nil else { throw SyncError.remote("Overleaf's project data has no root folder") }
@@ -345,7 +342,7 @@ struct OverleafWebBackend: SyncBackend {
             let files = all.files.filter { $0.value.kind == .file }
             Self.cacheLock.withLock { Self.fileVersions[projectId] = files.mapValues(\.version) }
             let texts = try await channel.contents(docs) { path in here.flatMap { try? Data(contentsOf: $0.root.appendingPathComponent(path)) } }
-            return (Dictionary(zip(docs.map(\.path), texts), uniquingKeysWith: { _, new in new }), files.mapValues(\.hash))
+            return (Dictionary(zip(docs.map(\.path), texts), uniquingKeysWith: { _, new in new }), files)
         }
     }
 
