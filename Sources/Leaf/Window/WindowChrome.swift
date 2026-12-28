@@ -616,8 +616,10 @@ struct MaterialBackground: NSViewRepresentable {
 
     /// The light, and over it white that keeps only what is darker (`darken`): the sum can pass
     /// white, and a display with room above white (while anything in HDR is on screen) shows that,
-    /// so the panes shone brighter than the pages, which then looked grey or yellowish.
+    /// so the panes shone brighter than the pages, which then looked grey or yellowish. Only while it has that room: each
+    /// of the two has all that is under it drawn first, in every frame in which anything moves over the panes.
     final class LiftView: NSView {
+        private let observers = Observers()
         init() {
             super.init(frame: .zero)
             wantsLayer = true
@@ -631,6 +633,20 @@ struct MaterialBackground: NSViewRepresentable {
             }
         }
         required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            observers.removeAll()
+            guard let w = window else { return }
+            // (AppKit tells of a change of that room as one of the screen's parameters.)
+            observers.observe(NSApplication.didChangeScreenParametersNotification) { [weak self] _ in self?.cap() }
+            observers.observe(NSWindow.didChangeScreenNotification, object: w) { [weak self] _ in self?.cap() }
+            cap()
+        }
+        private func cap() {
+            let cap = layer?.sublayers?.last, none = (window?.screen?.maximumExtendedDynamicRangeColorComponentValue ?? 1) <= 1
+            if cap?.isHidden != none { cap?.isHidden = none }           // (told in every frame as the room grows)
+        }
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
