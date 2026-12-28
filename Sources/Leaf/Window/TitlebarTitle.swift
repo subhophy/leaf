@@ -21,9 +21,9 @@ import SwiftUI
 
     /// Where AppKit rests a title (the same in every window): `floor` by whether the PDF shows
     /// alone, as the window then has no sidebar button before the title. Kept from one launch to
-    /// the next, so even the first toggle after a launch knows them. (PDF Only's as macOS 27 has it, for
-    /// the very first one.)
-    private struct Rests: Codable, Equatable { var inset: CGFloat?, lead: CGFloat?, floor: [Bool: CGFloat] = [true: 134] }
+    /// the next, so even the first toggle after a launch knows them. (As macOS 27 has them, for the
+    /// very first ones.)
+    private struct Rests: Codable, Equatable { var inset: CGFloat?, lead: CGFloat?, floor: [Bool: CGFloat] = [true: 134, false: 146] }
     private static var known = UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(Rests.self, from: $0) } ?? Rests() {
         didSet { if known != oldValue { UserDefaults.standard.set(try? JSONEncoder().encode(known), forKey: key) } }
     }

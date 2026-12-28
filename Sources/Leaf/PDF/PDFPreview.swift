@@ -428,11 +428,11 @@ final class LeafPDFView: PDFView {
     }
 
     /// What casts a shade, in window coordinates: the pages in view and one more either way, whose
-    /// shade may reach into view, cut sideways to this view, as they show. At the window's sides
-    /// they go on, so the shade doesn't fade towards those.
+    /// shade may reach into view, cut sideways to this view, as they show. Where they meet the
+    /// window's edges they go on, so the shade doesn't fade towards those.
     var shaded: [NSRect] {
         guard pageShade != nil, !leaving, let doc = document, let clip = scrollView?.contentView,
-              let sides = window?.contentView.map({ $0.convert($0.bounds, to: nil) }) else { return [] }
+              let edges = window?.contentView.map({ $0.convert($0.bounds, to: nil) }) else { return [] }
         let shown = visiblePages.map { doc.index(for: $0) }
         guard let first = shown.min(), let last = shown.max() else { return [] }
         let across = clip.convert(clip.bounds, to: nil).insetBy(dx: 0, dy: -1e6), past = 2 * PageShades.reach
@@ -440,8 +440,10 @@ final class LeafPDFView: PDFView {
             guard let page = doc.page(at: i) else { return nil }
             let sheet = frame(of: page).intersection(across)
             guard !sheet.isNull, !sheet.isEmpty else { return nil }
-            let left = sheet.minX < sides.minX + 1 ? past : 0, right = sheet.maxX > sides.maxX - 1 ? past : 0
-            return NSRect(x: sheet.minX - left, y: sheet.minY, width: sheet.width + left + right, height: sheet.height)
+            let left = sheet.minX < edges.minX + 1 ? past : 0, right = sheet.maxX > edges.maxX - 1 ? past : 0
+            let below = sheet.minY < edges.minY + 1 ? past : 0, above = sheet.maxY > edges.maxY - 1 ? past : 0
+            return NSRect(x: sheet.minX - left, y: sheet.minY - below,
+                          width: sheet.width + left + right, height: sheet.height + below + above)
         }
     }
 
@@ -554,7 +556,6 @@ final class LeafPDFView: PDFView {
         let view = pages.convertToLayer(pages.convert(clip.bounds, from: clip))
         func area(_ r: CGRect) -> CGFloat { r.isNull ? 0 : r.width * r.height }
         func drawn(_ layer: CALayer) -> CGFloat {
-            if layer === shades { return 0 }
             if layer.contents != nil { return area(root.convert(layer.bounds, from: layer).intersection(view)) }
             return (layer.sublayers ?? []).reduce(0) { $0 + drawn($1) }
         }
