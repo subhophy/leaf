@@ -98,12 +98,12 @@ private struct PDFWindowHooks: NSViewRepresentable {
 
     /// Keeps a new window from sight until it is in its place, with its pages drawn.
     private final class Hook: NSView {
-        private weak var hidden: NSWindow?
+        private weak var entered: NSWindow?
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            guard let window, window !== hidden else { return }     // (once: SwiftUI may put this view back into it)
+            guard let window, window !== entered else { return }     // (once: SwiftUI may put this view back into it)
             window.alphaValue = 0
-            hidden = window
+            entered = window
         }
     }
 
