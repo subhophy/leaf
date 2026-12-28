@@ -312,10 +312,15 @@ final class LeafPDFView: PDFView {
 
     var scrollView: NSScrollView? { documentView?.enclosingScrollView }
 
+    /// The title bar's height when the pages were last laid out.
+    private var cover: CGFloat = 0
+
     override func layout() {
         super.layout()
-        fit()
-        fitUnderTitlebar()
+        let was = cover
+        cover = titlebarCover
+        // A bar of another height (full screen, a toolbar put back) lays the pages out again, as a resize does.
+        if cover != was { keepingPlace { fit(); fitUnderTitlebar() } } else { fit(); fitUnderTitlebar() }
         held?()
         if let due { go(to: due) }
     }
@@ -602,6 +607,7 @@ final class LeafPDFView: PDFView {
     /// Go to a page of the document, from its top.
     func show(pageIndex: Int) {
         due = nil
+        held = nil
         guard let page = document?.page(at: pageIndex) else { return }
         go(to: page)
         // Clear of the title bar, if the pages come off the pane's edges.
@@ -615,6 +621,7 @@ final class LeafPDFView: PDFView {
     func go(to spot: Spot) {
         guard window != nil, !bounds.isEmpty else { return due = spot }
         due = nil
+        held = nil
         guard let doc = document else { return }
         fitted = spot.fit
         if fitted != nil { fit() } else { scaleFactor = clamped(spot.scale * (spot.width > 0 ? bounds.width / spot.width : 1)) }
@@ -648,9 +655,10 @@ final class LeafPDFView: PDFView {
     /// Puts the reader back at the place a `keepingPlace` change began from.
     private var held: (() -> Void)?
 
-    /// Make `change`, keeping the reader's place (see above).
+    /// Make `change`, keeping the reader's place (see above): in changes that come together (a new
+    /// size, then a title bar of another height), the one before the first, not one half-way.
     func keepingPlace(_ change: () -> Void) {
-        let back = readingPlace()
+        let back = held ?? readingPlace()
         change()
         back()
         let first = held == nil
@@ -664,19 +672,19 @@ final class LeafPDFView: PDFView {
     }
 
     /// Returns what puts the reader back where they are now: the page point at the middle of the
-    /// top of what can be read stays there, both ways, so a zoomed page that scales with the
-    /// width keeps the same part in view. A reader at the top stays at the top.
+    /// top of what can be read stays there, also as that moves with the title bar's height, both
+    /// ways, so a zoomed page that scales with the width keeps the same part in view. A reader at
+    /// the top stays at the top.
     private func readingPlace() -> () -> Void {
         guard let sv = scrollView else { return {} }
-        let atTop = sv.isAtTop, fromTop = sv.contentInsets.top
-        let top = topMiddle(fromTop)
+        let atTop = sv.isAtTop, top = topMiddle(sv.contentInsets.top)
         guard let page = page(for: top, nearest: true) else { return atTop ? { [weak self] in self?.scrollToTop() } : {} }
         let p = convert(top, to: page)
         return { [weak self] in
             guard let self else { return }
             if atTop { self.scrollToTop() }
             guard page.document === self.document else { return }
-            self.place(p, on: page, at: self.topMiddle(fromTop), upAndDown: !atTop)
+            self.place(p, on: page, at: self.topMiddle(sv.contentInsets.top), upAndDown: !atTop)
         }
     }
 
@@ -709,7 +717,8 @@ final class LeafPDFView: PDFView {
         if upAndDown { b.origin.y += now.y - want.y }
         if sideways { b.origin.x += now.x - want.x }
         let o = clip.constrainBoundsRect(b).origin
-        guard abs(o.y - clip.bounds.origin.y) > 0.25 || abs(o.x - clip.bounds.origin.x) > 0.25 else { return }
+        // (Exact: what is left out would add up over the steps of a resize.)
+        guard abs(o.y - clip.bounds.origin.y) > 0.01 || abs(o.x - clip.bounds.origin.x) > 0.01 else { return }
         clip.scroll(to: o)
         sv.reflectScrolledClipView(clip)
     }
