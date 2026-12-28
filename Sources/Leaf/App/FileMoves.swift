@@ -23,6 +23,22 @@ struct FileMove: Codable, Equatable, Sendable {
 }
 
 extension [FileMove] {
+    /// The moves that give the files `mine` the case that `theirs` have in their names, where nothing else differs.
+    init(respelling mine: [String], as theirs: [String]) {
+        self = []
+        let same = Set(theirs), names = Dictionary(grouping: theirs) { $0.lowercased() }
+        for path in mine where !same.contains(path) {
+            guard let there = names[path.lowercased()], there.count == 1 else { continue }
+            let new = there[0].components(separatedBy: "/")
+            // Folder by folder: the files after it in a folder have moved with it.
+            for i in new.indices {
+                let old = moved(path).components(separatedBy: "/")
+                guard old.count == new.count, old[i] != new[i] else { continue }
+                append(FileMove(from: old[...i].joined(separator: "/"), to: new[...i].joined(separator: "/")))
+            }
+        }
+    }
+
     /// Where `path` is after all the moves.
     func moved(_ path: String) -> String { reduce(path) { $1.moved($0) ?? $0 } }
 
