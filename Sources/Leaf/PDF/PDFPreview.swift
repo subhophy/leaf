@@ -505,7 +505,6 @@ final class LeafPDFView: PDFView {
         let view = pages.convertToLayer(pages.convert(clip.bounds, from: clip))
         func area(_ r: CGRect) -> CGFloat { r.isNull ? 0 : r.width * r.height }
         func drawn(_ layer: CALayer) -> CGFloat {
-            if layer === shades { return 0 }
             if layer.contents != nil { return area(root.convert(layer.bounds, from: layer).intersection(view)) }
             return (layer.sublayers ?? []).reduce(0) { $0 + drawn($1) }
         }
