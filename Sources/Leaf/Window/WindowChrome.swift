@@ -312,8 +312,9 @@ extension NSScrollView {
         // The scroller starts below the bar in every pane, whether the content does or not.
         let below = max(covered - room, 0)
         if abs(scrollerInsets.top - below) > 0.5 { scrollerInsets.top = below }
-        guard automaticallyAdjustsContentInsets || abs(contentInsets.top - room) > 0.5
-                || abs(contentInsets.bottom - bottom) > 0.5 else { return }
+        // (Exact: what a zoom's last frame left out would show as a hairline at the window's edge.)
+        guard automaticallyAdjustsContentInsets || abs(contentInsets.top - room) > 0.01
+                || abs(contentInsets.bottom - bottom) > 0.01 else { return }
         let wasAtTop = isAtTop, text = documentView as? LeafTextView, place = wasAtTop ? nil : text?.place()
         automaticallyAdjustsContentInsets = false
         var insets = contentInsets

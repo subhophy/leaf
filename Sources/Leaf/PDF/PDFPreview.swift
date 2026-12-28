@@ -141,12 +141,16 @@ final class LeafPDFView: PDFView {
     /// The pages scale with the view's width, whatever the zoom (a dragged divider, a resized
     /// window, another view): the part of the page in view stays in view, only larger or smaller.
     /// Fitted this is `fit`, exact; zoomed, the scale goes with the width's ratio, and so does a
-    /// zoom under way.
+    /// zoom under way, unless it goes to a fit: then to the fit in the new size.
     private func scaleWithWidth(from old: CGFloat) {
         guard fitted == nil else { return fit() }
         guard old > 0, bounds.width > 0, bounds.width != old else { return }
         let ratio = bounds.width / old
-        if var z = zooming { z.from = clamped(z.from * ratio); z.to = clamped(z.to * ratio); zooming = z }
+        if var z = zooming {
+            z.from = clamped(z.from * ratio)
+            z.to = z.fit.flatMap { self.scale(of: $0) } ?? clamped(z.to * ratio)
+            zooming = z
+        }
         scaleFactor = clamped(scaleFactor * ratio)
     }
 
@@ -228,7 +232,8 @@ final class LeafPDFView: PDFView {
         let from = zooming?.to ?? scaleFactor
         let goal = clamped(from * (bigger ? Self.zoomRatio : 1 / Self.zoomRatio))
         guard let width = scale(of: .width) else { return zoom(to: goal) }
-        if abs(from - width) > 1e-4, (from < width) != (goal < width) { return zoom(to: .width) }
+        let reaches = from < width ? goal > width - 1e-4 : goal < width + 1e-4      // (a step in and one out meet it)
+        if abs(from - width) > 1e-4, reaches { return zoom(to: .width) }
         guard holdsFit, goal < width else { return zoom(to: goal) }
         if bigger { zoom(to: .width) } else if fitted != .page { zoom(to: .page) }
     }
@@ -280,6 +285,7 @@ final class LeafPDFView: PDFView {
         scaleFactor = z.from * pow(z.to / z.from, eased)
         fitUnderTitlebar()
         if let a = z.anchor, a.page.document === document {
+            held = nil                                  // the zoom, not a resize under way, places the pages
             layoutDocumentView()
             let to = z.landing ?? a.at
             place(a.point, on: a.page, at: NSPoint(x: a.at.x + (to.x - a.at.x) * eased,
@@ -399,10 +405,11 @@ final class LeafPDFView: PDFView {
         onPagesMoved?()
         // Once more when the pages have settled: PDFKit lays them out again later, without a
         // scroll (a jump to a page just after opening), and the pills kept the tone of where
-        // they were.
+        // they were, and the pages no shade: right after a jump `visiblePages` may still be empty.
         settled?.cancel()
         let again = DispatchWorkItem { [weak self] in
             guard let self else { return }
+            self.placeShades()
             self.scrollView?.titlebarHaze?.limit(to: self.sheets)
             if let w = self.window { NotificationCenter.default.post(name: .titlebarPaperMoved, object: w) }
         }
