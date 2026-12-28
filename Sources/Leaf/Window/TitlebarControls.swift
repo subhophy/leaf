@@ -65,6 +65,9 @@ enum SidebarToggle {
 /// the one chosen, or dragged along it. Short of room, the slider leaves the bar (`TitlebarFit`); the View menu has every view.
 struct LayoutSwitcher: View {
     @ObservedObject var look: LookPrefs
+    /// Whether its window shows: out of sight the thumb goes to the view chosen at once, not once the window shows again.
+    var isShown: () -> Bool = { true }
+    private var motion: Animation? { isShown() ? PaneSlide.animation : nil }
     /// Where a drag holds the thumb (its leading edge), while the thumb is dragged.
     @State private var dragged: CGFloat?
 
@@ -110,7 +113,7 @@ struct LayoutSwitcher: View {
                     }
                 })
             .modifier(TitlebarGlass(fadesInk: false))      // the icons fade one by one, off the thumb
-            .animation(PaneSlide.animation, value: look.layout)     // with the panes, and no bounce
+            .animation(motion, value: look.layout)     // with the panes, and no bounce
             .titlebarForms(0...0)
         }
     }
@@ -124,7 +127,11 @@ struct LayoutSwitcher: View {
                 .frame(width: Self.cell, height: TitlebarHover.size.height)
             icon.modifier(TitlebarInk.Fade()).overlay {
                 icon.modifier(Thumb.Ink())
-                    .mask(alignment: .leading) { Thumb(shape: true).offset(x: thumb - Self.rest(layout)) }
+                    // (With its own animation: a button's label, clicked, isn't given the one around it, and its icon
+                    // turned the thumb's ink before the thumb got there: gone meanwhile.)
+                    .mask(alignment: .leading) {
+                        Thumb(shape: true).offset(x: thumb - Self.rest(layout)).animation(motion, value: look.layout)
+                    }
             }
         }
         .buttonStyle(TitlebarButtonStyle())

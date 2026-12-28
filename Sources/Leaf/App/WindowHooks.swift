@@ -4,9 +4,8 @@ import SwiftUI
 /// The AppKit side of a project window: ties the window to its store (so it can be brought to
 /// the front, and the project closes with it), keeps each project's window size and place, and
 /// gives the title the usual document behaviour.
-/// ⌘-click on the title shows the path menu (from the window's represented file), and a
-/// right-click or two-finger tap on the title shows Show in Finder, Copy Path and Open Project
-/// Folder. Double-clicks are left to the title bar.
+/// A right-click, two-finger tap, ⌘-click or control-click on the title shows Show in Finder,
+/// Copy Path and Open Project Folder. Double-clicks are left to the title bar.
 struct WindowHooks: NSViewRepresentable {
     let store: ProjectStore
     /// The open file, else the project folder.
@@ -25,16 +24,10 @@ struct WindowHooks: NSViewRepresentable {
         c.store = store
         c.document = document
         c.attach(v.window)
-        if let w = v.window, w.representedURL != document {
-            // A file that comes or goes does so with a change of view (PDF Only shows none): once that has moved, as
-            // AppKit lays the title bar out again for it.
-            if (w.representedURL == nil) == (document == nil) { w.representedURL = document }
-            else {
-                DispatchQueue.main.asyncAfter(deadline: .now() + PaneSlide.duration + 0.05) { [weak w, weak c] in
-                    if let w, let c, w.representedURL != c.document { w.representedURL = c.document }
-                }
-            }
-        }
+        // Not as its represented file: for one, the system shows an icon before the name while the pointer is on it, and
+        // moves the name aside, and so all that is placed by it: a moment after a view changed and brought the name under
+        // a pointer that lay still.
+        v.window?.setAccessibilityDocument(document?.absoluteString)
         if let w = v.window, let root = store.root { c.place(w, for: root) }
     }
 
@@ -45,7 +38,6 @@ struct WindowHooks: NSViewRepresentable {
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             coordinator?.attach(window)
-            if let w = window, let doc = coordinator?.document, w.representedURL != doc { w.representedURL = doc }
             // Place the window now, not on SwiftUI's next update, which may only come with the
             // first change of layout (and would then undo a resize made before it).
             DispatchQueue.main.async { [weak self] in
@@ -113,10 +105,10 @@ struct WindowHooks: NSViewRepresentable {
             observers.removeAll()
         }
 
-        /// Shows the title's menu for a right-click (or control-click) on the title; true if it did.
+        /// Shows the title's menu for a right-click (or a click with ⌘ or control) on the title; true if it did.
         private func titleMenu(for e: NSEvent) -> Bool {
             guard let w = window, e.window === w, let doc = document else { return false }
-            if e.type == .leftMouseDown, !e.modifierFlags.contains(.control) { return false }
+            if e.type == .leftMouseDown, e.modifierFlags.isDisjoint(with: [.control, .command]) { return false }
             guard let title = TitleMenu.hitTarget(in: w, at: e.locationInWindow) else { return false }
             NSMenu.popUpContextMenu(TitleMenu.menu(for: doc, project: store?.root), with: e, for: title)
             return true
@@ -140,10 +132,9 @@ enum TitleMenu {
         return find(frame)
     }
 
-    /// The title text or the document icon beside it, if `p` (window coordinates) is on one.
+    /// The title text, if `p` (window coordinates) is on it.
     static func hitTarget(in w: NSWindow, at p: NSPoint) -> NSView? {
-        let targets: [NSView] = [titleField(in: w), w.standardWindowButton(.documentIconButton)].compactMap { $0 }
-        return targets.first { !$0.isHiddenOrHasHiddenAncestor && $0.convert($0.bounds, to: nil).contains(p) }
+        titleField(in: w).flatMap { $0.convert($0.bounds, to: nil).contains(p) ? $0 : nil }
     }
 
     static func menu(for doc: URL, project: URL?) -> NSMenu {
@@ -159,6 +150,11 @@ enum TitleMenu {
         }
         return m
     }
+}
+
+extension NSWindow {
+    /// Taken off the screen but kept (`ProjectStore.hidePDFWindow`), or closing: not in the Dock, nor hidden with all of Leaf.
+    var isOrderedOut: Bool { !isVisible && !isMiniaturized && !NSApp.isHidden }
 }
 
 /// A window's size and place, saved by Leaf itself: SwiftUI's windows save theirs only under a name of SwiftUI's,

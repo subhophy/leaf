@@ -227,7 +227,7 @@ final class Bench: NSObject {
         let extras = ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey])) ?? [])
             .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
             .sorted { $0.path < $1.path }
-        func visibleWindows() -> Int { NSApp.windows.filter { $0.isVisible && $0.representedURL != nil }.count }
+        func visibleWindows() -> Int { NSApp.windows.filter { $0.isVisible && $0.accessibilityDocument() != nil }.count }
         // Announced in `<out>.state` ("idle-3", "typing-5", …), so a profiler can be lined up with them.
         func state(_ s: String) { try? s.write(to: out.appendingPathExtension("state"), atomically: true, encoding: .utf8) }
         func measure() async -> [String: Any] {
@@ -282,7 +282,7 @@ final class Bench: NSObject {
             r["others_untouched"] = others == after
         }
 
-        if let field = TitleMenu.titleField(in: w), let doc = w.representedURL {
+        if let field = TitleMenu.titleField(in: w), let doc = w.accessibilityDocument().flatMap(URL.init(string:)) {
             let f = field.convert(field.bounds, to: nil)
             r["title_field_found"] = true
             r["title_field_in_title_bar"] = f.minY >= w.contentLayoutRect.maxY - 4
@@ -290,7 +290,7 @@ final class Bench: NSObject {
         } else {
             r["title_field_found"] = false
         }
-        r["represented_url_is_open_file"] = w.representedURL == a.selection
+        r["document_is_open_file"] = w.accessibilityDocument() == a.selection?.absoluteString
 
         var released = 0
         var closed: [() -> ProjectStore?] = []

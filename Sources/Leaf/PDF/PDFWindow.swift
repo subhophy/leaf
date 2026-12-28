@@ -20,6 +20,25 @@ struct PDFWindow: View {
             Color.clear.frame(width: 1, height: 1).background(CloseOnAppear())
         }
     }
+
+    private static func frameName(_ root: URL) -> String { "PDF " + Projects.key(root) }
+
+    /// Puts the project's PDF window where it was last left, else beside the project window.
+    static func place(_ w: NSWindow, for store: ProjectStore) {
+        guard let root = store.root, Projects.remembersLast, !w.takeFrame(savedAs: frameName(root)), let main = store.window else { return }
+        // The height of the project window: on its right where there is room, else on its left, else as far right as
+        // the screen allows (over it).
+        let f = main.frame, width = min(720, f.width * 0.6)
+        let area = (main.screen ?? NSScreen.main)?.visibleFrame ?? .infinite
+        let x = f.maxX + 8 + width <= area.maxX ? f.maxX + 8
+            : f.minX - 8 - width >= area.minX ? f.minX - 8 - width
+            : max(area.minX, area.maxX - width)
+        w.setFrame(NSRect(x: x, y: f.minY, width: width, height: f.height), display: true)
+    }
+
+    static func keepFrame(of w: NSWindow, for store: ProjectStore, _ observers: Observers) {
+        w.saveFrame(observers) { [weak store] in Projects.remembersLast ? store?.root.map(frameName) : nil }
+    }
 }
 
 private struct PDFWindowContent: View {
@@ -46,7 +65,7 @@ private struct PDFWindowContent: View {
             // The view switcher too, the one control in both windows: either window can join
             // the panes again.
             .overlay(alignment: .top) {
-                TitlebarHost(.centre) { LayoutSwitcher(look: settings.prefs) }
+                TitlebarHost(.centre) { LayoutSwitcher(look: settings.prefs, isShown: { store.pdfWindow?.isVisible == true }) }
                     .frame(height: TitlebarHover.band(bar))
                     .ignoresSafeArea(.container, edges: .top)
             }
@@ -68,14 +87,25 @@ private struct PDFWindowContent: View {
     }
 }
 
-/// Ties the window to its project: the store knows it (to close it with the project window or
-/// when the layout changes, and to bring it back on typesetting after it was closed), and it
+/// Ties the window to its project: the store knows it (to close it with the project window, to
+/// take it out of sight and back as the layout changes, and to open it again on typesetting after it was closed), and it
 /// keeps its place per project.
 private struct PDFWindowHooks: NSViewRepresentable {
     let store: ProjectStore
 
     func makeCoordinator() -> Coordinator { Coordinator() }
-    func makeNSView(context: Context) -> NSView { NSView() }
+    func makeNSView(context: Context) -> NSView { Hook() }
+
+    /// Keeps a new window from sight until it is in its place, with its pages drawn.
+    private final class Hook: NSView {
+        private weak var hidden: NSWindow?
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window, window !== hidden else { return }     // (once: SwiftUI may put this view back into it)
+            window.alphaValue = 0
+            hidden = window
+        }
+    }
 
     func updateNSView(_ v: NSView, context: Context) {
         let store = self.store, c = context.coordinator
@@ -93,30 +123,20 @@ private struct PDFWindowHooks: NSViewRepresentable {
                 guard let store, store.refocusEditorAfterPDFWindow else { return }
                 store.refocusEditorAfterPDFWindow = false
                 DispatchQueue.main.async {
-                    w?.orderFront(nil)
+                    // (Unless another view was chosen as it was being made.)
+                    if store.look.layout == .windows { w?.orderFront(nil) } else { store.hidePDFWindow() }
                     store.window?.makeKey()
                 }
             }
             shown()
-            if let root = store.root, Projects.remembersLast {
-                let name = "PDF " + Projects.key(root)
-                if !w.takeFrame(savedAs: name), let main = store.window {
-                    // Beside the project window, the height of it: on its right where there is room,
-                    // else on its left, else as far right as the screen allows (over it).
-                    let f = main.frame, width = min(720, f.width * 0.6)
-                    let area = (main.screen ?? NSScreen.main)?.visibleFrame ?? .infinite
-                    let x = f.maxX + 8 + width <= area.maxX ? f.maxX + 8
-                        : f.minX - 8 - width >= area.minX ? f.minX - 8 - width
-                        : max(area.minX, area.maxX - width)
-                    w.setFrame(NSRect(x: x, y: f.minY, width: width, height: f.height), display: true)
-                }
-            }
+            w.animationBehavior = .none                  // there and gone at once, with the panes
+            PDFWindow.place(w, for: store)
+            if let pages = store.windowPDF.view { pages.whenDrawn { w.alphaValue = 1 } } else { w.alphaValue = 1 }
             c.observers.removeAll()
-            w.saveFrame(c.observers) { [weak store] in
-                Projects.remembersLast ? store?.root.map { "PDF " + Projects.key($0) } : nil
-            }
+            PDFWindow.keepFrame(of: w, for: store, c.observers)
             c.observers.observe(NSWindow.willCloseNotification, object: w) { [weak store, weak w] _ in
                 guard let store, let w else { return }
+                store.windowPDF.view?.keepPlaceIfShown()        // still in sight: its pages leave it later
                 if store.pdfWindow === w { store.pdfWindow = nil }
             }
             c.observers.observe(NSWindow.didDeminiaturizeNotification, object: w) { _ in

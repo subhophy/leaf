@@ -494,9 +494,36 @@ final class LeafPDFView: PDFView {
         static let start = Spot(fitted: true, scale: 1, width: 0, atTop: true, page: 0, point: nil)
     }
 
+    /// Whether the pages in view are drawn: PDFKit draws them in tiles, off the main thread (out of sight too), and shows
+    /// blank paper meanwhile.
+    private var isDrawn: Bool {
+        guard let doc = document, doc.pageCount > 0 else { return true }
+        guard let pages = documentView, let root = pages.layer, let clip = scrollView?.contentView, !visiblePages.isEmpty else { return false }
+        let view = pages.convertToLayer(pages.convert(clip.bounds, from: clip))
+        func area(_ r: CGRect) -> CGFloat { r.isNull ? 0 : r.width * r.height }
+        func drawn(_ layer: CALayer) -> CGFloat {
+            if layer === shades { return 0 }
+            if layer.contents != nil { return area(root.convert(layer.bounds, from: layer).intersection(view)) }
+            return (layer.sublayers ?? []).reduce(0) { $0 + drawn($1) }
+        }
+        let paper = visiblePages.reduce(CGFloat(0)) { sum, page in
+            sum + area(pages.convertToLayer(pages.convert(convert(page.bounds(for: displayBox), from: page), from: self)).intersection(view))
+        }
+        return drawn(root) >= 0.98 * paper
+    }
+
+    /// Runs `show` once the pages in view are drawn, a quarter of a second from now at the latest.
+    func whenDrawn(by limit: Date = Date(timeIntervalSinceNow: 0.25), _ show: @escaping () -> Void) {
+        // (From the next turn of the run loop on: `go(to:)` ends in that one.)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.004) { [weak self] in
+            guard let self, !self.isDrawn, Date() < limit else { return show() }
+            self.whenDrawn(by: limit, show)
+        }
+    }
+
     /// Told to note `spot`, as the pages go out of sight or the project's places are saved.
     var keepPlace: (() -> Void)?
-    func keepPlaceIfShown() { if window != nil, !isHiddenOrHasHiddenAncestor { keepPlace?() } }
+    func keepPlaceIfShown() { if window?.isOrderedOut == false, !isHiddenOrHasHiddenAncestor { keepPlace?() } }
 
     /// Where to go once the view is on screen, laid out: it had no size yet when told.
     private var due: Spot?
@@ -527,7 +554,7 @@ final class LeafPDFView: PDFView {
     /// Go to `spot`: the pages laid out at its zoom first (as it was, for this width, see
     /// `scaleWithWidth`), then scrolled there, and once more on the next turn of the run loop,
     /// after PDFKit's own deferred layout.
-    private func go(to spot: Spot) {
+    func go(to spot: Spot) {
         guard window != nil, !bounds.isEmpty else { return due = spot }
         due = nil
         guard let doc = document else { return }
@@ -696,7 +723,7 @@ struct PDFPreview: NSViewRepresentable {
     private func reloadIfNeeded(_ v: LeafPDFView, _ c: Coordinator) {
         guard c.loadedRevision != revision || c.loadedURL != url else { return }
         let another = c.loadedURL != url
-        if another { v.keepPlace?() }              // the file left for another
+        if another { v.keepPlaceIfShown() }        // the file left for another
         v.keepPlace = { [weak v] in if let url, let v, v.document != nil { places[pdf: url] = v.spot } }
         c.loadedRevision = revision
         c.loadedURL = url

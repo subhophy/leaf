@@ -522,6 +522,7 @@ struct SplitPane<Left: View, Right: View>: NSViewRepresentable {
         fade.type = .fade
         fade.duration = 0.18
         fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        fade.fillMode = .backwards                      // the old one from the very first frame, or the new flashes
         split.layer?.add(fade, forKey: "panes")
     }
 

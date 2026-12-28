@@ -148,7 +148,17 @@ final class ProjectStore: ObservableObject {
         if pdfWindow?.isMiniaturized ?? true { refocusEditorAfterPDFWindow = true }
         if let pdfWindow {
             if pdfWindow.isMiniaturized { pdfWindow.deminiaturize(nil) }
-            pdfWindow.orderFront(nil)
+            if pdfWindow.isOrderedOut {
+                // As a new one opens: in its place, at the pages last read, and once they are drawn.
+                PDFWindow.place(pdfWindow, for: self)
+                panePDF.view?.keepPlaceIfShown()
+                if let pdfURL, let spot = places[pdf: pdfURL] { windowPDF.view?.go(to: spot) }
+                windowPDF.view?.whenDrawn { [weak self] in
+                    if let self, self.look.layout == .windows { self.pdfWindow?.orderFront(nil) }
+                }
+            } else {
+                pdfWindow.orderFront(nil)
+            }
             return
         }
         if let t = pdfWindowRequested, Date().timeIntervalSince(t) < 2 { return }     // on its way
@@ -164,6 +174,17 @@ final class ProjectStore: ObservableObject {
         case .editor: look.layout = .split
         case .windows: openPDFWindow()
         }
+    }
+
+    /// Another view: the PDF window goes out of sight, kept for the next time, as making one takes far longer than showing
+    /// it. (In full screen, in the Dock or under a sheet it is no plain window to take off the screen: it closes.)
+    func hidePDFWindow() {
+        guard let w = pdfWindow, !w.isMiniaturized, !w.styleMask.contains(.fullScreen), w.attachedSheet == nil else {
+            return closePDFWindow()
+        }
+        guard !w.isOrderedOut else { return }
+        windowPDF.view?.keepPlaceIfShown()
+        w.orderOut(nil)
     }
 
     func closePDFWindow() {

@@ -189,18 +189,18 @@ struct ContentView: View {
         // panes. What the split view itself changes (a drag) is the window's own choice.
         .onChange(of: sidebar) { showSidebar() }
         .onChange(of: shownColumns) { _, s in if !pdfOnly { columns = s } }
-        // Separate Windows: the PDF gets its own window, opened and closed with the layout.
+        // Separate Windows: the PDF gets its own window, which comes and goes with the layout.
         .onChange(of: layout, initial: true) { _, l in
             if l == .windows {
-                // Once the panes have moved: making a window takes longer than a frame, and held them up.
-                // (They start after this very update, which takes a while of its own.)
+                // The one kept from before at once; a new one once the panes have moved: making it takes longer than a
+                // frame, and held them up. (They start after this very update, which takes a while of its own.)
                 DispatchQueue.main.async {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + PaneSlide.duration + 0.05) {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + (store.pdfWindow == nil ? PaneSlide.duration : 0)) {
                         if store.look.layout == .windows { store.openPDFWindow() }
                     }
                 }
             } else {
-                store.closePDFWindow()
+                store.hidePDFWindow()
             }
             if l == .pdf {
                 if sidebarBeforePDF == nil { sidebarBeforePDF = columns }
