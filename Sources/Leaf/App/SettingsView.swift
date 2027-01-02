@@ -58,13 +58,20 @@ struct SettingsView: View {
     /// tabs on one glass background that lights up whole under the pointer. It opens with nothing
     /// focused, so no tab carries a focus ring: with keyboard navigation on, AppKit otherwise
     /// focuses the first tab, and its accent-coloured ring stays on it whichever tab is shown.
-    /// Tab and the arrow keys still move focus.
+    /// Tab and the arrow keys still move focus. A taller tab grows down from the title bar, so the
+    /// window moves up when it would reach below the screen.
     private struct SettingsWindowStyle: NSViewRepresentable {
         func makeNSView(context: Context) -> NSView { Hook() }
         func updateNSView(_ v: NSView, context: Context) {}
         final class Hook: NSView {
+            private let observers = Observers()
             override func viewDidMoveToWindow() {
                 super.viewDidMoveToWindow()
+                observers.removeAll()
+                observers.observe(NSWindow.didResizeNotification, object: window, queue: nil) { [weak self] _ in
+                    guard let w = self?.window, let room = w.screen?.visibleFrame, w.frame.minY < room.minY else { return }
+                    w.setFrameOrigin(NSPoint(x: w.frame.minX, y: min(room.minY, room.maxY - w.frame.height)))
+                }
                 DispatchQueue.main.async { [weak self] in
                     guard let w = self?.window else { return }
                     w.toolbarStyle = .preference

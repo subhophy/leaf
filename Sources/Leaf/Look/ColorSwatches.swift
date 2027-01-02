@@ -7,33 +7,32 @@ import SwiftUI
 /// A scheme's picture for a menu item, a swatch of its paper. It carries the palette, and marks the
 /// item for `ColorBand`, which takes its place.
 final class ColorSwatch: NSImage {
-    let palette: EditorPalette
+    private(set) nonisolated(unsafe) var palette: EditorPalette?
 
-    init(_ palette: EditorPalette) {
+    convenience init(_ palette: EditorPalette) {
+        self.init(size: NSSize(width: 16, height: 16))
         self.palette = palette
-        super.init(size: NSSize(width: 16, height: 16))
         addRepresentation(NSCustomImageRep(size: size, flipped: false) { bounds in
             palette.background.setFill()
             bounds.fill()
             return true
         })
     }
-    required init(coder: NSCoder) { fatalError("init(coder:) is not used") }
-    required init(imageLiteralResourceName name: String) { fatalError("not used") }
-    required init?(pasteboardPropertyList propertyList: Any, ofType type: NSPasteboard.PasteboardType) { fatalError("not used") }
 }
 
 /// A menu item drawn as a band across the whole menu: the scheme's name on its paper, in its
 /// command colour, and its code colours at the end. SwiftUI makes the item and keeps its title,
 /// image and tick; the band shows what the item holds now, and choosing it performs the item.
 final class ColorBand: NSView {
-    private static let observers = Observers()
-
     /// From now on, every menu item that has a `ColorSwatch` is a band. Called before the first menu is made.
     @MainActor static func watchMenus() {
-        observers.observe(NSMenu.didAddItemNotification, queue: nil) { n in
-            for item in (n.object as? NSMenu)?.items ?? [] where item.view == nil && item.image is ColorSwatch {
-                item.view = ColorBand(item.title)
+        // Any menu in the process posts this, so perhaps off the main thread; Leaf's own are made on it.
+        _ = NotificationCenter.default.addObserver(forName: NSMenu.didAddItemNotification, object: nil, queue: nil) { n in
+            guard Thread.isMainThread else { return }
+            MainActor.assumeIsolated {
+                for item in (n.object as? NSMenu)?.items ?? [] where item.view == nil && item.image is ColorSwatch {
+                    item.view = ColorBand(item.title)
+                }
             }
         }
     }
