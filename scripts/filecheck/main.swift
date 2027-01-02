@@ -1,6 +1,6 @@
 // Checks what Leaf does to the files in a project folder (saving, scanning, discarding), what it takes for Overleaf,
 // and how it fits several people's changes to one text together.
-//   swiftc -o /tmp/filecheck scripts/filecheck/main.swift Sources/Leaf/TeX/TeXText.swift Sources/Leaf/TeX/TextAnchor.swift Sources/Leaf/App/FileNode.swift Sources/Leaf/Sync/FileLock.swift Sources/Leaf/Sync/OverleafSession.swift Sources/Leaf/Sync/Snapshot.swift Sources/Leaf/App/Arrival.swift Sources/Leaf/App/FileMoves.swift Sources/Leaf/Sync/TextMerge.swift Sources/Leaf/Live/TextOp.swift Sources/Leaf/Live/LiveText.swift Sources/Leaf/Live/HistoryText.swift Sources/Leaf/Sync/OverleafDoc.swift Sources/Leaf/Live/EditHistory.swift && /tmp/filecheck
+//   swiftc -o /tmp/filecheck scripts/filecheck/main.swift Sources/Leaf/TeX/TeXText.swift Sources/Leaf/TeX/TextAnchor.swift Sources/Leaf/App/FileNode.swift Sources/Leaf/Sync/FileLock.swift Sources/Leaf/Sync/OverleafSession.swift Sources/Leaf/Sync/Snapshot.swift Sources/Leaf/App/Arrival.swift Sources/Leaf/App/FileMoves.swift Sources/Leaf/Sync/TextMerge.swift Sources/Leaf/Live/TextOp.swift Sources/Leaf/Live/LiveText.swift Sources/Leaf/Live/HistoryText.swift Sources/Leaf/Sync/OverleafDoc.swift Sources/Leaf/Sync/ProjectHistory.swift Sources/Leaf/Live/EditHistory.swift && /tmp/filecheck
 import Foundation
 
 let fm = FileManager.default
@@ -269,6 +269,18 @@ do {
     check("saved and read again", try! JSONDecoder().decode(TextAnchor.self, from: saved).place(in: above as NSString) == at + 5)
     let odd = #"{"at":-9223372036854775808,"rest":9223372036854775807,"near":"abc","inside":-7}"#
     check("nonsense in the file does no harm", (0...3).contains(try! JSONDecoder().decode(TextAnchor.self, from: Data(odd.utf8)).place(in: "xyz")))
+}
+
+// Which files needn't be read, by the end of the project's history.
+do {
+    let history = #"""
+    {"chunk": {"startVersion": 4, "history": {
+      "snapshot": {"files": {"a.tex": {"hash": "a"}, "b.tex": {"hash": "b"}, "c.tex": {"hash": "c", "rangesHash": "r"}, "d.tex": {"hash": "d"}, "e.tex": {"hash": "e"}}},
+      "changes": [{"operations": [{"pathname": "b.tex", "textOperation": ["x", 3]}, {"pathname": "d.tex", "newPathname": "new/d.tex"}]},
+                  {"operations": [{"pathname": "e.tex", "newPathname": ""}, {"pathname": "f.tex", "file": {"hash": "f"}}, {}]}]}}}
+    """#
+    check("the history has the hashes of the files not edited since", ProjectHistory.hashes(Data(history.utf8)) == ["a.tex": "a", "new/d.tex": "d", "f.tex": "f"])
+    check("something else is no history", ProjectHistory.hashes(Data("<html>".utf8)) == nil)
 }
 
 print(failures == 0 ? "all passed" : "\(failures) failed")

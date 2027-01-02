@@ -8,9 +8,9 @@ set -e
 cd "$(dirname "$0")/.."
 VERSION=0.5.2
 if [ -n "${EXPERIMENTAL:-}" ]; then
-    NAME="Leaf Experimental" ID=local.leaf.experimental ICON=AppIcon-Experimental
+    NAME="Leaf Experimental" ID=local.leaf.experimental ICON=AppIcon-Experimental RANK=Alternate
 else
-    NAME=Leaf ID=local.leaf.editor ICON=AppIcon
+    NAME=Leaf ID=local.leaf.editor ICON=AppIcon RANK=Default
 fi
 APP="build/$NAME.app"
 # Extra flags, e.g. SWIFT_BUILD_FLAGS="--build-system native" with Command Line Tools only.
@@ -45,6 +45,20 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSHumanReadableCopyright</key><string>Built by subhophy with Claude</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>CFBundleDocumentTypes</key><array>
+    <dict>
+      <key>CFBundleTypeName</key><string>LaTeX Document</string>
+      <key>CFBundleTypeRole</key><string>Editor</string>
+      <key>LSHandlerRank</key><string>$RANK</string>
+      <key>CFBundleTypeExtensions</key><array><string>tex</string><string>ltx</string><string>latex</string></array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key><string>LaTeX Project File</string>
+      <key>CFBundleTypeRole</key><string>Editor</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>CFBundleTypeExtensions</key><array><string>bib</string><string>sty</string><string>cls</string><string>bst</string></array>
+    </dict>
+  </array>
 </dict></plist>
 PLIST
 if [ -n "${DIST:-}" ]; then

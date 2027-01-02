@@ -129,6 +129,7 @@ final class LeafSplitView: NSSplitView {
         Self.all.add(self)
         resizes.observe(NSSplitView.didResizeSubviewsNotification, object: self, queue: nil) { [weak self] _ in
             self?.glow.place()                    // at once, so it moves with the edge
+            self?.bringPages()
             self?.placeShades()
         }
         resizes.observe(.titlebarPaperMoved, object: window, queue: nil) { [weak self] _ in self?.placeShades() }
@@ -219,6 +220,11 @@ final class LeafSplitView: NSSplitView {
         if let slide { return slide.ending(in: self) }
         guard let s = settling, Date() < s.until else { settling = nil; return nil }
         return panes(ending: windowWidth - s.beside, share: s.share, showing: arrangedSubviews.map { !$0.isHidden }, by: 1 / (window?.backingScaleFactor ?? 1))
+    }
+
+    /// The width that the pane with `view` ends with (see `settled`).
+    func settledWidth(of view: NSView) -> CGFloat? {
+        settled()?.first { view.isDescendant(of: arrangedSubviews[$0.index]) }?.rect.width
     }
 
     /// The panes `showing` (left, right) in the room `end` they end with, `share` of it on the
@@ -345,8 +351,18 @@ final class LeafSplitView: NSSplitView {
         shareWanted = nil
         draggedShut = false
         glow.press()
+        grabbed = arrangedSubviews.first?.frame.width
         super.mouseDown(with: event)              // NSSplitView tracks the drag until the mouse goes up
+        grabbed = nil
         glow.look()                               // it may let go beside the divider
+    }
+
+    /// Where the divider was as it was grabbed, while it is.
+    private var grabbed: CGFloat?
+    /// Once the divider is dragged, the pages beside it go with it (not at a mere click).
+    private func bringPages() {
+        guard let grabbed, arrangedSubviews.first?.frame.width != grabbed else { return }
+        for pane in arrangedSubviews { TitlebarPaper.pdfs(in: pane).forEach { $0.followDivider() } }
     }
 
     /// The sidebar's edge, grabbed in `sidebarRect`: its split view takes no press that far from its divider, and
