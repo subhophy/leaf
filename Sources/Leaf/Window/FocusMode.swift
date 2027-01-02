@@ -95,7 +95,8 @@ import AppKit
 extension NSView {
     /// Shows or hides the view in place, in Focus Mode's time. (`@objc`, for a view with more to fade: `TitlebarHaze`.)
     @objc func fade(shown: Bool, animated: Bool) {
-        let alpha: CGFloat = shown ? 1 : 0
+        // (The window's buttons all but gone: with them at 0, macOS lays the title out over their place.)
+        let alpha: CGFloat = shown ? 1 : self is NSButton ? 0.001 : 0
         guard alphaValue != alpha else { return }
         wantsLayer = true
         if animated { layer?.fade(to: Float(alpha), from: Float(alphaValue), shown: shown) }
