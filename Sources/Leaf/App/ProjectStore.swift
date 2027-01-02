@@ -1643,8 +1643,7 @@ extension ProjectStore {
                 let rewritten = written.map { _ in ask.addButton(withTitle: "Write as Commands") }, sent = isMain ? nil : ask.addButton(withTitle: "Send as It Is")
                 let later = ask.addButton(withTitle: "Not Now")
                 for (tag, button) in [rewritten, sent, later].enumerated() { button?.tag = tag; button?.keyEquivalent = button === later ? "\u{1b}" : "" }
-                // Nor by the space bar: with keyboard navigation on, a button would have the keys from the start.
-                RunLoop.main.perform(inModes: [.modalPanel]) { MainActor.assumeIsolated { _ = ask.window.makeFirstResponder(nil) } }
+                ask.keepKeysOffButtons()
                 let answer = await ask.answer().rawValue
                 guard root == self.root else { return }
                 if answer == 0, let written {
@@ -1788,6 +1787,15 @@ extension ProjectStore: LiveHost {
 }
 
 private extension NSAlert {
+    /// With keyboard navigation on, a button has the keys from the start, and the space bar presses it.
+    /// For an alert that may come up while you type: they go nowhere, until Tab takes them to a button.
+    @MainActor func keepKeysOffButtons() {
+        final class Nowhere: NSView { override var acceptsFirstResponder: Bool { true } }
+        let nowhere = Nowhere(frame: NSRect(x: 0, y: 0, width: 1, height: 1))
+        accessoryView = nowhere
+        window.initialFirstResponder = nowhere
+    }
+
     /// Show it and wait for the answer. `runModal` right in a task would hold up all else on the main actor
     /// until you answer: sync, live editing.
     @MainActor @discardableResult
