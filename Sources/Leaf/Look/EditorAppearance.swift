@@ -278,10 +278,11 @@ final class LookPrefs: ObservableObject {
         get { choice(EditorDefaults.font) ?? .ibmPlexMono }
         set { set(newValue.rawValue, EditorDefaults.font) }
     }
-    /// The text's weight: the one chosen, or the nearest `font` has.
+    /// The text's weight, chosen for each font by itself. Until it is, it's the regular one: measured, that is where all
+    /// of them are evenly dark (stems of 80 to 90 thousandths of the size; a medium's are 95 to 110).
     var fontWeight: EditorFontWeight {
-        get { font.nearest(to: number(EditorDefaults.fontWeight).flatMap(EditorFontWeight.init) ?? .regular) }
-        set { set(newValue.rawValue, EditorDefaults.fontWeight) }
+        get { font.nearest(to: number(EditorDefaults.fontWeight(of: font)).flatMap(EditorFontWeight.init) ?? .regular) }
+        set { set(newValue.rawValue, EditorDefaults.fontWeight(of: font)) }
     }
     /// The text size before any is chosen.
     static let standardFontSize: Double = 14
@@ -588,8 +589,8 @@ enum EditorDefaults {
     /// An `EditorColors` scheme: classic, paper, seaside, coral, picnic, fern, blossom or lavender.
     static let colors = "editorColors"
     static let font = "editorFont"
-    /// An `EditorFontWeight`, 100 to 900.
-    static let fontWeight = "editorFontWeight"
+    /// An `EditorFontWeight`, 100 to 900, for each font: `editorFontWeight.mapleMono`.
+    static func fontWeight(of font: EditorFontChoice) -> String { "editorFontWeight." + font.rawValue }
     static let fontSize = "editorFontSize"
     /// The editor's side margins, in points (see `EditorMargin`).
     static let margin = "editorMargin"
