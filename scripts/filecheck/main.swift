@@ -285,15 +285,16 @@ do {
 
 // Characters Overleaf's editor can't hold, written as commands.
 do {
-    func written(_ s: String, bySymbol: Bool = false) -> String? { RareCharacters.written(s, bySymbol: bySymbol)?.text }
+    func written(_ s: String, isUnicode: Bool = false) -> String? { RareCharacters.written(s, isUnicode: isUnicode)?.text }
     for (text, new) in [("$𝔸$ and 𝔸", #"$\mathbb{A}$ and \ensuremath{\mathbb{A}}"#), ("$x^𝔸_𝛼 \\hat𝐴$", #"$x^{\mathbb{A}}_{\alpha} \hat{A}$"#), ("$𝛼x 𝛼2$", #"$\alpha x \alpha2$"#),
                         ("$\\frac𝐴𝐵$", #"$\frac{A}{B}$"#), ("$𝚪 𝛤 𝝐 𝜀 𝟏 𝔞 𝓐 𝛁 𝛢 𝜆$", #"$\mathbf{\Gamma} \mathit{\Gamma} \boldsymbol{\epsilon} \varepsilon \mathbf{1} \mathfrak{a} \boldsymbol{\mathcal{A}} \boldsymbol{\nabla} A \lambda$"#),
                         ("\\cite{a} 𝔸 % 𝔸 😀", #"\cite{a} \ensuremath{\mathbb{A}} % \mathbb{A} U+1F600"#), ("\\item 𝔸", #"\item \ensuremath{\mathbb{A}}"#)] {
         check("\(text) as commands", written(text) == new)
         if written(text) != new { print("      ", written(text) ?? "nil") }
     }
-    check("an emoji by its number where TeX reads Unicode", written("😀 $😀$", bySymbol: true) == #"\symbol{128512} $\mbox{\symbol{128512}}$"# && written("😀") == nil)
-    check("no command where TeX runs none", ["\\label{𝔸}", "\\includegraphics[width=1cm]{𝔸}", "\\verb|𝔸|", "\\begin{verbatim}𝔸\\end{verbatim}", "\\newunicodechar{𝔸}{A}", "$𝕒$", "abc"].allSatisfy { written($0) == nil })
+    check("others by their number, as TeX reads them", written("$x^😀$", isUnicode: true) == "$x^{^^^^^^01f600}$" && written("😀$𝕒$") == "^^f0^^9f^^98^^80$^^f0^^9d^^95^^92$")
+    check("in names, too", written("\\label{𝔸}", isUnicode: true) == "\\label{^^^^^^01d538}" && written("\\newunicodechar{😀}{\\smile}") == "\\newunicodechar{^^f0^^9f^^98^^80}{\\smile}")
+    check("not where TeX prints the source", ["\\verb|𝔸|", "\\begin{verbatim}𝔸\\end{verbatim}", "\\url{x/😀}", "@misc{a, url = {x/😀}}", "abc"].allSatisfy { written($0) == nil })
     let letters = (0x1D400...0x1D7FF).compactMap(Unicode.Scalar.init).filter { $0.properties.name != nil }
     print("       \(letters.filter { RareCharacters.command($0) != nil }.count) of \(letters.count) mathematical letters have a command")
 }

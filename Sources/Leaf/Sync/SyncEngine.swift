@@ -55,8 +55,8 @@ final class SyncEngine: ObservableObject {
     var onConflict: (() -> Void)?
     /// Texts with characters Overleaf's editor can't hold, waiting for you to say how they are to go up.
     @Published private(set) var uneditable: [String] = []
-    /// Called when one is added.
-    var onUneditable: ((String) -> Void)?
+    /// Called with those a sync adds.
+    var onUneditable: (([String]) -> Void)?
     /// Those of them you chose to send as files.
     private var asFiles: Set<String> = []
     /// Called first thing in `sync()` so the editor can flush unsaved text to disk.
@@ -442,6 +442,7 @@ final class SyncEngine: ObservableObject {
         guard compared else { return }                         // linked elsewhere meanwhile
 
         uneditable.removeAll { !uploads.contains($0) }
+        var asked: [String] = []
         uploads.sort { !outputs.contains($0) && outputs.contains($1) }       // your text never waits for a PDF
         var stop: SyncError?, failure: Error?, shown = pulls
         if !deletions.isEmpty {
@@ -511,10 +512,6 @@ final class SyncEngine: ObservableObject {
                 update(root, link) { for (p, d) in data { $0.agree(on: d, at: p, root: root) } }
                 if !outputs.isDisjoint(with: batch) { lastOutputUpload = Date() }
                 log(root, "uploaded \(names)"); sent += batch.count
-                for p in batch where R[p] == nil {
-                    guard let text = data[p].flatMap({ String(data: $0, encoding: .utf8) }), let c = RareCharacters.first(in: text) else { continue }
-                    notes.append("“\(p)” has “\(c)” in it, so Overleaf typesets it but can't open it in its editor.")
-                }
                 asFiles.subtract(batch)
                 uneditable.removeAll(where: batch.contains)
             } catch SyncError.changedMeanwhile {
@@ -528,7 +525,7 @@ final class SyncEngine: ObservableObject {
             } catch {                                          // its base stays, so it is sent again
                 log(root, "upload of \(names) failed: \(error.localizedDescription)")
                 failure = error
-                if case SyncError.uneditable(let path) = error, !uneditable.contains(path) { uneditable.append(path); onUneditable?(path) }
+                if case SyncError.uneditable(let path) = error, !uneditable.contains(path) { uneditable.append(path); asked.append(path) }
                 if trouble == nil { trouble = Self.trouble(error) } else { notes.append(error.localizedDescription) }
                 switch error {                                 // stop uploading at once
                 case SyncError.rateLimited, SyncError.authExpired: stop = error as? SyncError
@@ -539,6 +536,7 @@ final class SyncEngine: ObservableObject {
         }
 
         guard epoch == self.epoch else { return }
+        if !asked.isEmpty { onUneditable?(asked) }
         lastSynced = Date()
         if failure == nil, !isLeft { backoff = 0 }
         log(root, String(format: "sync done in %.1f s: %d sources on Overleaf, %d differ from here; pulled %d, uploaded %d, %d new conflict(s)",

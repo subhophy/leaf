@@ -692,8 +692,9 @@ final class ProjectStore: ObservableObject {
             return alert("Sign in to Overleaf first.", "Open Sync Settings…, choose Overleaf and sign in; then try again.")
         }
         saveNow()
-        let files = Snapshot.listFiles(root), name = root.lastPathComponent
-        let ask = NSAlert()
+        // What Overleaf's editor can't hold waits for the first sync, which asks about it.
+        let files = Snapshot.listFiles(root).filter { p in (try? Data(contentsOf: root.appendingPathComponent(p))).map { !RareCharacters.areIn($0, of: p) } ?? true }
+        let name = root.lastPathComponent, ask = NSAlert()
         ask.messageText = "Create “\(name)” on Overleaf?"
         ask.informativeText = "Leaf uploads this folder's \(files.count) file\(files.count == 1 ? "" : "s") to a new "
             + "project in your Overleaf account and links the folder to it, so later edits sync both ways."
@@ -1606,29 +1607,31 @@ extension ProjectStore {
         return true
     }
 
-    /// Overleaf's editor can't hold some characters of `file` (see `RareCharacters`): ask whether to write them as
-    /// commands, or to send the file as it is, which Overleaf then typesets but doesn't open.
-    func askAboutCharacters(in file: String) {
-        guard let root, saveNow(quietly: true), let text = String(textFile: root.appendingPathComponent(file)), let character = RareCharacters.first(in: text) else { return }
-        let isLaTeX = CleanupSources.extensions.contains((file as NSString).pathExtension.lowercased())
-        let written = isLaTeX ? RareCharacters.written(text, bySymbol: engine != .pdflatex) : nil
+    /// Overleaf's editor can't hold some characters of `files` (see `RareCharacters`): ask of each whether to write them
+    /// in ASCII, or to send it as it is, which Overleaf then typesets but doesn't open.
+    func askAboutCharacters(in files: [String]) {
+        guard let root else { return }
         Task {
-            let ask = NSAlert(), name = (file as NSString).lastPathComponent
-            ask.messageText = "Overleaf's editor can't hold “\(character)”."
-            ask.informativeText = "It takes no emoji and few mathematical letters of Unicode, so “\(name)” hasn't gone up yet.\n\n"
-                + (written.map { "Leaf can write all of them in the file as commands, “\($0.example.character)” as \($0.example.command). " } ?? "")
-                + "Sent as it is, the file keeps them and Overleaf still typesets it. But nobody can edit it there, or live, until they are gone from it, "
-                + "and its comments and tracked changes on Overleaf are lost."
-            // None by a stray Return: you may be typing.
-            if written != nil { ask.addButton(withTitle: "Write as Commands").keyEquivalent = "" }
-            ask.addButton(withTitle: "Send as It Is").keyEquivalent = ""
-            ask.addButton(withTitle: "Not Now").keyEquivalent = "\u{1b}"
-            let answer = await ask.answer().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue + (written == nil ? 1 : 0)
-            guard root == self.root else { return }
-            switch answer {
-            case 0: if let written, !rewrite([file: written.text], from: [file: text], name: "Write as Commands") { NSSound.beep() }
-            case 1: sync.sendAsFile(file)
-            default: break
+            for file in files where root == self.root {
+                guard saveNow(quietly: true), let text = String(textFile: root.appendingPathComponent(file)), let character = RareCharacters.first(in: text) else { continue }
+                let written = RareCharacters.written(text, isUnicode: engine != .pdflatex)
+                // Overleaf typesets only from a file that its editor opens.
+                let isMain = TeXChar.uncommented(text).contains("\\documentclass"), ask = NSAlert(), name = (file as NSString).lastPathComponent
+                ask.messageText = "Overleaf's editor can't hold “\(character)”."
+                ask.informativeText = ["It takes no emoji, and not all of Unicode's mathematical letters, so your last changes to “\(name)” aren't on Overleaf yet.",
+                                       written.map { "Leaf can write all such characters in the file so that TeX reads the same, “\($0.example.character)” as \($0.example.written)." }
+                                           ?? "Leaf can't write them another way here, because some stand where TeX prints the source as it is.",
+                                       isMain ? (written == nil ? "Take those out, or move them to a file of their own." : nil)
+                                           : "Sent as it is, the file keeps them, and Overleaf still typesets it. But nobody can edit it there, or live, until they are gone, "
+                                               + "and its comments and tracked changes on Overleaf are lost."].compactMap { $0 }.joined(separator: "\n\n")
+                // None by a stray Return: you may be typing.
+                let rewritten = written.map { _ in ask.addButton(withTitle: "Write as Commands") }, sent = isMain ? nil : ask.addButton(withTitle: "Send as It Is")
+                let later = ask.addButton(withTitle: "Not Now")
+                for (tag, button) in [rewritten, sent, later].enumerated() { button?.tag = tag; button?.keyEquivalent = button === later ? "\u{1b}" : "" }
+                let answer = await ask.answer().rawValue
+                guard root == self.root else { return }
+                if answer == 0, let written, !rewrite([file: written.text], from: [file: text], name: "Write as Commands") { NSSound.beep() }
+                if answer == 1 { sync.sendAsFile(file) }
             }
         }
     }

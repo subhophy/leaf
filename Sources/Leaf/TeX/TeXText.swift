@@ -35,6 +35,11 @@ enum TeXChar {
     }
 }
 
+enum TeXFile {
+    /// The files TeX and BibTeX read as source.
+    static let extensions: Set<String> = ["tex", "ltx", "sty", "cls", "bib"]
+}
+
 /// Where each line of a text starts, to go between 1-based line numbers and UTF-16 offsets.
 struct LineIndex {
     /// The offset each line starts at; the first is 0.

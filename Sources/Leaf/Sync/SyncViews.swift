@@ -9,7 +9,7 @@ struct SyncBadge: View {
     var body: some View {
         SyncBadgeContent(sync: store.sync, live: store.sync.live, unsaved: store.dirty, usesGit: store.config.usesGit == true, onOpenSettings: onOpenSettings,
                          onResolve: { store.showConflicts = true },
-                         onUneditable: { store.askAboutCharacters(in: $0) },
+                         onUneditable: { store.askAboutCharacters(in: [$0]) },
                          onPutOnOverleaf: store.canPutOnOverleaf ? { store.putOnOverleaf() } : nil)
     }
 }

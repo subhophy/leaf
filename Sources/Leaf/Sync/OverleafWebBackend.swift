@@ -159,6 +159,7 @@ struct OverleafWebBackend: SyncBackend {
             guard case .exactly(let old) = file.seen else { return try await send(data, channel) }
             guard let old, let doc = try await doc(at: relativePath, channel) else {
                 guard holds(old, at: relativePath, in: await channel.files) else { throw SyncError.changedMeanwhile }
+                guard old != nil || file.asFile || !RareCharacters.areIn(data, of: relativePath) else { throw SyncError.uneditable(path: relativePath) }
                 return try await send(data, channel)
             }
             let now = Data(doc.text.utf8), new = now == old ? data : try await merging(relativePath, now)

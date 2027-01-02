@@ -180,10 +180,10 @@ after you pause, at most every half minute, and your coauthors' edits arrive whe
 to Leaf or choose *Sync Now*. Overleaf also warns that Git can move or lose comments and tracked changes. You can change
 between the two at any time. Git needs Apple's developer tools (`xcode-select --install`).
 
-**Emoji and letters such as 𝔸.** Overleaf's editor can't hold them. When a file on Overleaf gets its first one, Leaf asks.
-*Write as Commands* changes them in the file, `𝔸` to `\mathbb{A}`; ⌘Z takes it back. *Send as It Is* keeps them, and
-Overleaf still typesets the file, but it can't be edited there or live until they are gone, and its comments and tracked
-changes on Overleaf are lost.
+**Emoji and letters such as 𝔸.** Overleaf's editor can't hold them, so Leaf asks before such a file goes up. *Write as
+Commands* changes them in the file to what TeX reads as the same: `𝔸` to `\mathbb{A}`, others to their number. ⌘Z takes it
+back. *Send as It Is* keeps them, and Overleaf still typesets the file, but it can't be edited there or live until they
+are gone, and its comments and tracked changes on Overleaf are lost. The file with `\documentclass` can't go that way.
 
 **Not in Leaf:** Overleaf's comments and tracked changes aren't shown. Use the browser for those. If Track Changes is on
 for you on Overleaf, what you change in Leaf is tracked there too.

@@ -1,15 +1,20 @@
 import Foundation
 
 /// Characters outside Unicode's first plane, such as 𝔸 and emoji. Overleaf's editor can't hold them
-/// (see `OverleafDoc.edits`), so Leaf can write them as the commands that typeset the same.
+/// (see `OverleafDoc.edits`), so Leaf can write them so that TeX reads the same: a mathematical letter as its
+/// command, any other character by its number in TeX's own notation, which TeX takes for the character itself.
 enum RareCharacters {
     /// The first of them in `text`.
     static func first(in text: String) -> String? { text.unicodeScalars.first { $0.value > 0xFFFF }.map(String.init) }
 
-    /// `text` with each of them as a command, and the first one so written; nil if it has none, or one that can't be
-    /// written: it has no command, or stands where TeX wouldn't run one (a label, a file's name, `\verb`).
-    /// `bySymbol`: TeX reads Unicode (XeLaTeX, LuaLaTeX), so it can be told any character by its number.
-    static func written(_ text: String, bySymbol: Bool) -> (text: String, example: (character: String, command: String))? {
+    /// Whether `data` is a LaTeX file with such a character: Overleaf would take it, but not open it in its editor.
+    static func areIn(_ data: Data, of path: String) -> Bool {
+        TeXFile.extensions.contains((path as NSString).pathExtension.lowercased()) && String(data: data, encoding: .utf8).flatMap(first) != nil
+    }
+
+    /// `text` with each of them written in ASCII, and the first one so written; nil if it has none, or one that stands
+    /// where TeX prints what it finds (`\verb`). `isUnicode`: TeX reads characters (XeLaTeX, LuaLaTeX), not their bytes.
+    static func written(_ text: String, isUnicode: Bool) -> (text: String, example: (character: String, written: String))? {
         let source = text as NSString, verbatim = inlineVerbatim(source)
         var pieces: [(range: NSRange, new: String)] = []
         /// Write those of `list`, a group's inside or the whole text, that TeX reads; false if one can't be written.
@@ -29,11 +34,11 @@ enum RareCharacters {
                 case .char(let c) where UTF16.isTrailSurrogate(c): break             // went with the one before it
                 case .char(let c) where UTF16.isLeadSurrogate(c):
                     let range = NSRange(location: a.range.location, length: 2), c = source.substring(with: range).unicodeScalars.first!
-                    guard !isName, !verbatim.contains(where: { NSLocationInRange(range.location, $0) }) else { return false }
+                    guard !verbatim.contains(where: { NSLocationInRange(range.location, $0) }) else { return false }
                     var new: String
-                    if let command = command(c) { new = a.math ? command : "\\ensuremath{\(command)}" }
-                    else if bySymbol { new = a.math ? "\\mbox{\\symbol{\(c.value)}}" : "\\symbol{\(c.value)}" }
-                    else { return false }
+                    if !isName, let command = command(c) { new = a.math ? command : "\\ensuremath{\(command)}" }
+                    else if isUnicode { new = String(format: "^^^^^^%06x", c.value) }
+                    else { new = String(c).utf8.map { String(format: "^^%02x", $0) }.joined() }
                     // Braces where it may be all that a command, ^ or _ takes; a space where a letter would join its name.
                     if isArgument, a.math || !a.spaced { new = "{\(new)}" }
                     else if TeXAtom.endsInControlWord(new), k + 2 < list.count, case .char(let n) = list[k + 2].kind, !list[k + 2].spaced, TeXChar.isLetter(n) { new += " " }
@@ -59,11 +64,13 @@ enum RareCharacters {
     }
 
     /// Commands that take a name, not text (as do all the \…ref and \…cite…).
-    private static let names: Set<String> = ["label", "bibitem", "input", "include", "includegraphics", "graphicspath", "includepdf", "url", "path", "hyperlink", "hypertarget",
+    private static let names: Set<String> = ["label", "bibitem", "input", "include", "includegraphics", "graphicspath", "includepdf", "hyperlink", "hypertarget",
                                              "usepackage", "bibliography", "addbibresource", "lstinputlisting", "verbatiminput", "newunicodechar"]
 
+    /// `\verb` and its like, and web addresses, here or in a .bib file.
     private static func inlineVerbatim(_ text: NSString) -> [NSRange] {
-        let verb = try! NSRegularExpression(pattern: #"\\(?:[vV]erb|lstinline|mintinline(?:\[[^\]]*\])?\{[^}]*\})\*?(?:\[[^\]]*\])?(?:\{[^}\n]*\}|([^A-Za-z\s*{\[])[^\n]*?\1)"#)
+        let verb = try! NSRegularExpression(pattern: #"\\(?:[vV]erb|url|path|href|lstinline|mintinline(?:\[[^\]]*\])?\{[^}]*\})\*?(?:\[[^\]]*\])?(?:\{[^}\n]*\}|([^A-Za-z\s*{\[])[^\n]*?\1)"#
+            + #"|\b(?:url|doi|eprint|file)\s*=\s*(?:\{[^}]*\}|"[^"]*")"#, options: .caseInsensitive)
         return verb.matches(in: text as String, range: NSRange(location: 0, length: text.length)).map(\.range)
     }
 
