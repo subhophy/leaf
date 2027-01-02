@@ -1607,13 +1607,19 @@ extension ProjectStore {
                 for e in LineEdit.between(old, text).reversed().map({ $0.trimmed(in: units) }) { _ = open.replace(NSRange(e.old), with: e.new, actionName: name) }
             } else { undo.swap(root.appendingPathComponent(file), from: old, to: text) }
         }
+        noteRewritten(undo)
         undo.endUndoGrouping()
         undo.setActionName(name)
         open?.breakUndoCoalescing()
-        sync.noteSaved()
-        refreshTree()
         retypesetIfShown()                                    // even for the same PDF, as its lines have moved in the source
         return true
+    }
+
+    /// Files that aren't open were written, and will be again by Undo and Redo.
+    private func noteRewritten(_ undo: UndoManager) {
+        sync.noteSaved()
+        refreshTree()
+        undo.registerUndo(withTarget: self) { [unowned undo] store in MainActor.assumeIsolated { store.noteRewritten(undo) } }
     }
 
     /// Overleaf's editor can't hold some characters of `files` (see `RareCharacters`): ask of each whether to write them
@@ -1637,9 +1643,13 @@ extension ProjectStore {
                 let rewritten = written.map { _ in ask.addButton(withTitle: "Write as Commands") }, sent = isMain ? nil : ask.addButton(withTitle: "Send as It Is")
                 let later = ask.addButton(withTitle: "Not Now")
                 for (tag, button) in [rewritten, sent, later].enumerated() { button?.tag = tag; button?.keyEquivalent = button === later ? "\u{1b}" : "" }
+                // Nor by the space bar: with keyboard navigation on, a button would have the keys from the start.
+                RunLoop.main.perform(inModes: [.modalPanel]) { MainActor.assumeIsolated { _ = ask.window.makeFirstResponder(nil) } }
                 let answer = await ask.answer().rawValue
                 guard root == self.root else { return }
-                if answer == 0, let written, !rewrite([file: written.text], from: [file: text], name: "Write as Commands") { NSSound.beep() }
+                if answer == 0, let written {
+                    if rewrite([file: written.text], from: [file: text], name: "Write as Commands") { sync.madeEditable(file) } else { NSSound.beep() }
+                }
                 if answer == 1 { sync.sendAsFile(file) }
             }
         }

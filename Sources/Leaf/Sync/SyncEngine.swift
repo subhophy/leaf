@@ -40,6 +40,7 @@ final class SyncEngine: ObservableObject {
         case syncing
         case offline(Int)
         case conflict([String])
+        case choice                // a text waits for you to say how it is to go up (`uneditable`)
         case error(String)
     }
 
@@ -236,6 +237,7 @@ final class SyncEngine: ObservableObject {
 
     private static func trouble(_ error: Error) -> State {
         if case SyncError.authExpired = error { return .signedOut }
+        if case SyncError.uneditable = error { return .choice }
         return .error(error.localizedDescription)
     }
 
@@ -526,7 +528,7 @@ final class SyncEngine: ObservableObject {
                 log(root, "upload of \(names) failed: \(error.localizedDescription)")
                 failure = error
                 if case SyncError.uneditable(let path) = error, !uneditable.contains(path) { uneditable.append(path); asked.append(path) }
-                if trouble == nil { trouble = Self.trouble(error) } else { notes.append(error.localizedDescription) }
+                if trouble == nil || trouble == .choice { trouble = Self.trouble(error) } else { notes.append(error.localizedDescription) }
                 switch error {                                 // stop uploading at once
                 case SyncError.rateLimited, SyncError.authExpired: stop = error as? SyncError
                 default: break
@@ -637,6 +639,9 @@ final class SyncEngine: ObservableObject {
         if let link, root == self.root, let new = SyncState.update(root, link: link, go) { saved = new }
         else { LeafFolder.exclusively(root) { var none = SyncState(); go(&none) } }
     }
+
+    /// The text at `path` no longer has such characters. Should they come back, by Undo say, you are asked again.
+    func madeEditable(_ path: String) { uneditable.removeAll { $0 == path } }
 
     /// Send the text at `path` as a file, which keeps its characters, in place of Overleaf's document.
     func sendAsFile(_ path: String) {

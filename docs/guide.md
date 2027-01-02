@@ -167,6 +167,7 @@ The status beside the file name says where your edits are. Click it for the sync
 | Syncing | Leaf is comparing and copying files. |
 | Offline | No connection. Your edits go up later. |
 | Conflict | Both sides changed the same thing. Leaf needs you to choose. |
+| Waiting | A file has characters Overleaf's editor can't hold. Click to choose how to send it. |
 | Signed out | Sign in again to go on syncing. |
 | Sync error | Something failed. Click to read why. |
 
