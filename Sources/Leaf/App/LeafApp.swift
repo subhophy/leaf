@@ -222,6 +222,7 @@ struct LeafCommands: Commands {
                 .keyboardShortcut("t", modifiers: [.command, .control])
             Button("Insert Missing Figure") { NSApp.sendAction(#selector(LeafTextView.insertMissingFigure(_:)), to: nil, from: nil) }
                 .disabled(store?.todos.setup.loads(.todonotes) != true)
+            ReviewItems(reviewing: store?.sync.live.reviewing)
             Divider()
             Button("Fold") { NSApp.sendAction(#selector(LeafTextView.fold(_:)), to: nil, from: nil) }
                 .keyboardShortcut(.leftArrow, modifiers: [.command, .option])

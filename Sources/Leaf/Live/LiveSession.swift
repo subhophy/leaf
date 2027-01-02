@@ -17,6 +17,8 @@ protocol LiveHost: AnyObject {
     func saveLive()
     /// The coauthors' carets in the open file.
     func show(_ carets: [Coauthor])
+    /// The comments and tracked changes in it.
+    func showReviews(_ reviews: [Reviewing.Item])
     /// Where the caret here is, from 0.
     var liveCaret: (row: Int, column: Int)? { get }
 }

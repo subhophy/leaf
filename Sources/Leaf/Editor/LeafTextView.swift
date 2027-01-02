@@ -132,8 +132,8 @@ final class LeafTextView: NSTextView, MarginClicks {
     /// Width of the line numbers' column and the environments' bars, the gap after them included.
     private var gutter: CGFloat = 0
 
-    /// The text sits right of the line numbers; the inset on each side is half the space they and
-    /// the margins take, so the text keeps `margin` on its right.
+    /// The text sits right of the line numbers; the inset on each side is half the space they, the
+    /// cards beside the text and the margins take, so the text keeps `margin` on its right.
     override var textContainerOrigin: NSPoint { NSPoint(x: margin + gutter, y: super.textContainerOrigin.y) }
 
     /// The margin left of the text, for the line numbers and the environments' bars: NSTextView
@@ -196,6 +196,7 @@ final class LeafTextView: NSTextView, MarginClicks {
         let place = reflow || (newSize.height != frame.height && atKept) ? self.place() : nil
         super.setFrameSize(newSize)
         fitMarginView()
+        fitReviews()
         if let place {
             // Only a reflow holds the place against AppKit's own scrolling (see `holding`): a
             // height change can come from a scroll you asked for laying out where it goes.
@@ -358,6 +359,7 @@ final class LeafTextView: NSTextView, MarginClicks {
         suggestion.clear()
         if !issueMarks.isEmpty { issueMarks = issueMarks.compactMap { $0.moved(by: edited, delta: delta) } }
         if !todoMarks.isEmpty { todoMarks = todoMarks.compactMap { $0.moved(by: edited, delta: delta) } }
+        if !reviewMarks.isEmpty { reviewMarks = reviewMarks.map { $0.moved(by: edited, delta: delta) } }
         if !coauthors.isEmpty { coauthors = coauthors.map { $0.moved(by: edited, delta: delta) } }
         lineIndex.edit(edited, delta: delta, in: nsString)
         parsed = parsed.moved(by: edited, delta: delta)
@@ -388,7 +390,7 @@ final class LeafTextView: NSTextView, MarginClicks {
             let w = ("0" as NSString).size(withAttributes: [.font: numberFont(font)]).width
             g += (CGFloat(digits) * w + font.pointSize).rounded(.up)
         }
-        let side = margin + g / 2
+        let side = margin + (g + reviewWidth) / 2      // the cards are on the right, out of the margin
         guard g != gutter || textContainerInset.width != side else { return fitMarginView() }
         let place = place()
         gutter = g
@@ -577,6 +579,7 @@ final class LeafTextView: NSTextView, MarginClicks {
         // See-through, the pane behind carries the paper's texture; opaque, the text view does.
         if let grain, drawsBackground { grain.draw(in: rect) }
         drawMatch(in: rect)
+        drawReviewMarks(in: rect)
         drawMarkUnderlines(in: rect)
         for f in folds.ranges {
             guard let r = placeholder(for: f), r.intersects(rect) else { continue }
@@ -666,6 +669,59 @@ final class LeafTextView: NSTextView, MarginClicks {
     var todoMarks: [TodoMark] = [] {
         didSet { if todoMarks != oldValue { needsDisplay = true; marginView.needsDisplay = true } }
     }
+    /// The comments and tracked changes in this file, drawn and clicked in `ReviewMarks.swift`, and the one chosen.
+    var reviewMarks: [ReviewMark] = [] {
+        didSet { if reviewMarks != oldValue { needsDisplay = true; fitReviews() } }
+    }
+    var activeReview: String? { didSet { if activeReview != oldValue { needsDisplay = true; reviewColumn?.arrangeSoon() } } }
+    /// Their cards beside the text, if they are to be there.
+    var reviewCards: ((String) -> AnyView)? { didSet { reviewColumn?.content = reviewCards; fitReviews() } }
+    private(set) var reviewColumn: ReviewColumn?
+    private var reviewWidth: CGFloat { reviewCards != nil && !reviewMarks.isEmpty && frame.width >= ReviewColumn.leastEditor ? ReviewColumn.width : 0 }
+
+    /// Make room for the cards, or take it back, and have them follow the text.
+    private func fitReviews() {
+        if (reviewColumn == nil) != (reviewWidth == 0) {
+            reviewColumn?.removeFromSuperview()
+            reviewColumn = nil
+            if reviewWidth > 0 {
+                let column = ReviewColumn()
+                column.textView = self
+                column.content = reviewCards
+                reviewColumn = column
+                addSubview(column)
+            }
+            // Not now: the text may be in the middle of a change, and this lays it out anew.
+            DispatchQueue.main.async { [weak self] in self?.fitInsets() }
+        }
+        fitReviewColumn()
+    }
+
+    private func fitReviewColumn() {
+        guard let reviewColumn else { return }
+        let f = NSRect(x: bounds.width - ReviewColumn.width, y: 0, width: ReviewColumn.width, height: bounds.height)
+        if reviewColumn.frame != f { reviewColumn.frame = f }
+        reviewColumn.arrangeSoon()
+    }
+
+    /// Over the cards the pointer is theirs, not the text's.
+    override func mouseMoved(with event: NSEvent) { if !isOverCards(event) { super.mouseMoved(with: event) } }
+    override func cursorUpdate(with event: NSEvent) { if !isOverCards(event) { super.cursorUpdate(with: event) } }
+    private func isOverCards(_ event: NSEvent) -> Bool {
+        guard let reviewColumn, reviewColumn.hitTest(convert(event.locationInWindow, from: nil)) != nil else { return false }
+        NSCursor.arrow.set()
+        return true
+    }
+
+    /// Edit ▸ Add Comment (⇧⌘C): on the selection, or the word at the caret.
+    var onComment: (() -> Void)?, mayComment: () -> Bool = { false }
+    @objc func addComment(_ sender: Any?) {
+        if selectedRange().length == 0 { selectWord(sender) }
+        let chosen = nsString.substring(with: selectedRange())
+        guard mayComment(), !chosen.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return NSSound.beep() }
+        onComment?()
+    }
+
     /// A click on a mark's underline or its dot in the margin.
     var onMarkClick: ((EditorMark) -> Void)?
 
@@ -892,6 +948,7 @@ final class LeafTextView: NSTextView, MarginClicks {
     func load(_ text: String) {
         let told = texStorage.willReplace
         texStorage.willReplace = nil                          // another text, not a change to this one
+        (reviewMarks, activeReview) = ([], nil)
         string = text
         texStorage.willReplace = told
         history.close()
@@ -935,12 +992,16 @@ final class LeafTextView: NSTextView, MarginClicks {
         setSelectedRange(NSRange(location: at + caret, length: 0))
     }
 
-    /// The standard menu, with Promote to Macro first when there is a selection in a LaTeX source.
+    /// The standard menu, with Add Comment and Promote to Macro first when there is a selection they can take.
     override func menu(for event: NSEvent) -> NSMenu? {
         let menu = super.menu(for: event)
         if let menu, onPromote != nil, selectedRange().length > 0 {
             menu.insertItem(.separator(), at: 0)
             menu.insertItem(NSMenuItem(title: "Promote to Macro…", action: #selector(promoteToMacro(_:)), keyEquivalent: ""), at: 0)
+        }
+        if let menu, mayComment(), selectedRange().length > 0 {
+            if onPromote == nil { menu.insertItem(.separator(), at: 0) }
+            menu.insertItem(NSMenuItem(title: "Add Comment…", action: #selector(addComment(_:)), keyEquivalent: ""), at: 0)
         }
         return menu
     }
@@ -1085,7 +1146,9 @@ final class LeafTextView: NSTextView, MarginClicks {
         guard event.modifierFlags.contains(.command), let onCommandClick else {
             super.mouseDown(with: event)
             // A plain click (not a drag) on a mark's underline opens its card.
-            if event.clickCount == 1, selectedRange().length == 0, let mark = mark(inTextAt: p) { onMarkClick?(mark) }
+            if event.clickCount == 1, selectedRange().length == 0 {
+                if let mark = mark(inTextAt: p) ?? review(at: p).map(EditorMark.review) { onMarkClick?(mark) } else { activeReview = nil }
+            }
             return
         }
         let idx = min(characterIndexForInsertion(at: p), nsString.length)

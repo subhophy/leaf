@@ -80,6 +80,8 @@ final class ProjectStore: ObservableObject {
     @Published var showConflicts = false
     /// The open file changed on disk on the lines you changed here: what `takeInDisk` leaves to you.
     @Published private(set) var overlap: SyncConflict?
+    /// The comment or change to go to once its file, just opened, is edited live.
+    private var awaitedReview: String?
     /// The editor, which shows the open file.
     private weak var editor: EditorView.Coordinator?
     /// The document's outline, read as you type.
@@ -134,6 +136,7 @@ final class ProjectStore: ObservableObject {
         sync.willSync = { [weak self] in self?.saveNow(quietly: true) }
         sync.onConflict = { [weak self] in self?.showConflicts = true }
         sync.live.host = self
+        sync.live.reviewing.report = { Self.alert($0, $1) }
         outline.todosRead = { [weak self] in self?.todos = $0 }
     }
 
@@ -1731,6 +1734,20 @@ extension ProjectStore: LiveHost {
     func takeBack(_ op: TextOp) { liveView?.takeBack(op) }
     func saveLive() { saveNow(quietly: true) }
     func show(_ carets: [Coauthor]) { editor?.textView?.show(carets) }
+    func showReviews(_ reviews: [Reviewing.Item]) {
+        guard let tv = liveView else { return }
+        tv.reviewMarks = reviews.compactMap { ReviewMark($0, in: tv.nsString.length) }
+        if let id = awaitedReview, reviews.contains(where: { $0.id == id }) { awaitedReview = nil; editor?.go(toReview: id) }
+    }
+
+    /// Go to a comment or change in the open file, or in the one at `path`, once that is edited live.
+    func reveal(_ review: Reviewing.Item, in path: String? = nil) {
+        guard let path, let root else { editor?.go(toReview: review.id); return }
+        awaitedReview = review.id
+        select(root.appendingPathComponent(path))
+    }
+    /// The line of the open file it is on.
+    func line(of review: Reviewing.Item) -> Int? { liveView.map { $0.lines().line(at: min(review.range.location, $0.nsString.length)) } }
     var liveCaret: (row: Int, column: Int)? {
         guard let tv = editor?.textView else { return nil }
         let caret = tv.selectedRange().location, line = tv.lines().line(at: caret) - 1

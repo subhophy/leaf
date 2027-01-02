@@ -48,6 +48,7 @@ All paths are inside `Sources/Leaf` unless they start with `scripts` or `Resourc
 | What Leaf finds in a bibliography | `Bibliography/BibChecks.swift` compares an entry with what it prints; `Bibliography/Bibliography.swift` reads what BibTeX and Biber say and finds duplicates; `Bibliography/BibDetails.swift` has the smaller checks (dates, numbers, journals). `Bibliography/BibNames.swift` reads people's names as BibTeX does and lists names that need capitals, `Bibliography/BibLetters.swift` writes accented letters, and `Bibliography/BibHabits.swift` finds what the entries do in two ways: people, journals, volumes, hyphens. `Bibliography/BibRepairs.swift` makes many fixes at once. `Bibliography/WrittenBibliography.swift` turns the bibliography into `\bibitem`s, and `Bibliography/BibLookup.swift` compares an entry with Crossref (by DOI, or title and authors) or arXiv, whose titles `Bibliography/BibProof.swift` tries in the document. |
 | How formulas in titles are read and written | `Bibliography/Formulas.swift`: MathML, HTML, Unicode and badly coded TeX in, TeX out, and whether two titles print the same. `Bibliography/BibSymbols.swift` finds formulas typed in plain letters. |
 | What Code Cleanup finds | `Typeset/Cleanup.swift` (what counts as unused, the proof, and which clashes are shown). `Typeset/CleanupItems.swift` reads the definitions, packages, labels and entries; to add a command that defines something, add a line to `definers`. `Typeset/CleanupTrace.swift` reads TeX's trace. |
+| Comments and tracked changes | `Live/Reviewing.swift`: what there is and what you can do with it. `Live/TrackedRanges.swift` follows them through edits, step for step as Overleaf does (in Overleaf's newer documents, `Live/HistoryText.swift`). `Editor/ReviewMarks.swift` draws them in the text, `Editor/ReviewViews.swift` has the cards and the list, and `Editor/ReviewColumn.swift` places the cards beside the text. |
 | Which server Leaf syncs with | `server` and `domain` in `Sync/OverleafSession.swift`. Only overleaf.com has been tried. |
 | Sync with something else | Write a type that follows `SyncBackend` (`Sync/SyncBackend.swift`): four functions, which download the project, upload files, move a file and delete files. `Sync/OverleafGitBackend.swift` is an example. Return it from `makeBackend` in `Sync/SyncEngine.swift`. |
 
@@ -58,13 +59,13 @@ All paths are inside `Sources/Leaf` unless they start with `scripts` or `Resourc
 | `App` | The app, its menus and settings, the project window, the sidebar and the welcome window. `ProjectStore.swift` holds the state of one open project; start reading there. |
 | `Window` | The title bar, the divider between the source and the PDF, and the window's background. |
 | `Look` | Themes, fonts and the check that text is readable. |
-| `Editor` | The text view, highlighting, folding, completion, to-dos and Promote to Macro. |
+| `Editor` | The text view, highlighting, folding, completion, to-dos, comments and Promote to Macro. |
 | `TeX` | Reads LaTeX source: comments, environments, headings and labels. |
 | `Typeset` | Runs `latexmk`, reads the log, and shows errors and their fixes. |
 | `Bibliography` | Reads `.bib` files and what BibTeX or Biber made of them, finds what prints wrongly, and writes a bibliography out. |
 | `PDF` | The PDF view, and the jumps between source and PDF. |
 | `Sync` | Sync, conflicts, and the Overleaf requests and sign-in. |
-| `Live` | Live editing with others: the connection, fitting changes together, Undo and the others' carets. Sync uses the same connection. |
+| `Live` | Live editing with others: the connection, fitting changes together, comments and tracked changes, Undo and the others' carets. Sync uses the same connection. |
 
 `Sources/LeafTextKit` is a small text storage in Objective-C, because one written in Swift is much slower in
 long files.

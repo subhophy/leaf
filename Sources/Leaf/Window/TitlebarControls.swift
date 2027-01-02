@@ -193,7 +193,7 @@ struct TypesetControls: View {
 
     var body: some View {
         TitlebarGroup {
-            IssuesButton()
+            IssuesButton(reviewing: store.sync.live.reviewing)
             typesetButton
         }
     }

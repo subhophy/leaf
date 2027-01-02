@@ -80,6 +80,7 @@ final class Reviewing: ObservableObject {
         self.me = me ?? ""
         if let threads { self.threads = [:]; add(threads) }
         if let users { people.merge(OverleafChannel.names(users)) { old, _ in old } }
+        if live?.isNewerForm != true { await lookElsewhere() }        // in the newer form that reads every file: only when asked to
     }
 
     /// The connection is gone: what is known stays to be read.
@@ -105,7 +106,8 @@ final class Reviewing: ObservableObject {
             try? await Task.sleep(for: .milliseconds(60))
             looking = nil
             let now = live?.review ?? Review()
-            if now != review { review = now; sort() }
+            review = now
+            sort()
         }
     }
 
@@ -130,6 +132,7 @@ final class Reviewing: ObservableObject {
     private func sort() {
         let here = listed(review), there = others.filter { $0.doc != live?.openId }.map { ($0.path, listed($0.review)) }.filter { !$0.1.isEmpty }
         if here != items { items = here }
+        if looking == nil { live?.host?.showReviews(here) }                  // else once the ranges are those of the text again
         if there.map(\.0) != elsewhere.map(\.path) || there.map(\.1) != elsewhere.map(\.items) { elsewhere = there }
     }
 
@@ -145,6 +148,12 @@ final class Reviewing: ObservableObject {
 
     /// The resolved comments of the open file.
     var resolved: [Item] { review.comments.filter { threads[$0.thread]?.resolved != nil }.map { Item(thread: $0.thread, range: $0.range) } }
+
+    /// How many comments and changes the project has, as far as is known.
+    var counts: (comments: Int, changes: Int) {
+        let all = items + elsewhere.flatMap(\.items), comments = all.filter { $0.thread != nil }.count
+        return (comments, all.count - comments)
+    }
 
     func name(_ user: String) -> String { user == me ? "You" : people[user] ?? "Someone" }
 
@@ -195,30 +204,30 @@ final class Reviewing: ObservableObject {
         if let user = (message as? [String: Any])?["user"] as? [String: Any] { people.merge(OverleafChannel.names([user])) { _, new in new } }
     }
 
-    // MARK: What you do
+    // MARK: What you do (what has words answers whether they were sent, so that they aren't lost)
 
     /// Comment on a piece of the open file's text.
-    func comment(_ text: String, on range: NSRange) {
+    func comment(_ text: String, on range: NSRange) async -> Bool {
         let id = Signature.id()
         live?.keep(range, as: id)                                   // others may type while the message is on its way
-        act("add the comment") { web in
-            defer { self.live?.forget(id) }
+        defer { live?.forget(id) }
+        return await act("add the comment") { web in
             try await web.tell("thread/\(id)/messages", ["content": text])
             try self.live?.comment(id)
         }
     }
 
-    func reply(_ text: String, to thread: String) {
-        act("send the reply") { try await $0.tell("thread/\(thread)/messages", ["content": text]) }
+    func reply(_ text: String, to thread: String) async -> Bool {
+        await act("send the reply") { try await $0.tell("thread/\(thread)/messages", ["content": text]) }
     }
 
-    func edit(_ message: Message, in thread: String, to text: String) {
-        act("change the comment") { try await $0.tell("thread/\(thread)/messages/\(message.id)/edit", ["content": text]) }
+    func edit(_ message: Message, in thread: String, to text: String) async -> Bool {
+        await act("change the comment") { try await $0.tell("thread/\(thread)/messages/\(message.id)/edit", ["content": text]) }
     }
 
     func delete(_ message: Message, in thread: String) {
         let own = rights.edits ? "messages" : "own-messages"
-        act("delete the comment") { try await $0.tell("thread/\(thread)/\(own)/\(message.id)", method: "DELETE") }
+        start("delete the comment") { try await $0.tell("thread/\(thread)/\(own)/\(message.id)", method: "DELETE") }
     }
 
     func resolve(_ thread: String) { settle(thread, "resolve") }
@@ -227,7 +236,7 @@ final class Reviewing: ObservableObject {
 
     private func settle(_ thread: String, _ how: String?) {
         guard let doc = doc(of: thread) else { return }
-        act("\(how ?? "delete") the comment") {
+        start("\(how ?? "delete") the comment") {
             try await $0.tell("doc/\(doc)/thread/\(thread)" + (how.map { "/" + $0 } ?? ""), method: how == nil ? "DELETE" : "POST")
         }
     }
@@ -237,9 +246,13 @@ final class Reviewing: ObservableObject {
         return has(review) ? live?.openId : others.first { has($0.review) }?.doc
     }
 
+    /// Whether a comment can be put on the open file's text now.
+    var canComment: Bool { rights.comments && live?.openId != nil }
+    /// Whether you choose if your edits are tracked; a reviewer's always are.
+    var canTrack: Bool { rights.edits && rights.tracks }
     /// Whether a comment is yours to settle or delete: all are, unless you are a reviewer.
     func isYours(_ thread: String) -> Bool { rights.edits || rights.comments && threads[thread]?.messages.first?.user == me }
-    /// Whether you may reject a change.
+    /// Whether you may reject a change in the open file.
     func mayReject(_ item: Item) -> Bool { rights.edits || rights.comments && item.user == me && live?.isNewerForm == false }
 
     /// Accept changes in the open file. In the newer form of documents that is an edit; in the older one Overleaf is asked
@@ -249,7 +262,7 @@ final class Reviewing: ObservableObject {
         guard let live, let doc = live.openId, !ids.isEmpty, !live.accept(ids) else { return }
         accepted.formUnion(ids)
         sort()
-        act("accept the change") { web in
+        start("accept the change") { web in
             do {
                 try await live.sent(ids, in: doc)
                 try await web.tell("doc/\(doc)/changes/accept", ["change_ids": ids.sorted()])
@@ -269,7 +282,7 @@ final class Reviewing: ObservableObject {
 
     /// Have your edits tracked, or not. Overleaf keeps this for each person, and is always told all of it.
     func track(_ on: Bool) {
-        act(on ? "turn on Track Changes" : "turn off Track Changes") { web in
+        start(on ? "turn on Track Changes" : "turn off Track Changes") { web in
             let now = await self.channel?.tracking
             var all = (now as? [String: Any])?.compactMapValues { $0 as? Bool } ?? [:]
             all["__guests__"] = nil
@@ -280,12 +293,19 @@ final class Reviewing: ObservableObject {
         }
     }
 
-    private func act(_ what: String, _ body: @escaping @MainActor (OverleafWebBackend) async throws -> Void) {
-        Task {
-            do {
-                guard let web else { throw SyncError.offline }
-                try await body(web)
-            } catch { report?("Couldn’t \(what).", error.localizedDescription) }
+    private func start(_ what: String, _ body: @escaping @MainActor (OverleafWebBackend) async throws -> Void) {
+        Task { await act(what, body) }
+    }
+
+    /// Whether it was done; if not, you are told.
+    private func act(_ what: String, _ body: @MainActor (OverleafWebBackend) async throws -> Void) async -> Bool {
+        do {
+            guard let web else { throw SyncError.offline }
+            try await body(web)
+            return true
+        } catch {
+            report?("Couldn’t \(what).", error.localizedDescription)
+            return false
         }
     }
 }

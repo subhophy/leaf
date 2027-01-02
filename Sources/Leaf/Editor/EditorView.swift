@@ -41,6 +41,9 @@ struct EditorView: NSViewRepresentable {
     @Binding var shownTodo: Todo.ID?
     /// The card for a to-do, given a way to close it.
     var todoCard: (Todo, @escaping () -> Void) -> AnyView
+    /// The project's comments and tracked changes, and whether their cards stand beside the text.
+    var reviewing: Reviewing
+    var reviewsBeside = false
     /// Edits to make in this file, as one change you can undo; reset to nil once made.
     @Binding var edits: TodoEdits?
     /// The names completion offers.
@@ -171,6 +174,9 @@ struct EditorView: NSViewRepresentable {
         }
         tv.todoSetup = todoSetup
         tv.onMarkClick = { [weak tv, weak c] mark in if let tv { c?.show(mark, in: tv) } }
+        tv.onComment = { [weak tv, weak c] in if let tv { c?.comment(in: tv) } }
+        tv.mayComment = { [weak reviewing] in reviewing?.canComment == true }
+        c.showReviewCards(in: tv)
         tv.onPromote = Promote.isSource(document?.path ?? "") ? { [weak tv, weak c] in if let tv { c?.promote(in: tv) } } : nil
         if let batch = edits, let root, batch.file == document?.path(inside: root) {
             c.make(batch, in: tv)
@@ -330,19 +336,63 @@ struct EditorView: NSViewRepresentable {
 
         /// The mark's card, pointing at its first row of text.
         func show(_ mark: EditorMark, in tv: LeafTextView) {
+            if case .review(let m) = mark {
+                tv.activeReview = m.id
+                if tv.reviewColumn != nil { return }                  // its card is there
+            }
+            open(at: tv.anchor(for: mark.underlined ?? mark.range), of: tv) { close in
+                switch mark {
+                case .issue(let m): parent.issueCard(m.issue, line(of: m, in: tv), close)
+                case .todo(let m): parent.todoCard(m.todo, close)
+                case .review(let m): AnyView(ReviewCard(reviewing: parent.reviewing, id: m.id, close: close).padding(12).frame(width: 320)
+                    .environment(\.signals, parent.palette.signals))
+                }
+            }
+        }
+
+        /// A card that points at `anchor`, closed by a click elsewhere or by what is in it.
+        private func open(at anchor: NSRect, of tv: LeafTextView, _ behavior: NSPopover.Behavior = .transient,
+                          _ content: (_ close: @escaping () -> Void) -> AnyView) {
             card?.close()
             let popover = NSPopover()
-            popover.behavior = .transient
-            let close = { [weak popover] in popover?.performClose(nil) ?? () }
-            let content = switch mark {
-            case .issue(let m): parent.issueCard(m.issue, line(of: m, in: tv), close)
-            case .todo(let m): parent.todoCard(m.todo, close)
-            }
-            let host = NSHostingController(rootView: content)
+            popover.behavior = behavior
+            let host = NSHostingController(rootView: content { [weak popover] in popover?.performClose(nil) })
             host.sizingOptions = .preferredContentSize
             popover.contentViewController = host
-            popover.show(relativeTo: tv.anchor(for: mark.underlined ?? mark.range), of: tv, preferredEdge: .maxY)
+            popover.show(relativeTo: anchor, of: tv, preferredEdge: .maxY)
             card = popover
+        }
+
+        /// Go to a comment or change, and show its card.
+        func go(toReview id: String) {
+            if let tv = textView, let mark = tv.reviewMarks.first(where: { $0.id == id }) { go(to: .review(mark), in: tv) }
+        }
+
+        /// A card to write a comment in, at the selection, which coauthors' edits carry along meanwhile.
+        func comment(in tv: LeafTextView) {
+            let anchor = tv.rowRects(tv.selectedRange()).last?.rect ?? .zero
+            open(at: anchor, of: tv, .semitransient) { close in         // an alert leaves it, and what you wrote, there
+                AnyView(NewCommentCard { [weak tv, reviewing = parent.reviewing] text in
+                    guard let tv, await reviewing.comment(text, on: tv.selectedRange()) else { return false }
+                    close()
+                    return true
+                }.padding(12).frame(width: 320))
+            }
+        }
+
+        /// The look the cards beside the text were made in; nil: there are none.
+        private var cardsLook: String?
+
+        /// Cards beside the text, or none there, in the theme's colours.
+        func showReviewCards(in tv: LeafTextView) {
+            let look = parent.reviewsBeside ? parent.palette.name : nil
+            guard look != cardsLook else { return }
+            cardsLook = look
+            let palette = parent.palette, reviewing = parent.reviewing
+            tv.reviewCards = look == nil ? nil : { [weak tv] id in
+                AnyView(ReviewCard(reviewing: reviewing, id: id).modifier(CardBesideText(palette: palette) { tv?.activeReview = id })
+                    .environment(\.signals, palette.signals))
+            }
         }
 
         /// The last batch made (see `make`).
@@ -372,26 +422,20 @@ struct EditorView: NSViewRepresentable {
             guard let root = parent.root, let file = parent.document?.path(inside: root), let names = parent.names else {
                 return NSSound.beep()
             }
-            card?.close()
             let selection = tv.selectedRange()
             let model = MacroPromotion(root: root, main: parent.mainFile?.path(inside: root),
                                        open: Promote.Source(file: file, text: tv.string), selection: selection, names: names.names)
-            let popover = NSPopover()
-            popover.behavior = .transient
-            let host = NSHostingController(rootView: PromoteCard(model: model, commit: { [weak tv, weak popover] in
-                popover?.performClose(nil)
-                guard let tv else { return }
-                tv.breakUndoCoalescing()
-                let placed = model.commit(current: tv.string, undo: tv.window?.undoManager) { edits in
-                    edits.allSatisfy { tv.replace($0.0, with: $0.1, actionName: "Promote to Macro") }
-                }
-                if let placed { tv.setSelectedRange(placed) } else { NSSound.beep() }
-            }, close: { [weak popover] in popover?.performClose(nil) }))
-            host.sizingOptions = .preferredContentSize
-            popover.contentViewController = host
-            let anchor = tv.rowRects(selection).last?.rect ?? .zero
-            popover.show(relativeTo: anchor, of: tv, preferredEdge: .maxY)
-            card = popover
+            open(at: tv.rowRects(selection).last?.rect ?? .zero, of: tv) { close in
+                AnyView(PromoteCard(model: model, commit: { [weak tv] in
+                    close()
+                    guard let tv else { return }
+                    tv.breakUndoCoalescing()
+                    let placed = model.commit(current: tv.string, undo: tv.window?.undoManager) { edits in
+                        edits.allSatisfy { tv.replace($0.0, with: $0.1, actionName: "Promote to Macro") }
+                    }
+                    if let placed { tv.setSelectedRange(placed) } else { NSSound.beep() }
+                }, close: close))
+            }
         }
 
         /// The mark's line as it is now, the lines around it, and a way to replace it (one undo step).

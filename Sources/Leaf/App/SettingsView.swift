@@ -173,5 +173,6 @@ struct AidToggles: View {
                 if on { prefs.aids.insert(item.aid) } else { prefs.aids.remove(item.aid) }
             }))
         }
+        Toggle("Comments Beside Text", isOn: $prefs.reviewsBeside)
     }
 }

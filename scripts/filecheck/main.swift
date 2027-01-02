@@ -1,6 +1,6 @@
 // Checks what Leaf does to the files in a project folder (saving, scanning, discarding), what it takes for Overleaf,
 // and how it fits several people's changes to one text together.
-//   swiftc -o /tmp/filecheck scripts/filecheck/main.swift Sources/Leaf/TeX/TeXText.swift Sources/Leaf/TeX/TextAnchor.swift Sources/Leaf/App/FileNode.swift Sources/Leaf/Sync/FileLock.swift Sources/Leaf/Sync/OverleafSession.swift Sources/Leaf/Sync/Snapshot.swift Sources/Leaf/App/Arrival.swift Sources/Leaf/App/FileMoves.swift Sources/Leaf/Sync/TextMerge.swift Sources/Leaf/Live/TextOp.swift Sources/Leaf/Live/LiveText.swift Sources/Leaf/Live/HistoryText.swift Sources/Leaf/Sync/OverleafDoc.swift Sources/Leaf/Live/EditHistory.swift && /tmp/filecheck
+//   swiftc -o /tmp/filecheck scripts/filecheck/main.swift Sources/Leaf/TeX/TeXText.swift Sources/Leaf/TeX/TextAnchor.swift Sources/Leaf/App/FileNode.swift Sources/Leaf/Sync/FileLock.swift Sources/Leaf/Sync/OverleafSession.swift Sources/Leaf/Sync/Snapshot.swift Sources/Leaf/App/Arrival.swift Sources/Leaf/App/FileMoves.swift Sources/Leaf/Sync/TextMerge.swift Sources/Leaf/Live/TextOp.swift Sources/Leaf/Live/TrackedRanges.swift Sources/Leaf/Live/LiveText.swift Sources/Leaf/Live/HistoryText.swift Sources/Leaf/Sync/OverleafDoc.swift Sources/Leaf/Live/EditHistory.swift && /tmp/filecheck
 import Foundation
 
 let fm = FileManager.default
@@ -269,6 +269,27 @@ do {
     check("saved and read again", try! JSONDecoder().decode(TextAnchor.self, from: saved).place(in: above as NSString) == at + 5)
     let odd = #"{"at":-9223372036854775808,"rest":9223372036854775807,"near":"abc","inside":-7}"#
     check("nonsense in the file does no harm", (0...3).contains(try! JSONDecoder().decode(TextAnchor.self, from: Data(odd.utf8)).place(in: "xyz")))
+}
+
+// Comments and tracked changes: where they go as the text changes.
+do {
+    let text = "The quick brown fox", ada = Signature(seed: Signature.seed(), user: "ada")
+    var ranges = TrackedRanges(json: ["comments": [["id": "c", "op": ["c": "quick", "p": 4, "t": "c"]]]], isEncoded: false)
+    func make(_ op: TextOp, _ now: String, _ who: Signature?) -> String {
+        let s = NSMutableString(string: now)
+        op.apply(to: s)
+        ranges.make(op, tracked: who)
+        return s as String
+    }
+    var now = make(TextOp(at: 0, old: "", new: "So "), text, nil)
+    check("a comment goes along, an edit not tracked isn't a change", ranges.review.comments.first?.range == NSRange(location: 7, length: 5) && ranges.review.changes.isEmpty)
+    now = make(TextOp(at: 13, old: "brown", new: "red"), now, ada)
+    let changes = ranges.review.changes
+    check("a tracked edit: what went in and what was taken out", now == "So The quick red fox" && Set(changes.map(\.words)) == ["red", "brown"] && changes.allSatisfy { $0.user == "ada" })
+    check("rejected, the text is as it was", make(TextOp(rejecting: changes), now, nil) == "So " + text && ranges.review.changes.isEmpty)
+    now = make(TextOp(at: 13, old: "brown", new: "red"), "So " + text, ada)
+    ranges.remove(changes: Set(ranges.review.changes.map(\.id)))
+    check("accepted, only the marks go", ranges.review.changes.isEmpty && ranges.review.comments.count == 1)
 }
 
 print(failures == 0 ? "all passed" : "\(failures) failed")
