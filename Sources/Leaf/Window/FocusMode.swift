@@ -77,18 +77,17 @@ import AppKit
 
     private func apply(animated: Bool) {
         guard let window else { return }
-        // The system's part of the bar that holds the title and the control before it. (The rest isn't Leaf's, such as
-        // what macOS shows while the window is shared.)
-        let bar = window.standardWindowButton(.closeButton)?.superview
-        let system = [TitlebarTitle.of(window).field, TitlebarBacking.mark(in: window)].compactMap { v in
+        for v in Self.own.allObjects where v.window === window { v.fade(shown: shows, animated: animated) }
+        // The system's own: the window's buttons, and the parts of the bar that hold the title and the control before it.
+        // (The rest isn't Leaf's, such as what macOS shows while the window is shared.) In full screen they are on a bar
+        // of the system's, which comes and goes by itself.
+        let buttons = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].compactMap { window.standardWindowButton($0) }
+        let bar = buttons.first?.superview
+        let parts = [TitlebarTitle.of(window).field, TitlebarBacking.mark(in: window)].compactMap { v in
             v.flatMap { sequence(first: $0, next: \.superview).first { $0.superview === bar } }
         }
-        for v in Set(system + Self.own.allObjects) where v.window === window { v.fade(shown: shows, animated: animated) }
-        // The window's buttons; in full screen they are on the system's own bar, which comes and goes by itself.
-        let shows = shows || window.styleMask.contains(.fullScreen)
-        for b in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-            window.standardWindowButton(b)?.fade(shown: shows, animated: animated)
-        }
+        let shown = shows || window.styleMask.contains(.fullScreen)
+        for v in Set(buttons + parts) { v.fade(shown: shown, animated: animated) }
     }
 }
 
