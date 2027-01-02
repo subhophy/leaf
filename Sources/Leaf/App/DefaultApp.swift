@@ -35,9 +35,8 @@ final class DefaultApp: ObservableObject {
     func makeLeaf() {
         guard let type else { return }
         Task {
-            do { try await NSWorkspace.shared.setDefaultApplication(at: Bundle.main.bundleURL, toOpen: type) }
-            catch CocoaError.userCancelled {}           // macOS asked as well, and the answer was no
-            catch { NSAlert(error: error).runModal() }
+            // macOS asks as well. A no there comes back as an error: nothing to report, and Settings shows the app in use.
+            try? await NSWorkspace.shared.setDefaultApplication(at: Bundle.main.bundleURL, toOpen: type)
             refresh()
         }
     }
@@ -54,7 +53,7 @@ final class DefaultApp: ObservableObject {
             let ask = NSAlert()
             ask.messageText = "Open .\(ending) files with Leaf?"
             ask.informativeText = "A double-click in Finder will then open them here"
-                + (currentName.map { ", not in \($0)" } ?? "") + ". You can change this later in Leaf's settings."
+                + (currentName.map { ", not in \($0)" } ?? "") + ". macOS will ask you to confirm. You can also do this later in Leaf's settings."
             ask.addButton(withTitle: "Use Leaf")
             ask.addButton(withTitle: "Not Now")
             if await ask.beginSheetModal(for: window) == .alertFirstButtonReturn { makeLeaf() }
