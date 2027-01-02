@@ -389,10 +389,10 @@ struct LookSettings: DynamicProperty {
 
 // MARK: - Fonts
 
-/// Coding fonts offered in Settings. Plex, JetBrains Mono, Fira Code, Source Code Pro and Paper Mono
-/// ship inside Leaf.app (SIL Open Font License); SF Mono and Menlo come with macOS.
+/// Coding fonts offered in Settings. Plex, JetBrains Mono, Fira Code, Source Code Pro, Paper Mono
+/// and Maple Mono ship inside Leaf.app (SIL Open Font License); SF Mono and Menlo come with macOS.
 enum EditorFontChoice: String, CaseIterable, Identifiable {
-    case sfMono, ibmPlexMono, jetBrainsMono, firaCode, sourceCodePro, paperMono, menlo
+    case sfMono, ibmPlexMono, jetBrainsMono, firaCode, sourceCodePro, paperMono, mapleMono, menlo
     var id: String { rawValue }
 
     var family: String {
@@ -403,6 +403,7 @@ enum EditorFontChoice: String, CaseIterable, Identifiable {
         case .firaCode: return "Fira Code"
         case .sourceCodePro: return "Source Code Pro"
         case .paperMono: return "Paper Mono"
+        case .mapleMono: return "Maple Mono"
         case .menlo: return "Menlo"
         }
     }

@@ -3,9 +3,7 @@
 // (LAG, ms), remember few changes (KEEP), let no WebSocket through (POLL) and refuse. POST /ctl {reset, kick, refuse, away, edit, type, event} steers
 // it, and `edit` by a coauthor may be tracked; the project has Track Changes unless FREE. `away` keeps out whoever is signed in with that cookie, as if off the network, until it is ''.
 const http = require('http'),
-  crypto = require('crypto'),
-  fs = require('fs'),
-  { execFileSync } = require('child_process')
+  crypto = require('crypto')
 const ST = require(process.env.OVERLEAF_TEXT),
   Ranges = require(process.env.OVERLEAF_RANGES)
 const PORT = +process.env.PORT || 4567,
@@ -244,13 +242,10 @@ const srv = http.createServer((q, r) => {
       r.setHeader('content-type', 'application/json')
       return r.end(JSON.stringify({ success: true, entity_id: f._id }))
     }
-    if (u.endsWith('/download/zip')) {
-      const dir = fs.mkdtempSync('/tmp/leaf-live-zip.')
-      for (const d of Object.values(docs)) fs.writeFileSync(`${dir}/${d.name}`, d.text)
-      for (const f of files) fs.writeFileSync(`${dir}/${f.name}`, f.data)
-      const zip = execFileSync('zip', ['-qr', '-', '.'], { cwd: dir, maxBuffer: 1e9 })
-      fs.rmSync(dir, { recursive: true })
-      return r.end(zip)
+    if (q.method == 'GET' && u.includes('/file/')) {
+      const f = files.find((f) => u.endsWith('/file/' + f._id))
+      if (!f) r.writeHead(404)
+      return r.end(f && f.data)
     }
     const [, project, , ...path] = u.split('/')
     if (project == 'project' && path.length) {

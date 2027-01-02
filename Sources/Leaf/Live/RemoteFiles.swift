@@ -52,6 +52,7 @@ struct RemoteFiles: Equatable {
     /// The docs and other files, by path.
     var files: [String: Entry] {
         Dictionary(entries.values.compactMap { e in e.kind == .folder ? nil : path(e).map { ($0, e) } }, uniquingKeysWith: { a, _ in a })
+            .filter(\.key.staysInside)
     }
 
     func path(_ id: String) -> String? { entries[id].flatMap(path) }
