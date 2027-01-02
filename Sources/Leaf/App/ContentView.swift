@@ -85,6 +85,7 @@ struct ContentView: View {
                            jumpToLine: $store.jumpToLine,
                            palette: look.palette,
                            font: settings.prefs.font,
+                           fontWeight: settings.prefs.fontWeight,
                            fontSize: CGFloat(settings.prefs.fontSize),
                            margin: CGFloat(settings.prefs.margin),
                            aids: settings.prefs.aids,
@@ -141,7 +142,12 @@ struct ContentView: View {
                     .frame(height: TitlebarHover.band(bar))
                     .ignoresSafeArea(.container, edges: .top)
             }
-            // The window's controls end its title bar, over the last pane.
+            // The window's controls end its title bar, over the last pane, the PDF's zoom and page over its middle.
+            .overlay(alignment: .top) {
+                TitlebarStrip(placement: .middle, height: bar, inputs: [layout, ObjectIdentifier(store)] as [AnyHashable]) {
+                    PDFNavigation(pdf: store.panePDF, shown: layout.showsPDF).environmentObject(store)
+                }
+            }
             .overlay(alignment: .top) {
                 TitlebarStrip(height: bar, inputs: [layout, ObjectIdentifier(store)] as [AnyHashable]) {
                     WindowTitlebarControls(layout: layout).environmentObject(store)
@@ -284,7 +290,7 @@ struct LayoutItems: View {
     }
 }
 
-/// The look's choices (Theme, Colors, Background, Font): the title bar's appearance menu, and
+/// The look's choices (Theme, Colors, Background, Font, Weight): the title bar's appearance menu, and
 /// View ▸ Appearance, so that they are there in Focus Mode too.
 struct AppearanceItems: View {
     @ObservedObject var look: LookPrefs
@@ -295,6 +301,7 @@ struct AppearanceItems: View {
         ColorsPicker(settings: settings)
         BackgroundPicker(settings: settings)
         FontPicker(settings: settings)
+        FontWeightPicker(settings: settings)
     }
 }
 
@@ -383,8 +390,8 @@ struct FileView: View {
     }
 }
 
-/// The PDF's groups on a title bar: zoom and page, then Export and Present. Short of room, Export
-/// and Present, then zoom and page go into the » menu (`TitlebarFit`).
+/// The PDF's groups on a title bar: after zoom and page, which stand over the PDF's middle (`PDFNavigation`), Export and
+/// Present. Short of room, Export and Present, then zoom and page go into the » menu (`TitlebarFit`).
 struct PDFControlGroups: View {
     static let steps = 2
     @EnvironmentObject var store: ProjectStore
@@ -393,7 +400,6 @@ struct PDFControlGroups: View {
     @Environment(\.titlebarStep) private var step
 
     var body: some View {
-        PDFNavigation(pdf: pdf).titlebarForms(shown ? 0...1 : nil)
         TitlebarDivider().titlebarForms(shown ? 0...1 : nil)
         TitlebarGroup { PDFActions() }.titlebarForms(shown ? 0...0 : nil)
         TitlebarOverflow {

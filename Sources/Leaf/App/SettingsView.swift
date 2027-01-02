@@ -31,11 +31,8 @@ struct SettingsView: View {
                 ThemePicker(settings: settings)
                 ColorsPicker(settings: settings)
                 BackgroundPicker(settings: settings, explained: true)
-                Picker("Font", selection: settings.$prefs.font) {
-                    ForEach(EditorFontChoice.allCases.filter(\.isAvailable)) { f in
-                        Text(f.family).font(Font(f.font(size: 13) as CTFont)).tag(f)
-                    }
-                }
+                FontPicker(settings: settings)
+                FontWeightPicker(settings: settings)
                 HStack {
                     Slider(value: settings.$prefs.fontSize, in: 10...24, step: 1) { Text("Size") }
                     Text("\(Int(settings.prefs.fontSize)) pt").monospacedDigit().frame(width: 44, alignment: .trailing)
@@ -100,7 +97,7 @@ struct SettingsView: View {
 
     private var preview: some View {
         let palette = settings.look.palette
-        let theme = SyntaxHighlighter.Theme(font: settings.prefs.font, size: settings.prefs.fontSize) { palette[keyPath: $0] }
+        let theme = SyntaxHighlighter.Theme(font: settings.prefs.font, weight: settings.prefs.fontWeight, size: settings.prefs.fontSize) { palette[keyPath: $0] }
         return Text(SyntaxHighlighter.painted(Self.sample, theme: theme))
             .fixedSize(horizontal: false, vertical: true)
             .padding(12)
@@ -145,13 +142,29 @@ struct BackgroundPicker: View {
     }
 }
 
-/// The fonts installed, each named by its family.
+/// The fonts there are, each named in itself.
 struct FontPicker: View {
     var settings: LookSettings
     var body: some View {
         Picker("Font", selection: settings.$prefs.font) {
-            ForEach(EditorFontChoice.allCases.filter(\.isAvailable)) { Text($0.family).tag($0) }
+            ForEach(EditorFontChoice.allCases.filter(\.isAvailable)) {
+                Text($0.family).font(Font($0.font(size: 13) as CTFont)).tag($0)
+            }
         }
+    }
+}
+
+/// The weights the chosen font has for text, each named in itself.
+struct FontWeightPicker: View {
+    var settings: LookSettings
+    var body: some View {
+        let font = settings.prefs.font
+        Picker("Weight", selection: settings.$prefs.fontWeight) {
+            ForEach(font.textWeights) {
+                Text($0.label).font(Font(font.font(size: 13, weight: $0) as CTFont)).tag($0)
+            }
+        }
+        .disabled(font.textWeights.count < 2)
     }
 }
 

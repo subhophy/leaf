@@ -226,8 +226,14 @@ struct PDFTitlebarControls: View {
 struct PDFNavigation: View {
     @EnvironmentObject var store: ProjectStore
     @ObservedObject var pdf: PDFControls
+    var shown = true
 
+    /// The title bar's middle, which goes with the row after it (`PDFControlGroups`).
     var body: some View {
+        TitlebarFit(steps: PDFControlGroups.steps) { group.titlebarForms(shown ? 0...1 : nil) }
+    }
+
+    private var group: some View {
         TitlebarGroup {
             Group {
                 PDFActions.button("minus.magnifyingglass", "Zoom Out (⌥⌘−)") { pdf.zoom(in: false) }
@@ -238,7 +244,6 @@ struct PDFNavigation: View {
             .disabled(store.pdfURL == nil)
             if pdf.pageCount > 0 { PageField(pdf: pdf) }
         }
-        .titlebarCentred()      // the pill the eye looks for: over the middle of the PDF
     }
 
     /// The same, as menu items (a row's » menu).

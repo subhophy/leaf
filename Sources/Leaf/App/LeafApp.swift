@@ -3,7 +3,6 @@ import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillFinishLaunching(_ notification: Notification) {
-        BundledFonts.register()          // before any view asks for IBM Plex & co.
         Bench.restoreSettings()          // if a scripted run was cut short, undo its setting changes
     }
 
