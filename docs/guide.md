@@ -20,6 +20,11 @@ This guide is for version 0.5.2. To install Leaf, see the [front page](../README
 3. **Press ⌘B** to typeset. The PDF appears beside the text.
 4. **⌘-click** a line to find it in the PDF, or ⌘-click the PDF to find the line.
 
+You can also open a `.tex` file from Finder: right-click it and choose *Open With ▸ Leaf*. Leaf opens the project the file
+belongs to, with that file showing. A project is a whole folder, so keep each paper in a folder of its own. To open
+every `.tex` file in Leaf with a double-click, select one in Finder, press ⌘I, choose Leaf under *Open with*, and press
+*Change All…*.
+
 Typesetting needs TeX on your Mac. If it is missing, Leaf tells you and links to [MacTeX](https://tug.org/mactex/),
 which is free. Writing and syncing work without it.
 
@@ -255,7 +260,7 @@ references and citations look a little different.
 ## Change how it looks
 
 The palette beside the file name, or *View ▸ Appearance*, has the theme (light, dark or matching macOS), eight color
-schemes, the background and the font. ⌘+ and ⌘− change the text size.
+schemes, the background, the font and its weight. ⌘+ and ⌘− change the text size.
 
 <img src="guide/themes.png" width="100%" alt="The eight color schemes in light: Classic, Paper, Seaside, Coral, Picnic, Fern, Blossom and Lavender">
 

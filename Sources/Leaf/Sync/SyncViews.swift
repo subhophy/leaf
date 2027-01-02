@@ -170,7 +170,7 @@ struct SyncSettingsView: View {
                 TextField("Overleaf project URL or id", text: $projectRef)
                 Picker("Connect by", selection: $usesGit) {
                     Text("Sign-in (recommended)").tag(false)
-                    Text("Git (paid plans)").tag(true)
+                    Text("Git (paid plans, untried)").tag(true)
                 }
                 .pickerStyle(.segmented)
             }
@@ -243,7 +243,8 @@ struct GitTokenField: View {
                     Link("Get a Token…", destination: OverleafGitToken.page)
                 }
             }
-            Text("Overleaf's own Git integration, for projects whose owner has a paid plan. Edits go up at most every "
+            Text("Overleaf's own Git integration, for projects whose owner has a paid plan. It has not yet been tried on a real paid "
+                 + "account, so keep a copy of your work. Edits go up at most every "
                  + "half minute, and nothing is live. Overleaf warns that comments and tracked changes in a file can "
                  + "move or get lost when Git changes it. The token is kept in a private file on this Mac, and Overleaf ends it after a year.")
                 .font(.caption).foregroundStyle(.secondary)

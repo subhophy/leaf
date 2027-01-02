@@ -833,6 +833,15 @@ final class ProjectStore: ObservableObject {
         open(url, s)
     }
 
+    /// Show a file of the project that was opened from outside Leaf. A document is then the one to typeset,
+    /// unless a main file was chosen.
+    func openFromOutside(_ file: URL) {
+        guard let root, let path = relativePath(file) else { return }
+        let url = root.appendingPathComponent(path)
+        if config.mainFile == nil, Compiler.isDocument(url) { mainFile = url }
+        select(url)
+    }
+
     /// The editor's view is there: from now on it and the store's text change together.
     func connect(_ editor: EditorView.Coordinator) {
         let live = sync.live
