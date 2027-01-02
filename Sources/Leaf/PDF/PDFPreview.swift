@@ -179,6 +179,11 @@ final class LeafPDFView: PDFView {
         wanted = (base.scale, base.width, scale)
     }
 
+    /// The divider beside the pages is let go: those that end whole are fitted so again, for later resizes.
+    func dividerLetGo() {
+        if fitted == nil, zooming == nil, let floor = floorScale, scaleFactor < floor + 1e-4 { fitted = .page }
+    }
+
     /// The scale a resize goes by, and the width it had it at; what came of it last, within the limits.
     private var wanted: (scale: CGFloat, width: CGFloat, got: CGFloat)?
     private typealias Base = (scale: CGFloat, width: CGFloat)

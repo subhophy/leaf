@@ -97,8 +97,8 @@ final class LeafSplitView: NSSplitView {
     /// The other edge of those pages, with as much to grab beside it; empty where they leave no room there.
     private var farRect: NSRect {
         let room = sideRoom()
-        guard dividerRect != .zero, room > 1, let last = arrangedSubviews.last else { return .zero }
-        return NSRect(x: last.frame.maxX - room - Self.gap, y: bounds.minY, width: Self.gap + min(room, Self.reach), height: bounds.height)
+        guard dividerRect != .zero, room > 1, let pdf = trailingPDF else { return .zero }
+        return NSRect(x: convert(pdf.bounds, from: pdf).maxX - room - Self.gap, y: bounds.minY, width: Self.gap + min(room, Self.reach), height: bounds.height)
     }
 
     /// Where the divider goes as it is dragged to `x`, for the pages' edge to go as far as the pointer: the room
@@ -405,6 +405,7 @@ final class LeafSplitView: NSSplitView {
         grabbed = sideRoom()
         super.mouseDown(with: event)              // NSSplitView tracks the drag until the mouse goes up
         grabbed = nil
+        for pane in arrangedSubviews { TitlebarPaper.pdfs(in: pane).forEach { $0.dividerLetGo() } }
         glow.look()                               // it may let go beside the divider
     }
 
