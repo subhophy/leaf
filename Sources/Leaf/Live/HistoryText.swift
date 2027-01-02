@@ -12,7 +12,7 @@ struct HistoryOp: LiveOp {
         let kind: Kind
         var user = "", time = ""
 
-        init(_ kind: Kind, by user: String) { self.kind = kind; self.user = user; time = Date.ISO8601FormatStyle(includingFractionalSeconds: true).format(Date()) }
+        init(_ kind: Kind, by user: String = "") { self.kind = kind; self.user = user; time = Date.ISO8601FormatStyle(includingFractionalSeconds: true).format(Date()) }
 
         init?(json: Any?) {
             guard let json = json as? [String: Any], let kind = (json["type"] as? String).flatMap(Kind.init) else { return nil }
@@ -34,13 +34,46 @@ struct HistoryOp: LiveOp {
     }
 
     /// A comment put on ranges of the text; nil: taken off it. Such a change has no steps.
-    struct Comment: Equatable { let id: String; var ranges: [Range<Int>]? }
+    struct Comment: Equatable {
+        let id: String
+        var ranges: [Range<Int>]?
+
+        /// The same once the text has changed by `op`: what is put within a range splits it, unless it came with this comment.
+        func after(_ op: HistoryOp) -> Comment {
+            guard var ranges else { return self }
+            var at = 0
+            for step in op.steps {
+                switch step {
+                case .keep(let n, _): at += n
+                case .put(let text, _, let comments):
+                    let n = text.count, belongs = comments.contains(id), touches = { (r: Range<Int>) in belongs && r.lowerBound <= at && at <= r.upperBound }
+                    let isApart = belongs && !ranges.contains(where: touches)
+                    ranges = ranges.flatMap { r -> [Range<Int>] in
+                        if touches(r) { return [r.lowerBound..<(r.upperBound + n)] }
+                        if at <= r.lowerBound { return [(r.lowerBound + n)..<(r.upperBound + n)] }
+                        return at < r.upperBound ? [r.lowerBound..<at, (at + n)..<(r.upperBound + n)] : [r]
+                    }
+                    if isApart { ranges.append(at..<(at + n)) }
+                    at += n
+                case .drop(let n):
+                    func place(_ p: Int) -> Int { p <= at ? p : max(at, p - n) }
+                    ranges = ranges.map { place($0.lowerBound)..<place($0.upperBound) }
+                }
+            }
+            let joined = ranges.filter { !$0.isEmpty }.sorted { $0.lowerBound < $1.lowerBound }.reduce(into: [Range<Int>]()) { all, r in
+                if let last = all.last, last.upperBound >= r.lowerBound { all[all.count - 1] = last.lowerBound..<r.upperBound } else { all.append(r) }
+            }
+            return Comment(id: id, ranges: joined)
+        }
+    }
 
     private(set) var steps: [Step] = []
     private(set) var comment: Comment?
 
     init() {}
+    init(_ comment: Comment) { self.comment = comment }
 
+    var isComment: Bool { comment != nil }
     var isEmpty: Bool {
         comment == nil && steps.allSatisfy { if case .keep(_, nil) = $0 { true } else { false } }
     }
@@ -87,7 +120,11 @@ struct HistoryOp: LiveOp {
     }
 
     var json: [Any] {
-        [["textOperation": steps.map { s -> Any in
+        if let comment {
+            guard let ranges = comment.ranges else { return [["deleteComment": comment.id]] }
+            return [["commentId": comment.id, "ranges": ranges.map { ["pos": $0.lowerBound, "length": $0.count] }] as [String: Any]]
+        }
+        return [["textOperation": steps.map { s -> Any in
             switch s {
             case .keep(let n, nil): return n
             case .keep(let n, let mark?): return ["r": n, "tracking": mark.json] as [String: Any]
@@ -166,10 +203,13 @@ struct HistoryOp: LiveOp {
     }
 
     static func transform(_ mine: HistoryOp, _ theirs: HistoryOp) -> (mine: HistoryOp, theirs: HistoryOp) {
-        if let comment = theirs.comment {
-            var moved = theirs
-            moved.comment!.ranges = comment.ranges?.map { mine.moved($0.lowerBound, pushed: true)..<max(mine.moved($0.lowerBound, pushed: true), mine.moved($0.upperBound)) }
-            return (mine, moved)
+        switch (mine.comment, theirs.comment) {
+        case (let a?, let b?) where a.id == b.id:                     // taking it off wins, then what comes later
+            return (a.ranges == nil && b.ranges != nil ? mine : HistoryOp(), a.ranges == nil ? HistoryOp() : theirs)
+        case (_?, _?): return (mine, theirs)
+        case (let a?, nil): return (HistoryOp(a.after(theirs)), theirs)
+        case (nil, let b?): return (mine, HistoryOp(b.after(mine)))
+        case (nil, nil): break
         }
         if mine.steps.isEmpty || theirs.steps.isEmpty { return (mine, theirs) }
         var a = Reader(mine), b = Reader(theirs), mine = HistoryOp(), theirs = HistoryOp()
@@ -223,9 +263,9 @@ struct HistoryText: LiveServerText, LiveHere {
     private struct Run: Equatable {
         var length: Int
         /// Tracked as inserted, or as deleted.
-        var mark: HistoryOp.Mark.Kind?
+        var mark: HistoryOp.Mark?
         var comments: Set<String> = []
-        var isShown: Bool { mark != .delete }
+        var isShown: Bool { mark?.kind != .delete }
     }
 
     private let whole: NSMutableString
@@ -238,7 +278,7 @@ struct HistoryText: LiveServerText, LiveHere {
         runs = whole.length > 0 ? [Run(length: whole.length)] : []
         for change in json["trackedChanges"] as? [[String: Any]] ?? [] {
             guard let range = Self.range(change["range"]), let mark = HistoryOp.Mark(json: change["tracking"]) else { continue }
-            mend(range) { $0.mark = mark.kind }
+            mend(range) { $0.mark = mark }
         }
         for comment in json["comments"] as? [[String: Any]] ?? [] {
             guard let id = comment["id"] as? String else { continue }
@@ -319,7 +359,7 @@ struct HistoryText: LiveServerText, LiveHere {
         return true
     }
 
-    mutating func make(_ op: HistoryOp) { _ = take(op) }
+    mutating func make(_ batch: Batch) { _ = take(batch.op) }                // its marks are in the change itself
 
     /// Make a change. Answers with what it changes in what is shown.
     mutating func take(_ op: HistoryOp) -> TextOp {
@@ -344,7 +384,7 @@ struct HistoryText: LiveServerText, LiveHere {
             case .keep(let n, let mark):
                 each(n) { run in
                     var now = run
-                    if let mark { now.mark = mark.kind == .none ? nil : mark.kind }
+                    if let mark { now.mark = mark.kind == .none ? nil : mark }
                     if run.isShown != now.isShown {
                         effect.append(TextOp(at: seen, old: run.isShown ? text(run.length) : "", new: now.isShown ? text(run.length) : ""))
                     }
@@ -355,7 +395,7 @@ struct HistoryText: LiveServerText, LiveHere {
             case .put(let units, let mark, let comments):
                 let string = String(decoding: units, as: UTF16.self)
                 whole.insert(string, at: at)
-                let run = Run(length: units.count, mark: mark.flatMap { $0.kind == .none ? nil : $0.kind }, comments: Set(comments))
+                let run = Run(length: units.count, mark: mark.flatMap { $0.kind == .none ? nil : $0 }, comments: Set(comments))
                 if run.isShown { effect.append(TextOp(at: seen, old: "", new: string)); seen += units.count }
                 at += units.count
                 Self.add(units.count, run, to: &new)
@@ -375,8 +415,11 @@ struct HistoryText: LiveServerText, LiveHere {
     mutating func edit(_ edit: TextOp, _ tracker: Tracker?) -> HistoryOp {
         var all = HistoryOp()
         for part in edit.parts {
-            let op = part.inserts ? insertion(part, tracker) : deletion(part, tracker)
-            make(op)
+            // A reviewer may only add to what is tracked, not take anything from it.
+            var part = part
+            if tracker?.isReviewer == true { part.undoes = false }
+            let op = part.inserts ? restoration(part) ?? insertion(part, tracker) : deletion(part, tracker)
+            _ = take(op)
             all.append(op)
         }
         return all
@@ -398,13 +441,37 @@ struct HistoryText: LiveServerText, LiveHere {
         return op
     }
 
+    /// The text put back, if it is hidden right there: then it only loses its mark.
+    private func restoration(_ part: TextOp.Part) -> HistoryOp? {
+        guard part.undoes else { return nil }
+        var at = 0, hidden: [(user: String, at: Int, unit: UInt16)] = []
+        let place = inWhole(part.at)
+        for run in runs {
+            if at + run.length > place {
+                guard let mark = run.mark, !run.isShown else { break }
+                hidden += (at..<(at + run.length)).map { (mark.user, $0, whole.character(at: $0)) }
+            }
+            at += run.length
+        }
+        for user in Set(hidden.map(\.user)).sorted() {
+            let theirs = hidden.filter { $0.user == user }, n = part.text.count
+            guard let from = theirs.indices.first(where: { theirs[$0...].prefix(n).map(\.unit) == part.text }) else { continue }
+            var op = HistoryOp(), at = 0
+            for unit in theirs[from..<(from + n)] { op.keep(unit.at - at); op.keep(1, .init(.none)); at = unit.at + 1 }
+            op.keep(whole.length - at)
+            return op
+        }
+        return nil
+    }
+
     private func deletion(_ part: TextOp.Part, _ tracker: Tracker?) -> HistoryOp {
         var op = HistoryOp(), seen = 0
         for run in runs {
             guard run.isShown else { op.keep(run.length); continue }              // stays, for whoever decides on it
             let from = max(0, min(run.length, part.at - seen)), to = max(from, min(run.length, part.end - seen))
             op.keep(from)
-            if let tracker { op.keep(to - from, .init(.delete, by: tracker.user)) } else { op.drop(to - from) }
+            let takesBack = part.undoes && run.mark?.kind == .insert
+            if let tracker, !takesBack { op.keep(to - from, .init(.delete, by: tracker.user)) } else { op.drop(to - from) }
             op.keep(run.length - to)
             seen += run.length
         }
@@ -424,16 +491,81 @@ struct HistoryText: LiveServerText, LiveHere {
         }
         op.keep(units.count - at)
         var between = copy, marks = HistoryOp()
-        between.make(op)
+        _ = between.take(op)
         var mine = between.runs[...], theirs = other.runs[...]
         while var a = mine.popFirst(), var b = theirs.popFirst() {
             let n = min(a.length, b.length)
-            marks.keep(n, a.mark == b.mark ? nil : .init(b.mark ?? .none, by: ""))
+            marks.keep(n, a.mark == b.mark ? nil : b.mark ?? .init(.none))
             a.length -= n; b.length -= n
             if a.length > 0 { mine = [a] + mine }
             if b.length > 0 { theirs = [b] + theirs }
         }
         op.append(marks)
+        return op
+    }
+
+    // MARK: Tracked changes and comments
+
+    func review(after mine: [Batch], _ here: HistoryText) -> Review { here.review }
+    mutating func adopt(_ doc: OverleafDoc) { if let text = HistoryText(doc) { self = text } }
+    func has(_ changes: Set<String>) -> Bool { false }                        // accepting them is a change to the text there
+    mutating func accepted(_ changes: Set<String>) {}
+    var isUnsure: Bool { false }
+
+    var review: Review {
+        var review = Review(changes: changes.map(\.change)), at = 0
+        for run in runs {
+            for id in run.comments.sorted() {
+                let range = NSRange(location: at, length: run.isShown ? run.length : 0)
+                if let i = review.comments.firstIndex(where: { $0.thread == id }) { review.comments[i].range.formUnion(range) }
+                else { review.comments.append(.init(thread: id, range: range)) }
+            }
+            if run.isShown { at += run.length }
+        }
+        return review
+    }
+
+    /// The tracked changes, and where each is in the whole text. They have no ids there: here each is known by what
+    /// it is, whose, and which of those.
+    private var changes: [(change: Review.Change, at: Range<Int>)] {
+        var all: [(change: Review.Change, at: Range<Int>)] = [], seen = 0, at = 0, last: HistoryOp.Mark?, count: [String: Int] = [:]
+        for run in runs {
+            let range = at..<(at + run.length)
+            if let mark = run.mark {
+                var text = [UInt16](repeating: 0, count: run.length)
+                whole.getCharacters(&text, range: NSRange(range))
+                if mark == last {
+                    all[all.count - 1].change.text += text
+                    all[all.count - 1].at = all[all.count - 1].at.lowerBound..<range.upperBound
+                } else {
+                    let name = "\(mark.kind) \(mark.user)"
+                    count[name, default: 0] += 1
+                    all.append((.init(id: "\(name) \(count[name]!)", at: seen, text: text, inserts: mark.kind == .insert, user: mark.user,
+                                      date: OverleafDate.read(mark.time)), range))
+                }
+            }
+            last = run.mark
+            if run.isShown { seen += run.length }
+            at = range.upperBound
+        }
+        return all
+    }
+
+    mutating func accept(_ ids: Set<String>) -> HistoryOp? {
+        var op = HistoryOp(), at = 0
+        for (change, range) in changes where ids.contains(change.id) {
+            op.keep(range.lowerBound - at)
+            if change.inserts { op.keep(range.count, .init(.none)) } else { op.drop(range.count) }
+            at = range.upperBound
+        }
+        op.keep(whole.length - at)
+        _ = take(op)
+        return op
+    }
+
+    mutating func comment(_ id: String, on words: String, at place: Int) -> HistoryOp {
+        let op = HistoryOp(.init(id: id, ranges: [(inWhole(place + 1) - 1)..<inWhole(place + words.utf16.count)]))
+        _ = take(op)
         return op
     }
 }

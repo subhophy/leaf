@@ -1728,6 +1728,7 @@ extension ProjectStore: LiveHost {
     var isComposing: Bool { liveView?.hasMarkedText() == true }
     var isSaved: Bool { !dirty }
     func take(_ op: TextOp) { liveView?.take(op, by: .coauthor) }
+    func takeBack(_ op: TextOp) { liveView?.takeBack(op) }
     func saveLive() { saveNow(quietly: true) }
     func show(_ carets: [Coauthor]) { editor?.textView?.show(carets) }
     var liveCaret: (row: Int, column: Int)? {

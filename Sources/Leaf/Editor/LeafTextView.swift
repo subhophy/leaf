@@ -69,7 +69,7 @@ final class LeafTextView: NSTextView, MarginClicks {
         let change = TextOp(at: range.location, old: old, new: new)
         guard !change.isEmpty else { return }
         if writer == .you { history.made(change, at: range.location, old: range.length, new: new) } else { history.moved(by: change) }
-        if writer != .coauthor { onChange?(change) }
+        if writer != .coauthor { onChange?(change.undoing(isTakingBack)) }
     }
 
     override func breakUndoCoalescing() {
@@ -101,8 +101,14 @@ final class LeafTextView: NSTextView, MarginClicks {
         if let place { restore(.init(index: op.moved(place.index), offset: place.offset)) }
     }
 
-    private func takeBack(_ op: TextOp) {
+    /// Whether the change under way takes back an earlier one, which tracked changes then don't count as a new one.
+    private var isTakingBack = false
+
+    /// Make a change that takes back earlier ones, if its parts say so: for Undo, and to reject tracked changes.
+    func takeBack(_ op: TextOp) {
+        isTakingBack = op.parts.contains(where: \.undoes)
         make(op)
+        isTakingBack = false
         guard let last = op.parts.last else { return }
         let caret = NSRange(location: last.inserts ? last.end : last.at, length: 0)
         setSelectedRange(caret)

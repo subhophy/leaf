@@ -12,6 +12,8 @@ protocol LiveHost: AnyObject {
     var isSaved: Bool { get }
     /// Make a coauthor's change in the editor.
     func take(_ op: TextOp)
+    /// Make a change of yours that takes back tracked ones.
+    func takeBack(_ op: TextOp)
     func saveLive()
     /// The coauthors' carets in the open file.
     func show(_ carets: [Coauthor])
@@ -64,6 +66,7 @@ final class LiveSession: ObservableObject {
     /// Everyone else who has the project open.
     @Published private(set) var coauthors: [Coauthor] = []
 
+    let reviewing = Reviewing()
     weak var host: LiveHost?
     /// Something changed on Overleaf that a sync should fetch, or here that one should send.
     var needsSync: (() -> Void)?
@@ -111,6 +114,8 @@ final class LiveSession: ObservableObject {
     /// Whose edits Overleaf tracks here, if anyone's.
     private var tracker: Tracker?
     private var starting = false
+    /// Pieces of the text about to get a comment, by its id.
+    private var kept: [String: NSRange] = [:]
     /// What the server said of the document being joined, until its text is here; or while the editor composes.
     private var pending: (doc: String, updates: [[String: Any]])?
     private var flushing: Task<Void, Never>?, settling: Task<Void, Never>?, trying: Task<Void, Never>?, pointing: Task<Void, Never>?
@@ -137,6 +142,7 @@ final class LiveSession: ObservableObject {
         guard let new, let web else { return }
         self.link = new
         self.backend = web
+        reviewing.live = self
         state = .connecting
         connecting = Task { [weak self] in await self?.stayConnected(web) }
     }
@@ -153,6 +159,7 @@ final class LiveSession: ObservableObject {
         link = nil
         backend = nil
         state = .off
+        reviewing.forget()
         return last
     }
 
@@ -174,6 +181,8 @@ final class LiveSession: ObservableObject {
                 state = .listening
                 Task { let _ = await channel.untilEnded(); heard.finish() }
                 Task { await self.meet(channel) }
+                Task { await reviewing.connected(channel, joined, web) }
+                Task { try? await follow(channel) }
                 if failures > 0 { needsSync?() }           // others may have changed files meanwhile
                 if open != nil { Task { await self.resume() } } else { start() }
                 for await event in events { hear(event) }
@@ -210,6 +219,7 @@ final class LiveSession: ObservableObject {
         channel = nil
         joined = nil
         pending = nil
+        reviewing.disconnected()
         told = nil
         coauthors = []
         for done in leaving.values { done(false) }
@@ -243,7 +253,7 @@ final class LiveSession: ObservableObject {
             coauthors.removeAll { $0.id == first as? String }
             showCarets()
         default:
-            guard files.take(event) else { return }
+            guard !reviewing.take(event), files.take(event) else { return }
             if let open, files.entry(at: open.path)?.id != open.text.id { stop() }          // gone there, or under another name
             needsSync?()
         }
@@ -267,17 +277,26 @@ final class LiveSession: ObservableObject {
                 Task { await resume() }
                 return
             }
-            for op in theirs where !op.isEmpty { host?.take(op) }
+            for op in theirs where !op.isEmpty { took(op) }
             if u["op"] == nil { open.refused = 0 }
         }
         flush()
         showState()
+        reviewing.look()
+        // What someone's edit made of tracked changes can't always be known for sure here: read them again.
+        if open.text.isUnsure, open.text.isSettled { Task { await resume() } }
+    }
+
+    /// Make a coauthor's change in the editor.
+    private func took(_ op: TextOp) {
+        kept = kept.mapValues { $0.moved(by: op) }
+        host?.take(op)
     }
 
     /// Learn whether what is typed here is to be tracked.
     private func follow(_ channel: OverleafChannel) async throws {
         let now = try await channel.tracker()
-        if channel === self.channel { tracker = now }
+        if channel === self.channel { tracker = now; reviewing.follow(now) }
     }
 
     /// Take what came in while `open` could not; the first `early` ones before its changes were read.
@@ -340,6 +359,7 @@ final class LiveSession: ObservableObject {
             host.take(TextOp(LineEdit.between(mine, both).map { $0.trimmed(in: old) }, in: old))
             log?("live: \(path)")
             rebase()
+            reviewing.look()
             caughtUp(open!)
             showState()
             coauthors = coauthors.map(placed)                                     // who told before the text was here
@@ -354,7 +374,7 @@ final class LiveSession: ObservableObject {
 
     private func join(_ id: String, _ path: String, _ channel: OverleafChannel, from version: Int? = nil) async throws
         -> (doc: OverleafDoc?, updates: [Any]) {
-        let ack = try await channel.emit([("joinDoc", [id] + (version.map { [$0] } ?? []) + [["supportsHistoryOT": true]])])[0]
+        let ack = try await channel.emit([("joinDoc", OverleafDoc.request(id, since: version))])[0]
         if let error = ack.first, !(error is NSNull) { throw SyncError.refused("Overleaf would not open \(path): \(error)") }
         return (OverleafDoc(id: id, ack: ack), ack.count > 3 ? ack[3] as? [Any] ?? [] : [])
     }
@@ -376,9 +396,10 @@ final class LiveSession: ObservableObject {
             while host?.isComposing == true { try await Task.sleep(for: .milliseconds(50)) }
             guard open === self.open, channel === self.channel else { open.resuming = false; return }
             guard let doc = answer.doc else { throw LiveTrouble.lost }
-            for op in open.text.read(answer.updates, over: joined.publicId) where !op.isEmpty { host?.take(op) }
+            for op in open.text.read(answer.updates, over: joined.publicId) where !op.isEmpty { took(op) }
             let known = open.text.version == doc.version && open.text.server == doc.text
-            if !known { host?.take(try open.text.jumped(to: doc)) }
+            if known { open.text.adopt(doc) } else { took(try open.text.jumped(to: doc)) }
+            open.text.accepted(reviewing.accepted)
             open.resuming = false
             open.channel = channel
             log?("live: \(path) again\(known ? "" : ", by comparison")")
@@ -415,6 +436,8 @@ final class LiveSession: ObservableObject {
         rebase()
         self.open = nil
         pending = nil
+        kept = [:]
+        reviewing.look()
         host?.show([])
         if channel != nil { state = .listening }
         let settled = open.text.isSettled
@@ -450,12 +473,18 @@ final class LiveSession: ObservableObject {
     func edited(_ op: TextOp) {
         guard let open else { return }
         open.text.edited(op, tracker)
+        kept = kept.mapValues { $0.moved(by: op) }
+        reviewing.look()
         // Overleaf can't take these as edits (see `OverleafDoc.edits`): the sync says so, or puts the line ends right.
         if op.parts.contains(where: { $0.inserts && $0.text.contains { $0 == 13 || UTF16.isSurrogate($0) } }) {
             Task { if open === self.open { stop(); needsSync?() } }
             return
         }
         showState()
+        flushSoon()
+    }
+
+    private func flushSoon() {
         guard flushing == nil || flushing!.isCancelled else { return }
         flushing = Task {
             try? await Task.sleep(for: .seconds(Self.gather))
@@ -473,7 +502,7 @@ final class LiveSession: ObservableObject {
     private func send(_ change: Outgoing) {
         guard let open, let channel else { return }
         let doc = open.text.id, path = open.path
-        var update = OverleafChannel.update(doc, change.op, open.text.version, change.after == nil ? nil : tracker)
+        var update = OverleafChannel.update(doc, change.op, open.text.version, seed: change.after == nil ? nil : change.signature?.seed)
         if !change.before.isEmpty { update["dupIfSource"] = change.before }
         Task {
             // With the hash of the result, the server refuses a change made to any other text than its own.
@@ -482,6 +511,47 @@ final class LiveSession: ObservableObject {
             let ack = try? await channel.emit([("applyOtUpdate", [doc, update])])[0]
             if let error = ack?.first, !(error is NSNull) { log?("live: Overleaf refused a change to \(path): \(error)") }
         }
+    }
+
+    // MARK: Comments and tracked changes
+
+    /// The open document, its comments and changes, and whether it is of the newer form, where changes are marks in the text.
+    var openId: String? { open?.text.id }
+    var review: Review { open?.text.review ?? Review() }
+    var isNewerForm: Bool { open?.text is LiveText<HistoryText> }
+
+    /// A comment is going to be put on this piece of the text; `comment` does it, wherever that is by then.
+    func keep(_ range: NSRange, as id: String) { if open != nil { kept[id] = range } }
+    func forget(_ id: String) { kept[id] = nil }
+
+    func comment(_ id: String) throws {
+        guard let open, let host else { throw SyncError.offline }
+        guard let range = kept[id], range.length > 0 else { throw SyncError.remote("The text it was about is gone.") }
+        open.text.comment(id, on: (host.liveText as NSString).substring(with: range), at: range.location)
+        reviewing.look()
+        flushSoon()
+    }
+
+    /// Accept changes by an edit. False in the older form, where Overleaf has to be asked.
+    func accept(_ changes: Set<String>) -> Bool {
+        guard let open, open.text.accept(changes) else { return false }
+        reviewing.look()
+        flushSoon()
+        return true
+    }
+
+    /// Wait until the server has these changes, or they are gone.
+    func sent(_ changes: Set<String>, in doc: String) async throws {
+        for _ in 0..<100 {
+            guard let open, open.text.id == doc else { break }
+            if open.text.has(changes.intersection(open.text.review.changes.map(\.id))) { return }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        throw SyncError.offline
+    }
+
+    func accepted(_ changes: Set<String>, in doc: String) {
+        if doc == open?.text.id { open!.text.accepted(changes) }
     }
 
     // MARK: State
