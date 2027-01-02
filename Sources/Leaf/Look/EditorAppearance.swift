@@ -106,7 +106,7 @@ extension EditorPalette {
         // as the hue allows; in dark a little lighter, as far as white ink on it keeps 3:1.
         let accent = isDark ? color(0.62, 0.20, h) : color(0.60, 0.22, h)
         return Signals(error: signal(15...35), warning: signal(isDark ? 45...90 : 45...52), added: signal(140...165), note: comment, accent: accent,
-                       highlight: color(0.89, 0.17, 95).withAlphaComponent(isDark ? 0.2 : 0.42))
+                       highlight: color(0.89, 0.17, 95 * .pi / 180).withAlphaComponent(isDark ? 0.14 : 0.42))
     }
 }
 

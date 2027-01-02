@@ -66,7 +66,7 @@ extension LeafTextView {
                     top.fill()
                 } else if let part = piece.range.clipped(to: shown), part.length > 0 {
                     for (line, _) in rowRects(part) {
-                        tint.withAlphaComponent(tint.alphaComponent * (mark.id == activeReview ? 1.7 : 1)).setFill()
+                        tint.withAlphaComponent(tint.alphaComponent * (mark.id == activeReview ? 1.5 : 1)).setFill()
                         line.fill()
                         color.withAlphaComponent(0.8).setFill()
                         NSRect(x: line.minX, y: line.maxY - 1.5, width: line.width, height: 1.5).fill()

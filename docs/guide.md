@@ -202,6 +202,10 @@ Comments and tracked changes need the live connection, so you can't add or answe
 others* turned off. With Sync by Git they aren't shown. If Overleaf lets you only view or comment in a project, comment in
 the browser.
 
+Track Changes is new and has so far only been tried on a test server that runs Overleaf's own code for it, not in a
+project of a paid plan. If something looks wrong there, please
+[report it](https://github.com/subhophy/leaf/issues), and use the browser for that project meanwhile.
+
 ## To-dos
 
 Write `% TODO: check the sign` anywhere, or press ⌃⌘T. Leaf also knows the notes of the `todonotes`, `fixme`, `changes`
