@@ -3,10 +3,9 @@ import SwiftUI
 
 /// NSSplitView whose divider is the boundary itself: a 3 pt gap between the panes, which share
 /// one background, so the window reads as one seamless surface: nothing marks the boundary at
-/// rest (the page's own edge shows it, and it is that edge which is grabbed and dragged, also where
-/// a PDF zoomed out leaves room beside its pages; their other edge can be dragged there too, `farRect`),
-/// and the page's edge lights up in the accent colour while the pointer is over the divider or drags
-/// it (`DividerGlow`, as on the sidebar's edge). The divider can be grabbed `reach` into the
+/// rest (beside the editor the PDF's pages lie against it, so the page's own edge shows it; zoomed
+/// out, with room on their right, their other edge can be dragged too, `farRect`), and the page's
+/// edge lights up in the accent colour while the pointer is over the divider or drags it (`DividerGlow`, as on the sidebar's edge). The divider can be grabbed `reach` into the
 /// trailing pane too, like the system's thin dividers. Only into that one: scrollers sit at a
 /// pane's trailing edge, so the leading pane's edge at the divider is its scroller's. In the grab
 /// area the split view, not the pane, takes the click, except on what can be clicked there
@@ -86,33 +85,16 @@ final class LeafSplitView: NSSplitView {
     /// Where the first divider is, with its grab margin; empty while one pane is hidden.
     var dividerRect: NSRect {
         guard let first = arrangedSubviews.first, !arrangedSubviews.contains(where: \.isHidden) else { return .zero }
-        return NSRect(x: first.frame.maxX + sideRoom(), y: bounds.minY, width: dividerThickness + Self.reach, height: bounds.height)
+        return NSRect(x: first.frame.maxX, y: bounds.minY, width: dividerThickness + Self.reach, height: bounds.height)
     }
 
-    /// Pages zoomed out lie on the surface the panes share, with room on each side: what is grabbed is their edge,
-    /// this far into the trailing pane (now, or with the pane `width` wide).
-    private func sideRoom(in width: CGFloat? = nil) -> CGFloat { trailingPDF?.sideRoom(in: width) ?? 0 }
     private var trailingPDF: LeafPDFView? { arrangedSubviews.last.flatMap { TitlebarPaper.pdfs(in: $0).first } }
 
-    /// The other edge of those pages, with as much to grab beside it; empty where they leave no room there.
+    /// The other edge of the trailing pane's pages, with as much to grab beside it; empty where they leave no room there.
     private var farRect: NSRect {
-        let room = sideRoom()
-        guard dividerRect != .zero, room > 1, let pdf = trailingPDF else { return .zero }
-        return NSRect(x: convert(pdf.bounds, from: pdf).maxX - room - Self.gap, y: bounds.minY, width: Self.gap + min(room, Self.reach), height: bounds.height)
-    }
-
-    /// Where the divider goes as it is dragged to `x`, for the pages' edge to go as far as the pointer: the room
-    /// beside them changes with the pane's width w. So x + room(w(x)) is the edge's place, and as the room changes by
-    /// at most half of what the width does, x ← edge − room(w(x)) closes in on it.
-    func dragged(to x: CGFloat) -> CGFloat {
-        guard let grabbed else { return x }
-        var at = x
-        for _ in 0..<40 {
-            let next = x + grabbed - sideRoom(in: max(bounds.width - at - dividerThickness, 1))
-            if abs(next - at) < 0.01 { return next }
-            at = next
-        }
-        return at
+        guard dividerRect != .zero, let pdf = trailingPDF, case let room = pdf.rightRoom, room > 1 else { return .zero }
+        return NSRect(x: convert(pdf.bounds, from: pdf).maxX - room - Self.gap, y: bounds.minY,
+                      width: Self.gap + min(room, Self.reach), height: bounds.height)
     }
 
     /// The same margin at the sidebar's edge, where these panes start; empty while no sidebar shows.
@@ -166,7 +148,8 @@ final class LeafSplitView: NSSplitView {
         }
         resizes.observe(.titlebarPaperMoved, object: window, queue: nil) { [weak self] _ in
             guard let self else { return }
-            if self.tracking?.rect != self.dividerRect { self.updateTrackingAreas() } else { self.placeShades() }
+            self.farGlow.place()
+            self.placeShades()
         }
         // The sidebar's split view lays out its divider (and the line) as it tiles, after this
         // is in the window, and again as the sidebar comes and goes.
@@ -402,22 +385,20 @@ final class LeafSplitView: NSSplitView {
         draggedShut = false
         unpin()
         glow.press()
-        grabbed = sideRoom()
+        dragsDivider = true
         super.mouseDown(with: event)              // NSSplitView tracks the drag until the mouse goes up
-        grabbed = nil
+        dragsDivider = false
         for pane in arrangedSubviews { TitlebarPaper.pdfs(in: pane).forEach { $0.dividerLetGo() } }
         glow.look()                               // it may let go beside the divider
     }
 
-    /// The room beside the pages (`sideRoom`) as their edge was grabbed, while it is.
-    private var grabbed: CGFloat?
     /// The divider is held: the pages beside it scale with their pane (`LeafPDFView`).
-    var dragsDivider: Bool { grabbed != nil }
+    private(set) var dragsDivider = false
 
     /// The pages' other edge, grabbed in `farRect`: only they get larger or smaller (`LeafPDFView.pullRightEdge`).
     private func dragFarEdge(with event: NSEvent) {
         guard let pdf = trailingPDF else { return }
-        let grip = pdf.convert(event.locationInWindow, from: nil).x - (pdf.bounds.maxX - pdf.sideRoom())
+        let grip = pdf.convert(event.locationInWindow, from: nil).x - (pdf.bounds.maxX - pdf.rightRoom)
         var moved = false
         farGlow.press()
         window?.trackEvents(matching: [.leftMouseDragged, .leftMouseUp], timeout: .infinity, mode: .eventTracking) { e, stop in
@@ -634,11 +615,10 @@ struct SplitPane<Left: View, Right: View>: NSViewRepresentable {
             !((s as? LeafSplitView)?.holdsTrailing ?? false) || v !== s.arrangedSubviews.last
         }
 
-        /// The divider is grabbed at the pages' edge, and a little into the trailing pane (see `LeafSplitView`).
+        /// The divider can be grabbed a little into the trailing pane (see `LeafSplitView`).
         func splitView(_ s: NSSplitView, effectiveRect proposed: NSRect, forDrawnRect drawn: NSRect,
                        ofDividerAt i: Int) -> NSRect {
             var r = proposed
-            if let split = s as? LeafSplitView, split.dividerRect != .zero { r.origin.x += split.dividerRect.minX - drawn.minX }
             r.size.width += LeafSplitView.reach
             return r
         }
@@ -652,11 +632,6 @@ struct SplitPane<Left: View, Right: View>: NSViewRepresentable {
         }
         func splitView(_ s: NSSplitView, constrainMaxCoordinate p: CGFloat, ofSubviewAt i: Int) -> CGFloat {
             isPlacing(s) ? p : min(p, s.bounds.width - s.dividerThickness - least(in: s).right)
-        }
-        func splitView(_ s: NSSplitView, constrainSplitPosition p: CGFloat, ofSubviewAt i: Int) -> CGFloat {
-            guard let split = s as? LeafSplitView, split.dragsDivider else { return p }
-            let least = least(in: s)
-            return min(max(split.dragged(to: p), least.left), s.bounds.width - s.dividerThickness - least.right)
         }
         private func least(in s: NSSplitView) -> (left: CGFloat, right: CGFloat) {
             (s as? LeafSplitView).map { let l = $0.least(in: $0.bounds.width - $0.dividerThickness); return (l.left, l.right) } ?? least
