@@ -205,6 +205,7 @@ private extension NSTextView {
 final class CompletionList: NSView {
     struct Style {
         var font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+        var bold = NSFont.monospacedSystemFont(ofSize: 13, weight: .semibold)
         var background = NSColor.textBackgroundColor, text = NSColor.textColor, detail = NSColor.secondaryLabelColor
         var mark = NSColor.controlAccentColor, selection = NSColor.selectedTextBackgroundColor
     }
@@ -256,7 +257,6 @@ final class CompletionList: NSView {
                 .draw(at: NSPoint(x: Self.inset, y: 4 + (rowHeight - (f.ascender - f.descender)) / 2))
             return
         }
-        let strong = NSFontManager.shared.convert(style.font, toHaveTrait: .boldFontMask)
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingTail
         for (row, i) in (top..<min(top + Self.rows, items.count)).enumerated() {
@@ -269,7 +269,7 @@ final class CompletionList: NSView {
             let name = NSMutableAttributedString(string: prefix + item.name,
                                                  attributes: [.font: style.font, .foregroundColor: style.text, .paragraphStyle: paragraph])
             for at in item.replaces == nil ? Completions.marked(item.name, typed: typed) : [] {
-                name.addAttributes([.font: strong, .foregroundColor: style.mark], range: NSRange(location: prefix.utf16.count + at, length: 1))
+                name.addAttributes([.font: style.bold, .foregroundColor: style.mark], range: NSRange(location: prefix.utf16.count + at, length: 1))
             }
             let nameWidth = min(name.size().width, r.width - 2 * (Self.inset - 4))
             let baselineBox = { (font: NSFont) in NSRect(x: 0, y: r.midY - (font.ascender - font.descender) / 2, width: 0, height: font.ascender - font.descender) }

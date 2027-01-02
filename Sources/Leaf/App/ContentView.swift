@@ -85,6 +85,7 @@ struct ContentView: View {
                            jumpToLine: $store.jumpToLine,
                            palette: look.palette,
                            font: settings.prefs.font,
+                           fontWeight: settings.prefs.fontWeight,
                            fontSize: CGFloat(settings.prefs.fontSize),
                            margin: CGFloat(settings.prefs.margin),
                            aids: settings.prefs.aids,
@@ -282,7 +283,7 @@ struct LayoutItems: View {
     }
 }
 
-/// The look's choices (Theme, Colors, Background, Font): the title bar's appearance menu, and
+/// The look's choices (Theme, Colors, Background, Font, Weight): the title bar's appearance menu, and
 /// View ▸ Appearance, so that they are there in Focus Mode too.
 struct AppearanceItems: View {
     @ObservedObject var look: LookPrefs
@@ -293,6 +294,7 @@ struct AppearanceItems: View {
         ColorsPicker(settings: settings)
         BackgroundPicker(settings: settings)
         FontPicker(settings: settings)
+        FontWeightPicker(settings: settings)
     }
 }
 

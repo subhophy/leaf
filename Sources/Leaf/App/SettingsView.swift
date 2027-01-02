@@ -36,6 +36,7 @@ struct SettingsView: View {
                         Text(f.family).font(Font(f.font(size: 13) as CTFont)).tag(f)
                     }
                 }
+                FontWeightPicker(settings: settings)
                 HStack {
                     Slider(value: settings.$prefs.fontSize, in: 10...24, step: 1) { Text("Size") }
                     Text("\(Int(settings.prefs.fontSize)) pt").monospacedDigit().frame(width: 44, alignment: .trailing)
@@ -100,7 +101,7 @@ struct SettingsView: View {
 
     private var preview: some View {
         let palette = settings.look.palette
-        let theme = SyntaxHighlighter.Theme(font: settings.prefs.font, size: settings.prefs.fontSize) { palette[keyPath: $0] }
+        let theme = SyntaxHighlighter.Theme(font: settings.prefs.font, weight: settings.prefs.fontWeight, size: settings.prefs.fontSize) { palette[keyPath: $0] }
         return Text(SyntaxHighlighter.painted(Self.sample, theme: theme))
             .fixedSize(horizontal: false, vertical: true)
             .padding(12)
@@ -151,6 +152,16 @@ struct FontPicker: View {
     var body: some View {
         Picker("Font", selection: settings.$prefs.font) {
             ForEach(EditorFontChoice.allCases.filter(\.isAvailable)) { Text($0.family).tag($0) }
+        }
+    }
+}
+
+/// The weights the chosen font has.
+struct FontWeightPicker: View {
+    var settings: LookSettings
+    var body: some View {
+        Picker("Weight", selection: settings.$prefs.fontWeight) {
+            ForEach(settings.prefs.font.weights) { Text($0.label).tag($0) }
         }
     }
 }

@@ -50,9 +50,9 @@ final class SyntaxHighlighter {
         init() {}
 
         /// `color`: each role's.
-        init(font choice: EditorFontChoice, size: CGFloat, color: (KeyPath<EditorPalette, NSColor>) -> NSColor) {
-            font = choice.font(size: size)
-            bold = choice.font(size: size, bold: true)
+        init(font choice: EditorFontChoice, weight: EditorFontWeight, size: CGFloat, color: (KeyPath<EditorPalette, NSColor>) -> NSColor) {
+            font = choice.font(size: size, weight: weight)
+            bold = choice.font(size: size, weight: choice.emphasis(of: weight))
             text = color(\.text)
             command = color(\.command)
             environment = color(\.environment)

@@ -19,6 +19,7 @@ struct EditorView: NSViewRepresentable {
     @Binding var jumpToLine: Int?
     var palette: EditorPalette
     var font: EditorFontChoice
+    var fontWeight: EditorFontWeight
     var fontSize: CGFloat
     /// Space between the text and the editor's left and right edges; lines wrap within it.
     var margin = CGFloat(EditorMargin.regular.rawValue)
@@ -149,7 +150,7 @@ struct EditorView: NSViewRepresentable {
             DispatchQueue.main.async { c.onLoad?() }
         }
         context.coordinator.applyAppearance(to: tv, scroll: scroll)
-        tv.completer.style = .init(font: c.highlighter.theme.font, background: palette.background,
+        tv.completer.style = .init(font: c.highlighter.theme.font, bold: c.highlighter.theme.bold, background: palette.background,
                                    text: palette.text, detail: palette.comment, mark: palette.command, selection: palette.selection)
         if let line = jumpToLine {
             context.coordinator.select(line: line, in: tv)
@@ -267,7 +268,7 @@ struct EditorView: NSViewRepresentable {
                 appliedLook = look
                 applyColors(to: tv, scroll: scroll)
             }
-            let font = "\(parent.font.rawValue)|\(parent.fontSize)|\(parent.aids.intersection(SyntaxHighlighter.aids).rawValue)"
+            let font = "\(parent.font.rawValue)|\(parent.fontWeight.rawValue)|\(parent.fontSize)|\(parent.aids.intersection(SyntaxHighlighter.aids).rawValue)"
             if font != appliedFont {
                 // Keeping your place: a new font size reflows every line, and the same offset would show other text.
                 let place = appliedFont.isEmpty ? nil : tv.place()
@@ -299,7 +300,7 @@ struct EditorView: NSViewRepresentable {
         /// `again`: the text is highlighted already.
         private func applyFont(to tv: LeafTextView, again: Bool) {
             let sameAids = highlighter.aids.intersection(SyntaxHighlighter.aids) == parent.aids.intersection(SyntaxHighlighter.aids)
-            highlighter.theme = .init(font: parent.font, size: parent.fontSize, color: inks.ink)
+            highlighter.theme = .init(font: parent.font, weight: parent.fontWeight, size: parent.fontSize, color: inks.ink)
             highlighter.aids = parent.aids
             tv.typingAttributes = [
                 .font: highlighter.theme.font,
