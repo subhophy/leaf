@@ -10,7 +10,7 @@ import AppKit
     /// How long the bar still shows once the pointer has come to rest on it, and once it has left.
     private static let rest: TimeInterval = 2, leave: TimeInterval = 0.6
 
-    /// The bar's controls (off it in full screen) and pills. (Not the haze under it, in any pane: the window's buttons stay.)
+    /// The bar's controls (off it in full screen) and pills, and the haze under it, which is there for them.
     private static let own = NSHashTable<NSView>.weakObjects()
     static func add(_ view: NSView) { own.add(view) }
 
@@ -87,20 +87,27 @@ import AppKit
     }
 }
 
-private extension NSView {
-    func fade(shown: Bool, animated: Bool) {
+extension NSView {
+    /// Shows or hides the view in place, in Focus Mode's time. (`@objc`, for a view with more to fade: `TitlebarHaze`.)
+    @objc func fade(shown: Bool, animated: Bool) {
         let alpha: CGFloat = shown ? 1 : 0
         guard alphaValue != alpha else { return }
         wantsLayer = true
-        if animated, let layer {
-            let fade = CABasicAnimation(keyPath: "opacity")
-            // (From where it is, turned round half way.)
-            fade.fromValue = layer.animation(forKey: "fade") == nil ? Float(alphaValue) : layer.presentation()?.opacity
-            fade.toValue = Float(alpha)
-            fade.duration = shown ? 0.15 : 0.3
-            fade.timingFunction = CAMediaTimingFunction(name: shown ? .easeOut : .easeInEaseOut)
-            layer.add(fade, forKey: "fade")
-        }
+        if animated { layer?.fade(to: Float(alpha), from: Float(alphaValue), shown: shown) }
         alphaValue = alpha
+    }
+}
+
+extension CALayer {
+    /// Animates the opacity as the bar is `shown` (quickly) or goes (at ease). Its value is the caller's to set.
+    func fade(to alpha: Float, from now: Float, shown: Bool) {
+        let fade = CABasicAnimation(keyPath: "opacity")
+        // (From where it is, turned round half way.)
+        fade.fromValue = animation(forKey: "fade") == nil ? now : presentation()?.opacity
+        fade.toValue = alpha
+        fade.fillMode = .backwards                      // from the very first frame, or where it ends flashes
+        fade.duration = shown ? 0.15 : 0.3
+        fade.timingFunction = CAMediaTimingFunction(name: shown ? .easeOut : .easeInEaseOut)
+        add(fade, forKey: "fade")
     }
 }
