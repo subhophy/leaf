@@ -164,8 +164,16 @@ final class LeafPDFView: PDFView {
     /// out. With the window to itself a PDF zooms freely, out to several pages at once.
     var holdsFit = true {
         didSet {
-            if holdsFit, !oldValue, fitted == nil { settle() }
+            guard holdsFit != oldValue else { return }
+            if let fitted { if let scale = scale(of: fitted), abs(scale - scaleFactor) > 1e-4 { zoom(to: fitted) } }
+            else if holdsFit { settle() }
         }
+    }
+
+    /// The divider beside the pages is dragged: their edge comes to it and goes with it, also from
+    /// a whole page, which ends where its height does.
+    func followDivider() {
+        if fitted == .page || zooming?.fit == .page { zoom(to: .width) }
     }
 
     /// The least a zoom goes to, if any (`holdsFit`).
@@ -185,11 +193,10 @@ final class LeafPDFView: PDFView {
         return min(max((width - scaleFactor) / (width - page), 0), 1)
     }
 
-    /// The scale of a fit. To the width: a document of pages to read on (an article) spans it, its
-    /// widest page side to side, and a single page (a figure, a picture, a one-page PDF) is seen
-    /// whole, as large as the view allows. To the page: the largest is seen whole, with room round
-    /// it (`margins`). A picture never goes past its actual size, as in Preview: past that it only
-    /// blurs.
+    /// The scale of a fit. To the width: the widest page spans it, side to side; but a single page
+    /// (a figure, a one-page PDF) with the window to itself is seen whole, as large as it allows.
+    /// To the page: the largest is seen whole, with room round it (`margins`). A picture never goes
+    /// past its actual size, as in Preview: past that it only blurs.
     private func scale(of fit: Fit) -> CGFloat? {
         guard let doc = document, bounds.width > 0 else { return nil }
         if largest?.of != ObjectIdentifier(doc) {
@@ -203,7 +210,7 @@ final class LeafPDFView: PDFView {
         guard let size = largest?.size, size.width > 0 else { return nil }
         var scale = bounds.width / size.width
         // (No gap after the last page, `restOnBottom`: a page alone meets the height.)
-        if doc.pageCount == 1, size.height > 0 { scale = min(scale, bounds.height / size.height) }
+        if doc.pageCount == 1, !holdsFit, size.height > 0 { scale = min(scale, bounds.height / size.height) }
         if fit == .page, size.height > 0 {
             scale = min(scale, (bounds.width - 2 * margins.width) / size.width, (bounds.height - 2 * margins.height) / size.height)
         }
