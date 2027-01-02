@@ -279,7 +279,7 @@ final class LookPrefs: ObservableObject {
         set { set(newValue.rawValue, EditorDefaults.font) }
     }
     /// The text's weight, chosen for each font by itself. Until it is, it's the regular one: measured, that is where all
-    /// of them are evenly dark (stems of 80 to 90 thousandths of the size; a medium's are 95 to 110).
+    /// of them are evenly dark (stems of 80 to 92 thousandths of the size; a medium's are 95 to 114).
     var fontWeight: EditorFontWeight {
         get { font.nearest(to: number(EditorDefaults.fontWeight(of: font)).flatMap(EditorFontWeight.init) ?? .regular) }
         set { set(newValue.rawValue, EditorDefaults.fontWeight(of: font)) }
