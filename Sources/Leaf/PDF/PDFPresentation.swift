@@ -48,7 +48,7 @@ final class PDFPresentation: PDFView {
     override func mouseDown(with e: NSEvent) { goToNextPage(nil) }
 
     private func end() {
-        let page = currentPage.flatMap { document?.index(for: $0) } ?? 0
+        let page = currentPage.flatMap { document?.index(of: $0) } ?? 0
         exitFullScreenMode(options: nil)
         previous?.makeKeyAndOrderFront(nil)
         onEnd?(page)
