@@ -22,7 +22,8 @@ final class LeafPDFView: PDFView {
         guard let page = self.page(for: inView, nearest: true) else { return }
         let p = convert(inView, to: page)                 // page space, origin bottom-left
         let box = page.bounds(for: .mediaBox)
-        onCommandClick(doc.index(for: page), Double(p.x - box.minX), Double(box.maxY - p.y))
+        guard let index = doc.index(of: page) else { return }
+        onCommandClick(index, Double(p.x - box.minX), Double(box.maxY - p.y))
     }
 
     // Zooming changes the scale a little every frame, whatever starts it: a pinch (`pinch`) or
@@ -465,7 +466,7 @@ final class LeafPDFView: PDFView {
     var shaded: [NSRect] {
         guard pageShade != nil, !leaving, let doc = document, let clip = scrollView?.contentView,
               let edges = window?.contentView.map({ $0.convert($0.bounds, to: nil) }) else { return [] }
-        let shown = visiblePages.map { doc.index(for: $0) }
+        let shown = visiblePages.compactMap { doc.index(of: $0) }
         guard let first = shown.min(), let last = shown.max() else { return [] }
         let across = clip.convert(clip.bounds, to: nil).insetBy(dx: 0, dy: -1e6), past = 2 * PageShades.reach
         return (max(0, first - 1)...min(doc.pageCount - 1, last + 1)).compactMap { i in
@@ -626,7 +627,7 @@ final class LeafPDFView: PDFView {
         let page = document == nil ? nil : pageInView
         let fit = zooming?.fit ?? fitted
         return Spot(fitted: fit != nil, scale: zooming?.to ?? scaleFactor, width: bounds.width, atTop: scrollView?.isAtTop ?? true,
-                     page: page.flatMap { document?.index(for: $0) } ?? 0, point: page.map { convert(corner, to: $0) }, whole: fit == .page)
+                     page: page.flatMap { document?.index(of: $0) } ?? 0, point: page.map { convert(corner, to: $0) }, whole: fit == .page)
     }
 
     /// Show `doc` at `spot`.
@@ -999,6 +1000,13 @@ private final class LeafPages: NSObject, PDFDocumentDelegate {
 }
 
 extension PDFDocument {
+    /// A page's index here; nil for a page of another document, as a view may still name while this
+    /// one takes that one's place (`index(for:)` gives `NSNotFound`, a number that breaks sums).
+    func index(of page: PDFPage) -> Int? {
+        let i = index(for: page)
+        return i == NSNotFound ? nil : i
+    }
+
     /// A PDF, or an image as a one-page document, so that one view shows both.
     static func open(_ url: URL) -> PDFDocument? {
         if let doc = PDFDocument(url: url) {
@@ -1084,7 +1092,7 @@ final class PDFControls: ObservableObject {
     func refresh() {
         let doc = view?.document
         let count = doc?.pageCount ?? 0
-        let now = view?.pageInView.flatMap { doc?.index(for: $0) }.map { $0 + 1 } ?? 0
+        let now = view?.pageInView.flatMap { doc?.index(of: $0) }.map { $0 + 1 } ?? 0
         if pageCount != count { pageCount = count }
         if page != now { page = now }
         let next: LeafPDFView.Fit = view?.fitted == .width ? .page : .width
