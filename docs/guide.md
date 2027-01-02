@@ -22,8 +22,8 @@ This guide is for version 0.5.2. To install Leaf, see the [front page](../README
 
 You can also open a `.tex` file from Finder: right-click it and choose *Open With ▸ Leaf*. Leaf opens the project the file
 belongs to, with that file showing. A project is a whole folder, so keep each paper in a folder of its own. To open
-every `.tex` file in Leaf with a double-click, select one in Finder, press ⌘I, choose Leaf under *Open with*, and press
-*Change All…*.
+them in Leaf with a double-click, choose *Use Leaf* when Leaf suggests it, or later in *Settings* (⌘,) under *General*. macOS then asks you to
+confirm.
 
 Typesetting needs TeX on your Mac. If it is missing, Leaf tells you and links to [MacTeX](https://tug.org/mactex/),
 which is free. Writing and syncing work without it.

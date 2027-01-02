@@ -26,6 +26,7 @@ struct SettingsView: View {
                         Button("Change…") { OverleafProjectsView.chooseFolder().map { overleafFolder = $0 } }
                     }
                 }
+                DefaultAppRow()
             }
             tab("Appearance", "paintpalette") {
                 ThemePicker(settings: settings)
