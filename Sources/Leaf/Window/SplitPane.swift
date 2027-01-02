@@ -985,11 +985,23 @@ private struct TitlebarDragArea: NSViewRepresentable {
     final class DragView: NSView {
         var focus = false { didSet { mode?.turn(focus, animated: true) } }
         private var mode: FocusMode?
+        private var presses: Any?
+        deinit { presses.map(NSEvent.removeMonitor) }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             mode = window.map(FocusMode.init)
             mode?.turn(focus, animated: false)
+            // A press is use of the bar like a move, and goes to the control under it, which may have faded by then.
+            presses.map(NSEvent.removeMonitor)
+            presses = window == nil ? nil : NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] e in
+                MainActor.assumeIsolated {
+                    if let self, e.window === self.window, self.bounds.contains(self.convert(e.locationInWindow, from: nil)) {
+                        self.mode?.pointerMoved(away: false)
+                    }
+                }
+                return e
+            }
         }
 
         override func updateTrackingAreas() {
