@@ -8,7 +8,7 @@ import AppKit
     nonisolated static let key = "titlebarFocus"
 
     /// How long the bar still shows once the pointer has come to rest on it, and once it has left.
-    private static let rest: TimeInterval = 2, leave: TimeInterval = 0.6
+    private static let rest: TimeInterval = 1, leave: TimeInterval = 0.25
 
     /// The bar's controls (off it in full screen) and pills, and the haze under it, which is there for them.
     private static let own = NSHashTable<NSView>.weakObjects()
