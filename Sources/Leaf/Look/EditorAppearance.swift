@@ -431,32 +431,36 @@ enum EditorFontChoice: String, CaseIterable, Identifiable {
         return weights.first { $0.rawValue >= least } ?? weights.last ?? weight
     }
 
-    /// The font's upright faces by weight. A variable font is set to each weight on its own axis: macOS lists
-    /// only the instances its file names, and JetBrains Mono names no semibold.
+    /// The font's upright faces by weight: Leaf's own, whatever versions of them this Mac has too. A variable
+    /// font is set to each weight on its own axis: macOS lists only the instances its file names, and JetBrains
+    /// Mono names no semibold.
     private var faces: [EditorFontWeight: NSFontDescriptor] {
         if let known = Self.known[self] { return known }
-        let family = NSFontDescriptor(fontAttributes: [.family: family]).matchingFontDescriptors(withMandatoryKeys: [.family])
-            .filter { !$0.symbolicTraits.contains(.italic) }
+        let all = BundledFonts.faces[family] ?? NSFontDescriptor(fontAttributes: [.family: family]).matchingFontDescriptors(withMandatoryKeys: [.family])
         var out: [EditorFontWeight: NSFontDescriptor] = [:]
-        if let (d, axis) = family.lazy.compactMap({ d in Self.weightAxis(of: d).map { (d, $0) } }).first {
-            for w in EditorFontWeight.allCases where axis.range.contains(w.rawValue) {
-                out[w] = d.addingAttributes([.variation: [axis.id: w.rawValue]])
+        for d in all where !d.symbolicTraits.contains(.italic) {
+            guard let font = NSFont(descriptor: d, size: 12) else { continue }
+            if let axis = Self.weightAxis(of: font) {
+                for w in EditorFontWeight.allCases where axis.range.contains(w.rawValue) {
+                    out[w] = d.addingAttributes([.variation: [axis.id: w.rawValue]])
+                }
+                break
             }
-        } else {
-            for d in family {
-                let trait = (d.object(forKey: .traits) as? [NSFontDescriptor.TraitKey: Any])?[.weight] as? NSNumber
-                let weight = CGFloat(trait?.doubleValue ?? 0)
-                let w = EditorFontWeight.allCases.min { abs($0.system.rawValue - weight) < abs($1.system.rawValue - weight) }
-                if let w { out[w] = d }
-            }
+            if let w = Self.weight(of: font) { out[w] = d }
         }
         Self.known[self] = out
         return out
     }
     private static var known: [EditorFontChoice: [EditorFontWeight: NSFontDescriptor]] = [:]
 
-    private static func weightAxis(of d: NSFontDescriptor) -> (id: Int, range: ClosedRange<Double>)? {
-        guard let font = NSFont(descriptor: d, size: 12), let axes = CTFontCopyVariationAxes(font) as? [[CFString: Any]] else { return nil }
+    /// As the font's own OS/2 table gives it (usWeightClass).
+    private static func weight(of font: NSFont) -> EditorFontWeight? {
+        guard let table = CTFontCopyTable(font, CTFontTableTag(kCTFontTableOS2), []) as Data?, table.count > 5 else { return nil }
+        return EditorFontWeight(rawValue: Double(Int(table[4]) << 8 | Int(table[5])))
+    }
+
+    private static func weightAxis(of font: NSFont) -> (id: Int, range: ClosedRange<Double>)? {
+        guard let axes = CTFontCopyVariationAxes(font) as? [[CFString: Any]] else { return nil }
         for axis in axes {
             guard let id = axis[kCTFontVariationAxisIdentifierKey] as? Int, id == 0x7767_6874,      // "wght"
                   let low = axis[kCTFontVariationAxisMinimumValueKey] as? Double,
@@ -504,6 +508,9 @@ enum EditorFontWeight: Double, CaseIterable, Comparable, Identifiable {
 }
 
 enum BundledFonts {
+    /// The faces in those files, by family.
+    private(set) static var faces: [String: [NSFontDescriptor]] = [:]
+
     /// Register the .ttf files in Leaf.app/Contents/Resources/Fonts for this process only.
     static func register() {
         let candidates = [
@@ -516,6 +523,9 @@ enum BundledFonts {
             else { continue }
             for f in files where ["ttf", "otf"].contains(f.pathExtension.lowercased()) {
                 CTFontManagerRegisterFontsForURL(f as CFURL, .process, nil)
+                for d in CTFontManagerCreateFontDescriptorsFromURL(f as CFURL) as? [NSFontDescriptor] ?? [] {
+                    if let family = d.object(forKey: .family) as? String { faces[family, default: []].append(d) }
+                }
             }
             return
         }
