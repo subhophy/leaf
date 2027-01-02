@@ -60,6 +60,9 @@ private struct PDFWindowContent: View {
             .overlay(alignment: .top) { TitlebarDragBand(height: bar) }
             // The same title bar controls as the PDF beside the editor.
             .overlay(alignment: .top) {
+                TitlebarStrip(placement: .middle, height: bar) { PDFNavigation(pdf: store.windowPDF).environmentObject(store) }
+            }
+            .overlay(alignment: .top) {
                 TitlebarStrip(height: bar) { PDFTitlebarControls(pdf: store.windowPDF).environmentObject(store) }
             }
             // The view switcher too, the one control in both windows: either window can join

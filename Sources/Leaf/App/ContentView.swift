@@ -139,7 +139,12 @@ struct ContentView: View {
                     .frame(height: TitlebarHover.band(bar))
                     .ignoresSafeArea(.container, edges: .top)
             }
-            // The window's controls end its title bar, over the last pane.
+            // The window's controls end its title bar, over the last pane, the PDF's zoom and page over its middle.
+            .overlay(alignment: .top) {
+                TitlebarStrip(placement: .middle, height: bar, inputs: [layout, ObjectIdentifier(store)] as [AnyHashable]) {
+                    PDFNavigation(pdf: store.panePDF, shown: layout.showsPDF).environmentObject(store)
+                }
+            }
             .overlay(alignment: .top) {
                 TitlebarStrip(height: bar, inputs: [layout, ObjectIdentifier(store)] as [AnyHashable]) {
                     WindowTitlebarControls(layout: layout).environmentObject(store)
@@ -379,8 +384,8 @@ struct FileView: View {
     }
 }
 
-/// The PDF's groups on a title bar: zoom and page, then Export and Present. Short of room, Export
-/// and Present, then zoom and page go into the » menu (`TitlebarFit`).
+/// The PDF's groups on a title bar: after zoom and page, which stand over the PDF's middle (`PDFNavigation`), Export and
+/// Present. Short of room, Export and Present, then zoom and page go into the » menu (`TitlebarFit`).
 struct PDFControlGroups: View {
     static let steps = 2
     @EnvironmentObject var store: ProjectStore
@@ -389,7 +394,6 @@ struct PDFControlGroups: View {
     @Environment(\.titlebarStep) private var step
 
     var body: some View {
-        PDFNavigation(pdf: pdf).titlebarForms(shown ? 0...1 : nil)
         TitlebarDivider().titlebarForms(shown ? 0...1 : nil)
         TitlebarGroup { PDFActions() }.titlebarForms(shown ? 0...0 : nil)
         TitlebarOverflow {
