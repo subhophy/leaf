@@ -78,6 +78,8 @@ final class ProjectStore: ObservableObject {
     /// The reference being looked up online.
     @Published var lookup: BibQuery?
     @Published var showConflicts = false
+    /// Files to ask about (see `askAboutCharacters`); the first one is being asked about.
+    private var toAskAbout: [String] = []
     /// The open file changed on disk on the lines you changed here: what `takeInDisk` leaves to you.
     @Published private(set) var overlap: SyncConflict?
     /// The comment or change to go to once its file, just opened, is edited live.
@@ -1628,33 +1630,42 @@ extension ProjectStore {
     /// Overleaf's editor can't hold some characters of `files` (see `RareCharacters`): ask of each whether to write them
     /// in ASCII, or to send it as it is, which Overleaf then typesets but doesn't open.
     func askAboutCharacters(in files: [String]) {
-        guard let root else { return }
+        let isAsking = !toAskAbout.isEmpty
+        toAskAbout += files.filter { !toAskAbout.contains($0) }
+        guard !isAsking else { return }                       // one question at a time
         Task {
-            for file in files where root == self.root {
-                guard saveNow(quietly: true), let text = String(textFile: root.appendingPathComponent(file)), let character = RareCharacters.first(in: text) else { continue }
-                let written = RareCharacters.written(text, isUnicode: engine != .pdflatex)
-                // Overleaf typesets only from a file that its editor opens.
-                let isMain = TeXChar.uncommented(text).contains("\\documentclass"), ask = NSAlert(), name = (file as NSString).lastPathComponent
-                ask.messageText = "Overleaf's editor can't hold “\(character)”."
-                ask.informativeText = ["It takes no emoji, and not all of Unicode's mathematical letters, so “\(name)” as it is now isn't on Overleaf yet.",
-                                       written.map { "Leaf can write all such characters in the file so that TeX reads the same, “\($0.example.character)” as \($0.example.written)." }
-                                           ?? "Leaf can't write them another way here, because some stand where TeX prints the source as it is.",
-                                       isMain ? (written == nil ? "Take those out, or move them to a file of their own." : nil)
-                                           : "Sent as it is, the file keeps them, and Overleaf still typesets it. But nobody can edit it there, or live, until they are gone, "
-                                               + "and its comments and tracked changes on Overleaf are lost."].compactMap { $0 }.joined(separator: "\n\n")
-                // None by a stray Return: you may be typing.
-                let rewritten = written.map { _ in ask.addButton(withTitle: "Write as Commands") }, sent = isMain ? nil : ask.addButton(withTitle: "Send as It Is")
-                let later = ask.addButton(withTitle: "Not Now")
-                for (tag, button) in [rewritten, sent, later].enumerated() { button?.tag = tag; button?.keyEquivalent = button === later ? "\u{1b}" : "" }
-                ask.keepKeysOffButtons()
-                let answer = await ask.answer().rawValue
-                guard root == self.root else { return }
-                if answer == 0, let written {
-                    if rewrite([file: written.text], from: [file: text], name: "Write as Commands") { sync.madeEditable(file) } else { NSSound.beep() }
-                }
-                if answer == 1 { sync.sendAsFile(file) }
+            while let file = toAskAbout.first {
+                await NSApp.whenActive()                      // what it asks about is then as it is now
+                await askAboutCharacters(of: file)
+                toAskAbout.removeFirst()
             }
         }
+    }
+
+    private func askAboutCharacters(of file: String) async {
+        guard let root, sync.uneditable.contains(file), saveNow(quietly: true),
+              let text = String(textFile: root.appendingPathComponent(file)), let character = RareCharacters.first(in: text) else { return }
+        let written = RareCharacters.written(text, isUnicode: engine != .pdflatex)
+        // Overleaf typesets only from a file that its editor opens.
+        let isMain = TeXChar.uncommented(text).contains("\\documentclass"), ask = NSAlert(), name = (file as NSString).lastPathComponent
+        ask.messageText = "Overleaf's editor can't hold “\(character)”."
+        ask.informativeText = ["It takes no emoji, and not all of Unicode's mathematical letters, so “\(name)” as it is now isn't on Overleaf yet.",
+                               written.map { "Leaf can write all such characters in the file so that TeX reads the same, “\($0.example.character)” as \($0.example.written)." }
+                                   ?? "Leaf can't write them another way here, because some stand where TeX prints the source as it is.",
+                               isMain ? (written == nil ? "Take those out, or move them to a file of their own." : nil)
+                                   : "Sent as it is, the file keeps them, and Overleaf still typesets it. But nobody can edit it there, or live, until they are gone, "
+                                       + "and its comments and tracked changes on Overleaf are lost."].compactMap { $0 }.joined(separator: "\n\n")
+        // None by a stray Return: you may be typing.
+        let rewritten = written.map { _ in ask.addButton(withTitle: "Write as Commands") }, sent = isMain ? nil : ask.addButton(withTitle: "Send as It Is")
+        let later = ask.addButton(withTitle: "Not Now")
+        for (tag, button) in [rewritten, sent, later].enumerated() { button?.tag = tag; button?.keyEquivalent = button === later ? "\u{1b}" : "" }
+        ask.keepKeysOffButtons()
+        let answer = await ask.answer().rawValue
+        guard root == self.root else { return }
+        if answer == 0, let written {
+            if rewrite([file: written.text], from: [file: text], name: "Write as Commands") { sync.madeEditable(file) } else { NSSound.beep() }
+        }
+        if answer == 1 { sync.sendAsFile(file) }
     }
 
     /// Delete `items`, found in `sources`; files nothing reads then go as from the sidebar, once you
@@ -1804,6 +1815,15 @@ extension ProjectStore: LiveHost {
     }
 }
 
+private extension NSApplication {
+    /// Wait until you are in Leaf; if you are in another app, its icon in the Dock bounces once to call you.
+    func whenActive() async {
+        guard !isActive else { return }
+        requestUserAttention(.informationalRequest)
+        for await _ in NotificationCenter.default.notifications(named: Self.didBecomeActiveNotification).map({ _ in }) { return }
+    }
+}
+
 private extension NSAlert {
     /// With keyboard navigation on, a button has the keys from the start, and the space bar presses it.
     /// For an alert that may come up while you type: they go nowhere, until Tab takes them to a button.
@@ -1815,10 +1835,11 @@ private extension NSAlert {
     }
 
     /// Show it and wait for the answer. `runModal` right in a task would hold up all else on the main actor
-    /// until you answer: sync, live editing.
+    /// until you answer: sync, live editing. It would also bring Leaf before the app you are in, so it waits until you are back.
     @MainActor @discardableResult
     func answer() async -> NSApplication.ModalResponse {
-        await withCheckedContinuation { answered in
+        await NSApp.whenActive()
+        return await withCheckedContinuation { answered in
             RunLoop.main.perform { MainActor.assumeIsolated { answered.resume(returning: self.runModal()) } }
         }
     }
