@@ -149,17 +149,18 @@ struct OverleafWebBackend: SyncBackend {
         var fields = [("name", name)]
         if relativePath.contains("/") { fields.append(("relativePath", relativePath)) }
         // The editor's uploader answers {"success":true,"entity_id":…}.
-        func send(_ channel: OverleafChannel) async throws {
+        func send(_ data: Data, _ channel: OverleafChannel) async throws {
             let folder = try await rootFolder(channel)
             _ = try await postForm("/project/\(projectId)/upload?folder_id=\(folder)", fields: fields,
                                    file: (name, "application/octet-stream", data),
                                    failure: "Overleaf did not accept \(relativePath)")
         }
         try await withRealtime { channel in
-            guard case .exactly(let old) = file.seen else { return try await send(channel) }
+            guard case .exactly(let old) = file.seen else { return try await send(data, channel) }
             guard let old, let doc = try await doc(at: relativePath, channel) else {
                 guard holds(old, at: relativePath, in: await channel.files) else { throw SyncError.changedMeanwhile }
-                return try await send(channel)
+                guard old != nil || file.asFile || !RareCharacters.areIn(data, of: relativePath) else { throw SyncError.uneditable(path: relativePath) }
+                return try await send(data, channel)
             }
             let now = Data(doc.text.utf8), new = now == old ? data : try await merging(relativePath, now)
             guard let text = String(data: new, encoding: .utf8) else {
@@ -167,7 +168,8 @@ struct OverleafWebBackend: SyncBackend {
             }
             let tracker = try await channel.tracker()
             guard let op = doc.operation(to: text, tracker) else {
-                throw SyncError.refused("Overleaf can't take in a character you added to “\(relativePath)”, such as 𝔸 or an emoji. Write it as a command, and the file goes up.")
+                guard file.asFile else { throw SyncError.uneditable(path: relativePath) }
+                return try await send(new, channel)             // a file takes the document's place
             }
             if !op.isEmpty, let error = try await channel.edit(doc, op, tracker) {
                 throw SyncError.refused("Overleaf did not accept the changes to “\(relativePath)”: \((error as? [String: Any])?["message"] ?? error)")

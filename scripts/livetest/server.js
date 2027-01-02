@@ -161,7 +161,23 @@ const srv = http.createServer((q, r) => {
         end = t.lastIndexOf('\r\n--')
       const data = b.subarray(m.index + m[0].length, end),
         name = m[1]
-      files = files.filter((f) => f.name != name)
+      const old = [...Object.values(docs).map((d) => d.id), ...files.map((f) => f._id)].find((id) => (docs[id] || files.find((f) => f._id == id)).name == name)
+      const answer = (id) => {
+        uploads.push([Date.now(), name, /overleaf_session2=([^;]*)/.exec(q.headers.cookie || '')?.[1]])
+        r.setHeader('content-type', 'application/json')
+        r.end(JSON.stringify({ success: true, entity_id: id }))
+      }
+      if (old) {
+        delete docs[old]
+        files = files.filter((f) => f._id != old)
+        for (const s of all()) s.emit('removeEntity', old, 'upload')
+      }
+      // A text is a document, unless it has a character that Overleaf's editor can't hold.
+      if (/\.(tex|ltx|sty|cls|bib|txt)$/.test(name) && !/[\uD800-\uDFFF]/.test(data.toString())) {
+        const d = mk('d' + Date.now(), name, data.toString())
+        for (const s of all()) s.emit('reciveNewDoc', 'root', { _id: d.id, name }, 'upload', 'u')
+        return answer(d.id)
+      }
       const f = {
         _id: 'f' + Date.now(),
         name,
@@ -172,11 +188,9 @@ const srv = http.createServer((q, r) => {
           .digest('hex'),
       }
       Object.defineProperty(f, 'data', { value: data })
-      uploads.push([Date.now(), name, /overleaf_session2=([^;]*)/.exec(q.headers.cookie || '')?.[1]])
       files.push(f)
       for (const s of all()) s.emit('reciveNewFile', 'root', f, 'upload', null, 'u')
-      r.setHeader('content-type', 'application/json')
-      return r.end(JSON.stringify({ success: true, entity_id: f._id }))
+      return answer(f._id)
     }
     if (q.method == 'GET' && u.includes('/file/')) {
       const f = files.find((f) => u.endsWith('/file/' + f._id))

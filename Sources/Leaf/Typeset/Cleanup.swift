@@ -28,7 +28,7 @@ struct Cleanup: Sendable {
     /// The project's sources as they are on disk.
     static func read(_ root: URL) -> [String: String] {
         var texts: [String: String] = [:]
-        for file in Snapshot.listFiles(root) where CleanupSources.extensions.contains((file as NSString).pathExtension.lowercased()) {
+        for file in Snapshot.listFiles(root) where TeXFile.extensions.contains((file as NSString).pathExtension.lowercased()) {
             texts[file] = String(textFile: root.appendingPathComponent(file))
         }
         return texts

@@ -32,8 +32,8 @@ struct OverleafDoc {
     }
 
     /// The edits that turn `text` into `new`, as small as they get; nil if `new` brings a character outside
-    /// Unicode's first plane, such as 𝔸 or an emoji: Overleaf takes those in a new file, but spoils or refuses
-    /// them in an edit.
+    /// Unicode's first plane, such as 𝔸 or an emoji: Overleaf spoils or refuses those in an edit. Uploaded whole,
+    /// a text that has one stays as it is, but as a file, which its editor doesn't open, until one without any is uploaded.
     func edits(to new: String) -> [LineEdit]? {
         let old = Array(text.utf16)
         // Overleaf keeps only "\n" between lines.

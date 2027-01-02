@@ -167,6 +167,7 @@ The status beside the file name says where your edits are. Click it for the sync
 | Syncing | Leaf is comparing and copying files. |
 | Offline | No connection. Your edits go up later. |
 | Conflict | Both sides changed the same thing. Leaf needs you to choose. |
+| Waiting | A file has characters Overleaf's editor can't hold. Click to choose how to send it. |
 | Signed out | Sign in again to go on syncing. |
 | Sync error | Something failed. Click to read why. |
 
@@ -184,6 +185,11 @@ Signing in is still the better choice on every plan, because Git is slower and n
 after you pause, at most every half minute, and your coauthors' edits arrive when you save, open the project, come back
 to Leaf or choose *Sync Now*. Overleaf also warns that Git can move or lose comments and tracked changes. You can change
 between the two at any time. Git needs Apple's developer tools (`xcode-select --install`).
+
+**Emoji and letters such as 𝔸.** Overleaf's editor can't hold them, so Leaf asks before such a file goes up. *Write as
+Commands* changes them in the file to what TeX reads as the same: `𝔸` to `\mathbb{A}`, others to their number. ⌘Z takes it
+back. *Send as It Is* keeps them, and Overleaf still typesets the file, but it can't be edited there or live until they
+are gone, and its comments and tracked changes on Overleaf are lost. The file with `\documentclass` can't go that way.
 
 **Not in Leaf:** Overleaf's comments and tracked changes aren't shown. Use the browser for those. If Track Changes is on
 for you on Overleaf, what you change in Leaf is tracked there too.
