@@ -42,8 +42,9 @@ for (const P of new Set(folders)) {
 }
 // Overleaf's own code, fetched once: it isn't Leaf's to hand on.
 const need = os.homedir() + '/Library/Caches/leaf-livetest',
-  types = 'https://raw.githubusercontent.com/overleaf/overleaf/main/services/document-updater/app/js/sharejs/types/'
-if (!fs.existsSync(need + '/helpers.js')) {
+  overleaf = 'https://raw.githubusercontent.com/overleaf/overleaf/main/',
+  types = overleaf + 'services/document-updater/app/js/sharejs/types/'
+if (!fs.existsSync(need + '/ranges.cjs')) {
   fs.mkdirSync(need, { recursive: true })
   X(
     'npm',
@@ -56,10 +57,15 @@ if (!fs.existsSync(need + '/helpers.js')) {
     ],
     { stdio: 'inherit' },
   )
-  for (const f of ['text.js', 'helpers.js']) X('curl', ['-fsS', '-o', `${need}/${f}`, types + f], { stdio: 'inherit' })
+  for (const [f, from] of [
+    ['text.js', types + 'text.js'],
+    ['helpers.js', types + 'helpers.js'],
+    ['ranges.cjs', overleaf + 'libraries/ranges-tracker/index.cjs'],
+  ])
+    X('curl', ['-fsS', '-o', `${need}/${f}`, from], { stdio: 'inherit' })
 }
 const srv = spawn('node', [__dirname + '/server.js'], {
-  env: { ...process.env, PORT: port, NODE_PATH: need + '/node_modules', OVERLEAF_TEXT: need + '/text.js' },
+  env: { ...process.env, PORT: port, NODE_PATH: need + '/node_modules', OVERLEAF_TEXT: need + '/text.js', OVERLEAF_RANGES: need + '/ranges.cjs' },
   stdio: ['ignore', 'inherit', 'inherit'],
 })
 const ctl = async (o) => (await fetch(`http://127.0.0.1:${port}/ctl`, { method: 'POST', body: JSON.stringify(o) })).json()

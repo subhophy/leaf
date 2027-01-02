@@ -55,6 +55,8 @@ struct RemoteFiles: Equatable {
             .filter(\.key.staysInside)
     }
 
+    func path(_ id: String) -> String? { entries[id].flatMap(path) }
+
     func entry(at path: String) -> Entry? {
         guard let name = path.split(separator: "/").last else { return nil }
         return entries.values.first { $0.name == name && self.path($0) == path }

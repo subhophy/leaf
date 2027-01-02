@@ -21,8 +21,8 @@ struct CoauthorCaret: Equatable {
     }
 
     /// The same colour for a person each time: hues spread round the circle, all as strong, darker on a light page.
-    func color(dark: Bool) -> NSColor {
-        let hue = who.person.unicodeScalars.reduce(UInt32(7)) { ($0 &* 31) &+ $1.value } % 12
+    static func color(_ person: String, dark: Bool) -> NSColor {
+        let hue = person.unicodeScalars.reduce(UInt32(7)) { ($0 &* 31) &+ $1.value } % 12
         return NSColor(hue: (CGFloat(hue) + 0.5) / 12, saturation: dark ? 0.55 : 0.85, brightness: dark ? 0.95 : 0.7, alpha: 1)
     }
 }
@@ -74,7 +74,7 @@ extension LeafTextView {
         for c in coauthors {
             guard let at = caretRect(at: c.at) else { continue }
             shownCarets.append(at)
-            c.color(dark: dark).setFill()
+            CoauthorCaret.color(c.who.person, dark: dark).setFill()
             NSRect(x: at.minX - 1, y: at.minY, width: 2, height: at.height).fill()
             guard c.showsName, !c.who.name.isEmpty else { continue }
             let name = NSAttributedString(string: c.who.name, attributes: [

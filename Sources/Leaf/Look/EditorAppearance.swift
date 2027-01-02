@@ -49,14 +49,16 @@ struct EditorPalette: Equatable {
 }
 
 /// The colours that signal, in the theme's own key: red for errors and orange for warnings at the
-/// lightness of its code colours but louder, and kept apart from their hues (see `signals`), the
-/// comment colour for notes and advice; and the theme's own command colour for what is chosen
+/// lightness of its code colours but louder, and kept apart from their hues (see `signals`), green for text a tracked
+/// change put in, the comment colour for notes and advice; and the theme's own command colour for what is chosen
 /// (`accent`).
 struct Signals: Equatable {
-    let error, warning, note, accent: NSColor
+    let error, warning, added, note, accent: NSColor
+    /// A highlighter's yellow, as strong as it goes over text: what a comment is on.
+    let highlight: NSColor
     /// The system's, where no theme applies.
-    static let system = Signals(error: .systemRed, warning: .systemOrange, note: .secondaryLabelColor,
-                                accent: .controlAccentColor)
+    static let system = Signals(error: .systemRed, warning: .systemOrange, added: .systemGreen, note: .secondaryLabelColor,
+                                accent: .controlAccentColor, highlight: .systemYellow.withAlphaComponent(0.3))
 }
 
 extension EditorPalette {
@@ -103,7 +105,8 @@ extension EditorPalette {
         // The accent at the strength of the system's (iOS's tab bar blue: L .60, C .22), as vivid
         // as the hue allows; in dark a little lighter, as far as white ink on it keeps 3:1.
         let accent = isDark ? color(0.62, 0.20, h) : color(0.60, 0.22, h)
-        return Signals(error: signal(15...35), warning: signal(isDark ? 45...90 : 45...52), note: comment, accent: accent)
+        return Signals(error: signal(15...35), warning: signal(isDark ? 45...90 : 45...52), added: signal(140...165), note: comment, accent: accent,
+                       highlight: color(0.89, 0.17, 95 * .pi / 180).withAlphaComponent(isDark ? 0.14 : 0.42))
     }
 }
 
@@ -310,6 +313,11 @@ final class LookPrefs: ObservableObject {
         get { choice(EditorDefaults.layout) ?? .split }
         set { set(newValue.rawValue, EditorDefaults.layout) }
     }
+    /// Comments and tracked changes have their cards beside the text, not only once you click one.
+    var reviewsBeside: Bool {
+        get { flag(EditorDefaults.reviewsBeside) ?? false }
+        set { set(newValue, EditorDefaults.reviewsBeside) }
+    }
 
     /// One of a setting's choices, saved by its name.
     private func choice<T: RawRepresentable>(_ key: String) -> T? where T.RawValue == String {
@@ -358,7 +366,7 @@ final class LookPrefs: ObservableObject {
     }
 
     private func snapshot() -> [String] {
-        [theme.rawValue, colors.rawValue, background.rawValue, font.rawValue, String(fontWeight.rawValue), String(fontSize), String(margin), String(aids.rawValue), layout.rawValue]
+        [theme.rawValue, colors.rawValue, background.rawValue, font.rawValue, String(fontWeight.rawValue), String(fontSize), String(margin), String(aids.rawValue), layout.rawValue, String(reviewsBeside)]
     }
 
     private func publish() {
@@ -589,4 +597,5 @@ enum EditorDefaults {
     static let background = "editorBackground"
     /// A `PaneLayout`: split, editor, pdf or windows.
     static let layout = "editorLayout"
+    static let reviewsBeside = "editorReviewsBeside"
 }

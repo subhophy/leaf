@@ -63,16 +63,18 @@ struct TodoMark: Equatable {
     }
 }
 
-/// What the editor marks: a compile issue or a to-do. Both have a dot in the margin (or tint the
+/// What the editor marks: a compile issue, a to-do, or a comment or tracked change (see `ReviewMarks.swift`). The first two have a dot in the margin (or tint the
 /// line number) and a line under their text; a click on either opens the mark's card.
 enum EditorMark {
     case issue(IssueMark)
     case todo(TodoMark)
+    case review(ReviewMark)
 
     var range: NSRange {
         switch self {
         case .issue(let m): return m.range
         case .todo(let m): return m.range
+        case .review(let m): return m.range
         }
     }
     /// The text underlined, if any.
@@ -80,12 +82,14 @@ enum EditorMark {
         switch self {
         case .issue(let m): return m.underlined ? m.range : nil
         case .todo(let m): return m.words.length > 0 ? m.words : nil
+        case .review: return nil
         }
     }
     func color(_ s: Signals) -> NSColor {
         switch self {
         case .issue(let m): return m.issue.severity.color(s)
         case .todo(let m): return m.todo.color(s)
+        case .review(let m): return m.pieces[0].kind.color(s)
         }
     }
     /// How strongly its underline and margin dot are drawn: fainter for a to-do kept only in a
@@ -99,6 +103,7 @@ enum EditorMark {
         switch self {
         case .issue(let m): return m.issue.severity == .layout ? 9 : m.issue.severity.rawValue
         case .todo(let m): return 2 + m.todo.level.rawValue
+        case .review: return 10
         }
     }
     /// Whether its line number has dots under it: for layout advice, whose quiet colour is close to the numbers' own.

@@ -191,8 +191,27 @@ Commands* changes them in the file to what TeX reads as the same: `𝔸` to `\ma
 back. *Send as It Is* keeps them, and Overleaf still typesets the file, but it can't be edited there or live until they
 are gone, and its comments and tracked changes on Overleaf are lost. The file with `\documentclass` can't go that way.
 
-**Not in Leaf:** Overleaf's comments and tracked changes aren't shown. Use the browser for those. If Track Changes is on
-for you on Overleaf, what you change in Leaf is tracked there too.
+**Comment.** Select some text and choose *Edit ▸ Add Comment…* (⇧⌘C). Everyone in the project sees the comment, in
+Leaf and in the browser. Commented text is highlighted. Click it to read the comment, reply, or resolve it. This works on
+a free plan too.
+
+**Track Changes.** If the project's owner has a paid plan, choose *Edit ▸ Track Changes* (⇧⌘A), or *Reviewing* in the
+title bar. What you type is then marked in green, a small red flag shows where you deleted something, and the others can
+accept or reject each change. Click a change to see who made it and to accept or reject it. On a free plan you still see
+the changes that are in a project.
+
+The list beside the Typeset button has all comments and changes of the project, and lets you accept or reject all of
+those in the open file, or reopen a comment. To keep the cards in view beside the text, choose *View ▸ Comments Beside
+Text*; this needs a wide enough editor.
+
+Comments and tracked changes need the live connection, so you can't add or answer them offline or with *Edit live with
+others* turned off, nor in a file with characters Leaf can't edit live, such as an emoji or 𝔸. With Sync by Git they
+aren't shown. If Overleaf lets you only view or comment in a project, comment in
+the browser.
+
+Track Changes is new and has so far only been tried on a test server that runs Overleaf's own code for it, not in a
+project of a paid plan. If something looks wrong there, please
+[report it](https://github.com/subhophy/leaf/issues), and use the browser for that project meanwhile.
 
 ## To-dos
 
@@ -284,6 +303,7 @@ are all on at first.
 | Jump between source and PDF | ⌘-click |
 | Find, replace, find next | ⌘F, ⌥⌘F, ⌘G |
 | Comment lines | ⌘/ |
+| Add a comment for coauthors, track changes | ⇧⌘C, ⇧⌘A |
 | Add a to-do, make a macro | ⌃⌘T, ⌃⌘M |
 | Fold, unfold, unfold all | ⌥⌘←, ⌥⌘→, ⇧⌥⌘→ |
 | Editor, both, PDF, separate windows | ⌥⌘1, ⌥⌘2, ⌥⌘3, ⌥⌘4 |

@@ -24,6 +24,10 @@ actor OverleafChannel {
         let files: RemoteFiles
         let publicId: String
         let level: String
+        /// Whether the owner's plan has Track Changes.
+        let canTrack: Bool
+        /// The names of those the project is shared with, by user id.
+        let people: [String: String]
     }
 
     private let backend: OverleafWebBackend
@@ -48,7 +52,7 @@ actor OverleafChannel {
     /// The files there now.
     private(set) var files = RemoteFiles()
     /// Whose edits are tracked changes there: everyone's (true) or those of some, {user id: true}.
-    private var tracking: Any?
+    private(set) var tracking: Any?
     /// The id of the account.
     private var user: String?
     /// The texts read that haven't changed since, by doc id, and how often each doc has changed.
@@ -217,8 +221,7 @@ actor OverleafChannel {
         for wait in [0.5, 1, 2, nil] where !unknown.isEmpty {
             let before = changes
             var refused: [(path: String, id: String)] = []
-            // Announcing history-ot support is required: without it the server refuses documents in that form.
-            let acks = try await emit(unknown.map { ("joinDoc", [$0.id, ["supportsHistoryOT": true]]) })
+            let acks = try await emit(unknown.map { ("joinDoc", OverleafDoc.request($0.id)) })
             for (doc, ack) in zip(unknown, acks) {
                 if let error = ack.first, !(error is NSNull) {
                     guard wait != nil else { throw SyncError.remote("Overleaf would not open \(doc.path) for reading: \(error)") }
@@ -241,20 +244,18 @@ actor OverleafChannel {
     /// Change a document, as it was read here, and wait until that is done. Answers with why the server refuses, if it does.
     func edit(_ doc: OverleafDoc, _ op: [Any], _ tracker: Tracker?) async throws -> Any? {
         made.remove(doc.id)
-        let update = Self.update(doc.id, op, doc.version, doc.history == nil ? tracker : nil)
+        let update = Self.update(doc.id, op, doc.version, seed: doc.history == nil && tracker != nil ? Signature.seed() : nil)
         let ack = try await emit([("applyOtUpdate", [doc.id, update])])[0]
         if let error = ack.first, !(error is NSNull) { return error }
         try await wait(until: { made.contains(doc.id) }, "confirm a change")           // the ack only says that it is queued
         return nil
     }
 
-    /// An update to send. In the older form the server marks what it changes, if that is to be tracked by `tracker`,
-    /// with ids that begin as given here; in the newer the marks are in `op`.
-    static func update(_ doc: String, _ op: [Any], _ version: Int, _ tracker: Tracker?) -> [String: Any] {
+    /// An update to send. In the older form the server marks what it changes, if that is to be tracked, with ids
+    /// that begin with `seed`; in the newer the marks are in `op`.
+    static func update(_ doc: String, _ op: [Any], _ version: Int, seed: String?) -> [String: Any] {
         var update: [String: Any] = ["doc": doc, "op": op, "v": version]
-        if tracker != nil {
-            update["meta"] = ["tc": String(format: "%08x%06x%04x", Int(Date().timeIntervalSince1970), Int.random(in: 0..<1 << 24), Int.random(in: 0..<1 << 15))]
-        }
+        if let seed { update["meta"] = ["tc": seed] }
         return update
     }
 
@@ -262,12 +263,26 @@ actor OverleafChannel {
     func tracker() async throws -> Tracker? {
         let some = tracking as? [String: Any]
         guard tracking as? Bool == true || some?.values.contains(where: { $0 as? Bool == true }) == true else { return nil }
-        if user == nil, let me = joined?.publicId {                // the server says who you are only in the list of all who are there
+        guard let user = try await me(), some == nil || some![user] as? Bool == true else { return nil }
+        return Tracker(user: user, isReviewer: joined?.level == "review")
+    }
+
+    /// Your user id. The server tells it only in the list of all who are there.
+    func me() async throws -> String? {
+        if user == nil, let me = joined?.publicId {
             let users = try await emit([("clientTracking.getConnectedUsers", [])])[0].last as? [[String: Any]]
             user = users?.first { $0["client_id"] as? String == me }?["user_id"] as? String
         }
-        guard let user, some == nil || some![user] as? Bool == true else { return nil }
-        return Tracker(user: user)
+        return user
+    }
+
+    /// People's names, by user id, from how Overleaf describes them; what stands before the @ for one without.
+    static func names(_ people: [[String: Any]]) -> [String: String] {
+        people.reduce(into: [:]) { names, p in
+            guard let id = (p["_id"] ?? p["id"]) as? String else { return }
+            let name = [p["first_name"], p["last_name"]].compactMap { $0 as? String }.filter { !$0.isEmpty }.joined(separator: " ")
+            names[id] = name.isEmpty ? (p["email"] as? String)?.prefix { $0 != "@" }.description : name
+        }
     }
 
     /// It was deleted from here, which the server will say too, but maybe not before it matters.
@@ -455,7 +470,9 @@ actor OverleafChannel {
                 OverleafWebBackend.claim(me)
                 files = RemoteFiles(project)
                 tracking = project["trackChangesState"]
-                joined = Joined(files: files, publicId: me, level: answer["permissionsLevel"] as? String ?? "")
+                let everyone = (project["members"] as? [[String: Any]] ?? []) + [project["owner"] as? [String: Any] ?? [:]]
+                joined = Joined(files: files, publicId: me, level: answer["permissionsLevel"] as? String ?? "",
+                                canTrack: (project["features"] as? [String: Any])?["trackChanges"] as? Bool == true, people: Self.names(everyone))
             case "otUpdateApplied":
                 guard let edit = args.first as? [String: Any], let doc = edit["doc"] as? String else { break }
                 texts[doc] = nil
