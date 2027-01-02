@@ -1630,8 +1630,10 @@ extension ProjectStore {
     func askAboutCharacters(in files: [String]) {
         guard let root else { return }
         Task {
-            for file in files where root == self.root {
-                guard saveNow(quietly: true), let text = String(textFile: root.appendingPathComponent(file)), let character = RareCharacters.first(in: text) else { continue }
+            for file in files {
+                await NSApp.whenActive()                      // what it asks about is then as it is now
+                guard root == self.root else { return }
+                guard sync.uneditable.contains(file), saveNow(quietly: true), let text = String(textFile: root.appendingPathComponent(file)), let character = RareCharacters.first(in: text) else { continue }
                 let written = RareCharacters.written(text, isUnicode: engine != .pdflatex)
                 // Overleaf typesets only from a file that its editor opens.
                 let isMain = TeXChar.uncommented(text).contains("\\documentclass"), ask = NSAlert(), name = (file as NSString).lastPathComponent
@@ -1804,6 +1806,15 @@ extension ProjectStore: LiveHost {
     }
 }
 
+private extension NSApplication {
+    /// Wait until you are in Leaf; if you are in another app, its icon in the Dock bounces once to call you.
+    func whenActive() async {
+        guard !isActive else { return }
+        requestUserAttention(.informationalRequest)
+        for await _ in NotificationCenter.default.notifications(named: Self.didBecomeActiveNotification).map({ _ in }) { return }
+    }
+}
+
 private extension NSAlert {
     /// With keyboard navigation on, a button has the keys from the start, and the space bar presses it.
     /// For an alert that may come up while you type: they go nowhere, until Tab takes them to a button.
@@ -1815,10 +1826,11 @@ private extension NSAlert {
     }
 
     /// Show it and wait for the answer. `runModal` right in a task would hold up all else on the main actor
-    /// until you answer: sync, live editing.
+    /// until you answer: sync, live editing. It would also bring Leaf before the app you are in, so it waits until you are back.
     @MainActor @discardableResult
     func answer() async -> NSApplication.ModalResponse {
-        await withCheckedContinuation { answered in
+        await NSApp.whenActive()
+        return await withCheckedContinuation { answered in
             RunLoop.main.perform { MainActor.assumeIsolated { answered.resume(returning: self.runModal()) } }
         }
     }
