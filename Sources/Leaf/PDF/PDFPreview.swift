@@ -284,8 +284,8 @@ final class LeafPDFView: PDFView {
     }
 
     func fit() {
-        wanted = nil
         guard let fitted, let scale = turning(to: fitted) ?? self.scale(of: fitted) else { return }
+        wanted = nil
         if abs(scaleFactor - scale) > 1e-4 { scaleFactor = scale }
         holdSideways()
     }
