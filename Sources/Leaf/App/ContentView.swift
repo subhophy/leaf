@@ -114,6 +114,8 @@ struct ContentView: View {
                                                 resolve: { close(); store.resolve(todo) })
                                            .environment(\.signals, look.palette.signals))
                            },
+                           reviewing: store.sync.live.reviewing,
+                           reviewsBeside: settings.prefs.reviewsBeside,
                            edits: $store.todoEdits,
                            names: store.names,
                            root: store.root,
@@ -183,7 +185,7 @@ struct ContentView: View {
         }
         // The appearance menu after them, on its own pill.
         .overlay(alignment: .top) {
-            TitlebarHost(.besideTitle, of: ObjectIdentifier(settings.prefs)) { AppearanceMenu(look: settings.prefs) }
+            TitlebarHost(.besideTitle, of: [ObjectIdentifier(settings.prefs), ObjectIdentifier(store)]) { AppearanceMenu(look: settings.prefs, reviewing: store.sync.live.reviewing) }
                 .frame(height: TitlebarHover.band(bar))
                 .ignoresSafeArea(.container, edges: .top)
         }
@@ -297,15 +299,17 @@ struct AppearanceItems: View {
     }
 }
 
-/// The title bar's appearance menu, after the title and the status, on the editor's side: it changes
+/// The title bar's appearance menu, with the one for Track Changes before it where there is one, after the title and the status, on the editor's side: it changes
 /// Leaf's look, as Settings and the View menu do (see `LookPrefs`). In PDF Only it keeps that place.
 /// Short of room, it leaves the bar (`TitlebarFit`); the View menu has the same choices.
 struct AppearanceMenu: View {
     let look: LookPrefs
+    let reviewing: Reviewing
 
     var body: some View {
         TitlebarFit(steps: 1) {
             TitlebarGroup {
+                TrackingMenu(reviewing: reviewing)
                 TitlebarMenu(help: "Appearance") { AppearanceItems(look: look) } label: {
                     TitlebarSymbol(name: "paintpalette")
                 }

@@ -93,7 +93,7 @@ struct OverleafWebBackend: SyncBackend {
         if http.statusCode == 404, r.url?.path.hasPrefix("/project/") == true {
             throw SyncError.refused("Overleaf can't find this project. It may have been deleted there, or belong to another account.")
         }
-        if http.statusCode >= 500 { throw SyncError.remote("Overleaf is having trouble (HTTP \(http.statusCode)). Leaf will try again.") }
+        if http.statusCode >= 500 { throw SyncError.remote("Overleaf is having trouble (HTTP \(http.statusCode)).") }
         guard (200..<300).contains(http.statusCode) else {
             let detail = String(decoding: data.prefix(200), as: UTF8.self)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -248,11 +248,21 @@ struct OverleafWebBackend: SyncBackend {
         return found.version == Self.cacheLock.withLock { Self.fileVersions[projectId]?[path] }
     }
 
+    // MARK: Comments and tracked changes
+
+    /// Ask for, or change, something beside the project's texts, at `path` within the project.
+    func ask(_ path: String) async throws -> Any {
+        try JSONSerialization.jsonObject(with: await send(request("/project/\(projectId)/\(path)")))
+    }
+    func tell(_ path: String, _ body: [String: Any] = [:], method: String = "POST") async throws {
+        _ = try await postJSON("/project/\(projectId)/\(path)", body, method: method)
+    }
+
     // MARK: Helpers
 
     /// POST `body` as JSON, as the editor's file tree does.
-    private func postJSON(_ path: String, _ body: [String: String]) async throws -> Data {
-        var r = request(path, method: "POST")
+    private func postJSON(_ path: String, _ body: [String: Any], method: String = "POST") async throws -> Data {
+        var r = request(path, method: method)
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
         r.setValue("application/json", forHTTPHeaderField: "Accept")
         r.httpBody = try JSONSerialization.data(withJSONObject: body)

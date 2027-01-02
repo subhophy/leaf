@@ -84,7 +84,7 @@ final class EditHistory {
         typing = nil
         settle(step, in: manager.isUndoing ? past : future)
         playing = TextOp()
-        play(step.back)
+        play(step.back.undoing(manager.isUndoing))
         let other = Step(playing!.undoing)
         playing = nil
         past.removeAll { $0.step === step || $0.step == nil }

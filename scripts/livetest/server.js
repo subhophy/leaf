@@ -1,11 +1,11 @@
 // A stand-in for Overleaf's real-time server, for run.js: it combines edits with Overleaf's own code, keeps the
 // changes made, checks hashes, recognises repeats, and can lose connections and confirmations (DROP), answer late
 // (LAG, ms), remember few changes (KEEP), let no WebSocket through (POLL) and refuse. POST /ctl {reset, kick, refuse, away, edit, type, event} steers
-// it; `away` keeps out whoever is signed in with that cookie, as if off the network, until it is ''.
+// it, and `edit` by a coauthor may be tracked; the project has Track Changes unless FREE. `away` keeps out whoever is signed in with that cookie, as if off the network, until it is ''.
 const http = require('http'),
-  crypto = require('crypto'),
-  fs = require('fs')
-const ST = require(process.env.OVERLEAF_TEXT)
+  crypto = require('crypto')
+const ST = require(process.env.OVERLEAF_TEXT),
+  Ranges = require(process.env.OVERLEAF_RANGES)
 const PORT = +process.env.PORT || 4567,
   J = () => Math.random() * (+process.env.LAG || 60),
   KEEP = +process.env.KEEP || 100
@@ -19,8 +19,15 @@ let carets = {},
   stats = { ops: 0, dups: 0, errors: [], conns: 0 },
   refuse = 0,
   away = '',
-  uploads = []
-const mk = (id, name, text) => (docs[id] = { id, name, text, v: 3, hist: [], q: Promise.resolve() })
+  uploads = [],
+  threads = {},
+  tracking = {}
+const users = {
+  me: { _id: 'me', id: 'me', first_name: 'Sam', last_name: 'Sample', email: 'sam@example.com' },
+  ada: { _id: 'ada', id: 'ada', first_name: 'Ada', last_name: 'Example', email: 'ada@example.com' },
+}
+const mk = (id, name, text) =>
+  (docs[id] = { id, name, text, v: 3, hist: [], ranges: new Ranges([], []), q: Promise.resolve() })
 const enc = (l) => unescape(encodeURIComponent(l)),
   hash = (c) =>
     crypto
@@ -30,6 +37,8 @@ const enc = (l) => unescape(encodeURIComponent(l)),
       .digest('hex')
 function reset(o) {
   docs = {}
+  threads = {}
+  tracking = {}
   for (const [i, [n, t]] of Object.entries(o).entries()) mk('d' + i, n, t)
   stats = { ops: 0, dups: 0, errors: [], conns: 0 }
   for (const s of all()) s.disconnect()
@@ -69,7 +78,11 @@ function apply(d, u, source) {
     d.top = u.v
   }
   stats.ops++
-  const rec = { doc: d.id, op, v, meta: { source, user_id: 'u', ts: 0 } }
+  const rec = { doc: d.id, op, v, meta: { ...u.meta, source, user_id: source == 'web' ? 'ada' : 'me', ts: Date.now() } }
+  d.ranges.track_changes = !!rec.meta.tc                                 // as RangesManager.applyUpdate
+  if (rec.meta.tc) d.ranges.setIdSeed(rec.meta.tc)
+  for (const c of op) d.ranges.applyOp({ ...c }, { user_id: rec.meta.user_id })
+  d.ranges.validate(d.text)
   d.hist.push(rec)
   send(d, rec)
 }
@@ -84,6 +97,53 @@ function send(d, u) {
       later(s, () => s.emit('otUpdateApplied', { v: u.v, doc: d.id }))
     } else if (!u.dup) later(s, () => s.emit('otUpdateApplied', JSON.parse(JSON.stringify(u))))
   }
+}
+const rangesOf = (d, text) => ({
+  changes: d.ranges.changes.map((c) => ({ ...c, op: { ...c.op, [c.op.i != null ? 'i' : 'd']: text(c.op.i ?? c.op.d) } })),
+  comments: d.ranges.comments.map((c) => ({ ...c, op: { ...c.op, c: text(c.op.c) } })),
+})
+const tell = (...event) => {
+  for (const s of all()) later(s, () => s.emit(...event))
+}
+// What a project's address takes beside its texts: comments, and accepting changes. Answers with undefined if that isn't it.
+function review(method, path, body, user = 'me') {
+  const [what, id, sub, a, b, c] = path,
+    say = (t, content) => {
+      const m = { id: 'm' + crypto.randomBytes(6).toString('hex'), content, timestamp: Date.now(), user_id: user, user: users[user] }
+      threads[t] ??= { messages: [] }
+      threads[t].messages.push(m)
+      tell('new-comment', t, m)
+    }
+  if (what == 'threads') return threads
+  if (what == 'ranges') return Object.values(docs).map((d) => ({ id: d.id, ranges: rangesOf(d, (t) => t) }))
+  if (what == 'changes') return Object.values(users)
+  if (what == 'track_changes') {
+    tracking = body.on_for
+    tell('toggle-track-changes', tracking)
+  } else if (what == 'thread' && method == 'DELETE') {
+    threads[id].messages = threads[id].messages.filter((m) => m.id != a)
+    tell('delete-message', id, a)
+  } else if (what == 'thread' && b == 'edit') {
+    threads[id].messages.find((m) => m.id == a).content = body.content
+    tell('edit-message', id, a, body.content)
+  } else if (what == 'thread') say(id, body.content)
+  else if (what == 'doc' && sub == 'changes') {
+    const unknown = body.change_ids.filter((i) => !docs[id].ranges.getChange(i))
+    if (unknown.length) stats.errors.push('accepted unknown ' + unknown)
+    docs[id].ranges.removeChangeIds(body.change_ids)
+    tell('accept-changes', id, body.change_ids)
+  } else if (what == 'doc' && method == 'DELETE') {
+    docs[id].ranges.removeCommentId(a)
+    delete threads[a]
+    tell('delete-thread', a)
+  } else if (what == 'doc' && b == 'resolve') {
+    Object.assign(threads[a], { resolved: true, resolved_by_user_id: user, resolved_at: new Date().toISOString() })
+    tell('resolve-thread', a, users[user])
+  } else if (what == 'doc' && b == 'reopen') {
+    for (const k of ['resolved', 'resolved_by_user_id', 'resolved_at']) delete threads[a][k]
+    tell('reopen-thread', a)
+  } else return undefined
+  return {}
 }
 function later(s, f) {
   s.fq = (s.fq || Promise.resolve()).then(
@@ -115,7 +175,7 @@ const srv = http.createServer((q, r) => {
       if (c.edit) {
         const d = docs[c.edit.doc]
         try {
-          apply(d, { v: d.v, op: c.edit.op }, c.edit.source || 'web')
+          apply(d, { v: d.v, op: c.edit.op, meta: c.edit.meta }, c.edit.source || 'web')
         } catch (e) {
           stats.errors.push('web ' + e)
         }
@@ -142,11 +202,15 @@ const srv = http.createServer((q, r) => {
             ...at,
           })
       }
+      if (c.review) review(c.review.method || 'POST', c.review.path, c.review.body || {}, 'ada')
       if (c.event) for (const s of all()) s.emit(...c.event)
       return r.end(
         JSON.stringify({
           docs: Object.fromEntries(Object.values(docs).map((d) => [d.name, d.text])),
           v: Object.values(docs).map((d) => d.v),
+          ranges: Object.fromEntries(Object.values(docs).map((d) => [d.name, rangesOf(d, (t) => t)])),
+          threads,
+          tracking,
           ...stats,
           clients: all().length,
           files: files.map((f) => f.name),
@@ -197,6 +261,14 @@ const srv = http.createServer((q, r) => {
       if (!f) r.writeHead(404)
       return r.end(f && f.data)
     }
+    const [, project, , ...path] = u.split('/')
+    if (project == 'project' && path.length) {
+      const answer = review(q.method, path, b.length && /json/.test(q.headers['content-type']) ? JSON.parse(b) : {})
+      if (answer) {
+        r.setHeader('content-type', 'application/json')
+        return r.end(JSON.stringify(answer))
+      }
+    }
     if (u == '/project' || u.startsWith('/project/')) return r.end('<meta name="ol-csrfToken" content="t">')
     r.writeHead(404)
     r.end()
@@ -218,6 +290,10 @@ io.sockets.on('connection', (s) => {
         publicId: s.pid,
         permissionsLevel: 'owner',
         project: {
+          features: { trackChanges: !process.env.FREE },
+          trackChangesState: process.env.FREE ? undefined : tracking,
+          owner: users.me,
+          members: [users.ada],
           rootFolder: [
             {
               _id: 'root',
@@ -246,14 +322,14 @@ io.sockets.on('connection', (s) => {
         d.text.split('\n').map(enc),
         d.v,
         from < 0 ? [] : d.hist.slice(d.hist.length - (d.v - from)),
-        {},
+        rangesOf(d, enc),
         'sharejs-text-ot',
       ]
       later(s, () => cb(...ans))
     }, J())
   })
   s.on('leaveDoc', (id, cb) => later(s, cb))
-  s.on('clientTracking.getConnectedUsers', (cb) => cb(null, []))
+  s.on('clientTracking.getConnectedUsers', (cb) => cb(null, [{ client_id: s.pid, user_id: 'me' }]))
   s.on('clientTracking.updatePosition', (c, cb) => {
     for (const o of all())
       if (o !== s) o.emit('clientTracking.clientUpdated', { ...c, id: s.pid, name: 'Ada Example', user_id: 'u1' })

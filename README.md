@@ -47,6 +47,7 @@ only for projects you trust.
 - Completes commands, environments, labels, citations and file names from your project.
 - Edits live with others who have the project open on Overleaf. You see their carets and changes as they type,
   and Undo takes back only your own.
+- Shows Overleaf's comments and tracked changes in the source. You can reply, resolve, accept and reject there.
 - Lists the project's files, sections, theorems, equations and figures in the sidebar.
 - Collects to-do notes, and turns repeated LaTeX into a macro.
 - Has eight color themes, each in light and dark.
@@ -73,7 +74,6 @@ It has no account of its own and collects no data.
 
 ## What it doesn't do
 
-- Show Overleaf's comments or tracked changes.
 - Typeset without a TeX installation.
 - Run on Windows, Linux or iPad.
 

@@ -45,9 +45,10 @@ private struct SeverityIcon: View {
 // MARK: - Title bar
 
 /// Beside Typeset: how many errors and warnings the last typeset had (or, with neither, layout
-/// issues), and how many to-dos the source has, which opens the list of all of them.
+/// issues), how many to-dos the source has, and how many comments and tracked changes, which opens the list of all of them.
 struct IssuesButton: View {
     @EnvironmentObject var store: ProjectStore
+    @ObservedObject var reviewing: Reviewing
     @Environment(\.signals) private var signals
     @State private var listShown = false
 
@@ -59,32 +60,40 @@ struct IssuesButton: View {
     }
 
     var body: some View {
-        if !store.issues.isEmpty || !store.todos.isEmpty {
+        let reviews = reviewing.counts
+        if !store.issues.isEmpty || !store.todos.isEmpty || reviews.comments + reviews.changes > 0 {
             Button { listShown.toggle() } label: {
                 HStack(spacing: 8) {
                     ForEach(counts, id: \.0) { s, n in
                         HStack(spacing: 3) { SeverityIcon(severity: s); Text("\(n)").monospacedDigit() }
                     }
                     if !store.todos.isEmpty {
-                        HStack(spacing: 3) {
-                            Image(systemName: "circle").foregroundStyle(Color(nsColor: signals.warning))
-                            Text("\(store.todos.items.count)").monospacedDigit()
-                        }
+                        count("circle", signals.warning, store.todos.items.count)
                     }
+                    if reviews.comments > 0 { count("text.bubble", signals.warning, reviews.comments) }
+                    if reviews.changes > 0 { count("plusminus", signals.added, reviews.changes) }
                 }
                 .font(.body)
+                .fixedSize()                                        // no number is ever cut
                 .padding(.horizontal, TitlebarHover.textInset - 6)
             }
             .buttonStyle(TitlebarButtonStyle())
-            .help("Issues from the last typeset, and to-dos")
+            .help("Issues from the last typeset, to-dos, comments and tracked changes")
             .titlebarPopover(isPresented: $listShown) {
                 IssueList { listShown = false }.environmentObject(store)
             }
         }
     }
+
+    private func count(_ symbol: String, _ color: NSColor, _ n: Int) -> some View {
+        HStack(spacing: 3) {
+            Image(systemName: symbol).foregroundStyle(Color(nsColor: color))
+            Text("\(n)").monospacedDigit()
+        }
+    }
 }
 
-/// Every issue of the last typeset, by kind, then the to-dos; a click opens its place, with its card.
+/// Every issue of the last typeset, by kind, then the to-dos, comments and tracked changes; a click opens its place, with its card.
 struct IssueList: View {
     @EnvironmentObject var store: ProjectStore
     let dismiss: () -> Void
@@ -126,6 +135,7 @@ struct IssueList: View {
                 }
             }
             TodoRows(dismiss: dismiss)
+            ReviewRows(reviewing: store.sync.live.reviewing, dismiss: dismiss)
         }
         .padding(6)
     }

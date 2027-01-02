@@ -9,18 +9,27 @@ import Foundation
 ///   • history-ot:   an object {content, comments, trackedChanges} (`HistoryText`). `content` is the whole
 ///                   text, but it still holds what is deleted as a tracked change. That is left out
 ///                   here, so both forms give what Overleaf compiles.
+/// The first form keeps its tracked changes and comments beside the text (`TrackedRanges`), the second in it.
 struct OverleafDoc {
     let id: String
     let version: Int
     let text: String
     /// The whole text of a history-ot document; nil for ShareJS text.
     let history: HistoryText?
+    let ranges: TrackedRanges
+
+    /// The arguments of joinDoc, which asks for the document; with the changes since `version`, if given. Announcing
+    /// history-ot support is required: without it the server refuses documents in that form.
+    static func request(_ id: String, since version: Int? = nil) -> [Any] {
+        [id] + (version.map { [$0] } ?? []) + [["supportsHistoryOT": true, "encodeRanges": true]]
+    }
 
     /// `ack` is joinDoc's answer: [err, snapshot, version, updates, ranges, type].
     init?(id: String, ack: [Any]) {
         guard ack.count > 2, let version = ack[2] as? Int else { return nil }
         self.id = id
         self.version = version
+        ranges = TrackedRanges(json: ack.count > 4 ? ack[4] : nil, isEncoded: true)
         if let lines = ack[1] as? [String] {
             text = lines.map(Self.decodeSocketLine).joined(separator: "\n")
             history = nil

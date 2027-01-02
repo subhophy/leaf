@@ -4,6 +4,8 @@ import Foundation
 protocol LiveOp: Equatable {
     init()
     var isEmpty: Bool { get }
+    /// Whether it puts a comment on the text: no change to the text itself can be done after it in one.
+    var isComment: Bool { get }
     /// How much of the text it is about.
     var size: Int { get }
     /// As it is sent.
@@ -21,7 +23,7 @@ protocol LiveOp: Equatable {
 }
 
 /// A change to a text as Overleaf's server knows it: insertions and deletions at UTF-16 offsets, each on
-/// the text the ones before it leave.
+/// the text the ones before it leave. A comment put on a piece of the text counts as a change too, to nothing.
 ///
 /// This is ShareJS's "text" type, which Overleaf runs. Two people's changes to the same text, a and b,
 /// are fitted round each other by T(a, b) = (a′, b′) such that a then b′ gives the same text as b then a′.
@@ -30,21 +32,51 @@ protocol LiveOp: Equatable {
 /// `transform` follows ShareJS step by step (Ellis and Gibbs, SIGMOD 1989, is where T comes from).
 struct TextOp: LiveOp {
     struct Part: Equatable {
+        enum Kind: Equatable {
+            case insert, delete
+            /// Puts the comment with this id on the text.
+            case comment(String)
+        }
         var at: Int
         var text: [UInt16]
-        var inserts: Bool
+        var kind: Kind
+        /// It takes back an earlier change, which with Track Changes on isn't a new one to track (see `TrackedRanges`).
+        var undoes = false
+        var inserts: Bool { kind == .insert }
+        var isComment: Bool { if case .comment = kind { true } else { false } }
         var end: Int { at + text.count }
+
+        init(at: Int, text: [UInt16], kind: Kind, undoes: Bool = false) {
+            self.at = at; self.text = text; self.kind = kind; self.undoes = undoes
+        }
+        init(at: Int, text: [UInt16], inserts: Bool) { self.init(at: at, text: text, kind: inserts ? .insert : .delete) }
     }
 
     private(set) var parts: [Part] = []
     var isEmpty: Bool { parts.isEmpty }
+    var isComment: Bool { parts.contains(where: \.isComment) }
+    /// Whether it puts text back (see `Part.undoes`).
+    var restores: Bool { parts.contains { $0.undoes && $0.inserts } }
 
     init() {}
 
     /// The replacement of `old`, at `place`, by `new`.
-    init(at place: Int, old: String, new: String) {
-        append(Part(at: place, text: Array(old.utf16), inserts: false))
-        append(Part(at: place, text: Array(new.utf16), inserts: true))
+    init(at place: Int, old: String, new: String, undoes: Bool = false) {
+        append(Part(at: place, text: Array(old.utf16), kind: .delete, undoes: undoes))
+        append(Part(at: place, text: Array(new.utf16), kind: .insert, undoes: undoes))
+    }
+
+    /// The comment `id` put on `text`, at `place`.
+    init(comment id: String, on text: String, at place: Int) { parts = [Part(at: place, text: Array(text.utf16), kind: .comment(id))] }
+
+    /// What it does to the text alone.
+    var withoutComments: TextOp { TextOp(parts.filter { !$0.isComment }[...]) }
+
+    /// The same, told as taking something back, or not.
+    func undoing(_ undoes: Bool) -> TextOp {
+        var op = self
+        for i in op.parts.indices { op.parts[i].undoes = undoes }
+        return op
     }
 
     /// `edits` of the text `old`, first to last.
@@ -64,21 +96,30 @@ struct TextOp: LiveOp {
     // MARK: As Overleaf sends it
 
     /// From components {i or d: text, p: offset}; nil for anything else, such as the other document form's.
-    /// Comments ({c, p, t}) don't change the text and are left out.
+    /// As they came, not joined: the ids of tracked changes depend on it (`TrackedRanges`).
     init?(json: Any?) {
         guard let list = json as? [[String: Any]] else { return nil }
         for c in list {
             guard let at = c["p"] as? Int, at >= 0 else { return nil }
-            if let text = c["i"] as? String { append(Part(at: at, text: Array(text.utf16), inserts: true)) }
-            else if let text = c["d"] as? String { append(Part(at: at, text: Array(text.utf16), inserts: false)) }
-            else if c["c"] == nil { return nil }
+            let undoes = c["u"] as? Bool == true
+            if let text = c["i"] as? String { parts.append(Part(at: at, text: Array(text.utf16), kind: .insert, undoes: undoes)) }
+            else if let text = c["d"] as? String { parts.append(Part(at: at, text: Array(text.utf16), kind: .delete, undoes: undoes)) }
+            else if let text = c["c"] as? String, let id = c["t"] as? String { parts.append(Part(at: at, text: Array(text.utf16), kind: .comment(id))) }
+            else { return nil }
         }
     }
 
     static func read(_ json: Any?) -> [TextOp]? { TextOp(json: json).map { [$0] } }
 
     var json: [Any] {
-        parts.map { [$0.inserts ? "i" : "d": String(decoding: $0.text, as: UTF16.self), "p": $0.at] }
+        parts.map { p in
+            let text = String(decoding: p.text, as: UTF16.self)
+            switch p.kind {
+            case .insert: return p.undoes ? ["i": text, "p": p.at, "u": true] : ["i": text, "p": p.at]
+            case .delete: return p.undoes ? ["d": text, "p": p.at, "u": true] : ["d": text, "p": p.at]
+            case .comment(let id): return ["c": text, "p": p.at, "t": id]
+            }
+        }
     }
 
     // MARK: Making it
@@ -88,8 +129,8 @@ struct TextOp: LiveOp {
 
     /// One part more, joined to the last one where they touch (as ShareJS joins them).
     private mutating func append(_ p: Part) {
-        guard !p.text.isEmpty else { return }
-        if let last = parts.last, last.inserts == p.inserts {
+        guard !p.text.isEmpty || p.isComment else { return }
+        if let last = parts.last, last.kind == p.kind, !p.isComment, !last.undoes, !p.undoes {
             if p.inserts, last.at <= p.at, p.at <= last.end {
                 parts[parts.count - 1].text.insert(contentsOf: p.text, at: p.at - last.at)
                 return
@@ -105,7 +146,7 @@ struct TextOp: LiveOp {
     /// The change that takes this one back.
     var inverse: TextOp {
         var op = TextOp()
-        op.parts = parts.reversed().map { Part(at: $0.at, text: $0.text, inserts: !$0.inserts) }
+        op.parts = parts.reversed().filter { !$0.isComment }.map { Part(at: $0.at, text: $0.text, inserts: !$0.inserts) }
         return op
     }
 
@@ -123,7 +164,7 @@ struct TextOp: LiveOp {
         return op
     }
 
-    /// Whether each deletion finds in `text` what it deletes, and nothing reaches past the end.
+    /// Whether each deletion finds in `text` what it deletes, each comment what it is on, and nothing reaches past the end.
     func fits(_ text: NSString) -> Bool {
         let copy = parts.count > 1 ? NSMutableString(string: text as String) : nil          // later parts are on what earlier ones leave
         for p in parts {
@@ -168,18 +209,26 @@ struct TextOp: LiveOp {
         return (TextOp(left), newRight)
     }
 
-    private init(_ parts: ArraySlice<Part>) { self.parts = Array(parts) }
+    fileprivate init(_ parts: ArraySlice<Part>) { self.parts = Array(parts) }
 
     /// `p` as it is to be done after `other`; `first`: it goes before an insertion at the same place.
     private static func fit(_ p: Part, round other: Part, first: Bool, into op: inout TextOp) {
-        if p.inserts { return op.append(Part(at: other.moved(p.at, pushed: !first), text: p.text, inserts: true)) }
-        if other.inserts {                                  // what is inserted within the deletion stays
+        func add(_ at: Int, _ text: some Collection<UInt16>) { op.append(Part(at: at, text: Array(text), kind: p.kind, undoes: p.undoes)) }
+        if other.isComment { return op.append(p) }
+        if p.inserts { return add(other.moved(p.at, pushed: !first), p.text) }
+        if other.inserts {
             let before = max(0, min(other.at - p.at, p.text.count))
-            op.append(Part(at: p.at, text: Array(p.text[..<before]), inserts: false))
-            op.append(Part(at: p.at + other.text.count, text: Array(p.text[before...]), inserts: false))
+            if p.isComment {                                // what is inserted within it belongs to it
+                let isWithin = p.at < other.at && other.at < p.end
+                var text = p.text
+                if isWithin { text.insert(contentsOf: other.text, at: before) }
+                return add(isWithin ? p.at : other.moved(p.at, pushed: true), text)
+            }
+            add(p.at, p.text[..<before])             // what is inserted within the deletion stays
+            add(p.at + other.text.count, p.text[before...])
         } else {                                            // what both delete is gone already
             let from = max(0, min(other.at - p.at, p.text.count)), to = max(0, min(other.end - p.at, p.text.count))
-            op.append(Part(at: other.moved(p.at, pushed: false), text: Array(p.text[..<from] + p.text[to...]), inserts: false))
+            add(other.moved(p.at, pushed: false), p.text[..<from] + p.text[to...])
         }
     }
 }
@@ -188,10 +237,19 @@ extension TextOp.Part {
     var range: NSRange { NSRange(location: at, length: inserts ? 0 : text.count) }
     var new: String { inserts ? String(decoding: text, as: UTF16.self) : "" }
 
-    fileprivate func make(in s: NSMutableString) { s.replaceCharacters(in: range, with: new) }
+    fileprivate func make(in s: NSMutableString) { if !isComment { s.replaceCharacters(in: range, with: new) } }
 
     fileprivate func moved(_ place: Int, pushed: Bool) -> Int {
+        if isComment { return place }
         if inserts { return at < place || (at == place && pushed) ? place + text.count : place }
         return place <= at ? place : place <= end ? at : place - text.count
+    }
+}
+
+extension NSRange {
+    /// Where this piece of a text is after a change. What is inserted at either end doesn't belong to it.
+    func moved(by op: TextOp) -> NSRange {
+        let from = op.moved(location, pushed: true)
+        return NSRange(location: from, length: max(0, op.moved(NSMaxRange(self)) - from))
     }
 }
