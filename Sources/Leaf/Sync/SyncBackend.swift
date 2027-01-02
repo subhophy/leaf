@@ -43,6 +43,8 @@ struct LocalCopy {
 /// A file to send. `path` uses "/" separators, e.g. "chapters/intro.tex".
 struct Upload {
     let path: String, data: Data, seen: Seen
+    /// Put it there as a file if Overleaf's editor can't hold its characters (see `SyncError.uneditable`).
+    var asFile = false
 }
 
 /// Joins what is online now at a path with the edits made here.
@@ -84,6 +86,8 @@ enum SyncError: LocalizedError {
     case refused(String)
     /// The file online isn't as it was when this sync read it. Nothing was sent.
     case changedMeanwhile
+    /// The text brings characters Overleaf's editor can't hold (see `OverleafDoc.edits`). Nothing was sent.
+    case uneditable(path: String)
 
     var errorDescription: String? {
         switch self {
@@ -92,6 +96,7 @@ enum SyncError: LocalizedError {
         case .rateLimited: return "Overleaf asked Leaf to slow down. Your edits are saved here and go up a little later."
         case .remote(let msg), .refused(let msg): return msg
         case .changedMeanwhile: return "The file was just changed on Overleaf."
+        case .uneditable(let path): return "Overleaf's editor can't hold some characters in “\(path)”, such as emoji."
         }
     }
 }

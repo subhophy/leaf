@@ -53,6 +53,12 @@ final class SyncEngine: ObservableObject {
     var onRemoteChange: (() -> Void)?
     /// Called when a conflict is added or found waiting on open, so it can be shown.
     var onConflict: (() -> Void)?
+    /// Texts with characters Overleaf's editor can't hold, waiting for you to say how they are to go up.
+    @Published private(set) var uneditable: [String] = []
+    /// Called when one is added.
+    var onUneditable: ((String) -> Void)?
+    /// Those of them you chose to send as files.
+    private var asFiles: Set<String> = []
     /// Called first thing in `sync()` so the editor can flush unsaved text to disk.
     var willSync: (() -> Void)?
 
@@ -125,6 +131,7 @@ final class SyncEngine: ObservableObject {
         live.connect(root, link, backend)
         backoff = 0
         trouble = nil
+        (uneditable, asFiles) = ([], [])
         isReached = true
         refreshState()
         if !conflicts.isEmpty { onConflict?() }
@@ -434,6 +441,7 @@ final class SyncEngine: ObservableObject {
         if found > 0 { onConflict?() }
         guard compared else { return }                         // linked elsewhere meanwhile
 
+        uneditable.removeAll { !uploads.contains($0) }
         uploads.sort { !outputs.contains($0) && outputs.contains($1) }       // your text never waits for a PDF
         var stop: SyncError?, failure: Error?, shown = pulls
         if !deletions.isEmpty {
@@ -480,7 +488,7 @@ final class SyncEngine: ObservableObject {
                     if R[p] != nil, !outputs.contains(p) { read[p] = try Data(contentsOf: remoteDir.appendingPathComponent(p)) }
                 }
                 guard update(root, link, { for (p, d) in data { $0.sending[p] = Snapshot.hash(d) } }) else { return }
-                let files = batch.map { Upload(path: $0, data: data[$0]!, seen: outputs.contains($0) ? .anything : .exactly(read[$0])) }
+                let files = batch.map { Upload(path: $0, data: data[$0]!, seen: outputs.contains($0) ? .anything : .exactly(read[$0]), asFile: asFiles.contains($0)) }
                 try await backend.upload(files) { p, now in
                     // Someone wrote there since this sync read it: send their edits and the file here as it is now.
                     guard epoch == self.epoch else { throw SyncError.changedMeanwhile }
@@ -503,6 +511,12 @@ final class SyncEngine: ObservableObject {
                 update(root, link) { for (p, d) in data { $0.agree(on: d, at: p, root: root) } }
                 if !outputs.isDisjoint(with: batch) { lastOutputUpload = Date() }
                 log(root, "uploaded \(names)"); sent += batch.count
+                for p in batch where R[p] == nil {
+                    guard let text = data[p].flatMap({ String(data: $0, encoding: .utf8) }), let c = RareCharacters.first(in: text) else { continue }
+                    notes.append("“\(p)” has “\(c)” in it, so Overleaf typesets it but can't open it in its editor.")
+                }
+                asFiles.subtract(batch)
+                uneditable.removeAll(where: batch.contains)
             } catch SyncError.changedMeanwhile {
                 log(root, "held back \(names): it changed on Overleaf while this sync ran")
                 failure = SyncError.changedMeanwhile           // the next sync has both changes in view
@@ -514,6 +528,7 @@ final class SyncEngine: ObservableObject {
             } catch {                                          // its base stays, so it is sent again
                 log(root, "upload of \(names) failed: \(error.localizedDescription)")
                 failure = error
+                if case SyncError.uneditable(let path) = error, !uneditable.contains(path) { uneditable.append(path); onUneditable?(path) }
                 if trouble == nil { trouble = Self.trouble(error) } else { notes.append(error.localizedDescription) }
                 switch error {                                 // stop uploading at once
                 case SyncError.rateLimited, SyncError.authExpired: stop = error as? SyncError
@@ -623,6 +638,12 @@ final class SyncEngine: ObservableObject {
     private func change(_ root: URL, _ go: (inout SyncState) -> Void) {
         if let link, root == self.root, let new = SyncState.update(root, link: link, go) { saved = new }
         else { LeafFolder.exclusively(root) { var none = SyncState(); go(&none) } }
+    }
+
+    /// Send the text at `path` as a file, which keeps its characters, in place of Overleaf's document.
+    func sendAsFile(_ path: String) {
+        asFiles.insert(path)
+        Task { await sync() }
     }
 
     // MARK: Conflicts

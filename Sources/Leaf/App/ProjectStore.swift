@@ -133,6 +133,7 @@ final class ProjectStore: ObservableObject {
         sync.onRemoteChange = { [weak self] in self?.applyRemoteChange() }
         sync.willSync = { [weak self] in self?.saveNow(quietly: true) }
         sync.onConflict = { [weak self] in self?.showConflicts = true }
+        sync.onUneditable = { [weak self] in self?.askAboutCharacters(in: $0) }
         sync.live.host = self
         outline.todosRead = { [weak self] in self?.todos = $0 }
     }
@@ -1603,6 +1604,33 @@ extension ProjectStore {
         refreshTree()
         retypesetIfShown()                                    // even for the same PDF, as its lines have moved in the source
         return true
+    }
+
+    /// Overleaf's editor can't hold some characters of `file` (see `RareCharacters`): ask whether to write them as
+    /// commands, or to send the file as it is, which Overleaf then typesets but doesn't open.
+    func askAboutCharacters(in file: String) {
+        guard let root, saveNow(quietly: true), let text = String(textFile: root.appendingPathComponent(file)), let character = RareCharacters.first(in: text) else { return }
+        let isLaTeX = CleanupSources.extensions.contains((file as NSString).pathExtension.lowercased())
+        let written = isLaTeX ? RareCharacters.written(text, bySymbol: engine != .pdflatex) : nil
+        Task {
+            let ask = NSAlert(), name = (file as NSString).lastPathComponent
+            ask.messageText = "Overleaf's editor can't hold “\(character)”."
+            ask.informativeText = "It takes no emoji and few mathematical letters of Unicode, so “\(name)” hasn't gone up yet.\n\n"
+                + (written.map { "Leaf can write all of them in the file as commands, “\($0.example.character)” as \($0.example.command). " } ?? "")
+                + "Sent as it is, the file keeps them and Overleaf still typesets it. But nobody can edit it there, or live, until they are gone from it, "
+                + "and its comments and tracked changes on Overleaf are lost."
+            // None by a stray Return: you may be typing.
+            if written != nil { ask.addButton(withTitle: "Write as Commands").keyEquivalent = "" }
+            ask.addButton(withTitle: "Send as It Is").keyEquivalent = ""
+            ask.addButton(withTitle: "Not Now").keyEquivalent = "\u{1b}"
+            let answer = await ask.answer().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue + (written == nil ? 1 : 0)
+            guard root == self.root else { return }
+            switch answer {
+            case 0: if let written, !rewrite([file: written.text], from: [file: text], name: "Write as Commands") { NSSound.beep() }
+            case 1: sync.sendAsFile(file)
+            default: break
+            }
+        }
     }
 
     /// Delete `items`, found in `sources`; files nothing reads then go as from the sidebar, once you

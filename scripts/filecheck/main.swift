@@ -1,6 +1,6 @@
 // Checks what Leaf does to the files in a project folder (saving, scanning, discarding), what it takes for Overleaf,
 // and how it fits several people's changes to one text together.
-//   swiftc -o /tmp/filecheck scripts/filecheck/main.swift Sources/Leaf/TeX/TeXText.swift Sources/Leaf/TeX/TextAnchor.swift Sources/Leaf/App/FileNode.swift Sources/Leaf/Sync/FileLock.swift Sources/Leaf/Sync/OverleafSession.swift Sources/Leaf/Sync/Snapshot.swift Sources/Leaf/App/Arrival.swift Sources/Leaf/App/FileMoves.swift Sources/Leaf/Sync/TextMerge.swift Sources/Leaf/Live/TextOp.swift Sources/Leaf/Live/LiveText.swift Sources/Leaf/Live/HistoryText.swift Sources/Leaf/Sync/OverleafDoc.swift Sources/Leaf/Sync/ProjectHistory.swift Sources/Leaf/Live/EditHistory.swift && /tmp/filecheck
+//   swiftc -o /tmp/filecheck scripts/filecheck/main.swift Sources/Leaf/TeX/TeXText.swift Sources/Leaf/TeX/TextAnchor.swift Sources/Leaf/TeX/TeXAtoms.swift Sources/Leaf/TeX/RareCharacters.swift Sources/Leaf/App/FileNode.swift Sources/Leaf/Sync/FileLock.swift Sources/Leaf/Sync/OverleafSession.swift Sources/Leaf/Sync/Snapshot.swift Sources/Leaf/App/Arrival.swift Sources/Leaf/App/FileMoves.swift Sources/Leaf/Sync/TextMerge.swift Sources/Leaf/Live/TextOp.swift Sources/Leaf/Live/LiveText.swift Sources/Leaf/Live/HistoryText.swift Sources/Leaf/Sync/OverleafDoc.swift Sources/Leaf/Sync/ProjectHistory.swift Sources/Leaf/Live/EditHistory.swift && /tmp/filecheck
 import Foundation
 
 let fm = FileManager.default
@@ -281,6 +281,21 @@ do {
     """#
     check("the history has the hashes of the files not edited since", ProjectHistory.hashes(Data(history.utf8)) == ["a.tex": "a", "new/d.tex": "d", "f.tex": "f"])
     check("something else is no history", ProjectHistory.hashes(Data("<html>".utf8)) == nil)
+}
+
+// Characters Overleaf's editor can't hold, written as commands.
+do {
+    func written(_ s: String, bySymbol: Bool = false) -> String? { RareCharacters.written(s, bySymbol: bySymbol)?.text }
+    for (text, new) in [("$𝔸$ and 𝔸", #"$\mathbb{A}$ and \ensuremath{\mathbb{A}}"#), ("$x^𝔸_𝛼 \\hat𝐴$", #"$x^{\mathbb{A}}_{\alpha} \hat{A}$"#), ("$𝛼x 𝛼2$", #"$\alpha x \alpha2$"#),
+                        ("$\\frac𝐴𝐵$", #"$\frac{A}{B}$"#), ("$𝚪 𝛤 𝝐 𝜀 𝟏 𝔞 𝓐 𝛁 𝛢 𝜆$", #"$\mathbf{\Gamma} \mathit{\Gamma} \boldsymbol{\epsilon} \varepsilon \mathbf{1} \mathfrak{a} \boldsymbol{\mathcal{A}} \boldsymbol{\nabla} A \lambda$"#),
+                        ("\\cite{a} 𝔸 % 𝔸 😀", #"\cite{a} \ensuremath{\mathbb{A}} % \mathbb{A} U+1F600"#), ("\\item 𝔸", #"\item \ensuremath{\mathbb{A}}"#)] {
+        check("\(text) as commands", written(text) == new)
+        if written(text) != new { print("      ", written(text) ?? "nil") }
+    }
+    check("an emoji by its number where TeX reads Unicode", written("😀 $😀$", bySymbol: true) == #"\symbol{128512} $\mbox{\symbol{128512}}$"# && written("😀") == nil)
+    check("no command where TeX runs none", ["\\label{𝔸}", "\\includegraphics[width=1cm]{𝔸}", "\\verb|𝔸|", "\\begin{verbatim}𝔸\\end{verbatim}", "\\newunicodechar{𝔸}{A}", "$𝕒$", "abc"].allSatisfy { written($0) == nil })
+    let letters = (0x1D400...0x1D7FF).compactMap(Unicode.Scalar.init).filter { $0.properties.name != nil }
+    print("       \(letters.filter { RareCharacters.command($0) != nil }.count) of \(letters.count) mathematical letters have a command")
 }
 
 print(failures == 0 ? "all passed" : "\(failures) failed")

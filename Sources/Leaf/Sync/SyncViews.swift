@@ -9,6 +9,7 @@ struct SyncBadge: View {
     var body: some View {
         SyncBadgeContent(sync: store.sync, live: store.sync.live, unsaved: store.dirty, usesGit: store.config.usesGit == true, onOpenSettings: onOpenSettings,
                          onResolve: { store.showConflicts = true },
+                         onUneditable: { store.askAboutCharacters(in: $0) },
                          onPutOnOverleaf: store.canPutOnOverleaf ? { store.putOnOverleaf() } : nil)
     }
 }
@@ -21,6 +22,7 @@ private struct SyncBadgeContent: View {
     var usesGit: Bool
     var onOpenSettings: () -> Void
     var onResolve: () -> Void
+    var onUneditable: (String) -> Void
     var onPutOnOverleaf: (() -> Void)?
 
     private enum Status: String {
@@ -92,6 +94,9 @@ private struct SyncBadgeContent: View {
                 .disabled(sync.state == .notConfigured)
             if case .conflict = sync.state {
                 Button("Resolve Conflicts…", action: onResolve)
+            }
+            ForEach(sync.uneditable, id: \.self) { path in
+                Button("Choose How to Send “\((path as NSString).lastPathComponent)”…") { onUneditable(path) }
             }
             if case .signedOut = sync.state { Button(usesGit ? "Renew the Git Token…" : "Sign In to Overleaf…", action: onOpenSettings) }
             if case .error(let why) = sync.state { Text(why) }
