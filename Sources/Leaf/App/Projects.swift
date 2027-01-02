@@ -26,6 +26,10 @@ enum Projects {
     /// Work to do once a window has opened a project (e.g. put the caret on a line).
     private static var afterOpen: [String: (ProjectStore) -> Void] = [:]
     private static var launched = false
+    /// The last window that came without a project: the welcome, until it is given one.
+    private static weak var welcome: ProjectStore?
+    /// Files to open once the windows from last time are back.
+    private static var waiting: [URL] = []
     /// Set when Leaf quits: windows closing then stay in the list to reopen next time.
     static var quitting = false
 
@@ -86,6 +90,7 @@ enum Projects {
         if let other = self.store(for: url), other !== store {
             other.focus()                                   // already open elsewhere: never twice
             if store.root == nil { DispatchQueue.main.async { store.window?.close() } }
+            afterOpen.removeValue(forKey: key(url))?(other)
             return
         }
         if store.root.map(key) != key(url) { store.open(url) }
@@ -95,13 +100,48 @@ enum Projects {
     /// The first window to appear opens the projects that were open when Leaf last quit, taking
     /// the first itself if it has none (with none to open, it stays the welcome window).
     static func windowAppeared(_ store: ProjectStore, url: URL?) {
-        if let url { show(url, in: store) }
+        if let url { show(url, in: store) } else { welcome = store }
         guard !launched else { return }
         launched = true
         var list = launchList()
         if let url { list.removeAll { key($0) == key(url) } }
         if url == nil, !list.isEmpty { show(list.removeFirst(), in: store) }
-        DispatchQueue.main.async { for u in list { openWindow?(u) } }     // once the menu bar is up
+        DispatchQueue.main.async {                                        // once the menu bar is up
+            for u in list { openWindow?(u) }
+            openWaiting()
+        }
+    }
+
+    /// Open files from outside Leaf (Finder, the Dock), each in its project's window; a folder is a project.
+    static func open(files: [URL]) {
+        waiting += files.filter(\.isFileURL)
+        if launched { openWaiting() }
+    }
+
+    private static func openWaiting() {
+        let files = waiting
+        waiting = []
+        for file in files {
+            let empty = welcome.flatMap { $0.root == nil && $0.window != nil ? $0 : nil }
+            if file.isFolderOnDisk == true { open(file, from: empty) } else {
+                open(project(of: file), from: empty) { $0.openFromOutside(file) }
+            }
+        }
+    }
+
+    /// The project `file` belongs to: the nearest folder up from it that is open, that Leaf has had open before, or
+    /// whose main file reads it in. With none, the folder it is in.
+    private static func project(of file: URL) -> URL {
+        let own = file.deletingLastPathComponent(), home = key(FileManager.default.homeDirectoryForCurrentUser)
+        var folder = own
+        while folder.pathComponents.count > 1, key(folder) != home {
+            if store(for: folder) != nil || LeafFolder.url(folder, "").isFolderOnDisk == true { return folder }
+            if let main = Compiler.detectMainFile(in: folder), Compiler.isDocument(main),
+               let path = file.path(inside: folder),
+               Manuscript.sources(root: folder, main: main.lastPathComponent)[path] != nil { return folder }
+            folder.deleteLastPathComponent()
+        }
+        return own
     }
 
     private static func launchList() -> [URL] {

@@ -17,6 +17,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         PaperGrain.prepare()
         Bench.startIfRequested()
     }
+    /// Files opened with Leaf in Finder, or dropped on its icon.
+    func application(_ application: NSApplication, open urls: [URL]) { Projects.open(files: urls) }
     /// As other Mac apps: closing the last window leaves Leaf running (the Dock icon or File ▸ Open
     /// brings a window back).
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }

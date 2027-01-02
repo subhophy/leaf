@@ -48,12 +48,12 @@ enum Compiler {
         let tex = ((try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? [])
             .filter { $0.pathExtension == "tex" }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
-        func isRoot(_ u: URL) -> Bool {
-            String(textFile: u)?.contains("\\documentclass") ?? false
-        }
-        if let main = tex.first(where: { $0.lastPathComponent == "main.tex" }), isRoot(main) { return main }
-        return tex.first(where: isRoot) ?? tex.first
+        if let main = tex.first(where: { $0.lastPathComponent == "main.tex" }), isDocument(main) { return main }
+        return tex.first(where: isDocument) ?? tex.first
     }
+
+    /// Whether `file` can be typeset by itself, rather than read in by another.
+    static func isDocument(_ file: URL) -> Bool { String(textFile: file)?.contains("\\documentclass") ?? false }
 
     /// Typeset `main`: one pass of TeX when that is all it takes (`SinglePass`), else latexmk; with
     /// the preamble's format when there is one, and making it, for next time, when there isn't.
