@@ -228,8 +228,12 @@ final class SyncEngine: ObservableObject {
     }
 
     private static func trouble(_ error: Error) -> State {
-        if case SyncError.authExpired = error { return .signedOut }
-        return .error(error.localizedDescription)
+        let why = error.localizedDescription
+        switch error {
+        case SyncError.authExpired: return .signedOut
+        case SyncError.refused: return .error(why)
+        default: return .error(why + (why.hasSuffix(".") ? "" : ".") + " Your edits are saved here, and Leaf will try again.")
+        }
     }
 
     // MARK: Sync

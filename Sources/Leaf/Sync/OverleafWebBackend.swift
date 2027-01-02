@@ -93,7 +93,7 @@ struct OverleafWebBackend: SyncBackend {
         if http.statusCode == 404, r.url?.path.hasPrefix("/project/") == true {
             throw SyncError.refused("Overleaf can't find this project. It may have been deleted there, or belong to another account.")
         }
-        if http.statusCode >= 500 { throw SyncError.remote("Overleaf is having trouble (HTTP \(http.statusCode)). Leaf will try again.") }
+        if http.statusCode >= 500 { throw SyncError.remote("Overleaf is having trouble (HTTP \(http.statusCode)).") }
         guard (200..<300).contains(http.statusCode) else {
             let detail = String(decoding: data.prefix(200), as: UTF8.self)
                 .trimmingCharacters(in: .whitespacesAndNewlines)

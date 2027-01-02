@@ -89,7 +89,7 @@ enum SyncError: LocalizedError {
         switch self {
         case .offline: return "No connection to Overleaf."
         case .authExpired: return "Overleaf didn't accept your sign-in or Git token. Sign in again, or paste a new token."
-        case .rateLimited: return "Overleaf asked Leaf to slow down. Your edits are saved here and go up a little later."
+        case .rateLimited: return "Overleaf asked Leaf to slow down for a while."
         case .remote(let msg), .refused(let msg): return msg
         case .changedMeanwhile: return "The file was just changed on Overleaf."
         }

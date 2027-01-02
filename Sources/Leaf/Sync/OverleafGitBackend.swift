@@ -238,7 +238,7 @@ actor OverleafGitBackend: SyncBackend {
         if says("returned error: 403", "returned error: 404", "repository not found") || text.contains("repository '") && text.contains("not found") {
             return .refused("Overleaf doesn't offer Git for this project. Its owner needs a paid plan, and the token must be from an account that can open it.")
         }
-        if says("returned error: 5") { return .remote("Overleaf is having trouble. Leaf will try again.") }
+        if says("returned error: 5") { return .remote("Overleaf is having trouble.") }
         if says("could not resolve", "failed to connect", "couldn't connect", "timed out", "too slow", "unreachable", "unable to access",
                 "rpc failed", "hung up", "early eof", "connection reset") { return .offline }
         return nil
