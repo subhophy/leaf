@@ -222,6 +222,11 @@ final class LeafSplitView: NSSplitView {
         return panes(ending: windowWidth - s.beside, share: s.share, showing: arrangedSubviews.map { !$0.isHidden }, by: 1 / (window?.backingScaleFactor ?? 1))
     }
 
+    /// The width that the pane with `view` ends with (see `settled`).
+    func settledWidth(of view: NSView) -> CGFloat? {
+        settled()?.first { view.isDescendant(of: arrangedSubviews[$0.index]) }?.rect.width
+    }
+
     /// The panes `showing` (left, right) in the room `end` they end with, `share` of it on the
     /// left when both show: against the window's edge, which stays put while the sidebar comes
     /// or goes at the other side (the views between may slide along meanwhile). The divider is put on whole points,
