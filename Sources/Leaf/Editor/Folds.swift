@@ -3,7 +3,13 @@ import AppKit
 /// Folded text: runs of whole lines hidden from view, never from the file. The lines stay in
 /// the text storage (saving, syncing, line numbers and SyncTeX all see them); the layout manager
 /// gives their characters no glyphs and their rows no height, as Xcode and VS Code fold code.
+///
+/// As the layout manager's delegate it also keeps rows alike (see `row`).
 final class Folds: NSObject, NSLayoutManagerDelegate {
+    /// Every row's height and baseline, the text font's. A character the font lacks (ℏ, 中) comes from
+    /// another font, whose own measures would push its row away from the next.
+    var row: (height: CGFloat, baseline: CGFloat)?
+
     /// The hidden ranges, each from the start of a line to the start of a later one (or the end
     /// of the text). Folds may nest: unfolding the outer one leaves the inner one folded.
     private(set) var ranges: [NSRange] = []
@@ -69,12 +75,27 @@ final class Folds: NSObject, NSLayoutManagerDelegate {
         return range.length
     }
 
-    /// A folded line's row has no height, so the rows after it close up.
+    /// A folded line's row has no height, so the rows after it close up; every other has `row`'s, below
+    /// any space its paragraph has before it.
     func layoutManager(_ lm: NSLayoutManager, shouldSetLineFragmentRect rect: UnsafeMutablePointer<NSRect>,
                        lineFragmentUsedRect used: UnsafeMutablePointer<NSRect>,
                        baselineOffset: UnsafeMutablePointer<CGFloat>,
                        in container: NSTextContainer, forGlyphRange range: NSRange) -> Bool {
-        guard !ranges.isEmpty, hides(lm.characterIndexForGlyph(at: range.location)) else { return false }
+        if ranges.isEmpty, rect.pointee.height == row?.height { return false }
+        let char = lm.characterIndexForGlyph(at: range.location)
+        guard hides(char) else {
+            guard let row, let storage = lm.textStorage else { return false }
+            var before: CGFloat = 0
+            if char == 0 || storage.mutableString.character(at: char - 1) == 10 {
+                before = (storage.attribute(.paragraphStyle, at: char, effectiveRange: nil) as? NSParagraphStyle)?.paragraphSpacingBefore ?? 0
+            }
+            let height = before + row.height
+            guard abs(rect.pointee.height - height) > 0.01 else { return false }
+            used.pointee.size.height += height - rect.pointee.height
+            rect.pointee.size.height = height
+            baselineOffset.pointee = before + row.baseline
+            return true
+        }
         rect.pointee.size.height = 0
         used.pointee.size.height = 0
         baselineOffset.pointee = 0

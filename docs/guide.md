@@ -255,7 +255,7 @@ references and citations look a little different.
 ## Change how it looks
 
 The palette beside the file name, or *View ▸ Appearance*, has the theme (light, dark or matching macOS), eight color
-schemes, the background and the font. ⌘+ and ⌘− change the text size.
+schemes, the background, the font and its weight. ⌘+ and ⌘− change the text size.
 
 <img src="guide/themes.png" width="100%" alt="The eight color schemes in light: Classic, Paper, Seaside, Coral, Picnic, Fern, Blossom and Lavender">
 

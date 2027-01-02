@@ -233,11 +233,16 @@ final class LeafSplitView: NSSplitView {
         let until = Date().addingTimeInterval(time)
         settling = (windowWidth - end, share, holds, until)
         DispatchQueue.main.asyncAfter(deadline: .now() + until.timeIntervalSinceNow) { [weak self] in
-            guard let self, self.settling?.until == until else { return }
+            guard let self else { return }
+            self.needsLayout = true
+            guard self.settling?.until == until else { return }
             self.settling = nil
             if let w = self.window { NotificationCenter.default.post(name: .titlebarControlsMoved, object: w) }
         }
     }
+    /// The panes that show fill their sides again at once (see `SplitPane.updateNSView`): an edge is dragged, or the
+    /// sidebar is already where it ends.
+    func unpin() { for case let p as PaneView in arrangedSubviews where !p.isHidden { p.pinned = nil } }
     /// The sidebar beside it as it last came or went (see `pace`).
     var sidebarMove: PaneSlide.Sidebar?
     /// How far along the sidebar is as it comes or goes, 0 to 1, for what moves with it; nil when it doesn't.
@@ -360,6 +365,14 @@ final class LeafSplitView: NSSplitView {
         } else {
             heldShare = nil
         }
+        // Panes that keep the width they end with (see `SplitPane.updateNSView`) do so until they have it, or no
+        // longer settle; that width goes with the window's.
+        if slide == nil {
+            let ends = settled() ?? []
+            for case (let i, let p as PaneView) in arrangedSubviews.enumerated() where !p.isHidden && p.pinned != nil {
+                p.pinned = ends.first { $0.index == i && abs($0.rect.width - p.bounds.width) >= 0.1 }.map { ($0.rect.width, false) }
+            }
+        }
         updateTrackingAreas()                     // the divider may have moved
     }
 
@@ -387,6 +400,7 @@ final class LeafSplitView: NSSplitView {
         heldShare = nil
         shareWanted = nil
         draggedShut = false
+        unpin()
         glow.press()
         grabbed = sideRoom()
         super.mouseDown(with: event)              // NSSplitView tracks the drag until the mouse goes up
@@ -421,6 +435,7 @@ final class LeafSplitView: NSSplitView {
     /// shut or open again past the same point.
     private func dragSidebar(with event: NSEvent) {
         guard let outer = PaneSlide.outer(of: self), let side = outer.arrangedSubviews.first else { return }
+        unpin()
         let width = side.frame.width, grip = side.frame.maxX - event.locationInWindow.x
         sidebarGlow?.press()
         window?.trackEvents(matching: [.leftMouseDragged, .leftMouseUp], timeout: .infinity, mode: .eventTracking) { e, stop in
@@ -456,8 +471,8 @@ struct SplitPane<Left: View, Right: View>: NSViewRepresentable {
     /// Whether the sidebar beside this split view shows once the window settles (nil: none), so
     /// a slide knows the room the panes end with and keeps step with the sidebar (`PaneSlide`).
     var sidebar: Bool?
-    /// Which panes follow their width while the panes change, left and right; the others are
-    /// laid out once, for the width they end with (see `PaneSlide`).
+    /// Which panes follow their width while the panes change or the sidebar comes or goes, left and
+    /// right; the others are laid out once, for the width they end with (see `PaneSlide`).
     var live = [false, false]
     private static var key: String { "LeafEditorPDFSplit" }
 
@@ -523,6 +538,10 @@ struct SplitPane<Left: View, Right: View>: NSViewRepresentable {
                 if !both { context.coordinator.share = share }
             }
             split.settles(end: end, share: share, holds: holds, for: PaneSlide.duration + 0.3)
+            // Laid out once, for the width they end with, as in a slide.
+            for (i, end) in split.settled() ?? [] where !live[i] { (split.arrangedSubviews[i] as? PaneView)?.pinned = (end.width, false) }
+        } else if context.coordinator.slide == nil, was != sidebar {
+            split.unpin()
         }
     }
 

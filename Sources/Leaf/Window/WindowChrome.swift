@@ -702,6 +702,8 @@ final class TitlebarHaze: NSView {
     private var drawn: (key: Key, field: Field)?
     /// Over each page, its ground at f.
     private var washes: [CALayer] = []
+    /// Over the field that masks text: opaque, it shows the text whole, as this view is faded out (`fade`).
+    private let bare = CALayer()
     private let observers = Observers()
 
     /// How much is faded at most (beside the pills content has all but gone), and how far down,
@@ -717,11 +719,26 @@ final class TitlebarHaze: NSView {
         super.init(frame: frame)
         wantsLayer = true
         layer?.masksToBounds = true
+        bare.backgroundColor = .black
+        bare.opacity = 0
+        FocusMode.add(self)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    /// Over text it is a mask, not a part of this view: that fades with it.
+    override func fade(shown: Bool, animated: Bool) {
+        let was = Float(1 - alphaValue), now: Float = shown ? 0 : 1
+        super.fade(shown: shown, animated: animated)
+        guard was != now else { return }
+        if animated { bare.fade(to: now, from: was, shown: shown) }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        bare.opacity = now
+        CATransaction.commit()
+    }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -802,6 +819,8 @@ final class TitlebarHaze: NSView {
         strip.contentsScale = 1
         below.frame = CGRect(x: 0, y: flipped ? h : 0, width: host.bounds.width, height: host.bounds.height - h)
         below.backgroundColor = .black
+        if bare.superlayer !== mask { mask.addSublayer(bare) }
+        bare.frame = strip.frame
         if host.mask !== mask { host.mask = mask }
     }
 
