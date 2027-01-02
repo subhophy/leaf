@@ -372,6 +372,13 @@ struct EditorView: NSViewRepresentable {
             if !takesKeys { tv.window?.makeKey() }
         }
 
+        /// The last row of the selection, scrolled into view: a card can't open at one that isn't.
+        private func endOfSelection(in tv: LeafTextView) -> NSRect {
+            let end = NSMaxRange(tv.selectedRange())
+            tv.scrollRangeToVisible(NSRange(location: max(end - 1, 0), length: min(end, 1)))
+            return tv.rowRects(tv.selectedRange()).last?.rect ?? .zero
+        }
+
         /// Go to a comment or change, and show its card.
         func go(toReview id: String) {
             if let tv = textView, let mark = tv.reviewMarks.first(where: { $0.id == id }) { go(to: .review(mark), in: tv) }
@@ -379,8 +386,7 @@ struct EditorView: NSViewRepresentable {
 
         /// A card to write a comment in, at the selection, which coauthors' edits carry along meanwhile.
         func comment(in tv: LeafTextView) {
-            let anchor = tv.rowRects(tv.selectedRange()).last?.rect ?? .zero
-            open(at: anchor, of: tv, .semitransient) { close in         // an alert leaves it, and what you wrote, there
+            open(at: endOfSelection(in: tv), of: tv, .semitransient) { close in         // an alert leaves it, and what you wrote, there
                 AnyView(NewCommentCard { [weak tv, reviewing = parent.reviewing] text in
                     guard let tv, await reviewing.comment(text, on: tv.selectedRange()) else { return false }
                     close()
@@ -434,7 +440,7 @@ struct EditorView: NSViewRepresentable {
             let selection = tv.selectedRange()
             let model = MacroPromotion(root: root, main: parent.mainFile?.path(inside: root),
                                        open: Promote.Source(file: file, text: tv.string), selection: selection, names: names.names)
-            open(at: tv.rowRects(selection).last?.rect ?? .zero, of: tv) { close in
+            open(at: endOfSelection(in: tv), of: tv) { close in
                 AnyView(PromoteCard(model: model, commit: { [weak tv] in
                     close()
                     guard let tv else { return }
