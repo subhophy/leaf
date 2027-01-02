@@ -133,6 +133,7 @@ final class ProjectStore: ObservableObject {
         sync.onRemoteChange = { [weak self] in self?.applyRemoteChange() }
         sync.willSync = { [weak self] in self?.saveNow(quietly: true) }
         sync.onConflict = { [weak self] in self?.showConflicts = true }
+        sync.onUneditable = { [weak self] in self?.askAboutCharacters(in: $0) }
         sync.live.host = self
         outline.todosRead = { [weak self] in self?.todos = $0 }
     }
@@ -691,8 +692,9 @@ final class ProjectStore: ObservableObject {
             return alert("Sign in to Overleaf first.", "Open Sync Settings…, choose Overleaf and sign in; then try again.")
         }
         saveNow()
-        let files = Snapshot.listFiles(root), name = root.lastPathComponent
-        let ask = NSAlert()
+        // What Overleaf's editor can't hold waits for the first sync, which asks about it.
+        let files = Snapshot.listFiles(root).filter { p in (try? Data(contentsOf: root.appendingPathComponent(p))).map { !RareCharacters.areIn($0, of: p) } ?? true }
+        let name = root.lastPathComponent, ask = NSAlert()
         ask.messageText = "Create “\(name)” on Overleaf?"
         ask.informativeText = "Leaf uploads this folder's \(files.count) file\(files.count == 1 ? "" : "s") to a new "
             + "project in your Overleaf account and links the folder to it, so later edits sync both ways."
@@ -1605,13 +1607,51 @@ extension ProjectStore {
                 for e in LineEdit.between(old, text).reversed().map({ $0.trimmed(in: units) }) { _ = open.replace(NSRange(e.old), with: e.new, actionName: name) }
             } else { undo.swap(root.appendingPathComponent(file), from: old, to: text) }
         }
+        noteRewritten(undo)
         undo.endUndoGrouping()
         undo.setActionName(name)
         open?.breakUndoCoalescing()
-        sync.noteSaved()
-        refreshTree()
         retypesetIfShown()                                    // even for the same PDF, as its lines have moved in the source
         return true
+    }
+
+    /// Files that aren't open were written, and will be again by Undo and Redo.
+    private func noteRewritten(_ undo: UndoManager) {
+        sync.noteSaved()
+        refreshTree()
+        undo.registerUndo(withTarget: self) { [unowned undo] store in MainActor.assumeIsolated { store.noteRewritten(undo) } }
+    }
+
+    /// Overleaf's editor can't hold some characters of `files` (see `RareCharacters`): ask of each whether to write them
+    /// in ASCII, or to send it as it is, which Overleaf then typesets but doesn't open.
+    func askAboutCharacters(in files: [String]) {
+        guard let root else { return }
+        Task {
+            for file in files where root == self.root {
+                guard saveNow(quietly: true), let text = String(textFile: root.appendingPathComponent(file)), let character = RareCharacters.first(in: text) else { continue }
+                let written = RareCharacters.written(text, isUnicode: engine != .pdflatex)
+                // Overleaf typesets only from a file that its editor opens.
+                let isMain = TeXChar.uncommented(text).contains("\\documentclass"), ask = NSAlert(), name = (file as NSString).lastPathComponent
+                ask.messageText = "Overleaf's editor can't hold “\(character)”."
+                ask.informativeText = ["It takes no emoji, and not all of Unicode's mathematical letters, so “\(name)” as it is now isn't on Overleaf yet.",
+                                       written.map { "Leaf can write all such characters in the file so that TeX reads the same, “\($0.example.character)” as \($0.example.written)." }
+                                           ?? "Leaf can't write them another way here, because some stand where TeX prints the source as it is.",
+                                       isMain ? (written == nil ? "Take those out, or move them to a file of their own." : nil)
+                                           : "Sent as it is, the file keeps them, and Overleaf still typesets it. But nobody can edit it there, or live, until they are gone, "
+                                               + "and its comments and tracked changes on Overleaf are lost."].compactMap { $0 }.joined(separator: "\n\n")
+                // None by a stray Return: you may be typing.
+                let rewritten = written.map { _ in ask.addButton(withTitle: "Write as Commands") }, sent = isMain ? nil : ask.addButton(withTitle: "Send as It Is")
+                let later = ask.addButton(withTitle: "Not Now")
+                for (tag, button) in [rewritten, sent, later].enumerated() { button?.tag = tag; button?.keyEquivalent = button === later ? "\u{1b}" : "" }
+                ask.keepKeysOffButtons()
+                let answer = await ask.answer().rawValue
+                guard root == self.root else { return }
+                if answer == 0, let written {
+                    if rewrite([file: written.text], from: [file: text], name: "Write as Commands") { sync.madeEditable(file) } else { NSSound.beep() }
+                }
+                if answer == 1 { sync.sendAsFile(file) }
+            }
+        }
     }
 
     /// Delete `items`, found in `sources`; files nothing reads then go as from the sidebar, once you
@@ -1747,6 +1787,15 @@ extension ProjectStore: LiveHost {
 }
 
 private extension NSAlert {
+    /// With keyboard navigation on, a button has the keys from the start, and the space bar presses it.
+    /// For an alert that may come up while you type: they go nowhere, until Tab takes them to a button.
+    @MainActor func keepKeysOffButtons() {
+        final class Nowhere: NSView { override var acceptsFirstResponder: Bool { true } }
+        let nowhere = Nowhere(frame: NSRect(x: 0, y: 0, width: 1, height: 1))
+        accessoryView = nowhere
+        window.initialFirstResponder = nowhere
+    }
+
     /// Show it and wait for the answer. `runModal` right in a task would hold up all else on the main actor
     /// until you answer: sync, live editing.
     @MainActor @discardableResult

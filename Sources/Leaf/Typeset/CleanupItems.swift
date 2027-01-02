@@ -65,9 +65,8 @@ struct CleanupSources: Sendable {
         }
     }
 
-    static let extensions: Set<String> = ["tex", "ltx", "sty", "cls", "bib"]
     /// What TeX and BibTeX read of a project: only such a file can be one that nothing reads.
-    static let readable: Set<String> = extensions.union(["bst", "png", "jpg", "jpeg", "pdf", "eps"])
+    static let readable: Set<String> = TeXFile.extensions.union(["bst", "png", "jpg", "jpeg", "pdf", "eps"])
 
     init(_ texts: [String: String]) {
         self.texts = texts

@@ -9,6 +9,7 @@ struct SyncBadge: View {
     var body: some View {
         SyncBadgeContent(sync: store.sync, live: store.sync.live, unsaved: store.dirty, usesGit: store.config.usesGit == true, onOpenSettings: onOpenSettings,
                          onResolve: { store.showConflicts = true },
+                         onUneditable: { store.askAboutCharacters(in: [$0]) },
                          onPutOnOverleaf: store.canPutOnOverleaf ? { store.putOnOverleaf() } : nil)
     }
 }
@@ -21,18 +22,19 @@ private struct SyncBadgeContent: View {
     var usesGit: Bool
     var onOpenSettings: () -> Void
     var onResolve: () -> Void
+    var onUneditable: (String) -> Void
     var onPutOnOverleaf: (() -> Void)?
 
     private enum Status: String {
         case live = "Live", synced = "Synced", edited = "Edited", syncing = "Syncing", offline = "Offline"
-        case signedOut = "Signed out", conflict = "Conflict", error = "Sync error", local = "Local"
+        case signedOut = "Signed out", conflict = "Conflict", choice = "Waiting", error = "Sync error", local = "Local"
 
         var color: Color {
             switch self {
             case .local: return .secondary
             case .live, .synced: return .green
             case .edited, .syncing: return .blue
-            case .offline, .signedOut: return .orange
+            case .offline, .signedOut, .choice: return .orange
             case .conflict, .error: return .red
             }
         }
@@ -55,6 +57,7 @@ private struct SyncBadgeContent: View {
         case .signedOut: return .signedOut
         case .offline: return .offline
         case .conflict: return .conflict
+        case .choice: return .choice
         case .error: return .error
         }
     }
@@ -92,6 +95,9 @@ private struct SyncBadgeContent: View {
                 .disabled(sync.state == .notConfigured)
             if case .conflict = sync.state {
                 Button("Resolve Conflicts…", action: onResolve)
+            }
+            ForEach(sync.uneditable, id: \.self) { path in
+                Button("Choose How to Send “\((path as NSString).lastPathComponent)”…") { onUneditable(path) }
             }
             if case .signedOut = sync.state { Button(usesGit ? "Renew the Git Token…" : "Sign In to Overleaf…", action: onOpenSettings) }
             if case .error(let why) = sync.state { Text(why) }
@@ -133,6 +139,7 @@ private struct SyncBadgeContent: View {
             return "Edited both here and on Overleaf: \(p.joined(separator: ", ")). "
                 + "Choose Resolve Conflicts… to compare and pick a version. Until then these files aren't synced."
         case .error(let m): return m
+        case .choice: return "Overleaf's editor can't hold some characters in \(sync.uneditable.joined(separator: ", ")). Click to choose how to send \(sync.uneditable.count == 1 ? "it" : "them")."
         case .signedOut: return "Leaf isn't signed in to Overleaf, or its Git token has ended. Your edits are saved here and go up once that is renewed."
         case .notConfigured: return "This project is only on this Mac. Sync Settings… links it to Overleaf."
         default: return "Edits are saved locally and sent when you're online."
