@@ -274,7 +274,8 @@ final class Reviewing: ObservableObject {
         }
     }
 
-    /// Reject changes in the open file, which puts the text back as it was: an edit, that Undo takes back.
+    /// Reject changes in the open file, which puts the text back as it was: an edit. Undo takes that edit back, but
+    /// its text is then an edit of yours: nobody can track a change in someone else's name.
     func reject(_ items: [Item]) {
         let ids = Set(items.flatMap(\.changes).map(\.id))
         if let live { live.host?.takeBack(TextOp(rejecting: live.review.changes.filter { ids.contains($0.id) })) }

@@ -15,12 +15,15 @@ private struct Byline: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Text(name.prefix(1).uppercased()).font(.caption2.weight(.bold)).foregroundStyle(scheme == .dark ? .black : .white)
-                .frame(width: 18, height: 18)
+            Text(name.prefix(1).uppercased()).font(.caption.weight(.bold)).foregroundStyle(scheme == .dark ? .black : .white)
+                .frame(width: 24, height: 24)
                 .background(Color(nsColor: CoauthorCaret.color(person, dark: scheme == .dark)), in: Circle())
                 .accessibilityHidden(true)
-            Text(name).fontWeight(.medium).lineLimit(1)
-            if let time { Text(time).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+            VStack(alignment: .leading, spacing: 0) {
+                Text(name).fontWeight(.medium)
+                if let time { Text(time).font(.caption).foregroundStyle(.secondary) }
+            }
+            .lineLimit(1)
         }
     }
 }
@@ -136,9 +139,9 @@ private struct MessageField: View {
     let title: String
     @State var text = ""
     @State private var isSending = false
-    let send: (String) async -> Bool
+    let send: @MainActor (String) async -> Bool
 
-    init(title: String, text: String = "", send: @escaping (String) async -> Bool) {
+    init(title: String, text: String = "", send: @escaping @MainActor (String) async -> Bool) {
         self.title = title
         _text = State(initialValue: text)
         self.send = send
@@ -164,7 +167,7 @@ private struct MessageField: View {
 
 /// Where a new comment is written.
 struct NewCommentCard: View {
-    let send: (String) async -> Bool
+    let send: @MainActor (String) async -> Bool
     @FocusState private var isFocused: Bool
 
     var body: some View {

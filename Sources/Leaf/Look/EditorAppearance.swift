@@ -54,9 +54,11 @@ struct EditorPalette: Equatable {
 /// (`accent`).
 struct Signals: Equatable {
     let error, warning, added, note, accent: NSColor
+    /// A highlighter's yellow, as strong as it goes over text: what a comment is on.
+    let highlight: NSColor
     /// The system's, where no theme applies.
     static let system = Signals(error: .systemRed, warning: .systemOrange, added: .systemGreen, note: .secondaryLabelColor,
-                                accent: .controlAccentColor)
+                                accent: .controlAccentColor, highlight: .systemYellow.withAlphaComponent(0.3))
 }
 
 extension EditorPalette {
@@ -103,7 +105,8 @@ extension EditorPalette {
         // The accent at the strength of the system's (iOS's tab bar blue: L .60, C .22), as vivid
         // as the hue allows; in dark a little lighter, as far as white ink on it keeps 3:1.
         let accent = isDark ? color(0.62, 0.20, h) : color(0.60, 0.22, h)
-        return Signals(error: signal(15...35), warning: signal(isDark ? 45...90 : 45...52), added: signal(140...165), note: comment, accent: accent)
+        return Signals(error: signal(15...35), warning: signal(isDark ? 45...90 : 45...52), added: signal(140...165), note: comment, accent: accent,
+                       highlight: color(0.89, 0.17, 95).withAlphaComponent(isDark ? 0.2 : 0.42))
     }
 }
 

@@ -345,7 +345,8 @@ struct EditorView: NSViewRepresentable {
                 tv.activeReview = m.id
                 if tv.reviewColumn != nil { return }                  // its card is there
             }
-            open(at: tv.anchor(for: mark.underlined ?? mark.range), of: tv) { close in
+            let isReview = if case .review = mark { true } else { false }      // you may have clicked there to write
+            open(at: tv.anchor(for: mark.underlined ?? mark.range), of: tv, takesKeys: !isReview) { close in
                 switch mark {
                 case .issue(let m): parent.issueCard(m.issue, line(of: m, in: tv), close)
                 case .todo(let m): parent.todoCard(m.todo, close)
@@ -355,8 +356,9 @@ struct EditorView: NSViewRepresentable {
             }
         }
 
-        /// A card that points at `anchor`, closed by a click elsewhere or by what is in it.
-        private func open(at anchor: NSRect, of tv: LeafTextView, _ behavior: NSPopover.Behavior = .transient,
+        /// A card that points at `anchor`, closed by a click elsewhere or by what is in it. Unless it takes the keys, they
+        /// go to the text until you click in the card.
+        private func open(at anchor: NSRect, of tv: LeafTextView, _ behavior: NSPopover.Behavior = .transient, takesKeys: Bool = true,
                           _ content: (_ close: @escaping () -> Void) -> AnyView) {
             card?.close()
             let popover = NSPopover()
@@ -366,6 +368,8 @@ struct EditorView: NSViewRepresentable {
             popover.contentViewController = host
             popover.show(relativeTo: anchor, of: tv, preferredEdge: .maxY)
             card = popover
+            tv.cardWhileTyping = takesKeys ? nil : popover
+            if !takesKeys { tv.window?.makeKey() }
         }
 
         /// Go to a comment or change, and show its card.

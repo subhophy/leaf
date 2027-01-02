@@ -2,8 +2,8 @@ import AppKit
 import SwiftUI
 
 /// The cards of a file's comments and changes beside its text, each at its line, as far as there is room: a card moves
-/// down for those before it, except that the one you chose stands at its own line and the others make way. Only cards
-/// near what shows are made.
+/// down for those before it, except that the one you chose stands at its own line and the others make way, as far as
+/// there is room above it. Only cards near what shows are made.
 final class ReviewColumn: NSView {
     /// What the column takes from the text, and the least width of an editor that has room for it.
     static let width: CGFloat = 272, leastEditor: CGFloat = 560
@@ -64,7 +64,7 @@ final class ReviewColumn: NSView {
         var tops: [CGFloat] = []
         for (i, line) in lines.enumerated() { tops.append(i == 0 ? line.y : max(line.y, tops[i - 1] + height(i - 1))) }
         guard let chosen = lines.firstIndex(where: { $0.id == textView?.activeReview }) else { return tops }
-        tops[chosen] = lines[chosen].y
+        tops[chosen] = max(lines[chosen].y, (0..<chosen).reduce(min(lines[0].y, lines[chosen].y)) { $0 + height($1) })
         for i in stride(from: chosen - 1, through: 0, by: -1) { tops[i] = min(tops[i], tops[i + 1] - height(i)) }
         for i in lines.indices.dropFirst(chosen + 1) { tops[i] = max(lines[i].y, tops[i - 1] + height(i - 1)) }
         return tops

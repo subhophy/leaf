@@ -74,6 +74,7 @@ struct IssuesButton: View {
                     if reviews.changes > 0 { count("plusminus", signals.added, reviews.changes) }
                 }
                 .font(.body)
+                .fixedSize()                                        // no number is ever cut
                 .padding(.horizontal, TitlebarHover.textInset - 6)
             }
             .buttonStyle(TitlebarButtonStyle())

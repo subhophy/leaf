@@ -54,7 +54,7 @@ extension LeafTextView {
         guard !reviewMarks.isEmpty, let shown = shownCharacters(in: rect.insetBy(dx: 0, dy: -4)) else { return }
         for mark in reviewMarks {
             for piece in mark.pieces where !folds.hides(piece.range.location) {
-                let color = piece.kind.color(signals)
+                let color = piece.kind.color(signals), tint = piece.kind == .comment ? signals.highlight : color.withAlphaComponent(0.13)
                 if piece.kind == .removed {
                     guard let flag = flag(at: piece.range.location, in: shown) else { continue }
                     color.setFill()
@@ -66,7 +66,7 @@ extension LeafTextView {
                     top.fill()
                 } else if let part = piece.range.clipped(to: shown), part.length > 0 {
                     for (line, _) in rowRects(part) {
-                        color.withAlphaComponent(mark.id == activeReview ? 0.34 : piece.kind == .comment ? 0.22 : 0.13).setFill()
+                        tint.withAlphaComponent(tint.alphaComponent * (mark.id == activeReview ? 1.7 : 1)).setFill()
                         line.fill()
                         color.withAlphaComponent(0.8).setFill()
                         NSRect(x: line.minX, y: line.maxY - 1.5, width: line.width, height: 1.5).fill()

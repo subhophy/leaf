@@ -725,6 +725,16 @@ final class LeafTextView: NSTextView, MarginClicks {
     /// A click on a mark's underline or its dot in the margin.
     var onMarkClick: ((EditorMark) -> Void)?
 
+    /// A card open at a mark while the keys still go to the text: Esc closes it, and so does typing on.
+    weak var cardWhileTyping: NSPopover?
+    override func keyDown(with event: NSEvent) {
+        if let card = cardWhileTyping, card.isShown {
+            card.performClose(nil)
+            if event.charactersIgnoringModifiers == "\u{1b}" { return }
+        }
+        super.keyDown(with: event)
+    }
+
     // MARK: Matching delimiters
 
     /// The colour behind the delimiter the caret touches and its partner (see `TeXStructure`):
