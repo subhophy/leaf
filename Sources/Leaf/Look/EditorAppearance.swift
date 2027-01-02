@@ -508,29 +508,25 @@ enum EditorFontWeight: Double, CaseIterable, Comparable, Identifiable {
     }
 }
 
+/// The .ttf files in Leaf.app/Contents/Resources/Fonts.
 enum BundledFonts {
-    /// The faces in those files, by family.
-    private(set) static var faces: [String: [NSFontDescriptor]] = [:]
-
-    /// Register the .ttf files in Leaf.app/Contents/Resources/Fonts for this process only.
-    static func register() {
-        let candidates = [
+    /// The faces in those files, by family. Asked for first, they are registered too, for this process only.
+    static let faces: [String: [NSFontDescriptor]] = {
+        let folders = [
             Bundle.main.resourceURL?.appendingPathComponent("Fonts"),
             // `swift run` from the package folder: no bundle, use the source tree.
             URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("Resources/Fonts"),
         ].compactMap { $0 }
-        for dir in candidates {
-            guard let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
-            else { continue }
-            for f in files where ["ttf", "otf"].contains(f.pathExtension.lowercased()) {
-                CTFontManagerRegisterFontsForURL(f as CFURL, .process, nil)
-                for d in CTFontManagerCreateFontDescriptorsFromURL(f as CFURL) as? [NSFontDescriptor] ?? [] {
-                    if let family = d.object(forKey: .family) as? String { faces[family, default: []].append(d) }
-                }
+        let files = folders.lazy.compactMap { try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil) }.first ?? []
+        var faces: [String: [NSFontDescriptor]] = [:]
+        for f in files where f.pathExtension.lowercased() == "ttf" {
+            CTFontManagerRegisterFontsForURL(f as CFURL, .process, nil)
+            for d in CTFontManagerCreateFontDescriptorsFromURL(f as CFURL) as? [NSFontDescriptor] ?? [] {
+                if let family = d.object(forKey: .family) as? String { faces[family, default: []].append(d) }
             }
-            return
         }
-    }
+        return faces
+    }()
 }
 
 /// The editor's side margins on offer: how close text may come to the left and right edges.
