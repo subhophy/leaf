@@ -320,6 +320,7 @@ final class LeafPDFView: PDFView {
         guard t >= 1 else { return }
         stopZooming()
         if let fit = z.fit { fitted = fit; self.fit() }
+        if z.landing != nil, let a = z.anchor { keep(back(to: a.point, on: a.page)) }
     }
 
     private func stopZooming() {
@@ -684,6 +685,11 @@ final class LeafPDFView: PDFView {
     /// show it at the top, but it comes back there as the pane gets wider.
     private var kept: (back: () -> Void, origin: NSPoint, scale: CGFloat)?
 
+    /// Keep to the place `back` goes to, from where the pages are now.
+    private func keep(_ back: @escaping () -> Void) {
+        kept = scrollView.map { (back, $0.contentView.bounds.origin, scaleFactor) }
+    }
+
     /// The pages go elsewhere on purpose.
     private func leavePlace() { held = nil; kept = nil }
 
@@ -707,7 +713,7 @@ final class LeafPDFView: PDFView {
             guard let self, let back = self.held else { return }
             self.held = nil
             back()
-            self.kept = self.scrollView.map { (back, $0.contentView.bounds.origin, self.scaleFactor) }
+            self.keep(back)
         }
     }
 
@@ -719,9 +725,14 @@ final class LeafPDFView: PDFView {
         guard let sv = scrollView else { return {} }
         let atTop = sv.isAtTop, top = topMiddle(sv.contentInsets.top)
         guard let page = page(for: top, nearest: true) else { return atTop ? { [weak self] in self?.scrollToTop() } : {} }
-        let p = convert(top, to: page)
-        return { [weak self] in
-            guard let self else { return }
+        return back(to: convert(top, to: page), on: page, atTop: atTop)
+    }
+
+    /// Returns what puts point `p` on `page` at the middle of the top of what can be read, or for a
+    /// reader at the top, the pages there.
+    private func back(to p: NSPoint, on page: PDFPage, atTop: Bool = false) -> () -> Void {
+        { [weak self] in
+            guard let self, let sv = self.scrollView else { return }
             if atTop { self.scrollToTop() }
             guard page.document === self.document else { return }
             self.place(p, on: page, at: self.topMiddle(sv.contentInsets.top), upAndDown: !atTop)
