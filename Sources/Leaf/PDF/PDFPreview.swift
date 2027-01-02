@@ -22,7 +22,8 @@ final class LeafPDFView: PDFView {
         guard let page = self.page(for: inView, nearest: true) else { return }
         let p = convert(inView, to: page)                 // page space, origin bottom-left
         let box = page.bounds(for: .mediaBox)
-        onCommandClick(doc.index(for: page), Double(p.x - box.minX), Double(box.maxY - p.y))
+        guard let index = doc.index(of: page) else { return }
+        onCommandClick(index, Double(p.x - box.minX), Double(box.maxY - p.y))
     }
 
     // Zooming changes the scale a little every frame, whatever starts it: a pinch (`pinch`) or
@@ -94,23 +95,39 @@ final class LeafPDFView: PDFView {
 
     /// Zoom by a pinch's step, about the point under the fingers. Where the pages hold their fit
     /// (`holdsFit`), the pages stay anchored: below a whole page the pinch meets an elastic
-    /// resistance, and as the fingers lift, any scale below the full width springs to the nearer
-    /// fit, as photos do on iOS.
+    /// resistance, and as the fingers lift, a scale below that, or near a fit, springs to it, as
+    /// photos do on iOS.
     private func pinch(_ e: NSEvent) {
         if !pinching { pinchScale = scaleFactor }
         pinching = !e.phase.isDisjoint(with: [.began, .changed])
         stopZooming()
         leaveFit()
         let at = convert(e.locationInWindow, from: nil)
-        guard let page = page(for: at, nearest: true) else { return }
-        let p = convert(at, to: page)
-        guard pinching else { return settle(about: (page, p, at)) }
+        guard pinching else { return settle(about: at) }
         guard e.magnification != 0 else { return }
         pinchScale = clamped(pinchScale * (1 + e.magnification))
-        scaleFactor = resisted(pinchScale)
+        rescale(to: resisted(pinchScale), about: at)
+    }
+
+    /// At once to `scale`, with what is at a point of this view staying there.
+    private func rescale(to scale: CGFloat, about at: NSPoint) {
+        guard let page = page(for: at, nearest: true) else { return }
+        let p = convert(at, to: page)
+        scaleFactor = scale
         fitUnderTitlebar()
         layoutDocumentView()
         place(p, on: page, at: at)
+    }
+
+    /// The pages' right edge is dragged to `at`, less the `grip` it was grabbed by: they get larger or smaller about the
+    /// middle of the view, from whole to as wide as it. Let go (`ended`) they come to rest as after a pinch.
+    func pullRightEdge(to at: NSPoint, grip: CGFloat, ended: Bool) {
+        guard let width = scale(of: .width), let size = largest?.size else { return }
+        stopZooming()
+        leaveFit()
+        guard !ended else { return settle(about: at) }
+        let scale = clamped(2 * max(at.x - grip - bounds.midX, 0) / size.width)
+        rescale(to: min(max(scale, floorScale ?? 0), width), about: at)
     }
 
     /// Past the floor a pinch moves the pages only as the cube root of its ratio: felt, but held.
@@ -119,12 +136,15 @@ final class LeafPDFView: PDFView {
         return floor * pow(scale / floor, 1 / 3)
     }
 
-    /// Where the pages hold their fit, those let go below the full width, or within `snap` of it,
-    /// ease onto the nearer fit, and stay fitted as the pane resizes: to the width about `anchor`.
-    private func settle(about anchor: Anchor? = nil) {
-        guard let floor = floorScale, let width = scale(of: .width), scaleFactor < width * Self.snap else { return }
-        if scaleFactor * scaleFactor < width * floor { zoom(to: .page) }
-        else if let anchor { zoom(to: width, fit: .width, about: anchor) } else { zoom(to: .width) }
+    /// A pinch let go below the floor, or within `snap` of a fit, eases onto it, and the pages stay
+    /// fitted as the pane resizes: to the width about the point `at`. Elsewhere they stay as they are.
+    private func settle(about at: NSPoint) {
+        guard let floor = floorScale, let width = scale(of: .width) else { return }
+        func away(_ scale: CGFloat) -> CGFloat { abs(log(scaleFactor / scale)) }
+        if scaleFactor < floor || away(floor) < min(away(width), log(Self.snap)) { zoom(to: .page) }
+        else if away(width) < log(Self.snap), let page = page(for: at, nearest: true) {
+            zoom(to: width, fit: .width, about: (page, convert(at, to: page), at))
+        }
     }
     private static let snap: CGFloat = 1.05
 
@@ -141,18 +161,52 @@ final class LeafPDFView: PDFView {
     /// The pages scale with the view's width, whatever the zoom (a dragged divider, a resized
     /// window, another view): the part of the page in view stays in view, only larger or smaller.
     /// Fitted this is `fit`, exact; zoomed, the scale goes with the width's ratio, and so does a
-    /// zoom under way, unless it goes to a fit: then to the fit in the new size.
+    /// zoom under way, unless it goes to a fit: then to the fit in the new size. So do whole pages as
+    /// the divider beside them is dragged, but none get smaller than whole: those have more room beside
+    /// them instead, and what they had as the pane was this wide before comes back (`wanted`).
     private func scaleWithWidth(from old: CGFloat) {
+        if fitted == .page, panes?.dragsDivider == true { leaveFit() }
         guard fitted == nil else { return fit() }
         guard old > 0, bounds.width > 0, bounds.width != old else { return }
-        let ratio = bounds.width / old
         if var z = zooming {
+            let ratio = bounds.width / old
             z.from = clamped(z.from * ratio)
             z.to = z.fit.flatMap { self.scale(of: $0) } ?? clamped(z.to * ratio)
             zooming = z
         }
-        scaleFactor = clamped(scaleFactor * ratio)
+        let base = base(at: old), scale = scaled(to: bounds.width, from: base)
+        scaleFactor = scale
+        wanted = (base.scale, base.width, scale)
     }
+
+    /// The divider beside the pages is let go: those that end whole are fitted so again, for later resizes.
+    func dividerLetGo() {
+        if fitted == nil, zooming == nil, let floor = floorScale, scaleFactor < floor + 1e-4 { fitted = .page }
+    }
+
+    /// The scale a resize goes by, and the width it had it at; what came of it last, within the limits.
+    private var wanted: (scale: CGFloat, width: CGFloat, got: CGFloat)?
+    private typealias Base = (scale: CGFloat, width: CGFloat)
+    /// What a resize from the width `now` goes by: the same as the one before, unless the pages were zoomed since.
+    private func base(at now: CGFloat) -> Base {
+        if let wanted, abs(wanted.got - scaleFactor) < 1e-4 { return (wanted.scale, wanted.width) }
+        return (scaleFactor, now)
+    }
+    private func scaled(to width: CGFloat, from base: Base) -> CGFloat {
+        max(clamped(base.scale * width / base.width), holdsFit ? scale(of: .page, width: width) ?? 0 : 0)
+    }
+
+    /// The room on each side of the pages where they are narrower than the view: as it is, or as it would be with the
+    /// divider beside them dragged until the view has `width`.
+    func sideRoom(in width: CGFloat? = nil) -> CGFloat {
+        guard let full = scale(of: .width), let size = largest?.size, bounds.width > 0 else { return 0 }
+        guard let width else { return max(0, (bounds.width - size.width * scaleFactor) / 2) }
+        let scale = fitted == .width ? scale(of: .width, width: width) ?? full : scaled(to: width, from: base(at: bounds.width))
+        return max(0, (width - size.width * scale) / 2)
+    }
+
+    /// The panes this view is in one of, if any.
+    private var panes: LeafSplitView? { window.flatMap(LeafSplitView.panes(of:)) }
 
     private func clamped(_ scale: CGFloat) -> CGFloat { min(max(scale, minScaleFactor), maxScaleFactor) }
 
@@ -160,12 +214,15 @@ final class LeafPDFView: PDFView {
     private var largest: (of: ObjectIdentifier, size: CGSize)?
 
     /// Sharing the window (the PDF beside the editor, a file beside the PDF) the pages hold their
-    /// fit: below the full width they rest only as whole pages (`settle`), and zooms go no further
-    /// out. With the window to itself a PDF zooms freely, out to several pages at once.
+    /// fit: zooms go no further out than whole pages, and come to rest on a fit near it (`settle`).
+    /// With the window to itself a PDF zooms freely, out to several pages at once.
     var holdsFit = true {
         didSet {
             guard holdsFit != oldValue else { return }
-            guard let fitted else { if holdsFit { settle() }; return }
+            guard let fitted else {
+                if let floor = floorScale, scaleFactor < floor { zoom(to: .page) }
+                return
+            }
             guard let scale = scale(of: fitted), abs(scale - scaleFactor) > 1e-4 else { return turn = nil }
             turn = (bounds.width, scaleFactor)
             if turning(to: fitted) == nil { zoom(to: fitted) }
@@ -177,7 +234,7 @@ final class LeafPDFView: PDFView {
     /// fit in a pane that has yet to get narrower).
     private var turn: (width: CGFloat, scale: CGFloat)?
     /// The width this view ends with while its pane is on its way.
-    private var endWidth: CGFloat? { window.flatMap(LeafSplitView.panes(of:))?.settledWidth(of: self) }
+    private var endWidth: CGFloat? { panes?.settledWidth(of: self) }
 
     /// The scale on that way; nil once it is over.
     private func turning(to fit: Fit) -> CGFloat? {
@@ -185,12 +242,6 @@ final class LeafPDFView: PDFView {
               let goal = scale(of: fit, width: end) else { turn = nil; return nil }
         let way = min(max((bounds.width - from.width) / (end - from.width), 0), 1)
         return from.scale * pow(goal / from.scale, way)
-    }
-
-    /// The divider beside the pages is dragged: their edge comes to it and goes with it, also from
-    /// a whole page, which ends where its height does.
-    func followDivider() {
-        if fitted == .page || zooming?.fit == .page { zoom(to: .width) }
     }
 
     /// The least a zoom goes to, if any (`holdsFit`).
@@ -239,6 +290,7 @@ final class LeafPDFView: PDFView {
 
     func fit() {
         guard let fitted, let scale = turning(to: fitted) ?? self.scale(of: fitted) else { return }
+        wanted = nil
         if abs(scaleFactor - scale) > 1e-4 { scaleFactor = scale }
         holdSideways()
     }
@@ -252,16 +304,16 @@ final class LeafPDFView: PDFView {
     typealias Anchor = (page: PDFPage, point: NSPoint, at: NSPoint)
 
     /// Zoom In and Zoom Out: a step of 2^¼ (PDFKit's own), leaving the fit as a pinch does,
-    /// stopping at the full width on the way, and where the pages hold their fit, below it at the
-    /// whole page only. Steps in quick succession add up, from where the last one was going.
+    /// stopping at the full width on the way, and where the pages hold their fit, at the whole page.
+    /// Steps in quick succession add up, from where the last one was going.
     func zoom(in bigger: Bool) {
         let from = zooming?.to ?? scaleFactor
         let goal = clamped(from * (bigger ? Self.zoomRatio : 1 / Self.zoomRatio))
         guard let width = scale(of: .width) else { return zoom(to: goal) }
         let reaches = from < width ? goal > width - 1e-4 : goal < width + 1e-4      // (a step in and one out meet it)
         if abs(from - width) > 1e-4, reaches { return zoom(to: .width) }
-        guard holdsFit, goal < width else { return zoom(to: goal) }
-        if bigger { zoom(to: .width) } else if fitted != .page { zoom(to: .page) }
+        guard !bigger, let floor = floorScale, goal < floor + 1e-4 else { return zoom(to: goal) }
+        if fitted != .page { zoom(to: .page) }
     }
 
     /// Ease to a fit: to the page, the one most in view, whole; to the width, from there, the same
@@ -311,7 +363,7 @@ final class LeafPDFView: PDFView {
         scaleFactor = z.from * pow(z.to / z.from, eased)
         fitUnderTitlebar()
         if let a = z.anchor, a.page.document === document {
-            held = nil                                  // the zoom, not a resize under way, places the pages
+            leavePlace()                                // the zoom, not a resize under way, places the pages
             layoutDocumentView()
             let to = z.landing ?? a.at
             place(a.point, on: a.page, at: NSPoint(x: a.at.x + (to.x - a.at.x) * eased,
@@ -320,6 +372,7 @@ final class LeafPDFView: PDFView {
         guard t >= 1 else { return }
         stopZooming()
         if let fit = z.fit { fitted = fit; self.fit() }
+        if z.landing != nil, let a = z.anchor { keep(place(of: a.point, on: a.page)) }
     }
 
     private func stopZooming() {
@@ -347,7 +400,7 @@ final class LeafPDFView: PDFView {
         cover = titlebarCover
         // A bar of another height (full screen, a toolbar put back) lays the pages out again, as a resize does.
         if cover != was { keepingPlace { fit(); fitUnderTitlebar() } } else { fit(); fitUnderTitlebar() }
-        held?()
+        held?.back()
         if let due { go(to: due) }
     }
 
@@ -464,7 +517,7 @@ final class LeafPDFView: PDFView {
     var shaded: [NSRect] {
         guard pageShade != nil, !leaving, let doc = document, let clip = scrollView?.contentView,
               let edges = window?.contentView.map({ $0.convert($0.bounds, to: nil) }) else { return [] }
-        let shown = visiblePages.map { doc.index(for: $0) }
+        let shown = visiblePages.compactMap { doc.index(of: $0) }
         guard let first = shown.min(), let last = shown.max() else { return [] }
         let across = clip.convert(clip.bounds, to: nil).insetBy(dx: 0, dy: -1e6), past = 2 * PageShades.reach
         return (max(0, first - 1)...min(doc.pageCount - 1, last + 1)).compactMap { i in
@@ -486,14 +539,19 @@ final class LeafPDFView: PDFView {
         shades.place(shaded.map(local), tone: pageShade, in: layer, scale: local(NSRect(x: 0, y: 0, width: 1, height: 1)).width)
     }
 
-    /// The page that shows most.
+    /// The page being read, if it is whole in view, else the one that shows most, the first of those that show as much.
     private var pageMostInView: PDFPage? {
-        func shown(_ page: PDFPage) -> CGFloat { convert(page.bounds(for: displayBox), from: page).intersection(bounds).height }
-        return visiblePages.max { shown($0) < shown($1) }
+        func sheet(_ page: PDFPage) -> NSRect { convert(page.bounds(for: displayBox), from: page) }
+        func shown(_ page: PDFPage) -> CGFloat { sheet(page).intersection(bounds).height }
+        if let page = pageInView, shown(page) > sheet(page).height - 1 { return page }
+        let most = visiblePages.map(shown).max() ?? 0
+        return visiblePages.first { shown($0) > most - 1 }
     }
 
-    /// The page at the top of what can be read: just below the title bar, not under it.
+    /// The page at the top of what can be read: just below the title bar, not under it. Near the
+    /// document's end, where not every page can get there, the one the reader went to.
     var pageInView: PDFPage? {
+        if let page = (held ?? keptPlace)?.page { return page }
         guard let sv = scrollView else { return currentPage }
         let below = sv.contentInsets.top + 1
         let top = convert(NSPoint(x: sv.bounds.midX, y: sv.isFlipped ? sv.bounds.minY + below : sv.bounds.maxY - below), from: sv)
@@ -562,14 +620,15 @@ final class LeafPDFView: PDFView {
     /// PDFKit makes its scroll view with the first document, and no layout pass need follow
     /// (beside the editor none did, so the first page rested under the title bar): fit it now.
     override var document: PDFDocument? {
+        willSet { leavePlace() }                        // before PDFKit tells of the new document, which has no such page
         didSet { grounds = [:]; grounding = []; fitUnderTitlebar(); needsLayout = true }
     }
     func scrollToTop() { scrollView?.scrollToTop() }
 
     /// Where the reader is in a document, to show it, or another version of it, there again: the
-    /// zoom (or the fit) at the view's width, and the page point at the view's top-left corner,
-    /// taken from the page actually under that corner (`currentPage` and `currentDestination` can
-    /// name different pages). A reader at the top stays at the top.
+    /// zoom (or the fit) at the view's width, where a zoom under way ends, and the page point at the top-left
+    /// corner of what can be read (or that is to come back there, `kept`), taken from `pageInView` (`currentPage`
+    /// and `currentDestination` can name different pages). A reader at the top stays at the top.
     struct Spot: Codable, Equatable {
         var fitted: Bool, scale: CGFloat, width: CGFloat, atTop: Bool, page: Int, point: NSPoint?
         /// Fitted to the page, not the width (nil in places saved before there was that).
@@ -614,15 +673,16 @@ final class LeafPDFView: PDFView {
 
     var spot: Spot {
         if let due { return due }
-        let corner = NSPoint(x: bounds.minX + 1, y: isFlipped ? bounds.minY + 1 : bounds.maxY - 1)
-        let page = document == nil ? nil : page(for: corner, nearest: true)
-        return Spot(fitted: fitted != nil, scale: scaleFactor, width: bounds.width, atTop: scrollView?.isAtTop ?? true,
-                     page: page.flatMap { document?.index(for: $0) } ?? 0, point: page.map { convert(corner, to: $0) }, whole: fitted == .page)
+        var corner = NSPoint(x: bounds.minX, y: topMiddle(scrollView?.contentInsets.top ?? 0).y)
+        if let kept = (held ?? keptPlace)?.point { corner.y = convert(kept.at, from: kept.page).y }
+        let page = document == nil ? nil : pageInView
+        let fit = zooming?.fit ?? fitted
+        return Spot(fitted: fit != nil, scale: zooming?.to ?? scaleFactor, width: bounds.width, atTop: scrollView?.isAtTop ?? true,
+                     page: page.flatMap { document?.index(of: $0) } ?? 0, point: page.map { convert(corner, to: $0) }, whole: fit == .page)
     }
 
     /// Show `doc` at `spot`.
     func show(_ doc: PDFDocument, at spot: Spot) {
-        stopZooming()
         due = nil
         fitted = spot.fit
         document = doc
@@ -632,21 +692,25 @@ final class LeafPDFView: PDFView {
     /// Go to a page of the document, from its top.
     func show(pageIndex: Int) {
         due = nil
-        held = nil
+        if zooming != nil { zoomFrame(1) }              // it would go on about the page left
+        leavePlace()
         guard let page = document?.page(at: pageIndex) else { return }
         go(to: page)
         // Clear of the title bar, if the pages come off the pane's edges.
-        let box = page.bounds(for: displayBox), inset = scrollView?.contentInsets.top ?? 0
-        if inset > 0 { place(NSPoint(x: box.midX, y: box.maxY), on: page, fromTop: inset) }
+        let sheet = convert(page.bounds(for: displayBox), from: page)
+        let top = convert(NSPoint(x: bounds.midX, y: isFlipped ? sheet.minY : sheet.maxY), to: page)
+        place(top, on: page, fromTop: scrollView?.contentInsets.top ?? 0)
+        keep(place(of: top, on: page))
     }
 
     /// Go to `spot`: the pages laid out at its zoom first (as it was, for this width, see
     /// `scaleWithWidth`), then scrolled there, and once more on the next turn of the run loop,
     /// after PDFKit's own deferred layout.
     func go(to spot: Spot) {
+        stopZooming()
         guard window != nil, !bounds.isEmpty else { return due = spot }
         due = nil
-        held = nil
+        leavePlace()
         guard let doc = document else { return }
         fitted = spot.fit
         if fitted != nil { fit() } else { scaleFactor = clamped(spot.scale * (spot.width > 0 ? bounds.width / spot.width : 1)) }
@@ -661,8 +725,10 @@ final class LeafPDFView: PDFView {
             guard page.document === document else { return }
             if let destination { go(to: destination) } else { go(to: page) }
             // go(to:) puts the point at the top of the area it thinks is visible; put it back at
-            // the very spot it was (the view's top edge).
-            if let point = spot.point { place(point, on: page, fromTop: 1) }
+            // the very spot it was (see `Spot`).
+            guard let point = spot.point else { return }
+            place(point, on: page, fromTop: scrollView?.contentInsets.top ?? 0)
+            keep(place(of: convert(NSPoint(x: bounds.midX, y: convert(point, from: page).y), to: page), on: page))
         }
         restore()
         DispatchQueue.main.async(execute: restore)
@@ -677,36 +743,65 @@ final class LeafPDFView: PDFView {
     // the margin above the first page, which scales with the zoom. Either way the place is held
     // through the layout and PDFKit's own deferred one.
 
-    /// Puts the reader back at the place a `keepingPlace` change began from.
-    private var held: (() -> Void)?
+    /// A place the reader is at: its page, the point at the top of what can be read, and what puts them back there.
+    private struct Place { let page: PDFPage?, point: (page: PDFPage, at: NSPoint)?, back: () -> Void }
+
+    /// The place a `keepingPlace` change began from.
+    private var held: Place?
+    /// The same once that change is over, and where it left the pages: until they are moved on, a further
+    /// change (the next step of a drag) keeps that place too. Near the document's end a narrow pane can't
+    /// show it at the top, but it comes back there as the pane gets wider.
+    private var kept: (place: Place, origin: NSPoint, scale: CGFloat)?
+
+    /// Keep to `place` from where the pages are now.
+    private func keep(_ place: Place) {
+        kept = scrollView.map { (place, $0.contentView.bounds.origin, scaleFactor) }
+        onPagesMoved?()
+    }
+
+    /// The pages go elsewhere on purpose.
+    private func leavePlace() { held = nil; kept = nil }
+
+    /// What `kept` holds, if the pages are still where it left them.
+    private var keptPlace: Place? {
+        guard let kept, let now = scrollView?.contentView.bounds.origin, abs(kept.scale - scaleFactor) < 1e-4,
+              abs(kept.origin.x - now.x) < 0.5, abs(kept.origin.y - now.y) < 0.5 else { return nil }
+        return kept.place
+    }
 
     /// Make `change`, keeping the reader's place (see above): in changes that come together (a new
     /// size, then a title bar of another height), the one before the first, not one half-way.
     func keepingPlace(_ change: () -> Void) {
-        let back = held ?? readingPlace()
+        let first = held == nil, place = held ?? keptPlace ?? readingPlace()
+        held = place
         change()
-        back()
-        let first = held == nil
-        held = back
+        place.back()
         guard first else { return }
         DispatchQueue.main.async { [weak self] in
-            let back = self?.held
-            self?.held = nil
-            back?()
+            guard let self, let place = self.held else { return }
+            self.held = nil
+            place.back()
+            self.keep(place)
         }
     }
 
-    /// Returns what puts the reader back where they are now: the page point at the middle of the
-    /// top of what can be read stays there, also as that moves with the title bar's height, both
-    /// ways, so a zoomed page that scales with the width keeps the same part in view. A reader at
-    /// the top stays at the top.
-    private func readingPlace() -> () -> Void {
-        guard let sv = scrollView else { return {} }
+    /// Where the reader is now: the page point at the middle of the top of what can be read stays
+    /// there, also as that moves with the title bar's height, both ways, so a zoomed page that
+    /// scales with the width keeps the same part in view. A reader at the top stays at the top.
+    private func readingPlace() -> Place {
+        guard let sv = scrollView else { return Place(page: nil, point: nil) {} }
         let atTop = sv.isAtTop, top = topMiddle(sv.contentInsets.top)
-        guard let page = page(for: top, nearest: true) else { return atTop ? { [weak self] in self?.scrollToTop() } : {} }
-        let p = convert(top, to: page)
-        return { [weak self] in
-            guard let self else { return }
+        guard let page = page(for: top, nearest: true) else {
+            return Place(page: nil, point: nil) { [weak self] in if atTop { self?.scrollToTop() } }
+        }
+        return place(of: convert(top, to: page), on: page, in: pageInView, atTop: atTop)
+    }
+
+    /// The place with point `p` on `page` at the middle of the top of what can be read, or for a
+    /// reader at the top, with the pages there; `reading` a page just below it, if not that one.
+    private func place(of p: NSPoint, on page: PDFPage, in reading: PDFPage? = nil, atTop: Bool = false) -> Place {
+        Place(page: reading ?? page, point: (page, p)) { [weak self] in
+            guard let self, let sv = self.scrollView else { return }
             if atTop { self.scrollToTop() }
             guard page.document === self.document else { return }
             self.place(p, on: page, at: self.topMiddle(sv.contentInsets.top), upAndDown: !atTop)
@@ -956,6 +1051,13 @@ private final class LeafPages: NSObject, PDFDocumentDelegate {
 }
 
 extension PDFDocument {
+    /// A page's index here; nil for a page of another document, as a view may still name while this
+    /// one takes that one's place (`index(for:)` gives `NSNotFound`, a number that breaks sums).
+    func index(of page: PDFPage) -> Int? {
+        let i = index(for: page)
+        return i == NSNotFound ? nil : i
+    }
+
     /// A PDF, or an image as a one-page document, so that one view shows both.
     static func open(_ url: URL) -> PDFDocument? {
         if let doc = PDFDocument(url: url) {
@@ -1041,7 +1143,7 @@ final class PDFControls: ObservableObject {
     func refresh() {
         let doc = view?.document
         let count = doc?.pageCount ?? 0
-        let now = view?.pageInView.flatMap { doc?.index(for: $0) }.map { $0 + 1 } ?? 0
+        let now = view?.pageInView.flatMap { doc?.index(of: $0) }.map { $0 + 1 } ?? 0
         if pageCount != count { pageCount = count }
         if page != now { page = now }
         let next: LeafPDFView.Fit = view?.fitted == .width ? .page : .width

@@ -173,6 +173,7 @@ enum Projects {
         entries.removeAll { $0.entry.store == nil || $0.entry.store === store }
         entries.append((key(url), Entry(store)))
         if remembersLast { RecentProjects.shared.add(url) }
+        DefaultApp.shared.suggest(on: store)
         persist()
     }
 

@@ -5,8 +5,6 @@ struct ContentView: View {
     @State private var showSyncSettings = false
     /// Each window shows or hides its sidebar on its own; a new window starts as the last one was left.
     @State private var columns: NavigationSplitViewVisibility
-    /// The sidebar as it was when PDF Only was chosen, to show it again after.
-    @State private var sidebarBeforePDF: NavigationSplitViewVisibility?
     /// The sidebar the split view shows: `columns`, or none in PDF Only, always changed with an
     /// animation (see `workspace`).
     @State private var shownColumns: NavigationSplitViewVisibility
@@ -57,6 +55,15 @@ struct ContentView: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { sidebarMoves = false; showSidebar() }
     }
 
+    /// What the split view itself changes (a drag) is the window's own choice, but not what it reports of a move
+    /// that Leaf began, which may be over by now: a click since, or the view after PDF Only, has the last word.
+    private var reported: Binding<NavigationSplitViewVisibility> {
+        Binding { shownColumns } set: { shown in
+            shownColumns = shown
+            if !sidebarMoves, settings.prefs.layout != .pdf { columns = shown }
+        }
+    }
+
     private var workspace: some View {
         let look = settings.look
         let layout = settings.prefs.layout
@@ -64,7 +71,7 @@ struct ContentView: View {
         // button, the PDF's name as the title and the PDF's controls in the title bar. The
         // sidebar is only kept out meanwhile: leaving PDF Only shows it again if it was shown.
         let pdfOnly = layout == .pdf
-        return NavigationSplitView(columnVisibility: $shownColumns) {
+        return NavigationSplitView(columnVisibility: reported) {
             Sidebar(outline: store.outline, palette: look.palette)
                 .background {      // a textured paper, lighter, up under the traffic lights too
                     if look.palette.grain {
@@ -194,9 +201,8 @@ struct ContentView: View {
         .onChange(of: columns) { _, c in UserDefaults.standard.set(c != .detailOnly, forKey: "sidebarShown") }
         // The sidebar comes and goes only with an animation, whatever changed it (a view without
         // one, say): unanimated, AppKit widens the window by the sidebar instead of narrowing the
-        // panes. What the split view itself changes (a drag) is the window's own choice.
+        // panes.
         .onChange(of: sidebar) { showSidebar() }
-        .onChange(of: shownColumns) { _, s in if !pdfOnly { columns = s } }
         // Separate Windows: the PDF gets its own window, which comes and goes with the layout.
         .onChange(of: layout, initial: true) { _, l in
             if l == .windows {
@@ -209,18 +215,6 @@ struct ContentView: View {
                 }
             } else {
                 store.hidePDFWindow()
-            }
-            if l == .pdf {
-                if sidebarBeforePDF == nil { sidebarBeforePDF = columns }
-            } else if let c = sidebarBeforePDF {
-                // The split view may still report the sidebar it hid for PDF Only, as its animation
-                // ends; once the window has settled, show the sidebar as it was.
-                columns = c
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                    guard settings.prefs.layout != .pdf, let c = sidebarBeforePDF else { return }
-                    sidebarBeforePDF = nil
-                    if columns != c { columns = c }
-                }
             }
         }
         .sheet(isPresented: $store.showLog) { LogView(log: store.log) }

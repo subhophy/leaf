@@ -26,10 +26,11 @@ struct SettingsView: View {
                         Button("Change…") { OverleafProjectsView.chooseFolder().map { overleafFolder = $0 } }
                     }
                 }
+                DefaultAppRow()
             }
             tab("Appearance", "paintpalette") {
                 ThemePicker(settings: settings)
-                ColorsPicker(settings: settings)
+                ColorTiles(settings: settings)
                 BackgroundPicker(settings: settings, explained: true)
                 FontPicker(settings: settings)
                 FontWeightPicker(settings: settings)
@@ -58,13 +59,20 @@ struct SettingsView: View {
     /// tabs on one glass background that lights up whole under the pointer. It opens with nothing
     /// focused, so no tab carries a focus ring: with keyboard navigation on, AppKit otherwise
     /// focuses the first tab, and its accent-coloured ring stays on it whichever tab is shown.
-    /// Tab and the arrow keys still move focus.
+    /// Tab and the arrow keys still move focus. A taller tab grows down from the title bar, so the
+    /// window moves up when it would reach below the screen.
     private struct SettingsWindowStyle: NSViewRepresentable {
         func makeNSView(context: Context) -> NSView { Hook() }
         func updateNSView(_ v: NSView, context: Context) {}
         final class Hook: NSView {
+            private let observers = Observers()
             override func viewDidMoveToWindow() {
                 super.viewDidMoveToWindow()
+                observers.removeAll()
+                observers.observe(NSWindow.didResizeNotification, object: window, queue: nil) { [weak self] _ in
+                    guard let w = self?.window, let room = w.screen?.visibleFrame, w.frame.minY < room.minY else { return }
+                    w.setFrameOrigin(NSPoint(x: w.frame.minX, y: min(room.minY, room.maxY - w.frame.height)))
+                }
                 DispatchQueue.main.async { [weak self] in
                     guard let w = self?.window else { return }
                     w.toolbarStyle = .preference
@@ -106,10 +114,10 @@ struct SettingsView: View {
     }
 }
 
-/// The look's controls, the same in Settings, the title bar's menu and the View menu. Each is a
-/// view that observes the prefs it shows itself, so its value (a menu item's tick) is current
-/// wherever the setting was last changed, in whichever menu or window. Only Settings explains
-/// why a background isn't in effect; the menus stay plain lists.
+/// The look's controls, the same in Settings (which shows the colours larger), the title bar's menu
+/// and the View menu. Each is a view that observes the prefs it shows itself, so its value (a menu
+/// item's tick) is current wherever the setting was last changed, in whichever menu or window. Only
+/// Settings explains why a background isn't in effect.
 struct ThemePicker: View {
     var settings: LookSettings
     var body: some View {
@@ -119,11 +127,16 @@ struct ThemePicker: View {
     }
 }
 
+/// The colour schemes in a menu, each a band in its own colours (`ColorBand`). Settings has the
+/// room to show them larger (`ColorTiles`).
 struct ColorsPicker: View {
     var settings: LookSettings
     var body: some View {
         Picker("Colors", selection: settings.$prefs.colors) {
-            ForEach(EditorColors.allCases) { Text($0.label).tag($0) }
+            ForEach(EditorColors.allCases) { colors in
+                Label { Text(colors.label) } icon: { Image(nsImage: ColorSwatch(settings.palette(of: colors))) }
+                    .tag(colors)
+            }
         }
     }
 }
