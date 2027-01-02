@@ -320,7 +320,7 @@ final class LeafPDFView: PDFView {
         guard t >= 1 else { return }
         stopZooming()
         if let fit = z.fit { fitted = fit; self.fit() }
-        if z.landing != nil, let a = z.anchor { keep(back(to: a.point, on: a.page)) }
+        if z.landing != nil, let a = z.anchor { keep(place(of: a.point, on: a.page)) }
     }
 
     private func stopZooming() {
@@ -348,7 +348,7 @@ final class LeafPDFView: PDFView {
         cover = titlebarCover
         // A bar of another height (full screen, a toolbar put back) lays the pages out again, as a resize does.
         if cover != was { keepingPlace { fit(); fitUnderTitlebar() } } else { fit(); fitUnderTitlebar() }
-        held?()
+        held?.back()
         if let due { go(to: due) }
     }
 
@@ -493,8 +493,10 @@ final class LeafPDFView: PDFView {
         return visiblePages.max { shown($0) < shown($1) }
     }
 
-    /// The page at the top of what can be read: just below the title bar, not under it.
+    /// The page at the top of what can be read: just below the title bar, not under it. Near the
+    /// document's end, where not every page can get there, the one the reader went to.
     var pageInView: PDFPage? {
+        if let page = keptPlace?.page { return page }
         guard let sv = scrollView else { return currentPage }
         let below = sv.contentInsets.top + 1
         let top = convert(NSPoint(x: sv.bounds.midX, y: sv.isFlipped ? sv.bounds.minY + below : sv.bounds.maxY - below), from: sv)
@@ -637,8 +639,11 @@ final class LeafPDFView: PDFView {
         guard let page = document?.page(at: pageIndex) else { return }
         go(to: page)
         // Clear of the title bar, if the pages come off the pane's edges.
-        let box = page.bounds(for: displayBox), inset = scrollView?.contentInsets.top ?? 0
-        if inset > 0 { place(NSPoint(x: box.midX, y: box.maxY), on: page, fromTop: inset) }
+        let sheet = convert(page.bounds(for: displayBox), from: page)
+        let top = convert(NSPoint(x: bounds.midX, y: isFlipped ? sheet.minY : sheet.maxY), to: page)
+        place(top, on: page, fromTop: scrollView?.contentInsets.top ?? 0)
+        keep(place(of: top, on: page))
+        onPagesMoved?()
     }
 
     /// Go to `spot`: the pages laid out at its zoom first (as it was, for this width, see
@@ -678,60 +683,64 @@ final class LeafPDFView: PDFView {
     // the margin above the first page, which scales with the zoom. Either way the place is held
     // through the layout and PDFKit's own deferred one.
 
-    /// Puts the reader back at the place a `keepingPlace` change began from.
-    private var held: (() -> Void)?
+    /// A place the reader is at: its page, and what puts them back there.
+    private struct Place { let page: PDFPage?, back: () -> Void }
+
+    /// The place a `keepingPlace` change began from.
+    private var held: Place?
     /// The same once that change is over, and where it left the pages: until they are moved on, a further
     /// change (the next step of a drag) keeps that place too. Near the document's end a narrow pane can't
     /// show it at the top, but it comes back there as the pane gets wider.
-    private var kept: (back: () -> Void, origin: NSPoint, scale: CGFloat)?
+    private var kept: (place: Place, origin: NSPoint, scale: CGFloat)?
 
-    /// Keep to the place `back` goes to, from where the pages are now.
-    private func keep(_ back: @escaping () -> Void) {
-        kept = scrollView.map { (back, $0.contentView.bounds.origin, scaleFactor) }
+    /// Keep to `place` from where the pages are now.
+    private func keep(_ place: Place) {
+        kept = scrollView.map { (place, $0.contentView.bounds.origin, scaleFactor) }
     }
 
     /// The pages go elsewhere on purpose.
     private func leavePlace() { held = nil; kept = nil }
 
     /// What `kept` holds, if the pages are still where it left them.
-    private var keptPlace: (() -> Void)? {
+    private var keptPlace: Place? {
         guard let kept, let now = scrollView?.contentView.bounds.origin, abs(kept.scale - scaleFactor) < 1e-4,
               abs(kept.origin.x - now.x) < 0.5, abs(kept.origin.y - now.y) < 0.5 else { return nil }
-        return kept.back
+        return kept.place
     }
 
     /// Make `change`, keeping the reader's place (see above): in changes that come together (a new
     /// size, then a title bar of another height), the one before the first, not one half-way.
     func keepingPlace(_ change: () -> Void) {
-        let back = held ?? keptPlace ?? readingPlace()
+        let place = held ?? keptPlace ?? readingPlace()
         change()
-        back()
+        place.back()
         let first = held == nil
-        held = back
+        held = place
         guard first else { return }
         DispatchQueue.main.async { [weak self] in
-            guard let self, let back = self.held else { return }
+            guard let self, let place = self.held else { return }
             self.held = nil
-            back()
-            self.keep(back)
+            place.back()
+            self.keep(place)
         }
     }
 
-    /// Returns what puts the reader back where they are now: the page point at the middle of the
-    /// top of what can be read stays there, also as that moves with the title bar's height, both
-    /// ways, so a zoomed page that scales with the width keeps the same part in view. A reader at
-    /// the top stays at the top.
-    private func readingPlace() -> () -> Void {
-        guard let sv = scrollView else { return {} }
+    /// Where the reader is now: the page point at the middle of the top of what can be read stays
+    /// there, also as that moves with the title bar's height, both ways, so a zoomed page that
+    /// scales with the width keeps the same part in view. A reader at the top stays at the top.
+    private func readingPlace() -> Place {
+        guard let sv = scrollView else { return Place(page: nil) {} }
         let atTop = sv.isAtTop, top = topMiddle(sv.contentInsets.top)
-        guard let page = page(for: top, nearest: true) else { return atTop ? { [weak self] in self?.scrollToTop() } : {} }
-        return back(to: convert(top, to: page), on: page, atTop: atTop)
+        guard let page = page(for: top, nearest: true) else {
+            return Place(page: nil) { [weak self] in if atTop { self?.scrollToTop() } }
+        }
+        return place(of: convert(top, to: page), on: page, in: pageInView, atTop: atTop)
     }
 
-    /// Returns what puts point `p` on `page` at the middle of the top of what can be read, or for a
-    /// reader at the top, the pages there.
-    private func back(to p: NSPoint, on page: PDFPage, atTop: Bool = false) -> () -> Void {
-        { [weak self] in
+    /// The place with point `p` on `page` at the middle of the top of what can be read, or for a
+    /// reader at the top, with the pages there; `reading` a page just below it, if not that one.
+    private func place(of p: NSPoint, on page: PDFPage, in reading: PDFPage? = nil, atTop: Bool = false) -> Place {
+        Place(page: reading ?? page) { [weak self] in
             guard let self, let sv = self.scrollView else { return }
             if atTop { self.scrollToTop() }
             guard page.document === self.document else { return }
