@@ -172,7 +172,7 @@ for _ in 0..<5_000 {
     var one = doc.copy, other = doc.copy
     let editor = NSMutableString(string: shown)
     for op in [a, b2] { one.take(op).apply(to: editor) }
-    for op in [b, a2] { other.make(op) }
+    for op in [b, a2] { other.make(.init(op: op)) }
     convergeToo = convergeToo && one.shown == other.shown
     reported = reported && one.shown.isEqual(to: editor as String)
 }

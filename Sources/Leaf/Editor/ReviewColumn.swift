@@ -86,8 +86,8 @@ final class ReviewColumn: NSView {
                 if let card = cards[id] { card.frame = frame; continue }
                 let host = NSHostingView(rootView: content(id)
                     .fixedSize(horizontal: false, vertical: true)
-                    .background(GeometryReader { g in
-                        Color.clear.onChange(of: g.size.height, initial: true) { [weak self] _, h in self?.measured(id, h) }
+                    .background(GeometryReader { [weak self] g in
+                        Color.clear.onChange(of: g.size.height, initial: true) { _, h in self?.measured(id, h) }
                     })
                     .frame(maxHeight: .infinity, alignment: .top))
                 host.sizingOptions = []
