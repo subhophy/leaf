@@ -487,16 +487,19 @@ final class LeafPDFView: PDFView {
         shades.place(shaded.map(local), tone: pageShade, in: layer, scale: local(NSRect(x: 0, y: 0, width: 1, height: 1)).width)
     }
 
-    /// The page that shows most.
+    /// The page being read, if it is whole in view, else the one that shows most, the first of those that show as much.
     private var pageMostInView: PDFPage? {
-        func shown(_ page: PDFPage) -> CGFloat { convert(page.bounds(for: displayBox), from: page).intersection(bounds).height }
-        return visiblePages.max { shown($0) < shown($1) }
+        func sheet(_ page: PDFPage) -> NSRect { convert(page.bounds(for: displayBox), from: page) }
+        func shown(_ page: PDFPage) -> CGFloat { sheet(page).intersection(bounds).height }
+        if let page = pageInView, shown(page) > sheet(page).height - 1 { return page }
+        let most = visiblePages.map(shown).max() ?? 0
+        return visiblePages.first { shown($0) > most - 1 }
     }
 
     /// The page at the top of what can be read: just below the title bar, not under it. Near the
     /// document's end, where not every page can get there, the one the reader went to.
     var pageInView: PDFPage? {
-        if let page = keptPlace?.page { return page }
+        if let page = (held ?? keptPlace)?.page { return page }
         guard let sv = scrollView else { return currentPage }
         let below = sv.contentInsets.top + 1
         let top = convert(NSPoint(x: sv.bounds.midX, y: sv.isFlipped ? sv.bounds.minY + below : sv.bounds.maxY - below), from: sv)
@@ -565,14 +568,15 @@ final class LeafPDFView: PDFView {
     /// PDFKit makes its scroll view with the first document, and no layout pass need follow
     /// (beside the editor none did, so the first page rested under the title bar): fit it now.
     override var document: PDFDocument? {
-        didSet { grounds = [:]; grounding = []; kept = nil; fitUnderTitlebar(); needsLayout = true }
+        willSet { leavePlace() }                        // before PDFKit tells of the new document, which has no such page
+        didSet { grounds = [:]; grounding = []; fitUnderTitlebar(); needsLayout = true }
     }
     func scrollToTop() { scrollView?.scrollToTop() }
 
     /// Where the reader is in a document, to show it, or another version of it, there again: the
-    /// zoom (or the fit) at the view's width, and the page point at the view's top-left corner,
-    /// taken from the page actually under that corner (`currentPage` and `currentDestination` can
-    /// name different pages). A reader at the top stays at the top.
+    /// zoom (or the fit) at the view's width, where a zoom under way ends, and the page point at the top-left
+    /// corner of what can be read (or that is to come back there, `kept`), taken from `pageInView` (`currentPage`
+    /// and `currentDestination` can name different pages). A reader at the top stays at the top.
     struct Spot: Codable, Equatable {
         var fitted: Bool, scale: CGFloat, width: CGFloat, atTop: Bool, page: Int, point: NSPoint?
         /// Fitted to the page, not the width (nil in places saved before there was that).
@@ -617,15 +621,16 @@ final class LeafPDFView: PDFView {
 
     var spot: Spot {
         if let due { return due }
-        let corner = NSPoint(x: bounds.minX + 1, y: isFlipped ? bounds.minY + 1 : bounds.maxY - 1)
-        let page = document == nil ? nil : page(for: corner, nearest: true)
-        return Spot(fitted: fitted != nil, scale: scaleFactor, width: bounds.width, atTop: scrollView?.isAtTop ?? true,
-                     page: page.flatMap { document?.index(for: $0) } ?? 0, point: page.map { convert(corner, to: $0) }, whole: fitted == .page)
+        var corner = NSPoint(x: bounds.minX, y: topMiddle(scrollView?.contentInsets.top ?? 0).y)
+        if let kept = (held ?? keptPlace)?.point { corner.y = convert(kept.at, from: kept.page).y }
+        let page = document == nil ? nil : pageInView
+        let fit = zooming?.fit ?? fitted
+        return Spot(fitted: fit != nil, scale: zooming?.to ?? scaleFactor, width: bounds.width, atTop: scrollView?.isAtTop ?? true,
+                     page: page.flatMap { document?.index(for: $0) } ?? 0, point: page.map { convert(corner, to: $0) }, whole: fit == .page)
     }
 
     /// Show `doc` at `spot`.
     func show(_ doc: PDFDocument, at spot: Spot) {
-        stopZooming()
         due = nil
         fitted = spot.fit
         document = doc
@@ -635,6 +640,7 @@ final class LeafPDFView: PDFView {
     /// Go to a page of the document, from its top.
     func show(pageIndex: Int) {
         due = nil
+        if zooming != nil { zoomFrame(1) }              // it would go on about the page left
         leavePlace()
         guard let page = document?.page(at: pageIndex) else { return }
         go(to: page)
@@ -643,13 +649,13 @@ final class LeafPDFView: PDFView {
         let top = convert(NSPoint(x: bounds.midX, y: isFlipped ? sheet.minY : sheet.maxY), to: page)
         place(top, on: page, fromTop: scrollView?.contentInsets.top ?? 0)
         keep(place(of: top, on: page))
-        onPagesMoved?()
     }
 
     /// Go to `spot`: the pages laid out at its zoom first (as it was, for this width, see
     /// `scaleWithWidth`), then scrolled there, and once more on the next turn of the run loop,
     /// after PDFKit's own deferred layout.
     func go(to spot: Spot) {
+        stopZooming()
         guard window != nil, !bounds.isEmpty else { return due = spot }
         due = nil
         leavePlace()
@@ -667,8 +673,10 @@ final class LeafPDFView: PDFView {
             guard page.document === document else { return }
             if let destination { go(to: destination) } else { go(to: page) }
             // go(to:) puts the point at the top of the area it thinks is visible; put it back at
-            // the very spot it was (the view's top edge).
-            if let point = spot.point { place(point, on: page, fromTop: 1) }
+            // the very spot it was (see `Spot`).
+            guard let point = spot.point else { return }
+            place(point, on: page, fromTop: scrollView?.contentInsets.top ?? 0)
+            keep(place(of: convert(NSPoint(x: bounds.midX, y: convert(point, from: page).y), to: page), on: page))
         }
         restore()
         DispatchQueue.main.async(execute: restore)
@@ -683,8 +691,8 @@ final class LeafPDFView: PDFView {
     // the margin above the first page, which scales with the zoom. Either way the place is held
     // through the layout and PDFKit's own deferred one.
 
-    /// A place the reader is at: its page, and what puts them back there.
-    private struct Place { let page: PDFPage?, back: () -> Void }
+    /// A place the reader is at: its page, the point at the top of what can be read, and what puts them back there.
+    private struct Place { let page: PDFPage?, point: (page: PDFPage, at: NSPoint)?, back: () -> Void }
 
     /// The place a `keepingPlace` change began from.
     private var held: Place?
@@ -696,6 +704,7 @@ final class LeafPDFView: PDFView {
     /// Keep to `place` from where the pages are now.
     private func keep(_ place: Place) {
         kept = scrollView.map { (place, $0.contentView.bounds.origin, scaleFactor) }
+        onPagesMoved?()
     }
 
     /// The pages go elsewhere on purpose.
@@ -711,11 +720,10 @@ final class LeafPDFView: PDFView {
     /// Make `change`, keeping the reader's place (see above): in changes that come together (a new
     /// size, then a title bar of another height), the one before the first, not one half-way.
     func keepingPlace(_ change: () -> Void) {
-        let place = held ?? keptPlace ?? readingPlace()
+        let first = held == nil, place = held ?? keptPlace ?? readingPlace()
+        held = place
         change()
         place.back()
-        let first = held == nil
-        held = place
         guard first else { return }
         DispatchQueue.main.async { [weak self] in
             guard let self, let place = self.held else { return }
@@ -729,10 +737,10 @@ final class LeafPDFView: PDFView {
     /// there, also as that moves with the title bar's height, both ways, so a zoomed page that
     /// scales with the width keeps the same part in view. A reader at the top stays at the top.
     private func readingPlace() -> Place {
-        guard let sv = scrollView else { return Place(page: nil) {} }
+        guard let sv = scrollView else { return Place(page: nil, point: nil) {} }
         let atTop = sv.isAtTop, top = topMiddle(sv.contentInsets.top)
         guard let page = page(for: top, nearest: true) else {
-            return Place(page: nil) { [weak self] in if atTop { self?.scrollToTop() } }
+            return Place(page: nil, point: nil) { [weak self] in if atTop { self?.scrollToTop() } }
         }
         return place(of: convert(top, to: page), on: page, in: pageInView, atTop: atTop)
     }
@@ -740,7 +748,7 @@ final class LeafPDFView: PDFView {
     /// The place with point `p` on `page` at the middle of the top of what can be read, or for a
     /// reader at the top, with the pages there; `reading` a page just below it, if not that one.
     private func place(of p: NSPoint, on page: PDFPage, in reading: PDFPage? = nil, atTop: Bool = false) -> Place {
-        Place(page: reading ?? page) { [weak self] in
+        Place(page: reading ?? page, point: (page, p)) { [weak self] in
             guard let self, let sv = self.scrollView else { return }
             if atTop { self.scrollToTop() }
             guard page.document === self.document else { return }
