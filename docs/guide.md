@@ -199,7 +199,8 @@ those in the open file, or reopen a comment. To keep the cards in view beside th
 Text*; this needs a wide enough editor.
 
 Comments and tracked changes need the live connection, so you can't add or answer them offline or with *Edit live with
-others* turned off. With Sync by Git they aren't shown. If Overleaf lets you only view or comment in a project, comment in
+others* turned off, nor in a file with characters Leaf can't edit live, such as an emoji or 𝔸. With Sync by Git they
+aren't shown. If Overleaf lets you only view or comment in a project, comment in
 the browser.
 
 Track Changes is new and has so far only been tried on a test server that runs Overleaf's own code for it, not in a

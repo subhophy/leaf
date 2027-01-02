@@ -386,6 +386,10 @@ struct EditorView: NSViewRepresentable {
 
         /// A card to write a comment in, at the selection, which coauthors' edits carry along meanwhile.
         func comment(in tv: LeafTextView) {
+            guard parent.reviewing.canComment else {
+                parent.reviewing.report?("Couldn’t add a comment.", "Leaf can comment only in a file that is being edited live with Overleaf, and this one isn’t right now.")
+                return
+            }
             open(at: endOfSelection(in: tv), of: tv, .semitransient) { close in         // an alert leaves it, and what you wrote, there
                 AnyView(NewCommentCard { [weak tv, reviewing = parent.reviewing] text in
                     guard let tv, await reviewing.comment(text, on: tv.selectedRange()) else { return false }

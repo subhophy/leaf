@@ -718,7 +718,7 @@ final class LeafTextView: NSTextView, MarginClicks {
     @objc func addComment(_ sender: Any?) {
         if selectedRange().length == 0 { selectWord(sender) }
         let chosen = nsString.substring(with: selectedRange())
-        guard mayComment(), !chosen.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return NSSound.beep() }
+        guard !chosen.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return NSSound.beep() }
         onComment?()
     }
 
