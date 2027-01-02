@@ -380,6 +380,8 @@ struct LookSettings: DynamicProperty {
         Look(theme: prefs.theme, colors: prefs.colors, background: prefs.background, scheme: scheme,
              reduceTransparency: reduceTransparency, increaseContrast: contrast == .increased)
     }
+    /// A colour scheme as designed, in the variant (light or dark) the theme shows now.
+    func palette(of colors: EditorColors) -> EditorPalette { colors.palette(dark: prefs.theme.isDark(for: scheme)) }
     /// Why the background setting isn't in effect, if it isn't.
     var overrideNote: String? {
         guard look.overridden else { return nil }

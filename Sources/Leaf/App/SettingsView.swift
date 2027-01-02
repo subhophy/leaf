@@ -29,7 +29,7 @@ struct SettingsView: View {
             }
             tab("Appearance", "paintpalette") {
                 ThemePicker(settings: settings)
-                ColorsPicker(settings: settings)
+                ColorTiles(settings: settings)
                 BackgroundPicker(settings: settings, explained: true)
                 Picker("Font", selection: settings.$prefs.font) {
                     ForEach(EditorFontChoice.allCases.filter(\.isAvailable)) { f in
@@ -110,10 +110,10 @@ struct SettingsView: View {
     }
 }
 
-/// The look's controls, the same in Settings, the title bar's menu and the View menu. Each is a
-/// view that observes the prefs it shows itself, so its value (a menu item's tick) is current
-/// wherever the setting was last changed, in whichever menu or window. Only Settings explains
-/// why a background isn't in effect; the menus stay plain lists.
+/// The look's controls, the same in Settings (which shows the colours larger), the title bar's menu
+/// and the View menu. Each is a view that observes the prefs it shows itself, so its value (a menu
+/// item's tick) is current wherever the setting was last changed, in whichever menu or window. Only
+/// Settings explains why a background isn't in effect.
 struct ThemePicker: View {
     var settings: LookSettings
     var body: some View {
@@ -123,11 +123,25 @@ struct ThemePicker: View {
     }
 }
 
+/// The colour schemes in a menu, as a row of circles in their own colours. Settings has the room to
+/// show them larger (`ColorTiles`).
 struct ColorsPicker: View {
     var settings: LookSettings
     var body: some View {
-        Picker("Colors", selection: settings.$prefs.colors) {
-            ForEach(EditorColors.allCases) { Text($0.label).tag($0) }
+        Section("Colors") {
+            Picker("Colors", selection: settings.$prefs.colors) {
+                ForEach(EditorColors.allCases) { colors in
+                    Label {
+                        Text(colors.label)
+                    } icon: {
+                        Image(nsImage: settings.palette(of: colors).circle(chosen: settings.prefs.colors == colors))
+                    }
+                    .help(colors.label)
+                    .tag(colors)
+                }
+            }
+            .pickerStyle(.palette)
+            .paletteSelectionEffect(.custom)
         }
     }
 }
