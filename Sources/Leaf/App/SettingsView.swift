@@ -154,16 +154,17 @@ struct FontPicker: View {
     }
 }
 
-/// The weights the chosen font has, each named in itself.
+/// The weights the chosen font has for text, each named in itself.
 struct FontWeightPicker: View {
     var settings: LookSettings
     var body: some View {
         let font = settings.prefs.font
         Picker("Weight", selection: settings.$prefs.fontWeight) {
-            ForEach(font.weights) {
+            ForEach(font.textWeights) {
                 Text($0.label).font(Font(font.font(size: 13, weight: $0) as CTFont)).tag($0)
             }
         }
+        .disabled(font.textWeights.count < 2)
     }
 }
 

@@ -409,24 +409,25 @@ enum EditorFontChoice: String, CaseIterable, Identifiable {
         }
     }
 
-    /// In the weight asked for, or the nearest the font has.
+    /// `weight`: one the font has.
     func font(size: CGFloat, weight: EditorFontWeight = .regular) -> NSFont {
-        if self != .sfMono, let d = faces[nearest(to: weight)], let f = NSFont(descriptor: d, size: size) { return f }
+        if let d = faces[weight], let f = NSFont(descriptor: d, size: size) { return f }
         return .monospacedSystemFont(ofSize: size, weight: weight.system)
     }
 
     var isAvailable: Bool { !weights.isEmpty }
 
-    /// The weights the font's designer drew, lightest first.
-    var weights: [EditorFontWeight] {
-        self == .sfMono ? EditorFontWeight.allCases.filter { $0 >= .light && $0 <= .extraBold } : faces.keys.sorted()
-    }
+    /// The weights the font has, lightest first.
+    private var weights: [EditorFontWeight] { self == .sfMono ? EditorFontWeight.allCases : faces.keys.sorted() }
+
+    /// Those on offer for the text: bold is left to headings.
+    var textWeights: [EditorFontWeight] { weights.filter { $0 < .bold } }
 
     func nearest(to weight: EditorFontWeight) -> EditorFontWeight {
-        weights.min { abs($0.rawValue - weight.rawValue) < abs($1.rawValue - weight.rawValue) } ?? .regular
+        textWeights.min { abs($0.rawValue - weight.rawValue) < abs($1.rawValue - weight.rawValue) } ?? .regular
     }
 
-    /// For headings in text set in `weight`: semibold beside regular, and always two steps heavier where the font goes that far.
+    /// For headings in text set in `weight`: semibold beside regular, two steps heavier where the font goes that far.
     func emphasis(of weight: EditorFontWeight) -> EditorFontWeight {
         let least = max(EditorFontWeight.semibold.rawValue, weight.rawValue + 200)
         return weights.first { $0.rawValue >= least } ?? weights.last ?? weight
@@ -472,38 +473,30 @@ enum EditorFontChoice: String, CaseIterable, Identifiable {
     }
 }
 
-/// Weights on the scale fonts share (OpenType's: 400 is regular, 700 bold).
+/// The weights text is set in, on the scale fonts share (OpenType's). Thinner and heavier ones don't suit reading.
 enum EditorFontWeight: Double, CaseIterable, Comparable, Identifiable {
-    case thin = 100, extraLight = 200, light = 300, regular = 400, medium = 500, semibold = 600, bold = 700, extraBold = 800, black = 900
+    case light = 300, regular = 400, medium = 500, semibold = 600, bold = 700
     var id: Double { rawValue }
     static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
 
     var label: String {
         switch self {
-        case .thin: return "Thin"
-        case .extraLight: return "Extra Light"
         case .light: return "Light"
         case .regular: return "Regular"
         case .medium: return "Medium"
         case .semibold: return "Semibold"
         case .bold: return "Bold"
-        case .extraBold: return "Extra Bold"
-        case .black: return "Black"
         }
     }
 
     /// The same weight on macOS's own scale.
     var system: NSFont.Weight {
         switch self {
-        case .thin: return .ultraLight
-        case .extraLight: return .thin
         case .light: return .light
         case .regular: return .regular
         case .medium: return .medium
         case .semibold: return .semibold
         case .bold: return .bold
-        case .extraBold: return .heavy
-        case .black: return .black
         }
     }
 }
@@ -585,7 +578,7 @@ enum EditorDefaults {
     /// An `EditorColors` scheme: classic, paper, seaside, coral, picnic, fern, blossom or lavender.
     static let colors = "editorColors"
     static let font = "editorFont"
-    /// An `EditorFontWeight`, 100 to 900, for each font: `editorFontWeight.mapleMono`.
+    /// An `EditorFontWeight`, 300 to 600, for each font: `editorFontWeight.mapleMono`.
     static func fontWeight(of font: EditorFontChoice) -> String { "editorFontWeight." + font.rawValue }
     static let fontSize = "editorFontSize"
     /// The editor's side margins, in points (see `EditorMargin`).
