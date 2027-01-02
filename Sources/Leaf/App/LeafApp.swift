@@ -51,6 +51,7 @@ struct LeafApp: App {
         // restoration is off. Marking each window unrestorable only took effect once it was on
         // screen: after a force quit, macOS could restore a state with no window at all.
         UserDefaults.standard.register(defaults: ["ApplePersistenceIgnoreState": true])
+        ColorBand.watchMenus()
     }
 
     var body: some Scene {
