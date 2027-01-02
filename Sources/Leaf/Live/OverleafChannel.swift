@@ -53,6 +53,14 @@ actor OverleafChannel {
     private var user: String?
     /// The texts read that haven't changed since, by doc id, and how often each doc has changed.
     private var texts: [String: OverleafDoc] = [:], changes: [String: Int] = [:]
+    /// The texts known without having been read, by doc id (see `contents`), until they change.
+    private var same: [String: String] = [:]
+    /// Whether everyone in the project is told of an edit, not only those who have read the document.
+    private var tellsAll = false
+    /// How many questions wait for an answer at a time. Overleaf reads a project's documents one by one: whichever
+    /// finds another being read tries again after 50 ms, then ever later, up to 1 s, and is refused after 10 s.
+    /// So many at once are slower than a few.
+    private static let atOnce = 6
 
     /// `heard` is told every event, in order.
     init(_ backend: OverleafWebBackend, heard: ((Event) -> Void)? = nil) {
@@ -157,24 +165,16 @@ actor OverleafChannel {
         defer { asked.subtract(ids) }
         // Side by side, a few at a time. One POST could carry them all, but the frames around them (see
         // `packets`) don't survive the server reading the body in pieces that split a U+FFFD.
-        var packets = try zip(ids, events).map { (id: $0, body: try "5:\($0)+::" + Self.json(["name": $1.0, "args": $1.1])) }[...]
-        if let socket {
-            for p in packets {
-                asked.insert(p.id)
-                do { try await socket.send(.string(p.body)) } catch { end(SyncError.offline); throw SyncError.offline }
-                try await wait(until: { asked.filter(ids.contains).count < 16 }, "answer \(events[0].0)", within: limit)
+        for (id, event) in zip(ids, events) {
+            let body = try "5:\(id)+::" + Self.json(["name": event.0, "args": event.1])
+            asked.insert(id)
+            if let socket {
+                do { try await socket.send(.string(body)) } catch { end(SyncError.offline); throw SyncError.offline }
+            } else {
+                let post = packet(body)
+                Task { do { _ = try await backend.send(post) } catch { end(error) } }       // no answer would come
             }
-        } else {
-            try await withThrowingTaskGroup(of: Void.self) { group in
-                func next() {
-                    guard let p = packets.popFirst() else { return }
-                    asked.insert(p.id)
-                    let post = packet(p.body)
-                    group.addTask { [backend] in _ = try await backend.send(post) }
-                }
-                for _ in 0..<6 { next() }
-                while try await group.next() != nil { next() }
-            }
+            try await wait(until: { asked.filter(ids.contains).count < Self.atOnce }, "answer \(event.0)", within: limit)
         }
         for id in ids { try await wait(until: { acks[id] != nil }, "answer \(events[id - ids.lowerBound].0)", within: limit) }
         return ids.map { acks.removeValue(forKey: $0) ?? [] }
@@ -188,6 +188,27 @@ actor OverleafChannel {
     }
 
     // MARK: The project's texts
+
+    /// What documents hold now. Of many, those that Overleaf's history says are the same as `here`, by path,
+    /// aren't read: it takes the same few requests however large the project is.
+    func contents(_ wanted: [(path: String, id: String)], here: (String) -> Data?) async throws -> [String] {
+        var found = texts.mapValues(\.text).merging(same) { read, _ in read }
+        let unknown = wanted.filter { found[$0.id] == nil }
+        if unknown.count > Self.atOnce {
+            let before = changes
+            async let history = try? backend.history()
+            _ = try await docs([unknown[0]])               // the answer shows `tellsAll`
+            if let history = await history, tellsAll {
+                for doc in unknown where changes[doc.id] == before[doc.id] {
+                    guard let hash = history[doc.path], let data = here(doc.path), Snapshot.gitHash(data) == hash else { continue }
+                    same[doc.id] = String(decoding: data, as: UTF8.self)
+                    found[doc.id] = same[doc.id]
+                }
+            }
+        }
+        for doc in try await docs(wanted.filter { found[$0.id] == nil }) { found[doc.id] = doc.text }
+        return wanted.compactMap { found[$0.id] }
+    }
 
     /// Documents as they are now.
     func docs(_ wanted: [(path: String, id: String)]) async throws -> [OverleafDoc] {
@@ -208,6 +229,7 @@ actor OverleafChannel {
                     throw SyncError.remote("Overleaf sent \(doc.path) in an unexpected form")
                 }
                 found[doc.id] = text
+                tellsAll = ack.count > 6 && (ack[6] as? [String: Any])?["canSkipLeaveDoc"] as? Bool == true
                 if changes[doc.id] == before[doc.id] { texts[doc.id] = text }            // else it changed while it was read
             }
             unknown = refused
@@ -297,6 +319,7 @@ actor OverleafChannel {
 
     private func compare(with now: RemoteFiles) {
         texts = [:]
+        same = [:]
         if files == now { checked = Date() } else { end(SyncError.remote("Something on Overleaf went unheard")) }
     }
 
@@ -436,6 +459,7 @@ actor OverleafChannel {
             case "otUpdateApplied":
                 guard let edit = args.first as? [String: Any], let doc = edit["doc"] as? String else { break }
                 texts[doc] = nil
+                same[doc] = nil
                 changes[doc, default: 0] += 1
                 if edit["op"] == nil { made.insert(doc) }
             case "otUpdateError":                          // it hangs up on everyone in the document
@@ -447,7 +471,9 @@ actor OverleafChannel {
                 if why.lowercased().contains("rate-limit") { throw SyncError.rateLimited }
                 throw SyncError.remote("Overleaf's real-time server refused the connection: \(why)")
             case "toggle-track-changes": tracking = args.first
-            default: files.take((name, args))
+            default:
+                files.take((name, args))
+                if ["reciveEntityRename", "reciveEntityMove"].contains(name) { same = [:] }      // the history goes by path
             }
             heard?((name, args))
         case "6":                                      // ack "N+[…]"
