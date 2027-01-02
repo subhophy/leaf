@@ -48,8 +48,15 @@ final class ColorBand: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let item = enclosingMenuItem, let palette = (item.image as? ColorSwatch)?.palette else { return }
-        (item.isHighlighted ? palette.selection : palette.background).setFill()
+        palette.background.setFill()
         bounds.fill()
+        // The highlight is an outline without a colour of its own, so the scheme's always show as they are.
+        if item.isHighlighted {
+            let outline = NSBezierPath(roundedRect: bounds.insetBy(dx: 4, dy: 2), xRadius: 6, yRadius: 6)
+            outline.lineWidth = 2
+            (palette.isDark ? NSColor.white : .black).withAlphaComponent(0.6).setStroke()
+            outline.stroke()
+        }
 
         let font = NSFont.systemFont(ofSize: NSFont.menuFont(ofSize: 0).pointSize, weight: .semibold)
         let ink: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: palette.command]
