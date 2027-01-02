@@ -96,7 +96,7 @@ enum SyncError: LocalizedError {
         case .rateLimited: return "Overleaf asked Leaf to slow down. Your edits are saved here and go up a little later."
         case .remote(let msg), .refused(let msg): return msg
         case .changedMeanwhile: return "The file was just changed on Overleaf."
-        case .uneditable(let path): return "Overleaf's editor can't hold some characters in “\(path)”, such as emoji."
+        case .uneditable(let path): return "Overleaf's editor can't hold some characters in “\(path)”, such as emoji. It waits for you to choose how to send it."
         }
     }
 }

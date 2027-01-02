@@ -1618,7 +1618,7 @@ extension ProjectStore {
                 // Overleaf typesets only from a file that its editor opens.
                 let isMain = TeXChar.uncommented(text).contains("\\documentclass"), ask = NSAlert(), name = (file as NSString).lastPathComponent
                 ask.messageText = "Overleaf's editor can't hold “\(character)”."
-                ask.informativeText = ["It takes no emoji, and not all of Unicode's mathematical letters, so your last changes to “\(name)” aren't on Overleaf yet.",
+                ask.informativeText = ["It takes no emoji, and not all of Unicode's mathematical letters, so “\(name)” as it is now isn't on Overleaf yet.",
                                        written.map { "Leaf can write all such characters in the file so that TeX reads the same, “\($0.example.character)” as \($0.example.written)." }
                                            ?? "Leaf can't write them another way here, because some stand where TeX prints the source as it is.",
                                        isMain ? (written == nil ? "Take those out, or move them to a file of their own." : nil)
