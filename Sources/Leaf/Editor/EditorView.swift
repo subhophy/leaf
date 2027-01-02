@@ -369,7 +369,14 @@ struct EditorView: NSViewRepresentable {
             popover.show(relativeTo: anchor, of: tv, preferredEdge: .maxY)
             card = popover
             tv.cardWhileTyping = takesKeys ? nil : popover
-            if !takesKeys { tv.window?.makeKey() }
+            guard !takesKeys else { return }
+            // At once, and again when the card has chosen a control of its own to take the keys.
+            func keepKeys() {
+                tv.window?.makeKey()
+                tv.window?.makeFirstResponder(tv)
+            }
+            keepKeys()
+            DispatchQueue.main.async { keepKeys() }
         }
 
         /// The last row of the selection, scrolled into view: a card can't open at one that isn't.
