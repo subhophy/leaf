@@ -302,6 +302,10 @@ struct EditorView: NSViewRepresentable {
             let sameAids = highlighter.aids.intersection(SyntaxHighlighter.aids) == parent.aids.intersection(SyntaxHighlighter.aids)
             highlighter.theme = .init(font: parent.font, weight: parent.fontWeight, size: parent.fontSize, color: inks.ink)
             highlighter.aids = parent.aids
+            if let lm = tv.layoutManager, let multiple = tv.defaultParagraphStyle?.lineHeightMultiple {
+                let font = highlighter.theme.font, natural = lm.defaultLineHeight(for: font), height = natural * multiple
+                tv.folds.row = (height, height - (natural - lm.defaultBaselineOffset(for: font)))
+            }
             tv.typingAttributes = [
                 .font: highlighter.theme.font,
                 .foregroundColor: highlighter.theme.text,

@@ -393,7 +393,7 @@ final class LeafTextView: NSTextView, MarginClicks {
     }
 
     private func numberFont(_ font: NSFont) -> NSFont {
-        NSFont(descriptor: font.fontDescriptor, size: (font.pointSize * 0.85).rounded()) ?? font
+        font.withSize((font.pointSize * 0.85).rounded())
     }
 
     /// The file's lines, followed through every edit.

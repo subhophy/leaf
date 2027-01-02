@@ -278,10 +278,11 @@ final class LookPrefs: ObservableObject {
         get { choice(EditorDefaults.font) ?? .ibmPlexMono }
         set { set(newValue.rawValue, EditorDefaults.font) }
     }
-    /// The text's weight: the one chosen, or the nearest `font` has.
+    /// The text's weight, chosen for each font by itself. Until it is, it's the regular one: measured, that is where all
+    /// of them are evenly dark (stems of 80 to 90 thousandths of the size; a medium's are 95 to 110).
     var fontWeight: EditorFontWeight {
-        get { font.nearest(to: number(EditorDefaults.fontWeight).flatMap(EditorFontWeight.init) ?? .regular) }
-        set { set(newValue.rawValue, EditorDefaults.fontWeight) }
+        get { font.nearest(to: number(EditorDefaults.fontWeight(of: font)).flatMap(EditorFontWeight.init) ?? .regular) }
+        set { set(newValue.rawValue, EditorDefaults.fontWeight(of: font)) }
     }
     /// The text size before any is chosen.
     static let standardFontSize: Double = 14
@@ -433,32 +434,36 @@ enum EditorFontChoice: String, CaseIterable, Identifiable {
         return weights.first { $0.rawValue >= least } ?? weights.last ?? weight
     }
 
-    /// The font's upright faces by weight. A variable font is set to each weight on its own axis: macOS lists
-    /// only the instances its file names, and JetBrains Mono names no semibold.
+    /// The font's upright faces by weight: Leaf's own, whatever versions of them this Mac has too. A variable
+    /// font is set to each weight on its own axis: macOS lists only the instances its file names, and JetBrains
+    /// Mono names no semibold.
     private var faces: [EditorFontWeight: NSFontDescriptor] {
         if let known = Self.known[self] { return known }
-        let family = NSFontDescriptor(fontAttributes: [.family: family]).matchingFontDescriptors(withMandatoryKeys: [.family])
-            .filter { !$0.symbolicTraits.contains(.italic) }
+        let all = BundledFonts.faces[family] ?? NSFontDescriptor(fontAttributes: [.family: family]).matchingFontDescriptors(withMandatoryKeys: [.family])
         var out: [EditorFontWeight: NSFontDescriptor] = [:]
-        if let (d, axis) = family.lazy.compactMap({ d in Self.weightAxis(of: d).map { (d, $0) } }).first {
-            for w in EditorFontWeight.allCases where axis.range.contains(w.rawValue) {
-                out[w] = d.addingAttributes([.variation: [axis.id: w.rawValue]])
+        for d in all where !d.symbolicTraits.contains(.italic) {
+            guard let font = NSFont(descriptor: d, size: 12) else { continue }
+            if let axis = Self.weightAxis(of: font) {
+                for w in EditorFontWeight.allCases where axis.range.contains(w.rawValue) {
+                    out[w] = d.addingAttributes([.variation: [axis.id: w.rawValue]])
+                }
+                break
             }
-        } else {
-            for d in family {
-                let trait = (d.object(forKey: .traits) as? [NSFontDescriptor.TraitKey: Any])?[.weight] as? NSNumber
-                let weight = CGFloat(trait?.doubleValue ?? 0)
-                let w = EditorFontWeight.allCases.min { abs($0.system.rawValue - weight) < abs($1.system.rawValue - weight) }
-                if let w { out[w] = d }
-            }
+            if let w = Self.weight(of: font) { out[w] = d }
         }
         Self.known[self] = out
         return out
     }
     private static var known: [EditorFontChoice: [EditorFontWeight: NSFontDescriptor]] = [:]
 
-    private static func weightAxis(of d: NSFontDescriptor) -> (id: Int, range: ClosedRange<Double>)? {
-        guard let font = NSFont(descriptor: d, size: 12), let axes = CTFontCopyVariationAxes(font) as? [[CFString: Any]] else { return nil }
+    /// As the font's own OS/2 table gives it (usWeightClass).
+    private static func weight(of font: NSFont) -> EditorFontWeight? {
+        guard let table = CTFontCopyTable(font, CTFontTableTag(kCTFontTableOS2), []) as Data?, table.count > 5 else { return nil }
+        return EditorFontWeight(rawValue: Double(Int(table[4]) << 8 | Int(table[5])))
+    }
+
+    private static func weightAxis(of font: NSFont) -> (id: Int, range: ClosedRange<Double>)? {
+        guard let axes = CTFontCopyVariationAxes(font) as? [[CFString: Any]] else { return nil }
         for axis in axes {
             guard let id = axis[kCTFontVariationAxisIdentifierKey] as? Int, id == 0x7767_6874,      // "wght"
                   let low = axis[kCTFontVariationAxisMinimumValueKey] as? Double,
@@ -505,23 +510,25 @@ enum EditorFontWeight: Double, CaseIterable, Comparable, Identifiable {
     }
 }
 
+/// The .ttf files in Leaf.app/Contents/Resources/Fonts.
 enum BundledFonts {
-    /// Register the .ttf files in Leaf.app/Contents/Resources/Fonts for this process only.
-    static func register() {
-        let candidates = [
+    /// The faces in those files, by family. Asked for first, they are registered too, for this process only.
+    static let faces: [String: [NSFontDescriptor]] = {
+        let folders = [
             Bundle.main.resourceURL?.appendingPathComponent("Fonts"),
             // `swift run` from the package folder: no bundle, use the source tree.
             URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("Resources/Fonts"),
         ].compactMap { $0 }
-        for dir in candidates {
-            guard let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
-            else { continue }
-            for f in files where ["ttf", "otf"].contains(f.pathExtension.lowercased()) {
-                CTFontManagerRegisterFontsForURL(f as CFURL, .process, nil)
+        let files = folders.lazy.compactMap { try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil) }.first ?? []
+        var faces: [String: [NSFontDescriptor]] = [:]
+        for f in files where f.pathExtension.lowercased() == "ttf" {
+            CTFontManagerRegisterFontsForURL(f as CFURL, .process, nil)
+            for d in CTFontManagerCreateFontDescriptorsFromURL(f as CFURL) as? [NSFontDescriptor] ?? [] {
+                if let family = d.object(forKey: .family) as? String { faces[family, default: []].append(d) }
             }
-            return
         }
-    }
+        return faces
+    }()
 }
 
 /// The editor's side margins on offer: how close text may come to the left and right edges.
@@ -580,8 +587,8 @@ enum EditorDefaults {
     /// An `EditorColors` scheme: classic, paper, seaside, coral, picnic, fern, blossom or lavender.
     static let colors = "editorColors"
     static let font = "editorFont"
-    /// An `EditorFontWeight`, 100 to 900.
-    static let fontWeight = "editorFontWeight"
+    /// An `EditorFontWeight`, 100 to 900, for each font: `editorFontWeight.mapleMono`.
+    static func fontWeight(of font: EditorFontChoice) -> String { "editorFontWeight." + font.rawValue }
     static let fontSize = "editorFontSize"
     /// The editor's side margins, in points (see `EditorMargin`).
     static let margin = "editorMargin"

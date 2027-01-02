@@ -31,11 +31,7 @@ struct SettingsView: View {
                 ThemePicker(settings: settings)
                 ColorTiles(settings: settings)
                 BackgroundPicker(settings: settings, explained: true)
-                Picker("Font", selection: settings.$prefs.font) {
-                    ForEach(EditorFontChoice.allCases.filter(\.isAvailable)) { f in
-                        Text(f.family).font(Font(f.font(size: 13) as CTFont)).tag(f)
-                    }
-                }
+                FontPicker(settings: settings)
                 FontWeightPicker(settings: settings)
                 HStack {
                     Slider(value: settings.$prefs.fontSize, in: 10...24, step: 1) { Text("Size") }
@@ -160,22 +156,27 @@ struct BackgroundPicker: View {
     }
 }
 
-/// The fonts installed, each named by its family.
+/// The fonts there are, each named in itself.
 struct FontPicker: View {
     var settings: LookSettings
     var body: some View {
         Picker("Font", selection: settings.$prefs.font) {
-            ForEach(EditorFontChoice.allCases.filter(\.isAvailable)) { Text($0.family).tag($0) }
+            ForEach(EditorFontChoice.allCases.filter(\.isAvailable)) {
+                Text($0.family).font(Font($0.font(size: 13) as CTFont)).tag($0)
+            }
         }
     }
 }
 
-/// The weights the chosen font has.
+/// The weights the chosen font has, each named in itself.
 struct FontWeightPicker: View {
     var settings: LookSettings
     var body: some View {
+        let font = settings.prefs.font
         Picker("Weight", selection: settings.$prefs.fontWeight) {
-            ForEach(settings.prefs.font.weights) { Text($0.label).tag($0) }
+            ForEach(font.weights) {
+                Text($0.label).font(Font(font.font(size: 13, weight: $0) as CTFont)).tag($0)
+            }
         }
     }
 }
