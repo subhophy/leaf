@@ -1,9 +1,9 @@
 import AppKit
 
-/// Focus Mode (View menu), in every view and window alike: everything Leaf has on the title bar, and the title,
-/// fades out where it stands, and shows for a while when the pointer comes to the bar. Nothing is laid out for it, so
-/// nothing moves; the fades are Core Animation's, whatever else goes on. Everything the bar does is in the
-/// menu bar too.
+/// Focus Mode (View menu), in every view and window alike: everything Leaf has on the title bar, the title and the
+/// window's buttons, fades out where it stands, and shows for a while when the pointer comes to the bar. Nothing is
+/// laid out for it, so nothing moves; the fades are Core Animation's, whatever else goes on. Everything the bar does is
+/// in the menu bar too.
 @MainActor final class FocusMode {
     nonisolated static let key = "titlebarFocus"
 
@@ -77,20 +77,26 @@ import AppKit
 
     private func apply(animated: Bool) {
         guard let window else { return }
-        // The system's part of the bar that holds the title and the control before it. (The rest is not Leaf's: the
-        // window's buttons, or what macOS shows for them while the window is shared.)
+        // The system's part of the bar that holds the title and the control before it. (The rest isn't Leaf's, such as
+        // what macOS shows while the window is shared.)
         let bar = window.standardWindowButton(.closeButton)?.superview
         let system = [TitlebarTitle.of(window).field, TitlebarBacking.mark(in: window)].compactMap { v in
             v.flatMap { sequence(first: $0, next: \.superview).first { $0.superview === bar } }
         }
         for v in Set(system + Self.own.allObjects) where v.window === window { v.fade(shown: shows, animated: animated) }
+        // The window's buttons; in full screen they are on the system's own bar, which comes and goes by itself.
+        let shows = shows || window.styleMask.contains(.fullScreen)
+        for b in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            window.standardWindowButton(b)?.fade(shown: shows, animated: animated)
+        }
     }
 }
 
 extension NSView {
     /// Shows or hides the view in place, in Focus Mode's time. (`@objc`, for a view with more to fade: `TitlebarHaze`.)
     @objc func fade(shown: Bool, animated: Bool) {
-        let alpha: CGFloat = shown ? 1 : 0
+        // (The window's buttons all but gone: with them at 0, macOS lays the title out over their place.)
+        let alpha: CGFloat = shown ? 1 : self is NSButton ? 0.001 : 0
         guard alphaValue != alpha else { return }
         wantsLayer = true
         if animated { layer?.fade(to: Float(alpha), from: Float(alphaValue), shown: shown) }
