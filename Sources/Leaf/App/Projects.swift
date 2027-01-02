@@ -101,11 +101,19 @@ enum Projects {
     /// the first itself if it has none (with none to open, it stays the welcome window).
     static func windowAppeared(_ store: ProjectStore, url: URL?) {
         if let url { show(url, in: store) } else { welcome = store }
-        guard !launched else { return }
+        if !launched { start(in: store, url: url) }
+    }
+
+    /// Started to open a file, Leaf gets no first window: the files and last time's projects bring their own.
+    static func startWithoutWindow() {
+        if !launched, !waiting.isEmpty { start(in: nil, url: nil) }
+    }
+
+    private static func start(in store: ProjectStore?, url: URL?) {
         launched = true
         var list = launchList()
         if let url { list.removeAll { key($0) == key(url) } }
-        if url == nil, !list.isEmpty { show(list.removeFirst(), in: store) }
+        if let store, url == nil, !list.isEmpty { show(list.removeFirst(), in: store) }
         DispatchQueue.main.async {                                        // once the menu bar is up
             for u in list { openWindow?(u) }
             openWaiting()

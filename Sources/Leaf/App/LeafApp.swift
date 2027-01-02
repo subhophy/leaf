@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         PaperGrain.prepare()
         Bench.startIfRequested()
+        DispatchQueue.main.async { Projects.startWithoutWindow() }
     }
     /// Files opened with Leaf in Finder, or dropped on its icon.
     func application(_ application: NSApplication, open urls: [URL]) { Projects.open(files: urls) }
@@ -58,6 +59,7 @@ struct LeafApp: App {
         WindowGroup(for: URL.self) { $url in
             ProjectWindow(url: $url)
         }
+        .handlesExternalEvents(matching: [])           // `Projects` opens files; SwiftUI would add a window for each
         .defaultSize(width: 1280, height: 800)
         .windowResizability(.contentSize)              // the welcome has one size; projects any
         .windowToolbarStyle(.unified)
@@ -67,6 +69,7 @@ struct LeafApp: App {
         WindowGroup(id: PDFWindow.id, for: URL.self) { $url in
             PDFWindow(url: url)
         }
+        .handlesExternalEvents(matching: [])
         .defaultSize(width: 720, height: 800)
         .windowToolbarStyle(.unified)
 
