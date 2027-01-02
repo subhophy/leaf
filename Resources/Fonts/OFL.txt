@@ -3,8 +3,9 @@ JetBrains Mono: Copyright 2020 The JetBrains Mono Project Authors (https://githu
 Fira Code: Copyright 2014-2020 The Fira Code Project Authors (https://github.com/tonsky/FiraCode)
 Source Code Pro: Copyright 2010-2023 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'
 Paper Mono: Copyright 2025 Lost Coast Labs, Inc. (Paper Design) (https://github.com/paper-design/paper-mono), based on Geist Mono, Copyright 2023 Vercel, in collaboration with basement.studio
+Maple Mono: Copyright 2022 The Maple Mono Project Authors (https://github.com/subframe7536/maple-font)
 
-All five fonts are included unmodified.
+All six fonts are included unmodified (Maple Mono 8.1 unpacked from the project's WOFF2 file).
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 
