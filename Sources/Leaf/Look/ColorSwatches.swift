@@ -20,7 +20,7 @@ final class ColorSwatch: NSImage {
     }
     required init(coder: NSCoder) { fatalError("init(coder:) is not used") }
     required init(imageLiteralResourceName name: String) { fatalError("not used") }
-    required init?(pasteboardPropertyList propertyList: Any, ofType type: NSPasteboard.PasteboardType) { nil }
+    required init?(pasteboardPropertyList propertyList: Any, ofType type: NSPasteboard.PasteboardType) { fatalError("not used") }
 }
 
 /// A menu item drawn as a band across the whole menu: the scheme's name on its paper, in its
