@@ -119,25 +119,16 @@ struct ThemePicker: View {
     }
 }
 
-/// The colour schemes in a menu, as a row of circles in their own colours. Settings has the room to
-/// show them larger (`ColorTiles`).
+/// The colour schemes in a menu, each a band in its own colours (`ColorBand`). Settings has the
+/// room to show them larger (`ColorTiles`).
 struct ColorsPicker: View {
     var settings: LookSettings
     var body: some View {
-        Section("Colors") {
-            Picker("Colors", selection: settings.$prefs.colors) {
-                ForEach(EditorColors.allCases) { colors in
-                    Label {
-                        Text(colors.label)
-                    } icon: {
-                        Image(nsImage: settings.palette(of: colors).circle(chosen: settings.prefs.colors == colors))
-                    }
-                    .help(colors.label)
+        Picker("Colors", selection: settings.$prefs.colors) {
+            ForEach(EditorColors.allCases) { colors in
+                Label { Text(colors.label) } icon: { Image(nsImage: ColorSwatch(settings.palette(of: colors))) }
                     .tag(colors)
-                }
             }
-            .pickerStyle(.palette)
-            .paletteSelectionEffect(.custom)
         }
     }
 }

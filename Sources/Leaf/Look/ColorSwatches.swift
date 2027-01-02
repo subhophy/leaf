@@ -2,38 +2,87 @@ import AppKit
 import SwiftUI
 
 /// The colour schemes as small pictures, each in the variant (light or dark) the theme shows:
-/// circles in the menus (`ColorsPicker`), tiles in Settings (`ColorTiles`).
-extension EditorPalette {
-    /// A circle, half paper and half command colour, for a menu item; the chosen one has a ring.
-    /// It is the same size with and without the ring, so the circles keep their places.
-    @MainActor func circle(chosen: Bool) -> NSImage {
-        let image = NSImage(size: NSSize(width: 28, height: 28), flipped: false) { [background, command] bounds in
-            let disc = bounds.insetBy(dx: 4, dy: 4)
-            NSGraphicsContext.saveGraphicsState()
-            NSBezierPath(ovalIn: disc).addClip()
-            background.setFill()
-            disc.fill()
-            let half = NSBezierPath()
-            half.move(to: NSPoint(x: disc.minX, y: disc.minY))
-            half.line(to: NSPoint(x: disc.maxX, y: disc.minY))
-            half.line(to: NSPoint(x: disc.maxX, y: disc.maxY))
-            half.close()
-            command.setFill()
-            half.fill()
-            NSGraphicsContext.restoreGraphicsState()
-            let rim = NSBezierPath(ovalIn: disc)
-            NSColor.labelColor.withAlphaComponent(0.25).setStroke()
-            rim.stroke()
-            if chosen {
-                let ring = NSBezierPath(ovalIn: bounds.insetBy(dx: 1, dy: 1))
-                ring.lineWidth = 2
-                NSColor.controlAccentColor.setStroke()
-                ring.stroke()
-            }
+/// full-width bands in the menus (`ColorBand`), tiles in Settings (`ColorTiles`).
+
+/// A scheme's picture for a menu item, a swatch of its paper. It carries the palette, and marks the
+/// item for `ColorBand`, which takes its place.
+final class ColorSwatch: NSImage {
+    let palette: EditorPalette
+
+    init(_ palette: EditorPalette) {
+        self.palette = palette
+        super.init(size: NSSize(width: 16, height: 16))
+        addRepresentation(NSCustomImageRep(size: size, flipped: false) { bounds in
+            palette.background.setFill()
+            bounds.fill()
             return true
+        })
+    }
+    required init(coder: NSCoder) { fatalError("init(coder:) is not used") }
+    required init(imageLiteralResourceName name: String) { fatalError("not used") }
+    required init?(pasteboardPropertyList propertyList: Any, ofType type: NSPasteboard.PasteboardType) { nil }
+}
+
+/// A menu item drawn as a band across the whole menu: the scheme's name on its paper, in its
+/// command colour, and its code colours at the end. SwiftUI makes the item and keeps its title,
+/// image and tick; the band shows what the item holds now, and choosing it performs the item.
+final class ColorBand: NSView {
+    private static let observers = Observers()
+
+    /// From now on, every menu item that has a `ColorSwatch` is a band. Called before the first menu is made.
+    @MainActor static func watchMenus() {
+        observers.observe(NSMenu.didAddItemNotification, queue: nil) { n in
+            for item in (n.object as? NSMenu)?.items ?? [] where item.view == nil && item.image is ColorSwatch {
+                item.view = ColorBand(item.title)
+            }
         }
-        image.isTemplate = false
-        return image
+    }
+
+    private init(_ title: String) {
+        super.init(frame: NSRect(x: 0, y: 0, width: 190, height: 28))
+        autoresizingMask = .width
+        setAccessibilityElement(true)
+        setAccessibilityRole(.menuItem)
+        setAccessibilityLabel(title)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let item = enclosingMenuItem, let palette = (item.image as? ColorSwatch)?.palette else { return }
+        (item.isHighlighted ? palette.selection : palette.background).setFill()
+        bounds.fill()
+
+        let font = NSFont.systemFont(ofSize: NSFont.menuFont(ofSize: 0).pointSize, weight: .semibold)
+        let ink: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: palette.command]
+        func draw(_ text: String, x: CGFloat) {
+            let size = text.size(withAttributes: ink)
+            text.draw(at: NSPoint(x: x, y: (bounds.height - size.height) / 2), withAttributes: ink)
+        }
+        if item.state == .on { draw("✓", x: 10) }
+        draw(item.title, x: 28)
+
+        let dot: CGFloat = 7, gap: CGFloat = 3
+        var x = bounds.maxX - 14 - 3 * dot - 2 * gap
+        for color in [palette.command, palette.environment, palette.math] {
+            color.setFill()
+            NSBezierPath(ovalIn: NSRect(x: x, y: (bounds.height - dot) / 2, width: dot, height: dot)).fill()
+            x += dot + gap
+        }
+    }
+
+    // A view in a menu gets the clicks and keys that would have chosen its item.
+    override var acceptsFirstResponder: Bool { true }
+    override func mouseUp(with event: NSEvent) { choose() }
+    override func keyDown(with event: NSEvent) {
+        if ["\r", "\u{3}", " "].contains(event.charactersIgnoringModifiers) { choose() } else { super.keyDown(with: event) }
+    }
+    override func accessibilityPerformPress() -> Bool { choose(); return true }
+    override func accessibilityValue() -> Any? { enclosingMenuItem?.state == .on ? "selected" : nil }
+
+    private func choose() {
+        guard let item = enclosingMenuItem, let menu = item.menu else { return }
+        menu.cancelTracking()
+        menu.performActionForItem(at: menu.index(of: item))
     }
 }
 
