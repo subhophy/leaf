@@ -105,6 +105,7 @@ extension CALayer {
         // (From where it is, turned round half way.)
         fade.fromValue = animation(forKey: "fade") == nil ? now : presentation()?.opacity
         fade.toValue = alpha
+        fade.fillMode = .backwards                      // from the very first frame, or where it ends flashes
         fade.duration = shown ? 0.15 : 0.3
         fade.timingFunction = CAMediaTimingFunction(name: shown ? .easeOut : .easeInEaseOut)
         add(fade, forKey: "fade")
