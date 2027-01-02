@@ -278,6 +278,12 @@ final class LookPrefs: ObservableObject {
         get { choice(EditorDefaults.font) ?? .ibmPlexMono }
         set { set(newValue.rawValue, EditorDefaults.font) }
     }
+    /// The text's weight, chosen for each font by itself. Until it is, it's the regular one: measured, that is where all
+    /// of them are evenly dark (stems of 80 to 92 thousandths of the size; a medium's are 95 to 114).
+    var fontWeight: EditorFontWeight {
+        get { font.nearest(to: number(EditorDefaults.fontWeight(of: font)).flatMap(EditorFontWeight.init) ?? .regular) }
+        set { set(newValue.rawValue, EditorDefaults.fontWeight(of: font)) }
+    }
     /// The text size before any is chosen.
     static let standardFontSize: Double = 14
     var fontSize: Double {
@@ -352,7 +358,7 @@ final class LookPrefs: ObservableObject {
     }
 
     private func snapshot() -> [String] {
-        [theme.rawValue, colors.rawValue, background.rawValue, font.rawValue, String(fontSize), String(margin), String(aids.rawValue), layout.rawValue]
+        [theme.rawValue, colors.rawValue, background.rawValue, font.rawValue, String(fontWeight.rawValue), String(fontSize), String(margin), String(aids.rawValue), layout.rawValue]
     }
 
     private func publish() {
@@ -403,38 +409,117 @@ enum EditorFontChoice: String, CaseIterable, Identifiable {
         }
     }
 
-    func font(size: CGFloat, bold: Bool = false) -> NSFont {
-        if self == .sfMono {
-            return .monospacedSystemFont(ofSize: size, weight: bold ? .semibold : .regular)
-        }
-        // NSFontManager weights: 5 = regular, 8 = semibold (also picks named instances of variable fonts).
-        return NSFontManager.shared.font(withFamily: family, traits: [], weight: bold ? 8 : 5, size: size)
-            ?? NSFont(name: family, size: size)
-            ?? .monospacedSystemFont(ofSize: size, weight: bold ? .semibold : .regular)
+    /// `weight`: one the font has.
+    func font(size: CGFloat, weight: EditorFontWeight = .regular) -> NSFont {
+        if let d = faces[weight], let f = NSFont(descriptor: d, size: size) { return f }
+        return .monospacedSystemFont(ofSize: size, weight: weight.system)
     }
 
-    var isAvailable: Bool {
-        self == .sfMono || NSFontManager.shared.availableMembers(ofFontFamily: family) != nil
+    var isAvailable: Bool { !weights.isEmpty }
+
+    /// The weights the font has, lightest first.
+    private var weights: [EditorFontWeight] { self == .sfMono ? EditorFontWeight.allCases : faces.keys.sorted() }
+
+    /// Those on offer for the text: bold is left to headings.
+    var textWeights: [EditorFontWeight] { weights.filter { $0 < .bold } }
+
+    func nearest(to weight: EditorFontWeight) -> EditorFontWeight {
+        textWeights.min { abs($0.rawValue - weight.rawValue) < abs($1.rawValue - weight.rawValue) } ?? .regular
+    }
+
+    /// For headings in text set in `weight`: semibold beside regular, two steps heavier where the font goes that far.
+    func emphasis(of weight: EditorFontWeight) -> EditorFontWeight {
+        let least = max(EditorFontWeight.semibold.rawValue, weight.rawValue + 200)
+        return weights.first { $0.rawValue >= least } ?? weights.last ?? weight
+    }
+
+    /// The font's upright faces by weight: Leaf's own, whatever versions of them this Mac has too. A variable
+    /// font is set to each weight on its own axis: macOS lists only the instances its file names, and JetBrains
+    /// Mono names no semibold.
+    private var faces: [EditorFontWeight: NSFontDescriptor] {
+        if let known = Self.known[self] { return known }
+        let all = BundledFonts.faces[family] ?? NSFontDescriptor(fontAttributes: [.family: family]).matchingFontDescriptors(withMandatoryKeys: [.family])
+        var out: [EditorFontWeight: NSFontDescriptor] = [:]
+        for d in all where !d.symbolicTraits.contains(.italic) {
+            guard let font = NSFont(descriptor: d, size: 12) else { continue }
+            if let axis = Self.weightAxis(of: font) {
+                for w in EditorFontWeight.allCases where axis.range.contains(w.rawValue) {
+                    out[w] = d.addingAttributes([.variation: [axis.id: w.rawValue]])
+                }
+                break
+            }
+            if let w = Self.weight(of: font) { out[w] = d }
+        }
+        Self.known[self] = out
+        return out
+    }
+    private static var known: [EditorFontChoice: [EditorFontWeight: NSFontDescriptor]] = [:]
+
+    /// As the font's own OS/2 table gives it (usWeightClass).
+    private static func weight(of font: NSFont) -> EditorFontWeight? {
+        guard let table = CTFontCopyTable(font, CTFontTableTag(kCTFontTableOS2), []) as Data?, table.count > 5 else { return nil }
+        return EditorFontWeight(rawValue: Double(Int(table[4]) << 8 | Int(table[5])))
+    }
+
+    private static func weightAxis(of font: NSFont) -> (id: Int, range: ClosedRange<Double>)? {
+        guard let axes = CTFontCopyVariationAxes(font) as? [[CFString: Any]] else { return nil }
+        for axis in axes {
+            guard let id = axis[kCTFontVariationAxisIdentifierKey] as? Int, id == 0x7767_6874,      // "wght"
+                  let low = axis[kCTFontVariationAxisMinimumValueKey] as? Double,
+                  let high = axis[kCTFontVariationAxisMaximumValueKey] as? Double, low < high else { continue }
+            return (id, low...high)
+        }
+        return nil
     }
 }
 
+/// The weights text is set in, on the scale fonts share (OpenType's). Thinner and heavier ones don't suit reading.
+enum EditorFontWeight: Double, CaseIterable, Comparable, Identifiable {
+    case light = 300, regular = 400, medium = 500, semibold = 600, bold = 700
+    var id: Double { rawValue }
+    static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
+
+    var label: String {
+        switch self {
+        case .light: return "Light"
+        case .regular: return "Regular"
+        case .medium: return "Medium"
+        case .semibold: return "Semibold"
+        case .bold: return "Bold"
+        }
+    }
+
+    /// The same weight on macOS's own scale.
+    var system: NSFont.Weight {
+        switch self {
+        case .light: return .light
+        case .regular: return .regular
+        case .medium: return .medium
+        case .semibold: return .semibold
+        case .bold: return .bold
+        }
+    }
+}
+
+/// The .ttf files in Leaf.app/Contents/Resources/Fonts.
 enum BundledFonts {
-    /// Register the .ttf files in Leaf.app/Contents/Resources/Fonts for this process only.
-    static func register() {
-        let candidates = [
+    /// The faces in those files, by family. Asked for first, they are registered too, for this process only.
+    static let faces: [String: [NSFontDescriptor]] = {
+        let folders = [
             Bundle.main.resourceURL?.appendingPathComponent("Fonts"),
             // `swift run` from the package folder: no bundle, use the source tree.
             URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("Resources/Fonts"),
         ].compactMap { $0 }
-        for dir in candidates {
-            guard let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
-            else { continue }
-            for f in files where ["ttf", "otf"].contains(f.pathExtension.lowercased()) {
-                CTFontManagerRegisterFontsForURL(f as CFURL, .process, nil)
+        let files = folders.lazy.compactMap { try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil) }.first ?? []
+        var faces: [String: [NSFontDescriptor]] = [:]
+        for f in files where f.pathExtension.lowercased() == "ttf" {
+            CTFontManagerRegisterFontsForURL(f as CFURL, .process, nil)
+            for d in CTFontManagerCreateFontDescriptorsFromURL(f as CFURL) as? [NSFontDescriptor] ?? [] {
+                if let family = d.object(forKey: .family) as? String { faces[family, default: []].append(d) }
             }
-            return
         }
-    }
+        return faces
+    }()
 }
 
 /// The editor's side margins on offer: how close text may come to the left and right edges.
@@ -493,6 +578,8 @@ enum EditorDefaults {
     /// An `EditorColors` scheme: classic, paper, seaside, coral, picnic, fern, blossom or lavender.
     static let colors = "editorColors"
     static let font = "editorFont"
+    /// An `EditorFontWeight`, 300 to 600, for each font: `editorFontWeight.mapleMono`.
+    static func fontWeight(of font: EditorFontChoice) -> String { "editorFontWeight." + font.rawValue }
     static let fontSize = "editorFontSize"
     /// The editor's side margins, in points (see `EditorMargin`).
     static let margin = "editorMargin"
