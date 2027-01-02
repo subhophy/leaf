@@ -311,7 +311,7 @@ final class LeafPDFView: PDFView {
         scaleFactor = z.from * pow(z.to / z.from, eased)
         fitUnderTitlebar()
         if let a = z.anchor, a.page.document === document {
-            held = nil                                  // the zoom, not a resize under way, places the pages
+            leavePlace()                                // the zoom, not a resize under way, places the pages
             layoutDocumentView()
             let to = z.landing ?? a.at
             place(a.point, on: a.page, at: NSPoint(x: a.at.x + (to.x - a.at.x) * eased,
@@ -562,7 +562,7 @@ final class LeafPDFView: PDFView {
     /// PDFKit makes its scroll view with the first document, and no layout pass need follow
     /// (beside the editor none did, so the first page rested under the title bar): fit it now.
     override var document: PDFDocument? {
-        didSet { grounds = [:]; grounding = []; fitUnderTitlebar(); needsLayout = true }
+        didSet { grounds = [:]; grounding = []; kept = nil; fitUnderTitlebar(); needsLayout = true }
     }
     func scrollToTop() { scrollView?.scrollToTop() }
 
@@ -632,7 +632,7 @@ final class LeafPDFView: PDFView {
     /// Go to a page of the document, from its top.
     func show(pageIndex: Int) {
         due = nil
-        held = nil
+        leavePlace()
         guard let page = document?.page(at: pageIndex) else { return }
         go(to: page)
         // Clear of the title bar, if the pages come off the pane's edges.
@@ -646,7 +646,7 @@ final class LeafPDFView: PDFView {
     func go(to spot: Spot) {
         guard window != nil, !bounds.isEmpty else { return due = spot }
         due = nil
-        held = nil
+        leavePlace()
         guard let doc = document else { return }
         fitted = spot.fit
         if fitted != nil { fit() } else { scaleFactor = clamped(spot.scale * (spot.width > 0 ? bounds.width / spot.width : 1)) }
@@ -679,20 +679,35 @@ final class LeafPDFView: PDFView {
 
     /// Puts the reader back at the place a `keepingPlace` change began from.
     private var held: (() -> Void)?
+    /// The same once that change is over, and where it left the pages: until they are moved on, a further
+    /// change (the next step of a drag) keeps that place too. Near the document's end a narrow pane can't
+    /// show it at the top, but it comes back there as the pane gets wider.
+    private var kept: (back: () -> Void, origin: NSPoint, scale: CGFloat)?
+
+    /// The pages go elsewhere on purpose.
+    private func leavePlace() { held = nil; kept = nil }
+
+    /// What `kept` holds, if the pages are still where it left them.
+    private var keptPlace: (() -> Void)? {
+        guard let kept, let now = scrollView?.contentView.bounds.origin, abs(kept.scale - scaleFactor) < 1e-4,
+              abs(kept.origin.x - now.x) < 0.5, abs(kept.origin.y - now.y) < 0.5 else { return nil }
+        return kept.back
+    }
 
     /// Make `change`, keeping the reader's place (see above): in changes that come together (a new
     /// size, then a title bar of another height), the one before the first, not one half-way.
     func keepingPlace(_ change: () -> Void) {
-        let back = held ?? readingPlace()
+        let back = held ?? keptPlace ?? readingPlace()
         change()
         back()
         let first = held == nil
         held = back
         guard first else { return }
         DispatchQueue.main.async { [weak self] in
-            let back = self?.held
-            self?.held = nil
-            back?()
+            guard let self, let back = self.held else { return }
+            self.held = nil
+            back()
+            self.kept = self.scrollView.map { (back, $0.contentView.bounds.origin, self.scaleFactor) }
         }
     }
 
