@@ -14,8 +14,8 @@ protocol SyncBackend: Sendable {
 
     /// Write the complete current remote project into the empty directory `dir`. A file that is the same
     /// in the copy `here` may be taken from there instead of being fetched, and build output that isn't
-    /// the same may be left out: what is there of it never matters. Answers with the files that weren't
-    /// the same and made it fetch the whole project, for the log.
+    /// the same may be left out: what is there of it never matters. Answers with the files other
+    /// than text that weren't the same and had to be fetched, for the log.
     @discardableResult
     func downloadSnapshot(into dir: URL, here: LocalCopy?) async throws -> [String]
 
@@ -57,8 +57,7 @@ struct SyncPace {
     /// All files of a sync go up at once, as one change.
     var together = false
 
-    /// Overleaf's server lets an account join a project 45 times a minute and download its zip 10 times; a sync
-    /// that sends one file joins twice, and two copies of Leaf may be at it.
+    /// Overleaf's server lets an account join a project 45 times a minute; two copies of Leaf may be at it.
     static let files = SyncPace(interval: 8, outputInterval: 120)
     /// Overleaf limits automatic Git use without saying to how much, and keeps every PDF ever sent in the
     /// project's history, which it wants below 100 MB.
